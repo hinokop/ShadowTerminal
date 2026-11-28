@@ -8,6 +8,7 @@
     for(const n of Object.keys(namen)){
       const el=$('k-v2-'+n);if(el){el.disabled=!c.a;el.setAttribute('aria-pressed',String(c.modus===n));}
     }
+    const freigabe=$('k-v2-online-freigabe');if(freigabe)freigabe.textContent=karteOnlineHinweis()+' Auswahl einer Online-Karte erlaubt Anbieteranfragen; der Anbieter sieht IP-Adresse und Kartenausschnitt, bei CARTO auch den Schlüssel. Ohne Basiskarte widerruft die Freigabe.';
     const row=$('k-v2-bildwahl-zeile'), sel=$('k-v2-bildwahl');
     const raster=['luftbild','hybrid'].includes(c.modus);
     if(row)row.hidden=!raster;
@@ -180,7 +181,11 @@
           h('strong',null,'Lagekarte · MapLibre'),h('small',null,root.KARTE_V2_DEV?.solo?'Eigenständige Testansicht':'Entwicklungsansicht'),
           h('button',{type:'button',id:'k-v2-voll',disabled:true,'aria-pressed':String(getVoll()),onclick:()=>vollWaehlen(!getVoll())},getVoll()?'Vollbild verlassen (Esc)':'Vollbild')),
         h('div',{style:'display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;'},
-          gruppe('Basiskarte',Object.keys(namen).map(n=>h('button',{type:'button',id:'k-v2-'+n,disabled:true,'aria-pressed':String(n==='leer'),onclick:()=>wechseln(getKontext(),n)},namen[n]))),
+          gruppe('Basiskarte',Object.keys(namen).map(n=>h('button',{type:'button',id:'k-v2-'+n,disabled:true,'aria-pressed':String(n==='leer'),onclick:()=>{
+            const c=getKontext();if(!aktiv(c)||!c.a)return;
+            if(!karteOnlineFreigabeWaehlen(n!=='leer'))meldung('Online-Freigabe konnte nicht gespeichert werden; Wahl gilt in diesem Dokument.');
+            wechseln(c,n);
+          }},namen[n]))),
           gruppe('Ausschnitt',[
             h('button',{type:'button',id:'k-v2-region',disabled:true,onclick:()=>karteRegionZeigen()},'Region'),
             h('button',{type:'button',id:'k-v2-europa',disabled:true,onclick:()=>karteFlug(50,10,4.4)},'Europa'),
@@ -227,7 +232,8 @@
           h('div',{class:'k-popup',id:'k-auswahl',hidden:true,'aria-live':'polite',role:'region','aria-label':'Objektinspektor'}))),
       h('div',{class:'pad',style:'display:flex;flex-direction:column;gap:4px;border-bottom:1px solid var(--border);'},
         h('div',{id:'k-v2-kamera',style:'font-size:11px;font-variant-numeric:tabular-nums;'},'Kamera wird geladen.'),
-        h('p',{class:'note',id:'k-v2-status',role:'status',style:'margin:0;'},'Karte wird geladen. Shadow ist die Standardkarte.')),
+        h('p',{class:'note',id:'k-v2-status',role:'status',style:'margin:0;'},'Karte wird geladen. Shadow ist die bevorzugte Online-Karte.'),
+        h('p',{class:'note',id:'k-v2-online-freigabe',style:'margin:0;'},karteOnlineHinweis()+' Auswahl einer Online-Karte erlaubt Anbieteranfragen; der Anbieter sieht IP-Adresse und Kartenausschnitt, bei CARTO auch den Schlüssel. Ohne Basiskarte widerruft die Freigabe.')),
       h('p',{id:'k-v2-systemmeldung',class:'note pad','aria-hidden':'true',style:'overflow-wrap:anywhere;'},$('sys-msg')?.textContent||''),
       h('details',{class:'pad',style:'border-top:1px solid var(--border);'},h('summary',null,'Technische Hinweise und Diagnose'),
         root.KARTE_V2_DEV?.solo?h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;'},

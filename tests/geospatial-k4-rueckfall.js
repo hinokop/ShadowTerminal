@@ -66,7 +66,7 @@ const {APP}=require('./_pfad');
    });
    if(art==='layer'){
      // Positive control: an operational solo map before the fault is injected.
-     await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-status')?.textContent.includes('Kein lokaler CARTO-Schlüssel'));
+     await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-status')?.textContent.includes('noch nicht freigegeben'));
      assert.equal(await p.locator('#pin-name').inputValue(),'K4 Rückfallpin');
      assert.equal(await p.locator('#k-svg').count(),0);
      vorher=await p.evaluate(()=>{
@@ -97,7 +97,7 @@ const {APP}=require('./_pfad');
      }else await p.click('#k-v2-leer');
    }
    if(art==='update'||art==='source'){
-     await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-status')?.textContent.includes('Kein lokaler CARTO-Schlüssel'));
+     await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-status')?.textContent.includes('noch nicht freigegeben'));
      const probe=await p.evaluate(art=>{
        const a=KARTE_V2_DEV.adapter(),orig=maplibregl.Map.prototype.flyTo;let map;
        maplibregl.Map.prototype.flyTo=function(...args){map=this;return orig.apply(this,args);};

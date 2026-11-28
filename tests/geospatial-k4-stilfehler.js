@@ -37,7 +37,7 @@ const {APP}=require('./_pfad');
     return id;
    },art);
    if(art==='style'){
-    await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-status')?.textContent.includes('Kein lokaler CARTO-Schlüssel'));
+    await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-status')?.textContent.includes('noch nicht freigegeben'));
     // Positive control: normal local reload must not claim readiness before style installation.
     await p.evaluate(()=>{
      const orig=maplibregl.Map.prototype.setStyle;

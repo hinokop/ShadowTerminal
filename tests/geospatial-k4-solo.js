@@ -20,7 +20,7 @@ const {APP}=require('./_pfad');
     Object.assign(VIEW.karte,{lat:52.5,lon:13.4,zoom:15,init:true,auswahl:id});
     renderModule();return id;
   });
-  await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-status')?.textContent.includes('Kein lokaler CARTO-Schlüssel'));
+  await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-status')?.textContent.includes('noch nicht freigegeben'));
   assert.equal(await p.locator('#k-svg').count(),0);
   assert.equal(await p.evaluate(()=>KARTE_ST===null&&KARTE_V2_DEV.solo),true);
   assert.equal(await p.locator('#pin-name').inputValue(),'K4 Solo Test');

@@ -196,6 +196,7 @@
   async function wechseln(c,n,cache=null,wieder=false){
     if(!aktiv(c)||!c.a||!Object.hasOwn(namen,n))return;
     if(n==='leer'){rueckfall(c,'Ohne Basiskarte');return;}
+    if(!karteOnlineFreigegeben()){rueckfall(c,'Ohne Basiskarte · '+karteOnlineHinweis());return;}
     if(n==='luftbild'){bildWechseln(c,wieder);return;}
     if(n==='hybrid'){hybridWechseln(c,wieder,cache);return;}
     hybridStop(c);

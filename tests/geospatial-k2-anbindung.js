@@ -124,10 +124,14 @@ function assertFlatNorth(camera){
   const ready=()=>p.waitForFunction(()=>$('k-v2-leer')?.getAttribute('aria-pressed')==='true'&&/Objektlayer bereit|Ohne Basiskarte|Kein lokaler CARTO-Schlüssel/.test($('k-v2-status')?.textContent||'')&&KARTE_V2_DEV.adapter()?.ready());
   const startKey=await p.evaluate(()=>VIEW.karte.cartoKey);
   if(process.env.CI)assert.ok(startKey,'CI default-style key fixture missing');
+  await ready();
+  assert.equal(await p.evaluate(()=>VIEW.karte.onlineFreigabe),null,'legacy/default values do not authorize V2');
+  assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],[0,0,0],'no implicit network on first visit');
   if(startKey){
+    await p.click('#k-v2-shadow');
     await p.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Shadow bereit'));
     assert.equal(await p.locator('#k-v2-shadow').getAttribute('aria-pressed'),'true');
-    assert.ok(anfragen.some(x=>x.art==='tile'&&x.key===startKey),'Shadow lädt beim Erststart');
+    assert.ok(anfragen.some(x=>x.art==='tile'&&x.key===startKey),'Shadow lädt nach ausdrücklicher Auswahl');
     await p.click('#k-v2-leer');
   }
   await ready();
@@ -386,6 +390,7 @@ function assertFlatNorth(camera){
   assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
   netz='stilfehler';await p.click('#k-v2-shadow');await status('CARTO-Stil nicht verfügbar');
   await rueckfallTreffer();
+  assert.equal(await p.evaluate(()=>karteOnlineFreigegeben()&&JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')).onlineFreigabe.wert===true),true,'provider failure does not revoke permission');
   netz='kachelfehler';await p.click('#k-v2-shadow');await status('CARTO-Ressource nicht verfügbar');
   await rueckfallTreffer();
   // Amtliches Luftbild in der echten Anwendungsansicht: kein CARTO-Abruf,
@@ -650,7 +655,7 @@ function assertFlatNorth(camera){
   // position or rebuilding the legacy renderer. No live request in CI.
   const vorWetter=wetterAnfragen.length;
   await p.evaluate(()=>{
-    const K=VIEW.karte;K.wetter=true;K.ebenen.kacheln=true;K.statusOffen=true;
+    const K=VIEW.karte;K.wetter=true;K.wetterOnline=true;K.ebenen.kacheln=true;K.statusOffen=true;
     K.bezug=null;K.bezugRenderKey=null;K.lat=52.505;K.lon=13.405;
     clearTimeout(WETTER.retry);WETTER.retry=null;WETTER.cache={};WETTER.zuletzt=0;
     KARTE_V2_DEV.sync();karteStatusAkt();
