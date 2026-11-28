@@ -993,7 +993,14 @@ function pinPopup(x, fertig) {
       h('button', { type: 'button', class: 'link', id: 'pin-zentrum', onclick: function () { karteFlug(x.ll[0], x.ll[1], Math.max(K.zoom, 16.5), karteAuswahlAnzeige, x.id); } }, 'Zentrieren'),
       h('button', { type: 'button', class: 'link', id: 'pin-export', title: 'Lageblatt als Textdatei speichern', onclick: function () { kartenTxtExport('pin', x.id); } }, 'Als TXT exportieren'), kartenExportLoeschenKnopf('pin', x.id, null, 'pin-export-loeschen'),
       h('button', { type: 'button', class: 'link', id: 'pin-terminal', title: 'Im Terminal in /intel öffnen', onclick: function () { if (typeof terminalImTerminal === 'function') terminalImTerminal('pin', x.id); } }, 'Im Terminal'),
-      VIEW.draft['pin-weg'] === x.id ? h('button', { type: 'button', id: 'pin-weg-ja', onclick: function () { delete VIEW.draft['pin-weg']; K.auswahl = null; dispatch({ type: 'PIN_ENTFERNT', id: x.id }); } }, 'Wirklich entfernen')
+      VIEW.draft['pin-weg'] === x.id ? h('button', { type: 'button', id: 'pin-weg-ja', onclick: function () {
+        // A detached confirmation must not delete a newly inaccessible or no
+        // longer selected object. Dispatch remains the only deletion path.
+        const aktuell=(PROFIL.pins||[]).find(p=>p.id===x.id);
+        if(STATE.ui.modul!=='karte'||VIEW.draft['pin-weg']!==x.id||K.auswahl!==x.id||!aktuell||pinGesperrt(aktuell))return;
+        delete VIEW.draft['pin-weg']; K.auswahl = null;
+        dispatch({ type: 'PIN_ENTFERNT', id: x.id }, {karteLoeschung:true});
+      } }, 'Wirklich entfernen')
         : h('button', { type: 'button', class: 'link', id: 'pin-weg', onclick: function () { VIEW.draft['pin-weg'] = x.id; karteAuswahlAnzeige(); } }, 'Entfernen'))]);
 }
 function naechsterRadius(liste, w) { return liste.reduce(function (b, r) { return Math.abs(r - w) < Math.abs(b - w) ? r : b; }, liste[0]); }
@@ -1805,6 +1812,24 @@ function karteAnlageAktualisieren(action) {
     K.auswahlIdentitaet = null; K.popupVersatz = null; K.mehr = []; K.mehrModus = false;
   }
   return karteWerkzeugAktualisieren();
+}
+/* Only the confirmed inspector deletion may use this narrow post-dispatch
+   path. It must not bypass persistence, protection or case-link cleanup. */
+function karteLoeschungAktualisieren(action) {
+  const K=VIEW.karte;
+  if(action.type!=='PIN_ENTFERNT'||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.auswahl||
+     karteAuftragsansicht()||!karteGemeinsamePaneele()||typeof KARTE_V2_DEV==='undefined'||!KARTE_V2_DEV.adapter()?.ready()||
+     (PROFIL.pins||[]).some(p=>p.id===action.id))return false;
+  K.auswahlIdentitaet=null;K.popupVersatz=null;K.mehr=[];K.mehrModus=false;
+  if(K.bezug===action.id){K.bezug=null;K.bezugRenderKey=null;}
+  if(!karteWerkzeugAktualisieren())return false;
+  // The old complete render also recreated this async export control.
+  // Replace only that control, so orphan counts and confirmation stay fresh.
+  const exportKnopf=$('k-export-verwaist-leiste');
+  if(exportKnopf)exportKnopf.replaceWith(kartenExportVerwaistKnopf('k-export-verwaist-leiste'));
+  // The temporary comparison SVG has its own independent search results.
+  const suche=$('k-suche');if(suche&&suche.value)suche.dispatchEvent(new Event('input'));
+  return true;
 }
 function karteWerkzeugWaehlen(art) {
   const K = VIEW.karte;

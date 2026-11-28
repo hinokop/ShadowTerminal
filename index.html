@@ -2935,7 +2935,9 @@ function dispatch(action, opt) {
     (action.type === 'PIN_ANGELEGT' || action.type === 'OZONE_ANGELEGT' || action.type === 'OZONE_STAND') &&
     STATE.ui.modul === 'karte' && typeof karteAnlageAktualisieren === 'function' &&
     karteAnlageAktualisieren(action);
-  render(karteAnlage || liste.every(function (e) { return e.leicht; })); /* (4) */
+  const karteLoeschung = opt && opt.karteLoeschung === true && action.type === 'PIN_ENTFERNT' &&
+    STATE.ui.modul === 'karte' && typeof karteLoeschungAktualisieren === 'function' && karteLoeschungAktualisieren(action);
+  render(karteAnlage || karteLoeschung || liste.every(function (e) { return e.leicht; })); /* (4) */
 }
 
 /* =====================================================================

@@ -158,7 +158,43 @@ run("Werkzeuge und Wetter",async({p,f,kb,click,ready,status,stilAbrufe,hybridBer
         assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),werkOnlineCam);
         assert.deepEqual(werkCounts(),werkNetz,'no provider requests on radius or status update');
       }
-      await p.click('#k-pop-x');await werkSettled();
+      if(art==='pin'){
+        const id=created.id;
+        const beforeDelete=await p.evaluate(async id=>{
+          const pin=PROFIL.pins.find(x=>x.id===id),fall=xAnlegen({titel:'W2 Löschprobe'});
+          if(!pin||!fall||!xPinUebernehmen(fall,pin))throw Error('case fixture failed');
+          const exp=await EXPORTE.anlegen('pin',id,null,'W2 synthetic export');
+          if(exp.fehler)throw Error('export fixture failed');
+          karteBezugSetzen(id);
+          return {ll:pin.ll,fall:fall.id,seq:STATE.seq.log,vor:(await EXPORTE.verwaiste()).anzahl};
+        },id);
+        await p.waitForFunction(({id,ll})=>{const a=KARTE_V2_DEV.adapter();return a.hitTest(a.project(ll))?.id===id;},{id,ll:beforeDelete.ll});
+        await p.fill('#k-v2-suche',id);
+        assert.equal(await p.locator('#k-v2-suchergebnisse button').count(),1);
+        await p.click('#pin-weg');
+        // Confirmation alone must not alter model or source identity.
+        assert.equal(await p.evaluate(id=>PROFIL.pins.some(x=>x.id===id),id),true);
+        await p.click('#pin-weg-ja');
+        const nach=await p.evaluate(({id,ll,fall,seq})=>{
+          const K=VIEW.karte,a=KARTE_V2_DEV.adapter(),saved=JSON.parse(localStorage.getItem(PROFIL_KEY));
+          return {absent:!PROFIL.pins.some(x=>x.id===id)&&!saved.pins.some(x=>x.id===id),
+            hit:a.hitTest(a.project(ll))?.id===id,auswahl:K.auswahl,identitaet:K.auswahlIdentitaet,bezug:K.bezug,
+            caseRemoved:!xPins(xFall(fall)).includes(id)&&!saved.recherche.faelle.find(f=>f.id===fall).pins.includes(id),
+            log:STATE.log.some(x=>x.id>seq&&x.aktion==='Pin entfernt'),
+            proto:PROFIL.kartenProtokoll.eintraege.some(x=>x.objekt===id&&x.aktion==='Pin entfernt')};
+        },{id,...beforeDelete});
+        assert.deepEqual(nach,{absent:true,hit:false,auswahl:null,identitaet:null,bezug:null,caseRemoved:true,log:true,proto:true});
+        assert.equal(await p.locator('#k-auswahl').isVisible(),false);
+        assert.equal(await p.locator('#k-v2-suchergebnisse button').count(),0);
+        await p.fill('#k-v2-suche','');
+        await p.waitForFunction(n=>$('k-export-verwaist-leiste')&&!$('k-export-verwaist-leiste').hidden&&$('k-export-verwaist-leiste').textContent.includes('('+n+')'),beforeDelete.vor+1);
+        assert.equal(await p.locator('#ktab-protokoll').innerText(),await p.evaluate(()=>kartenProtokollReiterText()));
+        await werkSettled();
+        assert.equal(await p.evaluate(()=>window.__werkzeugAdapter===KARTE_V2_DEV.adapter()&&window.__werkStyleCalls===window.__werkStyleBaseline&&window.__werkSources.every(([id,src])=>window.__werkMap.getSource(id)===src)),true,'deletion preserves adapter, style and sources');
+        assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),werkOnlineCam);
+        assert.deepEqual(werkCounts(),werkNetz,'no new provider requests on confirmed pin deletion');
+      }else await p.click('#k-pop-x');
+      await werkSettled();
     }
   }finally{await p.evaluate(()=>window.__restoreWerk?.());}
   await p.click('#k-v2-leer');await status('Ohne Basiskarte');
