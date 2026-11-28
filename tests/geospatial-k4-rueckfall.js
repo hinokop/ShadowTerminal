@@ -87,7 +87,14 @@ const {APP}=require('./_pfad');
        };
      });
      // Real style reload: failure occurs in the adapter's asynchronous style.load.
-     await p.click('#k-v2-leer');
+     if(viewport.width===1200){
+       // Set an existing online preference without opening an online map;
+       // then exercise an actual local style fault in the same JS turn.
+       await p.evaluate(()=>{
+         VIEW.karte.anbieter='carto';VIEW.karte.ebenen.kacheln=true;
+         VIEW.karte.wetterOnline=false;karteWahlSichern();$('k-v2-leer').click();
+       });
+     }else await p.click('#k-v2-leer');
    }
    if(art==='update'||art==='source'){
      await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-status')?.textContent.includes('Kein lokaler CARTO-Schlüssel'));
@@ -141,7 +148,23 @@ const {APP}=require('./_pfad');
    assert.equal(await p.locator('#k-export-verwaist-leiste').count(),1);
    assert.equal(await p.locator('#pin-name').inputValue(),'K4 Rückfallpin');
    assert.equal(await p.evaluate(()=>KARTE_V2_DEV.rueckfall&&!KARTE_V2_DEV.aktiviert&&KARTE_V2_DEV.adapter()===null&&KARTE_ST.aktiv()),true);
-   assert.equal(await p.evaluate(()=>VIEW.karte.ebenen.kacheln),false);
+   const onlineWahl=art==='layer'&&viewport.width===1200;
+   assert.equal(await p.evaluate(()=>VIEW.karte.ebenen.kacheln),onlineWahl,'stored preference remains untouched');
+   assert.equal(await p.evaluate(()=>karteKachelnAktiv()||karteWetterOnline()),false,'effective offline for tiles and weather');
+   assert.ok(await p.locator('#k-b-carto').isDisabled());assert.ok(await p.locator('#k-3d').isDisabled());
+   if(onlineWahl){
+     // Exact Z4 regression: ordinary SVG filter persists settings, as does a
+     // working-state load. Neither can turn a temporary failure into a choice.
+     await p.locator('#ke-personen').uncheck();
+     const saved=await p.evaluate(()=>JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')));
+     assert.equal(saved.ebenen.kacheln,true);assert.equal(saved.ebenen.personen,false);
+     const stand=await p.evaluate(()=>asErfassen());assert.equal(stand.karte.ebenen.kacheln,true);
+     await p.evaluate(s=>{asAnwenden(s);renderModule();},stand);
+     assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')).ebenen.kacheln),true);
+     assert.equal(await p.evaluate(()=>karteKachelnAktiv()||karteWetterOnline()),false);
+     await p.locator('#ke-kacheln').evaluate(el=>{el.closest('details').open=true;});
+     assert.equal(await p.locator('#ke-kacheln').isChecked(),false);assert.ok(await p.locator('#ke-kacheln').isDisabled());
+   }
    assert.equal(await p.evaluate(()=>VIEW.karte.auswahl),id);
    const versuche=await p.evaluate(()=>__mapVersuche);assert.ok(versuche>0,art+' injected failure exercised');
    await p.click('#k-pin-neu');

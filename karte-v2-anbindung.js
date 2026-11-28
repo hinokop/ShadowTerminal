@@ -223,8 +223,10 @@
     let vorher=null;
     try{vorher=c.a?.camera()||null;}catch(e){}
     rueckfall=true;rueckfallGrund=grund;
-    VIEW.karte.ebenen.kacheln=false;
+    // The existing document-lifetime rueckfall flag is the effective offline
+    // restriction. Do not modify the user's persisted layer preference.
     VIEW.karte.ansicht3d=false;
+    if(WETTER.retry){clearTimeout(WETTER.retry);WETTER.retry=null;}
     unmount();
     // The full render now assigns the shared panels and export control back
     // to SVG. The session flag prevents automatic retry loops.

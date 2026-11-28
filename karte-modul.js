@@ -35,6 +35,10 @@ try {
     if (!gespeichert) { VIEW.karte.anbieter = 'carto'; VIEW.karte.ebenen.kacheln = true; }
   }
 } catch (e) { /* ohne gespeicherte Wahl */ }
+/* A technical V2 failure is a document-lifetime effective restriction,
+   not a user's stored online/offline preference. */
+function karteRueckfallOffline() { return typeof KARTE_V2_DEV !== 'undefined' && KARTE_V2_DEV.rueckfall; }
+function karteKachelnAktiv() { return !!VIEW.karte.ebenen.kacheln && !karteRueckfallOffline(); }
 function karteWahlSichern() { try { window.localStorage.setItem(STORAGE_KEY + '.kartenwahl', JSON.stringify({ ebenen: VIEW.karte.ebenen, anbieter: VIEW.karte.anbieter, url: VIEW.karte.url, dunkel: VIEW.karte.dunkel, cartoKey: VIEW.karte.cartoKey, cartoStil: VIEW.karte.cartoStil, quellenAus: VIEW.karte.quellenAus })); } catch (e) { /* ohne Speicher */ } }
 /* V2 object filters share the existing settings record, without copying
    a CARTO key resolved from the local key file into browser storage. */
@@ -551,8 +555,8 @@ function zeichneKarte(svg, renderModell) {
   const vb = { lonMin: P.lon(0), lonMax: P.lon(KW), latMin: P.lat(KH), latMax: P.lat(0) };
   const kids = [s('rect', { x: 0, y: 0, width: KW, height: KH, class: 'k-meer' })];
   const E = karteEbenenDaten();
-  const kachelnOk = Z.kacheln && (K.anbieter !== 'carto' || !!(K.cartoKey || '').trim());   /* luftbild/hybrid: Luftbild ohne Schlüssel, Beschriftung und dunkle Unterlage nur mit Schlüssel */
-  if (Z.kacheln && !kachelnOk) kids.push(s('rect', { x: 0, y: 0, width: KW, height: KH, class: 'k-meer' }));
+  const kachelnOk = karteKachelnAktiv() && (K.anbieter !== 'carto' || !!(K.cartoKey || '').trim());   /* luftbild/hybrid: Luftbild ohne Schlüssel, Beschriftung und dunkle Unterlage nur mit Schlüssel */
+  if (karteKachelnAktiv() && !kachelnOk) kids.push(s('rect', { x: 0, y: 0, width: KW, height: KH, class: 'k-meer' }));
   if (kachelnOk) kachelnZeichnen(P, kids);
   if (!kachelnOk) {
     const d = kartePfad(karteRinge(), P, vb, true, 0.8, function (r) { return (r.b[2] - r.b[0]) * P.Wd / 360 > 0.8 || (r.b[3] - r.b[1]) * P.Wd / 360 > 0.8; });
@@ -1054,6 +1058,7 @@ function windRichtung(grad) { return ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'
    always respects the legacy offline switch. No new persisted permission. */
 function karteWetterOnline() {
   const K=VIEW.karte;
+  if(karteRueckfallOffline())return false;
   if(karteGemeinsamePaneele()&&typeof K.wetterOnline==='boolean')return K.wetterOnline;
   return !!K.ebenen&&K.ebenen.kacheln!==false;
 }
@@ -1544,6 +1549,7 @@ function karteKameraUebernehmen(kamera) {
   if (isFinite(kamera.zoom)) K.zoom = Math.max(1.6, Math.min(19, kamera.zoom + KARTE_ZOOM_3D));
 }
 function karte3dUmschalten() {
+  if(karteRueckfallOffline())return;
   if(typeof KARTE_V2_DEV !== 'undefined' && KARTE_V2_DEV.ansichtUmschalten()) return;
   const K = VIEW.karte;
   if (K.ansicht3d) { if (K.kamera3d) karteKameraUebernehmen(K.kamera3d); }                       /* zurück nach 2D: letzte 3D-Kamera übernehmen */
@@ -2086,7 +2092,8 @@ function karteRecherchePreset(name) {
   return null;
 }
 function renderKarte(m) {
-  const K = VIEW.karte, def = karteAuftragsansicht();
+  const K = VIEW.karte, def = karteAuftragsansicht(), rueckfallOffline = karteRueckfallOffline();
+  if(rueckfallOffline)K.ansicht3d=false;
   if (K.auswahlIdentitaet && K.auswahlIdentitaet.id !== K.auswahl) K.auswahlIdentitaet = null;
   if (K.reiter === 'protokoll') return [modKopf(m), kartenReiter('protokoll'), kartenProtokollAnsicht()];
   if (!K.init) { karteGrundansicht(); K.init = true; }
@@ -2122,7 +2129,7 @@ function renderKarte(m) {
   const ebene = function (keys, text, ikon, titel) {
     keys = [].concat(keys);
     return h('label', { class: 'k-ebene', title: titel || null },
-      h('input', { type: 'checkbox', id: 'ke-' + keys[0], checked: keys.some(function (k) { return K.ebenen[k]; }), onchange: function (ev) { keys.forEach(function (k) { K.ebenen[k] = ev.target.checked; }); karteWahlSichern(); karteRendererDatenAktualisieren(); karteAuswahlAnzeige(); karteFensterListe(); if (keys[0] === 'kacheln') renderModule(); } }),
+      h('input', { type: 'checkbox', id: 'ke-' + keys[0], checked: keys.some(function (k) { return k==='kacheln'?karteKachelnAktiv():K.ebenen[k]; }), disabled: keys[0]==='kacheln'&&rueckfallOffline, onchange: function (ev) { if(keys[0]==='kacheln'&&rueckfallOffline)return; keys.forEach(function (k) { K.ebenen[k] = ev.target.checked; }); karteWahlSichern(); karteRendererDatenAktualisieren(); karteAuswahlAnzeige(); karteFensterListe(); if (keys[0] === 'kacheln') renderModule(); } }),
       ikon || h('span', { class: 'k-ik leer' }), h('span', null, text));
   };
   const kopf = [knopf('k-raum', 'Region', karteRegionZeigen),
@@ -2134,7 +2141,7 @@ function renderKarte(m) {
     def ? h('button', { type: 'button', id: 'k-zugriff-neu', class: K.zugriffSetzen ? 'aktiv' : '', 'aria-pressed': K.zugriffSetzen ? 'true' : 'false', title: 'Wiederholt auf die Karte klicken: markiert mögliche Zugriffspunkte. Ende mit Esc oder erneutem Klick', onclick: function () { K.zugriffSetzen = !K.zugriffSetzen; K.zoneSetzen = false; K.messen = false; K.messPts = []; renderModule(); } }, K.zugriffSetzen ? 'Zugriffspunkte: klicken, Ende mit Esc' : 'Zugriffspunkte markieren') : null,
     def ? h('button', { type: 'button', id: 'k-mehr', class: K.mehrModus ? 'aktiv' : '', 'aria-pressed': K.mehrModus ? 'true' : 'false', title: 'Zonen nacheinander anklicken, um mehrere gemeinsam zu bearbeiten (auch mit Umschalt- oder Strg-Klick)', onclick: function () { K.mehrModus = !K.mehrModus; if (!K.mehrModus) { K.mehr = []; } K.zoneSetzen = false; K.zugriffSetzen = false; K.messen = false; renderModule(); } }, K.mehrModus ? 'Mehrfach: Zonen anklicken' : 'Mehrfach') : null,
     h('button', { type: 'button', id: 'k-messen', class: K.messen ? 'aktiv' : '', 'aria-pressed': K.messen ? 'true' : 'false', title: 'Zwei Punkte oder Markierungen anklicken: Entfernung und Fahrzeit', onclick: function () { karteWerkzeugWaehlen('messen'); } }, K.messen ? 'Messen beenden' : K.messPts.length ? 'Messung löschen' : 'Messen'),
-    h('button', { type: 'button', id: 'k-3d', class: K.ansicht3d ? 'aktiv' : '', 'aria-pressed': K.ansicht3d ? 'true' : 'false', title: 'Wechselt zwischen der flachen Karte und der geneigten Ansicht mit Gebäuden (benötigt Internetverbindung)', onclick: karte3dUmschalten }, K.ansicht3d ? '2D' : '3D'),
+    h('button', { type: 'button', id: 'k-3d', disabled: rueckfallOffline, class: K.ansicht3d ? 'aktiv' : '', 'aria-pressed': K.ansicht3d ? 'true' : 'false', title: 'Wechselt zwischen der flachen Karte und der geneigten Ansicht mit Gebäuden (benötigt Internetverbindung)', onclick: karte3dUmschalten }, K.ansicht3d ? '2D' : '3D'),
     (typeof KARTE_V2_DEV==='undefined'||!KARTE_V2_DEV.aktiviert) ? kartenExportVerwaistKnopf('k-export-verwaist-leiste') : null];
   const preset = function (name, sets) {
     const aktiv = Object.keys(sets).every(function (k) { return !!K.ebenen[k] === sets[k]; });
@@ -2150,17 +2157,17 @@ function renderKarte(m) {
     h('ul', { id: 'k-suche-erg', class: 'k-suche-erg' }));
   const zeit = def ? h('input', { type: 'range', id: 'k-dt', min: '-12', max: '96', step: '1', value: String(K.dt), 'aria-label': 'Zeitpunkt relativ zu jetzt in Stunden',
     oninput: function (ev) { K.dt = Number(ev.target.value); st.neu(); karteFensterListe(); karteAuswahlAnzeige(); } }) : null;
-  const Z0 = K.ebenen;
+  const Z0 = {...K.ebenen,kacheln:karteKachelnAktiv()};
   const leiste = h('div', { class: 'k-ebenen', id: 'k-ebenen' },
     h('button', { type: 'button', class: 'k-eb-kopf', id: 'k-eb-t', 'aria-expanded': K.ebenenOffen ? 'true' : 'false', onclick: function () { K.ebenenOffen = !K.ebenenOffen; renderModule(); } }, h('span', null, 'EBENEN'), h('span', { class: 'k-eb-pfeil' }, K.ebenenOffen ? '–' : '+')),
     K.ebenenOffen ? h('div', { class: 'k-eb-body' },
       suche,
       h('div', { class: 'k-eb-gruppe' }, 'Grundlage'),
       h('div', { class: 'k-seg k-basis', role: 'group', 'aria-label': 'Kartengrundlage' },
-        h('button', { type: 'button', id: 'k-b-offline', class: Z0.kacheln ? '' : 'aktiv', onclick: function () { K.ebenen.kacheln = false; karteWahlSichern(); renderModule(); } }, 'Offline'),
-        h('button', { type: 'button', id: 'k-b-carto', class: Z0.kacheln && K.anbieter === 'carto' ? 'aktiv' : '', title: 'Der Anbieter sieht Ausschnitt, IP-Adresse und Ihren Schlüssel', onclick: function () { K.anbieter = 'carto'; K.ebenen.kacheln = !!(K.cartoKey || '').trim(); K.keyHinweis = !K.ebenen.kacheln; karteWahlSichern(); renderModule(); } }, 'CARTO dunkel'),
-        h('button', { type: 'button', id: 'k-b-luft', class: Z0.kacheln && K.anbieter === 'luftbild' ? 'aktiv' : '', title: 'Amtliches Luftbild Berlin (20 cm). Außerhalb Berlins bleibt die dunkle Karte sichtbar, soweit ein CARTO-Schlüssel hinterlegt ist', onclick: function () { K.anbieter = 'luftbild'; K.ebenen.kacheln = true; karteWahlSichern(); renderModule(); } }, 'Luftbild'),
-        h('button', { type: 'button', id: 'k-b-hybrid', class: Z0.kacheln && K.anbieter === 'hybrid' ? 'aktiv' : '', title: 'Luftbild mit Straßen- und Ortsnamen (CARTO-Schlüssel nötig)', onclick: function () { K.anbieter = 'hybrid'; K.ebenen.kacheln = true; K.keyHinweis = !(K.cartoKey || '').trim(); karteWahlSichern(); renderModule(); } }, 'Hybrid')),
+        h('button', { type: 'button', id: 'k-b-offline', disabled: rueckfallOffline, class: Z0.kacheln ? '' : 'aktiv', onclick: function () { K.ebenen.kacheln = false; karteWahlSichern(); renderModule(); } }, 'Offline'),
+        h('button', { type: 'button', id: 'k-b-carto', disabled: rueckfallOffline, class: Z0.kacheln && K.anbieter === 'carto' ? 'aktiv' : '', title: 'Der Anbieter sieht Ausschnitt, IP-Adresse und Ihren Schlüssel', onclick: function () { K.anbieter = 'carto'; K.ebenen.kacheln = !!(K.cartoKey || '').trim(); K.keyHinweis = !K.ebenen.kacheln; karteWahlSichern(); renderModule(); } }, 'CARTO dunkel'),
+        h('button', { type: 'button', id: 'k-b-luft', disabled: rueckfallOffline, class: Z0.kacheln && K.anbieter === 'luftbild' ? 'aktiv' : '', title: 'Amtliches Luftbild Berlin (20 cm). Außerhalb Berlins bleibt die dunkle Karte sichtbar, soweit ein CARTO-Schlüssel hinterlegt ist', onclick: function () { K.anbieter = 'luftbild'; K.ebenen.kacheln = true; karteWahlSichern(); renderModule(); } }, 'Luftbild'),
+        h('button', { type: 'button', id: 'k-b-hybrid', disabled: rueckfallOffline, class: Z0.kacheln && K.anbieter === 'hybrid' ? 'aktiv' : '', title: 'Luftbild mit Straßen- und Ortsnamen (CARTO-Schlüssel nötig)', onclick: function () { K.anbieter = 'hybrid'; K.ebenen.kacheln = true; K.keyHinweis = !(K.cartoKey || '').trim(); karteWahlSichern(); renderModule(); } }, 'Hybrid')),
       (K.anbieter === 'luftbild' || K.anbieter === 'hybrid') && Z0.kacheln ? h('p', { class: 'k-eb-note' }, 'Luftbild wird lokal zwischengespeichert (30 Tage). ', h('button', { type: 'button', class: 'link', id: 'k-kc-leer', title: 'Löscht die lokal gespeicherten Luftbild-Kacheln', onclick: function () { KCACHE.leeren().then(function () { KACHELN.clear(); meldung('Bildspeicher geleert.'); renderModule(); }); } }, 'Leeren')) : null,
       (K.anbieter === 'luftbild' || K.anbieter === 'hybrid') && Z0.kacheln ? h('div', { class: 'k-quellen' }, Object.keys(SAT_QUELLEN).map(function (k) {
         return h('label', { class: 'k-ebene', title: SAT_QUELLEN[k].kurz }, h('input', { type: 'checkbox', id: 'k-q-' + k, checked: !K.quellenAus[k], onchange: function (ev) { K.quellenAus[k] = !ev.target.checked; KACHELN.forEach(function (v) { if (v.eb === k && v.el.parentNode) v.el.parentNode.removeChild(v.el); }); karteWahlSichern(); const sv = $('k-svg'); if (sv) zeichneKarte(sv); } }), h('span', null, SAT_QUELLEN[k].name));
