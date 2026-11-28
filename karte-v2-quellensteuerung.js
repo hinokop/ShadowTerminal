@@ -203,6 +203,8 @@
     const key=lokalKey();
     if(!key){rueckfall(c,'Kein lokaler CARTO-Schlüssel');return;}
     const Q=KARTE_V2_QUELLEN, g=++c.generation;stop(c);kachelReset(c);
+    // Default per vector style until the user deliberately overrides it.
+    c.gebaeude=c.gebaeudeWahl??(n==='shadow');
     c.modus=n;c.phase='abruf';c.bildQuelle=null;c.bildSourceId=null;c.key=key;c.stilCache=null;c.stilKandidat=null;knopfhilfe();
     function knopfhilfe(){knoepfe(c);gebaeudeKnoepfe(c);hinweis(c,namen[n]+' wird geladen.');}
     const ac=new AbortController();c.abort=ac;

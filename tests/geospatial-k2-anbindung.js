@@ -132,6 +132,7 @@ function assertFlatNorth(camera){
     await p.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Shadow bereit'));
     assert.equal(await p.locator('#k-v2-shadow').getAttribute('aria-pressed'),'true');
     assert.ok(anfragen.some(x=>x.art==='tile'&&x.key===startKey),'Shadow lädt nach ausdrücklicher Auswahl');
+    assert.equal(await p.locator('#k-v2-gebaeude').getAttribute('aria-pressed'),'true','Shadow-Gebäudestandard');
     await p.click('#k-v2-leer');
   }
   await ready();
@@ -643,7 +644,7 @@ function assertFlatNorth(camera){
   await status('Shadow bereit');
   assert.ok(await p.evaluate(()=>KARTE_V2_DEV.adapter()!==__alt));
   assert.equal(await p.locator('#k-v2-shadow').getAttribute('aria-pressed'),'true');
-  assert.equal(await p.locator('#k-v2-gebaeude').getAttribute('aria-pressed'),'false');
+  assert.equal(await p.locator('#k-v2-gebaeude').getAttribute('aria-pressed'),'true','neue entsperrte Sitzung nutzt Shadow-Gebäudestandard');
   assert.equal(await p.locator('#k-v2-voll').getAttribute('aria-pressed'),'false','Sperre verwirft Layoutzustand');
   assert.ok(anfragen.slice(gesperrt).some(x=>x.art==='tile'),'Shadow nach Entsperrung frisch geladen');
   assert.equal(bildAnfragen.length,bildGesperrt,'kein automatischer erneuter Bildabruf nach Sperre');

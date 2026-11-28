@@ -62,6 +62,33 @@ const {APP}=require('./_pfad');
   await stored.click('#k-v2-shadow');
   await stored.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Shadow bereit'));
   assert.ok(anfragen.length>gespeichertVorher&&anfragen.slice(gespeichertVorher).every(x=>x.key===browserKey&&!x.referer),'Browserquelle hat Vorrang nach ausdrücklicher Freigabe');
+  // Observe the actual style installed in the production MapLibre instance,
+  // not merely the state of the toolbar button.
+  const gebaeudeStand=page=>page.evaluate(()=>{
+    const a=KARTE_V2_DEV.adapter(),cam=a.camera(),orig=maplibregl.Map.prototype.flyTo;let map;
+    maplibregl.Map.prototype.flyTo=function(...args){map=this;return orig.apply(this,args);};
+    try{a.flyTo({...cam,duration:0});}finally{maplibregl.Map.prototype.flyTo=orig;}
+    if(!map)throw Error('real map not observed');
+    const id=KARTE_V2_QUELLEN.GEBAEUDE_ID;
+    return {sichtbarkeit:map.getLayoutProperty(id,'visibility'),minzoom:map.getLayer(id).minzoom,pitch:map.getPitch()};
+  });
+  const pruefeGebaeude=async(page,an)=>{
+    assert.equal(await page.locator('#k-v2-gebaeude').getAttribute('aria-pressed'),String(an));
+    assert.deepEqual(await gebaeudeStand(page),{sichtbarkeit:an?'visible':'none',minzoom:15,pitch:0});
+  };
+  await pruefeGebaeude(stored,true);
+  await stored.click('#k-v2-voyager');await stored.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Voyager bereit'));
+  await pruefeGebaeude(stored,false);
+  await stored.click('#k-v2-shadow');await stored.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Shadow bereit'));
+  await pruefeGebaeude(stored,true);
+  await stored.click('#k-v2-gebaeude');await pruefeGebaeude(stored,false);
+  await stored.click('#k-v2-voyager');await stored.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Voyager bereit'));
+  await pruefeGebaeude(stored,false);
+  await stored.click('#k-v2-shadow');await stored.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Shadow bereit'));
+  await pruefeGebaeude(stored,false);
+  await stored.evaluate(()=>{dispatch({type:'NAVIGATION',modul:'dossier'});dispatch({type:'NAVIGATION',modul:'karte'});});
+  await stored.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Shadow bereit'));
+  await pruefeGebaeude(stored,false);
   {
     // Persist filters in the existing settings record, preserving key/provider.
     await stored.locator('#k-v2-legende summary').click();
@@ -82,6 +109,7 @@ const {APP}=require('./_pfad');
     assert.equal(await filterSeite.evaluate(()=>VIEW.karte.ebenen.pins===false&&VIEW.karte.ebenen.zonen===false),true);
     await filterSeite.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));
     await filterSeite.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Shadow bereit'));
+    await pruefeGebaeude(filterSeite,true);
     await filterSeite.locator('#k-v2-legende summary').click();
     assert.equal(await filterSeite.locator('#k-v2-eb-pins').isChecked(),false);
     assert.equal(await filterSeite.locator('#k-v2-eb-zonen').isChecked(),false);
@@ -118,5 +146,5 @@ const {APP}=require('./_pfad');
     typeof KARTE_V2_OBERFLAECHE.erstellen==='function'&&KARTE_V2_DEV.aktiviert===false&&KARTE_V2_DEV.adapter()===null),true,'passive factory scripts in standard view');
   await standard.close();assert.deepEqual(errors,[]);
  }finally{await b.close();}
- console.log('OK: unbestimmte Freigabe, ausdrückliche Auswahl/Widerruf, Neustart, Browser-Schlüsselvorrang, Filterpersistenz und unveränderter Standardstart');
+ console.log('OK: unbestimmte Freigabe, ausdrückliche Auswahl/Widerruf, Neustart, Browser-Schlüsselvorrang, Filterpersistenz, Shadow-Gebäudestandard/Override und unveränderter Standardstart');
 })().catch(e=>{console.error(e);process.exitCode=1;});

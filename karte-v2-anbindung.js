@@ -160,7 +160,7 @@
       // Auch bei fehlerhafter/entfernter Map muss der Abbau weiterlaufen.
       try{
         const aktuell=c.a.camera(),kamera=aktuell&&{...aktuell,...c.abgangKamera};
-        if(kamera)sitzung={kamera,modus:c.modus,gebaeude:c.gebaeude,
+        if(kamera)sitzung={kamera,modus:c.modus,gebaeude:c.gebaeude,gebaeudeWahl:c.gebaeudeWahl,
           stilCache:c.key&&c.key===lokalKey()?c.stilCache:null,bildWahl:c.bildWahl,bildAusgefallen:c.bildAusgefallen.slice(),
           hybrid:c.hyb?{grund:c.hyb.grund,bildManuellFehler:c.hyb.bildManuellFehler,zeit:c.hyb.zeit,
             stil:c.hyb.geladen&&c.hyb.key===lokalKey()&&KARTE_V2_QUELLEN.styleCachebar(c.hyb.stil,c.hyb.key)?c.hyb.stil:null}:null};
@@ -243,7 +243,7 @@
     if(!el||!status||document.body.classList.contains('locked'))return;
     if(kontext)unmount(true,true);
     const alt=sitzung;
-    const c={el,status,map:null,a:null,modus:'leer',phase:'lokal',gebaeude:alt?.gebaeude||false,bildWahl:alt?.bildWahl||'auto',bildAusgefallen:alt?.bildAusgefallen?.slice()||[],bildQuelle:null,bildSourceId:null,hyb:null,key:'',stilCache:null,stilKandidat:null,generation:0,abort:null,timer:null,fehlerTimer:null};
+    const c={el,status,map:null,a:null,modus:'leer',phase:'lokal',gebaeude:alt?.gebaeude||false,gebaeudeWahl:alt?.gebaeudeWahl??null,bildWahl:alt?.bildWahl||'auto',bildAusgefallen:alt?.bildAusgefallen?.slice()||[],bildQuelle:null,bildSourceId:null,hyb:null,key:'',stilCache:null,stilKandidat:null,generation:0,abort:null,timer:null,fehlerTimer:null};
     kontext=c;
     try{
       kachelReset(c);layout(c);

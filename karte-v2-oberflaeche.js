@@ -36,7 +36,7 @@
   }
   function gebaeudeUmschalten(c){
     if(!aktiv(c)||c.phase!=='online'||!c.map.getLayer(KARTE_V2_QUELLEN.GEBAEUDE_ID))return;
-    c.gebaeude=!c.gebaeude;
+    c.gebaeude=!c.gebaeude;c.gebaeudeWahl=c.gebaeude;
     c.map.setLayoutProperty(KARTE_V2_QUELLEN.GEBAEUDE_ID,'visibility',c.gebaeude?'visible':'none');
     gebaeudeKnoepfe(c);
   }
@@ -250,7 +250,7 @@
           h('p',{class:'note',style:'flex-basis:100%'},'Eingabefeld leeren und übernehmen, um die Browserwahl zu entfernen und die Datei zu verwenden.')):null,
         h('p',{class:'note',id:'k-v2-schluessel-herkunft'},karteSchluesselHinweis()),
         h('p',{class:'note'},'Mitte, Zoom, Zentrieren und der 3D-Schalter der SVG-Lagekarte steuern die gemeinsame V2-Ansicht. Die alte 3D-Ansicht bleibt im Standardmodus verfügbar.'),
-        h('p',{class:'note'},'3D-Gebäude ab Zoom 15: Anbieterhöhen (können geschätzt sein), fehlende oder unplausible Werte bleiben flach. Keine eigene Höhenschätzung.'),
+        h('p',{class:'note'},'3D-Gebäude ab Zoom 15: in Shadow standardmäßig aktiv, in Voyager zunächst aus. Eine manuelle Gebäudewahl gilt für beide Vektorstile bis zum Ende der entsperrten Sitzung. Anbieterhöhen (können geschätzt sein), fehlende oder unplausible Werte bleiben flach. Keine eigene Höhenschätzung.'),
         h('button',{type:'button',id:'k-v2-qualitaet',onclick:qualitaetsbericht},'Qualitätsbericht'),
         h('textarea',{id:'k-v2-qualitaetsbericht',hidden:true,readonly:true,rows:8,'aria-label':'Redigierter Qualitätsbericht',style:'display:none;width:100%;margin-top:8px;'}),
         h('p',null,'Shadow lädt beim Kartenstart mit lokalem Schlüssel. Bei Online-Karten sieht der Anbieter Kartenausschnitt und IP, CARTO zusätzlich den Schlüssel. Attributionen stehen auf der Karte. © OpenStreetMap-Mitwirkende, © CARTO.')));
