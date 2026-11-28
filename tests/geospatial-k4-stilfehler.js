@@ -52,7 +52,14 @@ const {APP}=require('./_pfad');
     assert.equal(await p.evaluate(()=>__vorStatus),'Lokaler Kartenstil wird wiederhergestellt.');
     assert.equal(await p.evaluate(()=>__nachBereit),false);
     await p.evaluate(()=>{
-      maplibregl.Map.prototype.setStyle=function(){++window.__versuche;throw new TypeError('synthetic-secret-DO-NOT-LOG');};
+      window.__abbau=0;
+      // MapLibre.remove() itself calls setStyle(null). The injected fault
+      // concerns restoration of a style, not destruction of the map.
+      const orig=window.__originalSetStyle;
+      maplibregl.Map.prototype.setStyle=function(stil,...args){
+        if(stil===null){const result=orig.call(this,stil,...args);++window.__abbau;return result;}
+        ++window.__versuche;throw new TypeError('synthetic-secret-DO-NOT-LOG');
+      };
       VIEW.karte.cartoKey='cb1_ci_fixture_not_a_real_token';
     });
     await p.click('#k-v2-shadow');
@@ -62,13 +69,15 @@ const {APP}=require('./_pfad');
    const meldung=await p.locator('#k-v2-rueckfall').innerText();
    assert.ok(meldung.includes('Diagnose: '+code+'.')&&!meldung.includes('synthetic-secret'));
    assert.deepEqual(diagnosen,['[Shadow V2] '+code+' (TypeError)']);
-   assert.equal(await p.evaluate(()=>__versuche),1);
+   assert.equal(await p.evaluate(()=>__versuche),1,art+' exactly one injected non-teardown fault');
+   if(art==='style')assert.equal(await p.evaluate(()=>__abbau),1,'normal MapLibre setStyle(null) completed exactly once');
    assert.equal(await p.evaluate(()=>KARTE_V2_DEV.rueckfall&&KARTE_V2_DEV.adapter()===null&&KARTE_ST.aktiv()),true);
    assert.equal(await p.locator('#pin-name').inputValue(),'Lokaler Stil Testpin');
    assert.equal(await p.evaluate(()=>VIEW.karte.auswahl),id);
    await p.evaluate(()=>{dispatch({type:'NAVIGATION',modul:'dossier'});dispatch({type:'NAVIGATION',modul:'karte'});});
    await p.waitForSelector('#k-v2-rueckfall');
-   assert.equal(await p.evaluate(()=>__versuche),1);
+   assert.equal(await p.evaluate(()=>__versuche),1,art+' exactly one injected non-teardown fault');
+   if(art==='style')assert.equal(await p.evaluate(()=>__abbau),1,'normal MapLibre setStyle(null) completed exactly once');
    assert.equal(diagnosen.length,1);assert.deepEqual(errors,[]);
    assert.equal(anfragen.length,art==='style'?1:0,'only intentional fixture style request');
    await p.close();
