@@ -13,17 +13,21 @@ const KW = 960, KH = 540, DEG = Math.PI / 180;
 /* Shared V2 camera/working-state contract. The legacy logical zoom is
    the MapLibre zoom plus the historical offset, not a CSS-scale guarantee. */
 const KARTE_V2_KAMERA = Object.freeze({ maxLat: 85.051129, minZoom: 1.1, maxZoom: 22, zoomOffset: 0.5 });
-VIEW.karte = { cartoKey: '', cartoStil: 'dark_all', zoneSetzen: false, statusOffen: false, lat: 50.5, lon: 8, zoom: 5, dt: 0, auswahl: null, pick: null, init: false, messen: false, messPts: [], spiel: null, flug: null, suche: '', anbieter: 'osm', url: '', dunkel: true,
+VIEW.karte = { cartoKey: '', cartoKeyQuelle: 'keine', cartoStil: 'dark_all', zoneSetzen: false, statusOffen: false, lat: 50.5, lon: 8, zoom: 5, dt: 0, auswahl: null, pick: null, init: false, messen: false, messPts: [], spiel: null, flug: null, suche: '', anbieter: 'osm', url: '', dunkel: true,
   ebenenOffen: true, quellenAus: {}, wetter: true, wetterOnline: null,
   ebenen: { ausgang: true, standorte: true, orte: true, personen: true, organisationen: true, verbindungen: true, sichtungen: true, fenster: true, route: true, strecke: true, gelaende: true, strassen: true, namen: true, zonen: true, pins: true, kacheln: false } };
 try {
   const gespeichert = JSON.parse(window.localStorage.getItem(STORAGE_KEY + '.kartenwahl') || 'null');
   if (gespeichert && typeof gespeichert === 'object') {
-    Object.keys(VIEW.karte.ebenen).forEach(function (k) { if (typeof gespeichert.ebenen[k] === 'boolean') VIEW.karte.ebenen[k] = gespeichert.ebenen[k]; });
-    if (typeof gespeichert.ebenen.akteure === 'boolean' && typeof gespeichert.ebenen.personen !== 'boolean') { VIEW.karte.ebenen.personen = gespeichert.ebenen.akteure; VIEW.karte.ebenen.organisationen = gespeichert.ebenen.akteure; }
+    const ebenen=gespeichert.ebenen&&typeof gespeichert.ebenen==='object'?gespeichert.ebenen:{};
+    Object.keys(VIEW.karte.ebenen).forEach(function (k) { if (typeof ebenen[k] === 'boolean') VIEW.karte.ebenen[k] = ebenen[k]; });
+    if (typeof ebenen.akteure === 'boolean' && typeof ebenen.personen !== 'boolean') { VIEW.karte.ebenen.personen = ebenen.akteure; VIEW.karte.ebenen.organisationen = ebenen.akteure; }
     if (['eigen', 'osm', 'carto', 'luftbild', 'hybrid'].indexOf(gespeichert.anbieter) >= 0) VIEW.karte.anbieter = gespeichert.anbieter;
     if (typeof gespeichert.url === 'string') VIEW.karte.url = gespeichert.url;
-    if (typeof gespeichert.cartoKey === 'string') VIEW.karte.cartoKey = gespeichert.cartoKey;
+    if (typeof gespeichert.cartoKey === 'string' && gespeichert.cartoKey.trim()) {
+      VIEW.karte.cartoKey = gespeichert.cartoKey.trim();
+      VIEW.karte.cartoKeyQuelle = gespeichert.cartoKeyQuelle==='nutzer'?'nutzer':'browser-alt';
+    }
     if (gespeichert.cartoStil === 'dark_all' || gespeichert.cartoStil === 'dark_nolabels') VIEW.karte.cartoStil = gespeichert.cartoStil;
     if (typeof gespeichert.dunkel === 'boolean') VIEW.karte.dunkel = gespeichert.dunkel;
     if (gespeichert.quellenAus && typeof gespeichert.quellenAus === 'object') VIEW.karte.quellenAus = gespeichert.quellenAus;
@@ -32,6 +36,7 @@ try {
   const sd = window.KARTEN_SCHLUESSEL;
   if (sd && typeof sd.carto === 'string' && sd.carto.trim() && !(VIEW.karte.cartoKey || '').trim()) {
     VIEW.karte.cartoKey = sd.carto.trim();
+    VIEW.karte.cartoKeyQuelle = 'datei';
     if (!gespeichert) { VIEW.karte.anbieter = 'carto'; VIEW.karte.ebenen.kacheln = true; }
   }
 } catch (e) { /* ohne gespeicherte Wahl */ }
@@ -39,19 +44,53 @@ try {
    not a user's stored online/offline preference. */
 function karteRueckfallOffline() { return typeof KARTE_V2_DEV !== 'undefined' && KARTE_V2_DEV.rueckfall; }
 function karteKachelnAktiv() { return !!VIEW.karte.ebenen.kacheln && !karteRueckfallOffline(); }
-function karteWahlSichern() { try { window.localStorage.setItem(STORAGE_KEY + '.kartenwahl', JSON.stringify({ ebenen: VIEW.karte.ebenen, anbieter: VIEW.karte.anbieter, url: VIEW.karte.url, dunkel: VIEW.karte.dunkel, cartoKey: VIEW.karte.cartoKey, cartoStil: VIEW.karte.cartoStil, quellenAus: VIEW.karte.quellenAus })); } catch (e) { /* ohne Speicher */ } }
-/* V2 object filters share the existing settings record, without copying
-   a CARTO key resolved from the local key file into browser storage. */
-function karteRechercheFilterSichern() {
+/* Only a deliberate key action may change the saved credential fields.
+   Both ordinary settings and V2 filters share this writer. Old browser
+   keys, even identical to the file, remain untouched until explicit choice. */
+function karteWahlLesen() {
+  const alt=JSON.parse(window.localStorage.getItem(STORAGE_KEY+'.kartenwahl')||'null');
+  return alt&&typeof alt==='object'&&!Array.isArray(alt)?alt:{};
+}
+function karteWahlSpeichern(art='wahl') {
   try {
-    const key=STORAGE_KEY+'.kartenwahl',K=VIEW.karte;
-    let alt=JSON.parse(window.localStorage.getItem(key)||'null');
-    if(!alt||typeof alt!=='object'||Array.isArray(alt))alt={anbieter:K.anbieter,ebenen:{kacheln:!!K.ebenen.kacheln}};
-    const ebenen=alt.ebenen&&typeof alt.ebenen==='object'&&!Array.isArray(alt.ebenen)?{...alt.ebenen}:{};
-    for(const n of ['orte','personen','organisationen','verbindungen','ausgang','sichtungen','zonen','pins'])ebenen[n]=K.ebenen[n]!==false;
-    window.localStorage.setItem(key,JSON.stringify({...alt,ebenen}));
+    const K=VIEW.karte,alt=karteWahlLesen();
+    if(art==='filter'){
+      if(!Object.keys(alt).length){alt.anbieter=K.anbieter;alt.ebenen={kacheln:!!K.ebenen.kacheln};}
+      const ebenen=alt.ebenen&&typeof alt.ebenen==='object'&&!Array.isArray(alt.ebenen)?{...alt.ebenen}:{};
+      for(const n of ['orte','personen','organisationen','verbindungen','ausgang','sichtungen','zonen','pins'])ebenen[n]=K.ebenen[n]!==false;
+      alt.ebenen=ebenen;
+    }else if(art==='wahl'){
+      Object.assign(alt,{ebenen:{...K.ebenen},anbieter:K.anbieter,url:K.url,dunkel:K.dunkel,cartoStil:K.cartoStil,quellenAus:K.quellenAus});
+    }else if(art==='schluessel'){
+      if(K.cartoKeyQuelle==='nutzer'&&K.cartoKey){
+        alt.cartoKey=K.cartoKey;alt.cartoKeyQuelle='nutzer';
+      }else{
+        delete alt.cartoKey;delete alt.cartoKeyQuelle;
+      }
+    }else return false;
+    window.localStorage.setItem(STORAGE_KEY+'.kartenwahl',JSON.stringify(alt));
     return true;
   }catch(e){return false;}
+}
+function karteWahlSichern(){return karteWahlSpeichern('wahl');}
+function karteRechercheFilterSichern(){return karteWahlSpeichern('filter');}
+function karteDateiSchluessel(){const k=window.KARTEN_SCHLUESSEL?.carto;return typeof k==='string'?k.trim():'';}
+function karteSchluesselWaehlen(wert){
+  const K=VIEW.karte,k=typeof wert==='string'?wert.trim():'';
+  // Empty input explicitly removes the browser override and returns to
+  // the optional local file. A key is not itself an online permission.
+  K.cartoKey=k||karteDateiSchluessel();
+  K.cartoKeyQuelle=k?'nutzer':K.cartoKey?'datei':'keine';
+  return karteWahlSpeichern('schluessel');
+}
+function karteSchluesselHinweis(){
+  const K=VIEW.karte,d=karteDateiSchluessel();
+  if(!K.cartoKey)return 'CARTO-Schlüssel: keiner hinterlegt.';
+  if(K.cartoKeyQuelle==='datei')return 'CARTO-Schlüssel: lokale Datei (keine Browserkopie).';
+  if(K.cartoKeyQuelle==='browser-alt'||K.cartoKeyQuelle==='nutzer')
+    return 'CARTO-Schlüssel: '+(K.cartoKeyQuelle==='nutzer'?'ausdrückliche Browserwahl':'vorhandene Browserkopie (Herkunft nicht belegt)')+
+      (d&&d===K.cartoKey?' · stimmt mit der Datei überein.':d?' · hat Vorrang vor abweichender Datei.':'.');
+  return 'CARTO-Schlüssel: aktueller Sitzungswert.';
 }
 function merc(lat) { return Math.log(Math.tan(Math.PI / 4 + Math.max(-85, Math.min(85, lat)) * DEG / 2)); }
 function mercInv(y) { return (2 * Math.atan(Math.exp(y)) - Math.PI / 2) / DEG; }
@@ -2196,7 +2235,8 @@ function renderKarte(m) {
         h('label', { class: 'k-ebene' }, h('input', { type: 'checkbox', id: 'k-dunkel', checked: K.dunkel, onchange: function (ev) { K.dunkel = ev.target.checked; karteWahlSichern(); st.setStyle(); } }), h('span', { class: 'k-ik leer' }), h('span', null, 'Kacheln abdunkeln')),
         K.anbieter === 'carto' ? h('select', { id: 'k-carto-stil', 'aria-label': 'Stil der CARTO-Karte', onchange: function (ev) { K.cartoStil = ev.target.value; karteWahlSichern(); st.setStyle(); } }, h('option', { value: 'dark_all', selected: K.cartoStil !== 'dark_nolabels' }, 'Dunkel mit Namen'), h('option', { value: 'dark_nolabels', selected: K.cartoStil === 'dark_nolabels' }, 'Dunkel ohne Namen (ruhiger)')) : null,
         (K.anbieter === 'carto' || K.anbieter === 'hybrid' || K.anbieter === 'luftbild') ? h('input', { type: 'password', id: 'k-carto-key', class: 'k-url', value: K.cartoKey || '', placeholder: 'CARTO-Schlüssel (Groß-/Kleinschreibung beachten)', 'aria-label': 'CARTO-Schlüssel', autocomplete: 'off', spellcheck: 'false',
-          onchange: function (ev) { K.cartoKey = ev.target.value.trim(); K.keyHinweis = false; if (K.cartoKey) K.ebenen.kacheln = true; karteWahlSichern(); renderModule(); } }) : null,
+          onchange: function (ev) { if (!karteSchluesselWaehlen(ev.target.value)) meldung('CARTO-Schlüsselwahl konnte nicht gespeichert werden.'); K.keyHinweis = false; if (K.cartoKey) K.ebenen.kacheln = true; karteWahlSichern(); renderModule(); } }) : null,
+        h('p',{class:'k-eb-note',id:'k-schluessel-herkunft'},karteSchluesselHinweis()+' Eingabefeld leeren, um die Browserwahl zu entfernen und die Datei zu verwenden.'),
         K.anbieter === 'eigen' ? h('input', { type: 'text', id: 'k-url', class: 'k-url', value: K.url, placeholder: 'https://…/{z}/{x}/{y}.png', 'aria-label': 'Kachel-URL', autocomplete: 'off', spellcheck: 'false',
           onchange: function (ev) { K.url = ev.target.value; karteWahlSichern(); st.setStyle(); } }) : null,
         h('p', { class: 'k-eb-note' }, 'Online-Kacheln sind standardmäßig aus. Eingeschaltet lädt der Browser Kacheln vom Anbieter; dieser sieht Ausschnitt, IP-Adresse und bei CARTO den Schlüssel. URL und Schlüssel bleiben nur in diesem Browser und werden nie exportiert.')),

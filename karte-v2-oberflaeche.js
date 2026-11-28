@@ -235,10 +235,14 @@
           h('input',{id:'k-v2-carto-key',type:'password',autocomplete:'off',spellcheck:'false',value:VIEW.karte.cartoKey||''}),
           h('button',{type:'button',onclick:()=>{
             const feld=$('k-v2-carto-key');if(!feld||!aktiv(getKontext()))return;
-            VIEW.karte.cartoKey=feld.value.trim();karteWahlSichern();
+            const ok=karteSchluesselWaehlen(feld.value);
+            feld.value=VIEW.karte.cartoKey||'';
+            const status=$('k-v2-schluessel-herkunft');if(status)status.textContent=karteSchluesselHinweis();
             const c=getKontext();
             if(c.a&&['voyager','shadow','hybrid'].includes(c.modus))wechseln(c,c.modus);
-            meldung('CARTO-Schlüssel aktualisiert.');}},'Übernehmen')):null,
+            meldung(ok?'CARTO-Schlüssel aktualisiert.':'CARTO-Schlüsselwahl konnte nicht gespeichert werden.');}},'Übernehmen'),
+          h('p',{class:'note',style:'flex-basis:100%'},'Eingabefeld leeren und übernehmen, um die Browserwahl zu entfernen und die Datei zu verwenden.')):null,
+        h('p',{class:'note',id:'k-v2-schluessel-herkunft'},karteSchluesselHinweis()),
         h('p',{class:'note'},'Mitte, Zoom, Zentrieren und der 3D-Schalter der SVG-Lagekarte steuern die gemeinsame V2-Ansicht. Die alte 3D-Ansicht bleibt im Standardmodus verfügbar.'),
         h('p',{class:'note'},'3D-Gebäude ab Zoom 15: Anbieterhöhen (können geschätzt sein), fehlende oder unplausible Werte bleiben flach. Keine eigene Höhenschätzung.'),
         h('button',{type:'button',id:'k-v2-qualitaet',onclick:qualitaetsbericht},'Qualitätsbericht'),
