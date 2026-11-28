@@ -1,0 +1,242 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {run,assertCamera,assertFlatNorth}=require('./_geospatial-k2-anbindung');
+run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfragen,bildAnfragen,wetterAnfragen,provider})=>{
+  await click([52.51,13.41],kb);
+  const status=text=>p.waitForFunction(text=>$('k-v2-status')?.textContent.includes(text),text);
+  const stilAbrufe=()=>anfragen.filter(x=>x.art==='stil').length;
+  const fixtureKey='K2C_FIXTURE+/k';
+  // Frisches Browserprofil: die echte Datei-Quelle wird schon beim Appstart aufgelöst.
+  const dateiKey=await p.evaluate(()=>window.KARTEN_SCHLUESSEL?.carto?.trim()||'');
+  if(process.env.CI)assert.ok(dateiKey,'CI-Datei-Fixture fehlt');
+  if(dateiKey){
+    assert.ok(await p.evaluate(()=>VIEW.karte.cartoKey===window.KARTEN_SCHLUESSEL.carto.trim()));
+    assert.ok(await p.evaluate(()=>!JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')||'{}').cartoKey));
+    await p.click('#k-v2-voyager');await status('Voyager bereit');
+    assert.ok(anfragen.length>0&&anfragen.every(x=>x.key===dateiKey&&!x.referer),'Dateiquelle und Referrer');
+    await p.click('#k-v2-leer');await status('Ohne Basiskarte');
+    anfragen.length=0;
+  }
+  await p.evaluate(()=>{window.KARTEN_SCHLUESSEL={carto:''};VIEW.karte.cartoKey='';VIEW.karte.anbieter='carto';renderModule();});
+  await ready();
+  const ohne=anfragen.length;await p.click('#k-v2-voyager');await status('Kein lokaler CARTO-Schlüssel');
+  assert.equal(anfragen.length,ohne);
+  await p.click('#k-v2-hybrid');await status('Kein lokaler CARTO-Schlüssel');await status('Bildkacheln geladen');
+  assert.equal(anfragen.length,ohne,'Hybrid ohne Key nur Luftbild');
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');
+  // Tatsächliches bestehendes Eingabefeld, Datei leer, keine neue V2-Persistenz.
+  await p.locator('#k-carto-key').evaluate(el=>{el.closest('details').open=true;});
+  await p.fill('#k-carto-key',fixtureKey);await p.locator('#k-carto-key').blur();
+  await p.evaluate(()=>{VIEW.karte.ebenen.kacheln=false;VIEW.karte.messen=true;VIEW.karte.messPts=[[52.51,13.41]];karteRendererDatenAktualisieren();});
+  await ready();
+  assert.ok(await p.evaluate(k=>VIEW.karte.cartoKey===k&&!window.KARTEN_SCHLUESSEL.carto,fixtureKey));
+  assert.ok(await p.evaluate(k=>JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')).cartoKey===k,fixtureKey));
+  // Eine widersprechende Datei darf den bereits aufgelösten Browser-Key nicht übersteuern.
+  await p.evaluate(()=>{window.KARTEN_SCHLUESSEL={carto:'K2C_OTHER_FILE'};});
+  const cam=await p.evaluate(()=>KARTE_V2_DEV.adapter().camera());
+  await p.click('#k-v2-voyager');await status('Voyager bereit');
+  assert.ok(anfragen.some(x=>x.art==='tile'),'echter Vektorabruf über Fixture');
+  assert.equal((await hit([52.51,13.41])).renderKey,kb);
+  assert.equal(await p.evaluate(()=>karteAuswahlSchluessel()),kb);
+  assert.deepEqual(await p.evaluate(()=>VIEW.karte.messPts),[[52.51,13.41]]);
+  assert.equal(await p.locator('#k-v2-gebaeude').isEnabled(),true);
+  assert.equal(await p.locator('#k-v2-gebaeude').getAttribute('aria-pressed'),'false');
+  await p.click('#k-v2-gebaeude');
+  assert.equal(await p.locator('#k-v2-gebaeude').getAttribute('aria-pressed'),'true');
+  await p.click('#k-v2-geneigt');
+  await p.waitForFunction(()=>Math.abs(KARTE_V2_DEV.adapter().camera().pitch-60)<0.001);
+  assert.equal((await p.evaluate(()=>KARTE_V2_DEV.adapter().camera())).zoom,cam.zoom);
+  await p.click('#k-v2-flach');
+  await p.waitForFunction(()=>KARTE_V2_DEV.adapter().camera().pitch===0&&KARTE_V2_DEV.adapter().camera().bearing===0);
+  assert.equal(await p.locator('#k-v2-gebaeude').getAttribute('aria-pressed'),'true','unabhängig von Neigung');
+  await p.click('#k-v2-shadow');await status('Shadow bereit');
+  assert.equal(await p.locator('#k-v2-gebaeude').getAttribute('aria-pressed'),'true','Gebäudewunsch über Stilwechsel');
+  assert.equal(await p.locator('#k-v2-shadow').getAttribute('aria-pressed'),'true');
+  assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+  assert.equal((await hit([52.51,13.41])).renderKey,kb);
+  assert.equal(await p.evaluate(()=>karteAuswahlSchluessel()),kb);
+  assert.deepEqual(await p.evaluate(()=>VIEW.karte.messPts),[[52.51,13.41]]);
+  await p.click('#k-v2-voyager');await status('Voyager bereit');
+  await p.click('#k-v2-gebaeude');
+  assert.equal(await p.locator('#k-v2-gebaeude').getAttribute('aria-pressed'),'false');
+  assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+  assert.equal((await hit([52.51,13.41])).renderKey,kb);
+  assert.ok(anfragen.every(x=>x.key===fixtureKey&&!x.referer),'Schlüssel und Referrer');
+  assert.ok(!(await p.locator('body').innerText()).includes(fixtureKey));
+  assert.equal(await p.evaluate(k=>Object.keys(localStorage).some(n=>n!==STORAGE_KEY+'.kartenwahl'&&localStorage.getItem(n).includes(k)),fixtureKey),false,'keine zusätzliche Schlüsselpersistenz');
+  // ready() bedeutet Layer installiert, nicht GeoJSON-Worker fertig.
+  // Auf einen tatsächlich gerenderten Treffer warten, nicht nur auf Registrierung.
+  const rueckfallTreffer=async()=>{
+    await p.waitForFunction(({ll,k})=>{
+      const a=KARTE_V2_DEV.adapter();
+      return a?.ready()&&a.hitTest(a.project(ll))?.renderKey===k;
+    },{ll:[52.51,13.41],k:kb});
+    assert.equal((await hit([52.51,13.41]))?.renderKey,kb);
+    assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+    assert.equal(await p.evaluate(()=>karteAuswahlSchluessel()),kb);
+    assert.deepEqual(await p.evaluate(()=>VIEW.karte.messPts),[[52.51,13.41]]);
+    assert.equal(await p.locator('#k-v2-leer').getAttribute('aria-pressed'),'true');
+    assert.equal(await p.locator('#k-v2-gebaeude').isDisabled(),true);
+  };
+  // Teilstörung beim Stilstart: eine echte HTTP-500-Kachel, übrige gültig.
+  provider.netz='einzelfehler';await p.click('#k-v2-voyager');await status('Voyager bereit');
+  await status('Einzelne Kacheln nicht verfügbar');
+  assert.equal(provider.einzelFehler,1);assert.equal(await p.locator('#k-v2-voyager').getAttribute('aria-pressed'),'true');
+  await p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
+  assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+  provider.netz='stilfehler';await p.click('#k-v2-shadow');await status('CARTO-Stil nicht verfügbar');
+  await rueckfallTreffer();
+  assert.equal(await p.evaluate(()=>karteOnlineFreigegeben()&&JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')).onlineFreigabe.wert===true),true,'provider failure does not revoke permission');
+  provider.netz='kachelfehler';await p.click('#k-v2-shadow');await status('CARTO-Ressource nicht verfügbar');
+  await rueckfallTreffer();
+  // Amtliches Luftbild in der echten Anwendungsansicht: kein CARTO-Abruf,
+  // lokale Objekte, Kamera und Messung erhalten; kein automatischer Providerwechsel.
+  provider.netz='ok';
+  const vorBild=anfragen.length, vorherBild=bildAnfragen.length;
+  assert.equal(await p.locator('#k-v2-luftbild').innerText(),'Luftbild');
+  assert.equal(await p.locator('#k-v2-berlin2024').count(),0);
+  assert.equal(await p.locator('#k-v2-bildwahl').isVisible(),false);
+  await p.click('#k-v2-luftbild');
+  try{await status('Bildkacheln geladen');}
+  catch(e){throw Error('Anwendungs-Luftbild: '+await p.locator('#k-v2-status').innerText()+'; WMS-Anfragen: '+bildAnfragen.length,{cause:e});}
+  assert.ok(bildAnfragen.length>vorherBild);assert.equal(anfragen.length,vorBild,'kein CARTO-Abruf bei Bildwahl');
+  assert.equal(await p.locator('#k-v2-gebaeude').isDisabled(),true);
+  assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+  await p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
+  assert.deepEqual(await p.evaluate(()=>VIEW.karte.messPts),[[52.51,13.41]]);
+  await p.evaluate(()=>{window.__alt=KARTE_V2_DEV.adapter();renderModule();});
+  await status('Bildkacheln geladen');
+  assert.equal(await p.evaluate(()=>__alt.ready()),false);
+  assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+  assert.equal(await p.locator('#k-v2-luftbild').getAttribute('aria-pressed'),'true');
+  await p.evaluate(()=>KARTE_V2_DEV.adapter().flyTo({center:[14.33,51.76],zoom:14,duration:0}));
+  await status('Brandenburg / Berlin DOP20');await status('Bildkacheln geladen');
+  assert.equal(await p.locator('#k-v2-bildwahl').inputValue(),'auto');
+  await p.selectOption('#k-v2-bildwahl','berlin2024');await status('Mittelpunkt außerhalb des Anfragebereichs');
+  await p.evaluate(()=>renderModule());await status('Mittelpunkt außerhalb des Anfragebereichs');
+  assert.equal(await p.locator('#k-v2-bildwahl').inputValue(),'berlin2024');
+  await p.selectOption('#k-v2-bildwahl','auto');await status('Brandenburg / Berlin DOP20');await status('Bildkacheln geladen');
+  await p.evaluate(()=>KARTE_V2_DEV.adapter().flyTo({center:[7.596,50.359],zoom:14,duration:0}));
+  await status('Rheinland-Pfalz DOP20');await status('Bildkacheln geladen');
+  assert.ok(bildAnfragen.some(a=>new URL(a.url).hostname==='geo4.service24.rlp.de'));
+  await p.evaluate(()=>KARTE_V2_DEV.adapter().flyTo({center:[6.168,51.37],zoom:14,duration:0}));
+  await status('Sentinel-2 Übersicht (EOX)');await status('Bildkacheln geladen');
+  await p.evaluate(()=>KARTE_V2_DEV.adapter().flyTo({center:[6.56,51.3],zoom:16,duration:0}));
+  await status('Nordrhein-Westfalen DOP10');await status('Bildkacheln geladen');await status('nominal 10 cm');
+  assert.ok(bildAnfragen.some(a=>new URL(a.url).hostname==='www.wms.nrw.de'));
+  await p.evaluate(()=>KARTE_V2_DEV.adapter().flyTo({center:[151.21,-33.87],zoom:16,duration:0}));
+  await status('Sentinel-2 Übersicht (EOX)');await status('Bildkacheln geladen');
+  await status('nominal 10 m');await status('keine Gebäudedetailauflösung');await status('Overzoom');
+  assert.ok(bildAnfragen.some(a=>new URL(a.url).hostname==='tiles.maps.eox.at'));
+  await p.selectOption('#k-v2-bildwahl','rheinlandPfalz');await status('Mittelpunkt außerhalb des Anfragebereichs');
+  await p.selectOption('#k-v2-bildwahl','auto');await status('Bildkacheln geladen');
+  assert.equal(await p.locator('#k-v2-luftbild').getAttribute('aria-pressed'),'true');
+  await p.evaluate(cam=>KARTE_V2_DEV.adapter().flyTo({...cam,duration:0}),cam);
+  await p.waitForFunction(()=>KARTE_V2_DEV.adapter().camera().center[0]>13);
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');
+  // Automatischer Rückfall auf die zweite zugelassene Quelle.
+  provider.berlinFehler=true;
+  await p.click('#k-v2-luftbild');await status('Brandenburg / Berlin DOP20');
+  await status('Bildkacheln geladen');await status('Automatischer Quellenrückfall');
+  provider.bildFehler=true;
+  await p.selectOption('#k-v2-bildwahl','berlin2024');await status('Luftbild nicht verfügbar');
+  provider.berlinFehler=false;
+  await rueckfallTreffer();
+  // Automatik: alle drei Kandidaten am Berliner Mittelpunkt fallen aus.
+  // Keine Schleife, kein CARTO-Wechsel; Luftbild bleibt als Modus erhalten.
+  // Der manuelle Fehler hat gerade auf "leer" zurückgeschaltet. Bei sofort
+  // erneutem Fehler kann der manuelle Modus schon wieder verlassen sein,
+  // bevor Playwright die Quellenauswahl erreicht. Erst reproduzierbar einen
+  // funktionierenden manuellen Modus herstellen, dann den Totalausfall auslösen.
+  provider.bildFehler=false;
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');
+  assert.equal(await p.locator('#k-v2-luftbild').getAttribute('aria-pressed'),'true');
+  assert.equal(await p.locator('#k-v2-bildwahl').inputValue(),'berlin2024');
+  const vorTotalAusfall=bildAnfragen.length;
+  provider.bildFehler=true;
+  await p.selectOption('#k-v2-bildwahl','auto');
+  await status('Keine geeignete Bildquelle verfügbar');
+  const ausfallHosts=new Set(bildAnfragen.slice(vorTotalAusfall).map(a=>new URL(a.url).hostname));
+  for(const host of ['gdi.berlin.de','isk.geobasis-bb.de','tiles.maps.eox.at'])
+    assert.ok(ausfallHosts.has(host),'Automatik muss Kandidaten tatsächlich anfragen: '+host);
+  assert.equal(await p.locator('#k-v2-luftbild').getAttribute('aria-pressed'),'true');
+  await p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');
+  provider.bildFehler=false;
+  for(const a of bildAnfragen){
+    const u=new URL(a.url);
+    if(u.hostname==='tiles.maps.eox.at'){
+      const m=u.pathname.match(/^\/wmts\/1\.0\.0\/s2cloudless_3857\/default\/g\/(\d+)\/(\d+)\/(\d+)\.jpg$/);
+      assert.ok(m,'WMTS-Matrixpfad');const [z,y,x]=m.slice(1).map(Number);
+      assert.ok(z<=14&&x>=0&&y>=0&&x<2**z&&y<2**z);
+    }else{
+      const bb=u.searchParams.get('bbox').split(',').map(Number);
+      assert.ok(bb.length===4&&bb.every(Number.isFinite)&&bb[0]<bb[2]&&bb[1]<bb[3]);
+      const pfade={'gdi.berlin.de':'/services/wms/truedop_2024','isk.geobasis-bb.de':'/mapproxy/dop20c/service/wms','geo4.service24.rlp.de':'/wms/rp_dop20.fcgi','www.wms.nrw.de':'/geobasis/wms_nw_dop'};
+      assert.equal(u.pathname,pfade[u.hostname]);
+      if(u.hostname==='geo4.service24.rlp.de'){assert.equal(u.searchParams.get('srs'),'EPSG:3857');assert.equal(u.searchParams.get('layers'),'rp_dop20');}
+      if(u.hostname==='www.wms.nrw.de'){assert.equal(u.searchParams.get('crs'),'EPSG:3857');assert.equal(u.searchParams.get('layers'),'nw_dop_rgb');}
+    }
+    assert.ok(!u.searchParams.has('key')&&!a.referer);
+  }
+  assert.equal(anfragen.length,vorBild,'kein automatischer CARTO-Rückfall');
+  // Hybrid in der gemeinsamen Ansicht: beide Quellen unabhängig, ein Modus.
+  const hybridBereit=async()=>{await status('Bildkacheln geladen');await status('Vektorkacheln geladen');};
+  const hybridTreffer=()=>p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
+  await p.click('#k-v2-hybrid');await hybridBereit();await hybridTreffer();
+  assert.equal(await p.locator('#k-v2-hybrid').getAttribute('aria-pressed'),'true');
+  assert.equal(await p.locator('#k-v2-bildwahl').inputValue(),'auto');
+  assert.equal(await p.locator('#k-v2-gebaeude').isDisabled(),true);
+  assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+  assert.deepEqual(await p.evaluate(()=>VIEW.karte.messPts),[[52.51,13.41]]);
+  await p.locator('#k-v2-qualitaet').evaluate(el=>{el.closest('details').open=true;});
+  await p.click('#k-v2-qualitaet');
+  const bericht=await p.locator('#k-v2-qualitaetsbericht').inputValue();
+  assert.ok(bericht.includes('Modus: Hybrid')&&bericht.includes('Bildquelle: Berlin TrueDOP 2024'));
+  assert.match(bericht,/Kartenfläche: \d+ × \d+ CSS-Pixel · DPR [\d.]+ · Vollbild nein/);
+  assert.ok(bericht.includes('Hausnummern:')&&bericht.includes('Extrusion: 0 aktive Layer'));
+  assert.ok(!bericht.includes(fixtureKey)&&!bericht.includes('https://')&&!bericht.includes('K2 Sued')&&!bericht.includes('13.405'));
+  const vorHybridRemount=stilAbrufe();
+  await p.evaluate(()=>{window.__alt=KARTE_V2_DEV.adapter();renderModule();});
+  await hybridBereit();await hybridTreffer();
+  assert.equal(await p.evaluate(()=>__alt.ready()),false);
+  assert.equal(stilAbrufe(),vorHybridRemount,'Hybrid-Stil im Sitzungs-RAM');
+  await p.evaluate(()=>KARTE_V2_DEV.adapter().flyTo({center:[6.56,51.3],zoom:16,duration:0}));
+  await status('Nordrhein-Westfalen DOP10');await hybridBereit();
+  assert.equal(stilAbrufe(),vorHybridRemount,'kein neuer Stilabruf bei Bildquellenwechsel');
+  await p.evaluate(cam=>KARTE_V2_DEV.adapter().flyTo({...cam,duration:0}),cam);
+  await status('Berlin TrueDOP 2024');await hybridBereit();
+  // Manueller Bildausfall: Vektoroverlay bleibt, keine automatische Ersatzquelle.
+  provider.bildFehler=true;
+  await p.selectOption('#k-v2-bildwahl','berlin2024');await status('Keine geeignete Bildquelle verfügbar');await status('Vektorkacheln geladen');
+  assert.equal(await p.locator('#k-v2-hybrid').getAttribute('aria-pressed'),'true');await hybridTreffer();
+  provider.bildFehler=false;await p.selectOption('#k-v2-bildwahl','auto');await hybridBereit();
+  // Vektor-Stil- und Kachelausfälle: Raster und Objektlayer bleiben, kein Moduswechsel.
+  for(const [fehler,grund] of [['stilfehler','CARTO-Stil nicht verfügbar'],['kachelfehler','CARTO-Vektorkacheln nicht verfügbar']]){
+    provider.netz=fehler;
+    if(fehler==='kachelfehler'){
+      // M3: no idle delivery at all during the failure phase. MapLibre still
+      // processes tile errors and render events. Recovery must not wait 25 s.
+      await p.evaluate(()=>{
+        const proto=maplibregl.Map.prototype, fire=proto.fire;
+        window.__idleUnterdrueckt=0;
+        window.__idleRestore=()=>{proto.fire=fire;delete window.__idleRestore;};
+        proto.fire=function(e,...args){if((typeof e==='string'?e:e?.type)==='idle'){window.__idleUnterdrueckt++;return this;}return fire.call(this,e,...args);};
+      });
+    }
+    await p.click('#k-v2-hybrid');
+    try{
+      await p.waitForFunction(text=>$('k-v2-status')?.textContent.includes(text),grund,{timeout:15000});
+      await status('Bildkacheln geladen');
+    }finally{if(fehler==='kachelfehler')await p.evaluate(()=>window.__idleRestore?.());}
+    // Whether MapLibre attempted to emit idle or not, none was delivered during the failure phase.
+    assert.equal(await p.locator('#k-v2-hybrid').getAttribute('aria-pressed'),'true');await hybridTreffer();
+    const vor=stilAbrufe();await p.evaluate(()=>renderModule());await status(grund);await status('Bildkacheln geladen');
+    assert.equal(stilAbrufe(),vor,'kein automatischer CARTO-Neuversuch nach Fehler');
+  }
+  provider.netz='ok';await p.click('#k-v2-hybrid');await hybridBereit();
+  provider.bildFehler=true;await p.click('#k-v2-hybrid');await status('Keine geeignete Bildquelle verfügbar');await status('Vektorkacheln geladen');await hybridTreffer();
+  provider.bildFehler=false;await p.click('#k-v2-leer');await status('Ohne Basiskarte');
+  assert.ok(bildAnfragen.every(a=>!new URL(a.url).searchParams.has('key')&&!a.referer));
+  assert.ok(anfragen.every(a=>a.key===fixtureKey&&!a.referer));
+}).catch(e=>{console.error(e);process.exitCode=1;});
