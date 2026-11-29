@@ -7,38 +7,57 @@ const {APP}=require('./_pfad');
  try{
   const p=await b.newPage({viewport:{width:1500,height:1100},reducedMotion:'reduce'});
   const errors=[];p.on('pageerror',e=>errors.push(e.message));
-  // Synthetic file value, never a real credential. Preserve state on reload.
-  await p.addInitScript(()=>{
+  // Inject the synthetic file value for the next document explicitly.
+  // file:// sessionStorage is not a reliable transport for the test input.
+  // Keep the real application localStorage untouched on later reloads.
+  const cdp=await p.context().newCDPSession(p);
+  let initId=null;
+  function fixtureDatei(key,seed){
+    if(window!==window.top)return;
     Element.prototype.requestFullscreen=()=>Promise.resolve();
-    Object.defineProperty(window,'KARTEN_SCHLUESSEL',{configurable:true,get:()=>({carto:sessionStorage.getItem('fixture-file-key')||'fixture-file-A'}),set:()=>{}});
-    if(!sessionStorage.getItem('fixture-seeded')){
-      localStorage.setItem('fieldterminal.v1.kartenwahl',JSON.stringify({anbieter:'carto',ebenen:{kacheln:false}}));
-      sessionStorage.setItem('fixture-seeded','1');
-    }
-  });
+    Object.defineProperty(window,'KARTEN_SCHLUESSEL',{configurable:true,get:()=>({carto:key}),set:()=>{}});
+    if(seed)localStorage.setItem('fieldterminal.v1.kartenwahl',JSON.stringify({anbieter:'carto',ebenen:{kacheln:false}}));
+  }
+  async function naechsteDatei(key,seed=false){
+    if(initId)await cdp.send('Page.removeScriptToEvaluateOnNewDocument',{identifier:initId});
+    const {identifier}=await cdp.send('Page.addScriptToEvaluateOnNewDocument',{
+      source:'('+fixtureDatei.toString()+')('+JSON.stringify(key)+','+JSON.stringify(seed)+');'
+    });
+    initId=identifier;
+  }
+  await naechsteDatei('fixture-file-A',true);
   await p.route(/^https?:/,r=>r.abort());
   const login=async()=>{
     await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');
     await p.click('#gate-go');await p.waitForFunction(()=>!document.body.classList.contains('locked'));
   };
   const state=()=>p.evaluate(()=>({key:VIEW.karte.cartoKey,quelle:VIEW.karte.cartoKeyQuelle,
-    saved:JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')||'{}'),hinweis:karteSchluesselHinweis()}));
+    datei:window.KARTEN_SCHLUESSEL.carto,saved:JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')||'{}'),hinweis:karteSchluesselHinweis()}));
   await p.goto(APP);await login();
   await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));
-  let s=await state();assert.equal(s.key,'fixture-file-A');assert.equal(s.quelle,'datei');assert.equal(Object.hasOwn(s.saved,'cartoKey'),false);
+  let s=await state();assert.equal(s.datei,'fixture-file-A','initial file fixture');assert.equal(s.key,'fixture-file-A');assert.equal(s.quelle,'datei');assert.equal(Object.hasOwn(s.saved,'cartoKey'),false);
   await p.locator('#ke-personen').uncheck();
   await p.evaluate(()=>{const s=asErfassen();asAnwenden(s);renderModule();});
   s=await state();assert.equal(Object.hasOwn(s.saved,'cartoKey'),false,'ordinary filter/working state do not copy file key');
   assert.equal(s.saved.ebenen.personen,false);
-  await p.evaluate(()=>sessionStorage.setItem('fixture-file-key','fixture-file-B'));
-  await p.reload();await login();s=await state();assert.equal(s.key,'fixture-file-B');assert.equal(s.quelle,'datei');
+  await naechsteDatei('fixture-file-B');
+  await p.reload();await login();s=await state();
+  assert.equal(s.datei,'fixture-file-B','rotated fixture reached the new document');
+  assert.equal(Object.hasOwn(s.saved,'cartoKey'),false,'no browser override after reload');
+  assert.equal(s.saved.ebenen.personen,false,'saved filter survives reload without fixture reseed');
+  assert.equal(s.key,'fixture-file-B');assert.equal(s.quelle,'datei');
   // Pre-existing equal copy: do not infer origin or remove automatically.
   await p.evaluate(()=>{const k=STORAGE_KEY+'.kartenwahl',s=JSON.parse(localStorage.getItem(k));s.cartoKey=VIEW.karte.cartoKey;delete s.cartoKeyQuelle;localStorage.setItem(k,JSON.stringify(s));});
-  await p.reload();await login();s=await state();assert.equal(s.quelle,'browser-alt');assert.match(s.hinweis,/stimmt mit der Datei überein/);assert.ok(!s.hinweis.includes(s.key));
-  await p.evaluate(()=>{sessionStorage.setItem('fixture-file-key','fixture-file-C');karteWahlSichern();karteRechercheFilterSichern();});
-  await p.reload();await login();s=await state();assert.equal(s.key,'fixture-file-B');assert.equal(s.saved.cartoKey,'fixture-file-B');assert.match(s.hinweis,/Vorrang vor abweichender Datei/);
+  await p.reload();await login();s=await state();assert.equal(s.datei,'fixture-file-B');assert.equal(s.quelle,'browser-alt');assert.match(s.hinweis,/stimmt mit der Datei überein/);assert.ok(!s.hinweis.includes(s.key));
+  await naechsteDatei('fixture-file-C');
+  await p.reload();await login();s=await state();
+  assert.equal(s.datei,'fixture-file-C','second rotated file reached the new document');
+  assert.equal(s.key,'fixture-file-B');assert.equal(s.saved.cartoKey,'fixture-file-B');assert.match(s.hinweis,/Vorrang vor abweichender Datei/);
+  await p.evaluate(()=>{karteWahlSichern();karteRechercheFilterSichern();});
+  s=await state();assert.equal(s.saved.cartoKey,'fixture-file-B');assert.equal(s.quelle,'browser-alt');
   // Real solo input: explicitly set, then clear the browser override.
   await p.goto(APP+'?geospatial-v2=solo');await login();
+  s=await state();assert.equal(s.datei,'fixture-file-C');assert.equal(s.key,'fixture-file-B');assert.equal(s.quelle,'browser-alt');
   await p.evaluate(()=>{VIEW.karte.wetterOnline=false;dispatch({type:'NAVIGATION',modul:'karte'});});
   await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-leer')?.getAttribute('aria-pressed')==='true');
   await p.locator('details').filter({hasText:'Technische Hinweise und Diagnose'}).locator('summary').click();
