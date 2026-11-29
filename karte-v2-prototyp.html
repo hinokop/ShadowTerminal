@@ -38,7 +38,7 @@ header strong{margin-right:12px} button,input{font:inherit;background:#182530;co
       transformRequest: url => Q.cartoRequest(url, key), attributionControl: true });
     map.addControl(new maplibregl.NavigationControl({visualizePitch:true}), 'top-right');
   } catch (e) { melden('MapLibre konnte nicht gestartet werden. Grafikbeschleunigung prüfen.'); return; }
-  const A = KARTE_V2_RENDERER.adapter(map,{onClick:e=>{if(e.treffer){A.setSelection(e.treffer.renderKey);melden('Testobjekt: '+e.treffer.id);}else A.setSelection(null);},onError:melden});
+  const A = KARTE_V2_RENDERER.adapter(map,{onClick:e=>{if(e.treffer?.art==='gruppe'){melden('Sammelmarker: '+e.treffer.anzahl+' sichtbare Testobjekte');}else if(e.treffer){A.setSelection(e.treffer.renderKey);melden('Testobjekt: '+e.treffer.id);}else A.setSelection(null);},onError:melden});
   let demo=false;
   $('demo').onclick=()=>{
     demo=!demo; $('demo').textContent=demo?'Testobjekte ausblenden':'Testobjekte';

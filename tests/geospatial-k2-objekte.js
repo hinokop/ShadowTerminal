@@ -112,6 +112,33 @@ const ringMarker=[
  ]});
  assert.equal(R.entflechten(same.quellen,seamMap),same.quellen,'invalid ring retains true geography');
 }
+// Dense groups: preserve exact authorized identities, bound projection
+// displacement, and retain deterministic groups without exposing names.
+{
+ const fake={
+   getCanvas:()=>({clientWidth:1000,clientHeight:800}),getCenter:()=>({lng:13.405}),
+   project:([x,y])=>({x:500+(x-13.405)*10000,y:400-(y-52.52)*10000}),
+   unproject:([x,y])=>({lng:13.405+(x-500)/10000,lat:52.52-(y-400)/10000})
+ };
+ for(const step of [0,.00015]){
+   const marker=Array.from({length:800},(_,i)=>({id:'D'+i,renderKey:'D'+i,kat:'pin',name:'PRIVATE-NAME',ll:[52.52+Math.floor(i/40)*step,13.405+(i%40)*step]}));
+   const snapshot=R.daten({marker}),before=JSON.stringify(snapshot.quellen),d=R.entflechten(snapshot.quellen,fake);
+   const rev=R.entflechten(R.daten({marker:marker.slice().reverse()}).quellen,fake);
+   const keys=d.punkte.features.map(f=>f.properties.renderKey).concat(d.gruppen.features.flatMap(f=>JSON.parse(f.properties.gruppenKey)));
+   assert.equal(keys.length,800);assert.equal(new Set(keys).size,800);assert.equal(snapshot.treffer.size,800);
+   assert.ok(d.gruppen.features.length>0&&d.gruppen.features.length<800);
+   assert.equal(JSON.stringify(snapshot.quellen),before);assert.ok(!JSON.stringify(d).includes('PRIVATE-NAME'));
+   assert.deepEqual(d.gruppen,rev.gruppen,'stable bundle membership and coordinates');
+   for(const f of d.gruppen.features){
+     const q=fake.project(f.geometry.coordinates),members=JSON.parse(f.properties.gruppenKey);
+     assert.equal(f.properties.anzahl,members.length);
+     for(const k of members){
+       const ll=snapshot.treffer.get(k).ll,p=fake.project([ll[1],ll[0]]);
+       assert.ok(Math.hypot(p.x-q.x,p.y-q.y)<=42,'dense display displacement bounded');
+     }
+   }
+ }
+}
 /* Adapter-level regression without browser timing: equivalent snapshots must
    not cause worker refreshes, but changed or removed objects must. */
 {

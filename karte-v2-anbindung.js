@@ -52,7 +52,7 @@
     const c=kontext;if(!aktiv(c)||!c.a)return;
     const m=modell||karteRenderModell();
     c.a.setData(m,{mess:VIEW.karte.messPts});
-    c.a.setSelection(auswahl(m));legendeAktualisieren();werkzeugAnzeige();ui.sucheAktualisieren(m);
+    c.a.setSelection(auswahl(m));legendeAktualisieren();werkzeugAnzeige();ui.sucheAktualisieren(m);ui.gruppeAktualisieren(m);
   }
   // VIEW.karte owns geographic center and scale; V2 keeps its orientation.
   const normLon=lon=>lon>=-180&&lon<=180?lon:((lon%360+540)%360)-180;
@@ -136,6 +136,14 @@
   function klick(c,e){
     if(!aktiv(c)||!e||!Array.isArray(e.ll)||!e.ll.every(Number.isFinite))return;
     const m=karteRenderModell(), t=e.treffer;
+    if(t?.art==='gruppe'){
+      // A bundle is a display construct, never a pin, placement or measurement target.
+      const K=VIEW.karte;
+      if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen){meldung('Sammelmarker: Werkzeug beenden oder näher heranzoomen.');return;}
+      if(!c.a?.gruppe(t.gruppenKey))return;
+      c.gruppenWahl={key:t.gruppenKey,seite:0};ui.gruppeAktualisieren(m,true);return;
+    }
+    c.gruppenWahl=null;ui.gruppeAktualisieren(m);
     /* Autoritative Prüfung nochmals am Anwendungsmodell. Nie einen alten oder
        mehrdeutigen Treffer als einen anderen Treffer (oder Leerfläche) behandeln. */
     if(t&&m.marker.concat(m.zonen,m.kanten).filter(x=>x.id===t.id&&x.renderKey===t.renderKey).length!==1)return;
@@ -274,7 +282,7 @@
       const privat=new Set(KARTE_V2_RENDERER.quellenIds);
       const basis=Object.keys(c.map.getStyle().sources).filter(id=>!privat.has(id));
       const w=c.el.offsetWidth,h=c.el.offsetHeight;
-      c.geparkt=true;voll=false;
+      c.geparkt=true;voll=false;c.gruppenWahl=null;
       c.a.unmount();c.a=null;
       // Preserve exactly the provider sources, never private application data.
       const rest=Object.keys(c.map.getStyle().sources);
@@ -383,7 +391,7 @@
       c.map.on('resize',()=>{if(aktiv(c))kartePopupPos();});
       for(const typ of ['error','webglcontextlost','style.load'])c.map.on(typ,()=>{if(c.geparkt)parkUngueltig(c);});
       c.map.on('dragstart',()=>{if(aktiv(c)){c.zielflug=null;VIEW.karte.bezug=null;VIEW.karte.bezugRenderKey=null;}});
-      c.map.on('movestart',e=>{if(aktiv(c)&&e.originalEvent)c.zielflug=null;});
+      c.map.on('movestart',e=>{if(aktiv(c)){if(e.originalEvent)c.zielflug=null;c.gruppenWahl=null;ui.gruppeAktualisieren();}});
       c.map.on('move',()=>kameraTeilen(c,false));
       c.map.on('moveend',e=>{
         if(!aktiv(c)||!c.a)return;

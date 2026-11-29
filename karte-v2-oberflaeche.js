@@ -125,6 +125,46 @@
     const hinweis=gesperrt?'Suche während aktiver Werkzeuge nicht verfügbar.':!q?'':!treffer.length?'Keine sichtbaren Treffer.':treffer.length===30?'30 Treffer angezeigt – Suche eingrenzen.':treffer.length+' Treffer';
     if(status.textContent!==hinweis)status.textContent=hinweis;
   }
+  function gruppeAktualisieren(modell,fokus=false){
+    const c=getKontext(),box=$('k-v2-gruppe'),K=VIEW.karte;
+    if(!box)return;
+    const w=c?.gruppenWahl;
+    const g=aktiv(c)&&w&&!(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen)?c.a?.gruppe(w.key):null;
+    const schliessen=()=>{if(c)c.gruppenWahl=null;box.hidden=true;box.replaceChildren();};
+    if(!g){schliessen();return;}
+    const m=modell||karteRenderModell(),index=new Map();
+    for(const x of m.marker.concat(m.zonen,m.kanten)){
+      if(index.has(x.renderKey))index.set(x.renderKey,null);
+      else index.set(x.renderKey,x);
+    }
+    const items=g.mitglieder.map(h=>index.get(h.renderKey));
+    if(items.some((x,i)=>!x||x.id!==g.mitglieder[i].id)){schliessen();return;}
+    const size=40,pages=Math.ceil(items.length/size);
+    const page=Math.max(0,Math.min(pages-1,w.seite));w.seite=page;
+    const titel=h('strong',{id:'k-v2-gruppe-titel',tabindex:'-1'},items.length+' sichtbare Objekte im Sammelmarker');
+    const seite=delta=>{
+      if(!aktiv(c)||c.gruppenWahl!==w)return;
+      w.seite+=delta;gruppeAktualisieren(null,true);
+    };
+    box.replaceChildren(
+      h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},titel,
+        h('button',{type:'button',id:'k-v2-gruppe-schliessen',onclick:schliessen},'Schließen')),
+      h('small',null,'Objekt auswählen für Inspektor und Kartensprung. Sammelmarker sind keine Mess- oder Platzierungspunkte.'),
+      h('ul',{id:'k-v2-gruppe-liste',style:'list-style:none;padding:0;margin:0;max-height:240px;overflow:auto;'},
+        items.slice(page*size,(page+1)*size).map(x=>h('li',null,
+          h('button',{type:'button',class:'link','data-render-key':x.renderKey,
+            style:'display:flex;gap:8px;flex-wrap:wrap;text-align:left;width:100%;padding:5px;',
+            onclick:()=>{
+              if(!aktiv(c)||c.gruppenWahl!==w||!c.a?.gruppe(w.key)?.mitglieder.some(h=>h.id===x.id&&h.renderKey===x.renderKey))return;
+              if(karteSuchSprung(x.id,x.renderKey))schliessen();else gruppeAktualisieren();
+            }},h('small',null,x.kat+' · '+x.id+(x.entId?' / '+x.entId:'')),h('span',null,x.name||x.id))))),
+      h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;'},
+        h('button',{id:'k-v2-gruppe-zurueck',type:'button',disabled:page===0,onclick:()=>seite(-1)},'Zurück'),
+        h('small',null,(page*size+1)+'–'+Math.min((page+1)*size,items.length)+' von '+items.length),
+        h('button',{id:'k-v2-gruppe-weiter',type:'button',disabled:page+1>=pages,onclick:()=>seite(1)},'Weiter')));
+    box.hidden=false;
+    if(fokus){titel.focus({preventScroll:true});box.scrollIntoView({block:'nearest'});}
+  }
   function werkzeugAnzeige(){
     const K=VIEW.karte;
     const wetter=$('k-v2-wetter-online');
@@ -230,6 +270,7 @@
         h('div',{id:'k-v2-paneele'},
           h('div',{class:'k-status',id:'k-status','aria-label':'Lage'}),
           h('div',{class:'k-popup',id:'k-auswahl',hidden:true,'aria-live':'polite',role:'region','aria-label':'Objektinspektor'}))),
+      h('div',{id:'k-v2-gruppe',class:'pad',hidden:true,role:'region','aria-label':'Objekte im Sammelmarker',style:'border-top:1px solid var(--border);'}),
       h('div',{class:'pad',style:'display:flex;flex-direction:column;gap:4px;border-bottom:1px solid var(--border);'},
         h('div',{id:'k-v2-kamera',style:'font-size:11px;font-variant-numeric:tabular-nums;'},'Kamera wird geladen.'),
         h('p',{class:'note',id:'k-v2-status',role:'status',style:'margin:0;'},'Karte wird geladen. Shadow ist die bevorzugte Online-Karte.'),
@@ -282,7 +323,7 @@
     }catch(e){out.push('Renderstichprobe nicht auswertbar.');}
     feld.value=out.join('\n');feld.hidden=false;feld.style.display='block';
   }
-  return Object.freeze({knoepfe,gebaeudeKnoepfe,neigung,legendeAktualisieren,kameraAnzeige,werkzeugAnzeige,sucheAktualisieren,layout,vollWaehlen,ansicht});
+  return Object.freeze({knoepfe,gebaeudeKnoepfe,neigung,legendeAktualisieren,kameraAnzeige,werkzeugAnzeige,sucheAktualisieren,gruppeAktualisieren,layout,vollWaehlen,ansicht});
   }
   root.KARTE_V2_OBERFLAECHE=Object.freeze({erstellen});
 })(window);

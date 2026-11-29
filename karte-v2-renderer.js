@@ -2,7 +2,7 @@
    Rendermodell aus K1. Kein Profilzugriff, kein Anbieterabruf, keine Dispatch-Aktion. */
 (function(root){
   'use strict';
-  const P='shadow-v2-', ids={punkte:P+'punkte',zonen:P+'zonen',kanten:P+'kanten',mess:P+'mess',unsicherheit:P+'unsicherheit',leit:P+'leit'};
+  const P='shadow-v2-', ids={punkte:P+'punkte',zonen:P+'zonen',kanten:P+'kanten',mess:P+'mess',unsicherheit:P+'unsicherheit',leit:P+'leit',gruppen:P+'gruppen'};
   const farben={pin:'#2e9d4f',sichtung:'#d13b2f',person:'#2f7fd1',org:'#7a4fc9',ort:'#8e5bd6',ausgang:'#2e9d4f',standort:'#0f8a8a',zugriff:'#e08a00'};
   const linienfarben=Object.freeze({zone:'#e08a00',kante:'#879fb6',unsicherheit:farben.sichtung,auswahl:'#ffe66a',mess:'#fff'});
   // K3d-2: shared local symbol vocabulary, independent of provider sprites.
@@ -51,6 +51,7 @@
     ['sichtungen','Sichtungen',formen.sichtung,farben.sichtung,'sichtung'],
     ['verbindungen','Verbindungen','linie',linienfarben.kante],
     ['ausgang','Ausgangsorte',formen.ausgang,farben.ausgang,'ausgang'],
+    [null,'Sammelmarker (Anzahl sichtbarer Objekte)','ring','#8fbcd4'],
     [null,'Unschärfering','ring',linienfarben.unsicherheit],
     [null,'Auswahl','ring',linienfarben.auswahl],
     [null,'Messung','linie',linienfarben.mess]
@@ -110,7 +111,33 @@
     const mp=arr(o.mess).slice(0,2).filter(gueltig);
     mp.forEach(ll=>mess.push({type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(ll)}}));
     if(mp.length===2)mess.push({type:'Feature',properties:{},geometry:linie(mp[0],mp[1])});
-    return {quellen:{punkte:fc(punkte),zonen:fc(flaechen),kanten:fc(verbindungen),mess:fc(mess),unsicherheit:fc(unsicherheit),leit:fc([])},treffer};
+    return {quellen:{punkte:fc(punkte),zonen:fc(flaechen),kanten:fc(verbindungen),mess:fc(mess),unsicherheit:fc(unsicherheit),leit:fc([]),gruppen:fc([])},treffer};
+  }
+  // Fixed local bitmap labels: no glyph service, no dynamic sprite cache.
+  // Exact counts are in the accessible member list; large badges use bands.
+  const gruppenLabels=Object.freeze(['2','3','4','5','6','7','8','9','10+','100+','1k+']);
+  const glyph=Object.freeze({
+    '0':['111','101','101','101','111'],'1':['010','110','010','010','111'],
+    '2':['111','001','111','100','111'],'3':['111','001','111','001','111'],
+    '4':['101','101','111','001','001'],'5':['111','100','111','001','111'],
+    '6':['111','100','111','101','111'],'7':['111','001','010','010','010'],
+    '8':['111','101','111','101','111'],'9':['111','101','111','001','111'],
+    '+':['000','010','111','010','000'],'k':['100','101','110','101','101']
+  });
+  const gruppenSymbol=n=>P+'gruppe-'+(n<10?String(n):n<100?'10+':n<1000?'100+':'1k+');
+  function gruppenBild(label){
+    const width=48,height=48,data=new Uint8Array(width*height*4);
+    const pixel=(x,y,r,g,b)=>{if(x<0||y<0||x>=width||y>=height)return;data.set([r,g,b,255],(y*width+x)*4);};
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const d=Math.hypot(x-23.5,y-23.5);
+      if(d<=23)pixel(x,y,...(d>20?[225,240,250]:[32,72,99]));
+    }
+    const scale=label.length===1?4:label.length<=3?3:2;
+    const left=Math.floor((width-(label.length*4-1)*scale)/2),top=Math.floor((height-5*scale)/2);
+    [...label].forEach((ch,i)=>glyph[ch].forEach((line,y)=>[...line].forEach((v,x)=>{
+      if(v==='1')for(let dy=0;dy<scale;dy++)for(let dx=0;dx<scale;dx++)pixel(left+(i*4+x)*scale+dx,top+y*scale+dy,255,255,255);
+    })));
+    return {width,height,data};
   }
   /* K3f-3: circle layout in screen space; only the displayed point source
      changes. Geographic hit registry, measurements, edges and rings stay true.
@@ -130,25 +157,76 @@
     }).filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.x>=-30&&p.y>=-30&&p.x<=w+30&&p.y<=h+30);
     // Complete-link local groups: every pair must overlap. Stable order.
     proj.sort((a,b)=>a.x-b.x||a.y-b.y||(a.f.properties.renderKey<b.f.properties.renderKey?-1:a.f.properties.renderKey>b.f.properties.renderKey?1:0));
-    const gruppen=[],grid=new Map();
+    const gruppen=[],grid=new Map(),grenzen=new Map();
     for(const p of proj){
       const gx=Math.floor(p.x/abstand),gy=Math.floor(p.y/abstand);
       let g=null,best=Infinity;
       for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
         for(const candidate of grid.get((gx+dx)+':'+(gy+dy))||[]){
           const dist=Math.hypot(p.x-candidate[0].x,p.y-candidate[0].y);
-          if(dist<best&&candidate.every(q=>Math.hypot(p.x-q.x,p.y-q.y)<abstand)){g=candidate;best=dist;}
+          const b=grenzen.get(candidate);
+          const passt=candidate.length<6?candidate.every(q=>Math.hypot(p.x-q.x,p.y-q.y)<abstand):
+            Math.hypot(Math.max(b.maxX,p.x)-Math.min(b.minX,p.x),Math.max(b.maxY,p.y)-Math.min(b.minY,p.y))<abstand;
+          if(dist<best&&passt){g=candidate;best=dist;}
         }
       }
-      if(g)g.push(p);
+      if(g){g.push(p);const b=grenzen.get(g);b.minX=Math.min(b.minX,p.x);b.maxX=Math.max(b.maxX,p.x);b.minY=Math.min(b.minY,p.y);b.maxY=Math.max(b.maxY,p.y);}
       else{
-        g=[p];gruppen.push(g);
+        g=[p];gruppen.push(g);grenzen.set(g,{minX:p.x,maxX:p.x,minY:p.y,maxY:p.y});
         const key=gx+':'+gy;if(!grid.has(key))grid.set(key,[]);grid.get(key).push(g);
       }
     }
-    const punkte=original.slice(),leit=[];
+    // The fallback is a bounded CSS-pixel grid, not a giant fan. Only
+    // currently on-screen objects participate; the authoritative snapshot
+    // and offscreen searchable objects remain untouched.
+    function raster(){
+      const pitch=28,nx=Math.max(1,Math.floor(w/pitch)),ny=Math.max(1,Math.floor(h/pitch));
+      const ox=(w-nx*pitch)/2,oy=(h-ny*pitch)/2,cells=new Map();
+      for(const p of proj){
+        if(p.x<0||p.y<0||p.x>w||p.y>h)continue;
+        const ix=Math.max(0,Math.min(nx-1,Math.floor((p.x-ox)/pitch))),iy=Math.max(0,Math.min(ny-1,Math.floor((p.y-oy)/pitch)));
+        const k=ix+':'+iy;
+        if(!cells.has(k))cells.set(k,{x:ox+(ix+.5)*pitch,y:oy+(iy+.5)*pitch,member:[]});
+        cells.get(k).member.push(p);
+      }
+      const punkte=[],leit=[],gruppen=[];
+      // Keep isolated singletons at their true geographic positions, even
+      // when a remote dense patch triggers the raster layout. Reserve the
+      // centers of all other occupied cells and already accepted positions.
+      const belegteZellen=new Map(cells),platz=new Map();
+      for(const [k,c] of cells){
+        if(c.member.length!==1)continue;
+        const p=c.member[0],ij=k.split(':').map(Number);
+        let frei=true;
+        for(let dx=-2;dx<=2;dx++)for(let dy=-2;dy<=2;dy++){
+          const nach=(ij[0]+dx)+':'+(ij[1]+dy);if(nach===k)continue;
+          const b=platz.get(nach)||belegteZellen.get(nach);
+          if(b&&Math.hypot(p.x-b.x,p.y-b.y)<24)frei=false;
+        }
+        if(frei)platz.set(k,{x:p.x,y:p.y});
+      }
+      for(const [k,c] of cells){
+        const member=c.member.sort((a,b)=>a.f.properties.renderKey<b.f.properties.renderKey?-1:a.f.properties.renderKey>b.f.properties.renderKey?1:0);
+        const ziel=platz.get(k)||c;
+        const q=map.unproject([Math.max(0,Math.min(w,ziel.x)),Math.max(0,Math.min(h,ziel.y))]);
+        const ll=[q.lat,weltkopien?((q.lng+180)%360+360)%360-180:q.lng];
+        const coord=platz.has(k)?member[0].f.geometry.coordinates:gueltig(ll)?xy(ll):member[0].f.geometry.coordinates;
+        if(member.length===1){
+          const p=member[0],trueLL=[p.f.geometry.coordinates[1],p.f.geometry.coordinates[0]];
+          punkte.push({...p.f,geometry:{type:'Point',coordinates:coord}});
+          if(!platz.has(k)&&Math.hypot(p.x-c.x,p.y-c.y)>0.1&&gueltig(ll))leit.push({type:'Feature',properties:{},geometry:linie(trueLL,ll)},
+            {type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(trueLL)}});
+        }else{
+          const key=JSON.stringify(member.map(p=>p.f.properties.renderKey));
+          gruppen.push({type:'Feature',properties:{gruppenKey:key,anzahl:member.length,symbol:gruppenSymbol(member.length)},geometry:{type:'Point',coordinates:coord}});
+        }
+      }
+      return {...quellen,punkte:fc(punkte),leit:fc(leit),gruppen:fc(gruppen)};
+    }
+    if(gruppen.some(g=>g.length>5))return raster();
+    const punkte=original.slice(),leit=[],positionen=[];
     for(const g of gruppen){
-      if(g.length<2)continue;
+      if(g.length<2){positionen.push({x:g[0].x,y:g[0].y,g});continue;}
       g.sort((a,b)=>a.f.properties.renderKey<b.f.properties.renderKey?-1:a.f.properties.renderKey>b.f.properties.renderKey?1:0);
       let cx=g.reduce((s,p)=>s+p.x,0)/g.length,cy=g.reduce((s,p)=>s+p.y,0)/g.length;
       const radius=Math.max(24,15+2*g.length,28/(2*Math.sin(Math.PI/g.length)));
@@ -170,13 +248,23 @@
       });
       // Very high pitch / projection horizon can produce invalid targets:
       // retain the original geography rather than invent a display position.
-      if(ziele.some(ll=>!gueltig(ll)))continue;
+      if(ziele.some(ll=>!gueltig(ll))){for(const p of g)positionen.push({x:p.x,y:p.y,g});continue;}
       g.forEach((p,i)=>{
         const ll=ziele[i],trueLL=[p.f.geometry.coordinates[1],p.f.geometry.coordinates[0]];
         punkte[p.i]={...p.f,geometry:{type:'Point',coordinates:xy(ll)}};
+        const a=start+2*Math.PI*i/g.length;positionen.push({x:cx+radius*Math.cos(a),y:cy+radius*Math.sin(a),g});
         leit.push({type:'Feature',properties:{},geometry:linie(trueLL,ll)},
           {type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(trueLL)}});
       });
+    }
+    // Two individually valid fans can still overlap each other. Detect
+    // inter-group display collisions in a bounded neighbor grid.
+    const belegung=new Map();
+    for(const p of positionen){
+      const ix=Math.floor(p.x/abstand),iy=Math.floor(p.y/abstand);
+      for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)
+        if((belegung.get((ix+dx)+':'+(iy+dy))||[]).some(q=>q.g!==p.g&&Math.hypot(q.x-p.x,q.y-p.y)<abstand-1e-6))return raster();
+      const k=ix+':'+iy;if(!belegung.has(k))belegung.set(k,[]);belegung.get(k).push(p);
     }
     return leit.length?{...quellen,punkte:fc(punkte),leit:fc(leit)}:quellen;
   }
@@ -193,7 +281,8 @@
     {id:P+'leit-line',type:'line',source:ids.leit,filter:['==',['geometry-type'],'LineString'],paint:{'line-color':'#b8c5ce','line-width':1.25}},
     {id:P+'leit-punkt',type:'circle',source:ids.leit,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':2.5,'circle-color':'#b8c5ce','circle-stroke-width':1,'circle-stroke-color':'#101820'}},
     {id:P+'auswahl',type:'circle',source:ids.punkte,filter:['==',['get','renderKey'],''],paint:{'circle-radius':13,'circle-color':linienfarben.auswahl,'circle-stroke-width':2,'circle-stroke-color':'#fff'}},
-    {id:P+'punkt',type:'symbol',source:ids.punkte,layout:{'icon-image':['get','symbol'],'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'}}
+    {id:P+'punkt',type:'symbol',source:ids.punkte,layout:{'icon-image':['get','symbol'],'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'}},
+    {id:P+'gruppe',type:'symbol',source:ids.gruppen,layout:{'icon-image':['get','symbol'],'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'}}
   ];
   // Sub-millimetre tolerance only for camera-derived display geometry, never
   // for authoritative object changes. Compare against the last sent source
@@ -219,6 +308,16 @@
     const o=optionen||{};let aktiv=true, snapshot=daten(null), anzeige=snapshot.quellen, auswahl=null, installiert=false, markiert=undefined;
     let letzteBewegung=-Infinity,fehlerhaft=false,punktBasis=snapshot.quellen.punkte;
     const eigeneQuellen=new Set(Object.values(ids));
+    const bildIds=Object.keys(formen).map(symbolId).concat(gruppenLabels.map(l=>P+'gruppe-'+l));
+    let gruppenIndex=new Map(),punktIndex=new Set();
+    function indexieren(){gruppenIndex=new Map(anzeige.gruppen.features.map(f=>[f.properties.gruppenKey,f.properties.anzahl]));punktIndex=new Set(anzeige.punkte.features.map(f=>f.properties.renderKey));}
+    function gruppe(k){
+      if(!aktiv||!installiert||!gruppenIndex.has(k))return null;
+      let keys;try{keys=JSON.parse(k);}catch(e){return null;}
+      const mitglieder=keys.map(key=>snapshot.treffer.get(key));
+      if(mitglieder.length!==gruppenIndex.get(k)||mitglieder.some(h=>!h||h.art!=='marker'))return null;
+      return {art:'gruppe',gruppenKey:k,anzahl:mitglieder.length,mitglieder:mitglieder.map(h=>({...h,ll:h.ll.slice()}))};
+    }
     const bewegungsIntervall=100; // at most 10 local point-layout updates/s while moving
     /* MapLibre BoxZoom unterdrückt auch einen stationären Shift-Klick (mouseupWindow).
        Shift ist im K1-Klickvertrag reserviert; die übrigen Kameragesten bleiben unverändert. */
@@ -245,10 +344,11 @@
       if(!aktiv||fehlerhaft)return;
       installiert=false;markiert=undefined;letzteBewegung=-Infinity;
       /* Keine fremden Layer oder Quellen mit kollidierenden Kennungen verändern. */
-      if(Object.values(ids).some(id=>map.getSource(id))||layer.some(l=>map.getLayer(l.id))||Object.keys(formen).some(k=>map.hasImage(symbolId(k)))){fehler();return;}
+      if(Object.values(ids).some(id=>map.getSource(id))||layer.some(l=>map.getLayer(l.id))||bildIds.some(id=>map.hasImage(id))){fehler();return;}
       try{
         for(const k of Object.keys(formen))map.addImage(symbolId(k),symbolBild(k),{pixelRatio:2});
-        anzeige={...entflechten(snapshot.quellen,map)};punktBasis=snapshot.quellen.punkte;
+        for(const label of gruppenLabels)map.addImage(P+'gruppe-'+label,gruppenBild(label),{pixelRatio:2});
+        anzeige={...entflechten(snapshot.quellen,map)};punktBasis=snapshot.quellen.punkte;indexieren();
         for(const [k,id] of Object.entries(ids))map.addSource(id,{type:'geojson',data:anzeige[k]});
         for(const l of layer)map.addLayer(JSON.parse(JSON.stringify(l)));
         installiert=true;markieren();
@@ -267,10 +367,10 @@
       if(!aktiv||!installiert)return;
       try{
         const neu=entflechten(snapshot.quellen,map);
-        const keys=nurPunkte===true?['punkte','leit']:Object.keys(ids);
+        const keys=nurPunkte===true?['punkte','leit','gruppen']:Object.keys(ids);
         const gleicheBasis=quelleGleich(punktBasis,snapshot.quellen.punkte,false);
         for(const k of keys){
-          const layout=gleicheBasis&&(k==='punkte'||k==='leit');
+          const layout=gleicheBasis&&(k==='punkte'||k==='leit'||k==='gruppen');
           if(!quelleGleich(anzeige[k],neu[k],layout)){
             map.getSource(ids[k]).setData(neu[k]);
             if(fehlerhaft)return;
@@ -278,7 +378,7 @@
           }
           if(fehlerhaft)return;
         }
-        punktBasis=snapshot.quellen.punkte;
+        punktBasis=snapshot.quellen.punkte;indexieren();
         if(nurPunkte!==true)markieren();
       }catch(e){fehler('update',e);}
     }
@@ -297,33 +397,41 @@
       try{markieren();}catch(e){fehler('update',e);}
       return !fehlerhaft&&auswahl!==null;
     }
-    function hitTest(p){
-      if(!aktiv||!installiert)return null;
+    function trefferauskunft(p){
+      if(!aktiv||!installiert)return {treffer:null};
+      const g=map.queryRenderedFeatures(p,{layers:[P+'gruppe']});
+      if(g.length){const t=gruppe(g[0].properties.gruppenKey);return {treffer:t,blockiert:!t};}
       const groups=[P+'punkt',P+'kante',P+'zone-fill'];
       for(const id of groups){
         const hits=map.queryRenderedFeatures(p,{layers:[id]});
-        for(const f of hits){const h=snapshot.treffer.get(f.properties.renderKey);if(h)return Object.assign({},h,h.ll?{ll:h.ll.slice()}:{});}
+        for(const f of hits){
+          const h=snapshot.treffer.get(f.properties.renderKey);
+          if(h&&(h.art!=='marker'||punktIndex.has(h.renderKey)))return {treffer:Object.assign({},h,h.ll?{ll:h.ll.slice()}:{} )};
+        }
+        if(id===P+'punkt'&&hits.length)return {treffer:null,blockiert:true};
       }
-      return null;
+      return {treffer:null};
     }
+    function hitTest(p){return trefferauskunft(p).treffer;}
     function click(e){
       if(!aktiv||!installiert||typeof o.onClick!=='function')return;
-      const ev=e.originalEvent;
-      o.onClick({ll:[e.lngLat.lat,e.lngLat.lng],treffer:hitTest(e.point),mehr:!!(ev&&(ev.shiftKey||ev.ctrlKey||ev.metaKey))});
+      const ev=e.originalEvent,t=trefferauskunft(e.point);
+      if(t.blockiert)return;
+      o.onClick({ll:[e.lngLat.lat,e.lngLat.lng],treffer:t.treffer,mehr:!!(ev&&(ev.shiftKey||ev.ctrlKey||ev.metaKey))});
     }
     function stilwechsel(stil){if(!aktiv||fehlerhaft)return;installiert=false;map.setStyle(stil,{diff:false});}
     map.on('style.load',installieren);map.on('error',quellFehler);map.on('click',click);map.on('move',bewegung);map.on('moveend',bewegungEnde);map.on('resize',bewegungEnde);
     // Only the controller's verified, unchanged parked local style may
     // install immediately despite dirty source-removal bookkeeping.
     if(o.installNow===true||map.isStyleLoaded())installieren();
-    return {setData,setSelection,hitTest,setStyle:stilwechsel,
+    return {setData,setSelection,hitTest,gruppe,setStyle:stilwechsel,
       camera:()=>aktiv?{center:map.getCenter().toArray(),zoom:map.getZoom(),pitch:map.getPitch(),bearing:map.getBearing()}:null,
       project:ll=>aktiv&&gueltig(ll)?map.project(xy(ll)):null,
       unproject:p=>{if(!aktiv)return null;const q=map.unproject(p).wrap();return [q.lat,q.lng];},
       resize:()=>{if(aktiv)map.resize();},
       flyTo:opts=>{if(aktiv)map.flyTo(opts);},
       ready:()=>aktiv&&installiert,
-      unmount:()=>{if(!aktiv)return;aktiv=false;map.off('style.load',installieren);map.off('error',quellFehler);map.off('click',click);map.off('move',bewegung);map.off('moveend',bewegungEnde);map.off('resize',bewegungEnde);if(boxZoomWarAktiv)map.boxZoom.enable();if(installiert){for(const l of layer.slice().reverse())if(map.getLayer(l.id))map.removeLayer(l.id);for(const id of Object.values(ids))if(map.getSource(id))map.removeSource(id);for(const k of Object.keys(formen))if(map.hasImage(symbolId(k)))map.removeImage(symbolId(k));}snapshot=daten(null);anzeige=snapshot.quellen;punktBasis=snapshot.quellen.punkte;auswahl=null;markiert=undefined;installiert=false;}
+      unmount:()=>{if(!aktiv)return;aktiv=false;map.off('style.load',installieren);map.off('error',quellFehler);map.off('click',click);map.off('move',bewegung);map.off('moveend',bewegungEnde);map.off('resize',bewegungEnde);if(boxZoomWarAktiv)map.boxZoom.enable();if(installiert){for(const l of layer.slice().reverse())if(map.getLayer(l.id))map.removeLayer(l.id);for(const id of Object.values(ids))if(map.getSource(id))map.removeSource(id);for(const id of bildIds)if(map.hasImage(id))map.removeImage(id);}snapshot=daten(null);anzeige=snapshot.quellen;punktBasis=snapshot.quellen.punkte;indexieren();auswahl=null;markiert=undefined;installiert=false;}
     };
   }
   const api=Object.freeze({daten,adapter,legende,symbolBild,entflechten,quellenIds:Object.freeze(Object.values(ids))});

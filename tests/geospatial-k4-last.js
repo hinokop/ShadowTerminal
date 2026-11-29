@@ -34,7 +34,7 @@ const round=n=>Math.round(n*100)/100;
       const errors=[],clicks=[];let clickStart=null;
       map.getCanvas().addEventListener('click',e=>{clickStart=e.timeStamp;},true);
       map.on('error',()=>errors.push('map event'));
-      const a=R.adapter(map,{onClick:e=>clicks.push({key:e.treffer?.renderKey||null,ll:e.treffer?.ll||null,
+      const a=R.adapter(map,{onClick:e=>clicks.push({key:e.treffer?.renderKey||null,ll:e.treffer?.ll||null,gruppe:e.treffer?.art==='gruppe'?e.treffer.anzahl:null,
         ms:clickStart===null?null:performance.now()-clickStart}),onError:(_text,phase)=>errors.push('adapter '+phase)});
       const pointN=n*8/10,zoneN=n/10,edgeN=n/10;
       const ll=(x,y)=>{const q=map.unproject([x,y]);return [q.lat,q.lng];};
@@ -74,7 +74,7 @@ const round=n=>Math.round(n*100)/100;
     assert.ok(initial.visibleMarkers>0&&initial.visibleMarkers<=counts.points);
     const heapLoaded=await heap();
     const bewegung=async art=>p.evaluate(async art=>{
-      const {map,a}=__last,ids=['shadow-v2-punkte','shadow-v2-leit'],writes=[0,0],restore=[];
+      const {map,a}=__last,ids=['shadow-v2-punkte','shadow-v2-leit','shadow-v2-gruppen'],writes=[0,0,0],restore=[];
       for(const [i,id] of ids.entries()){
         const s=map.getSource(id),orig=s.setData;
         s.setData=function(...args){writes[i]++;return orig.apply(this,args);};
@@ -91,13 +91,14 @@ const round=n=>Math.round(n*100)/100;
           const opts={duration:900,essential:true};
           if(art==='pan')map.panBy([35,20],opts);
           else if(art==='zoom')map.easeTo({...opts,zoom:before.zoom+.5});
+          else if(art==='zoomout')map.easeTo({...opts,zoom:10});
           else map.easeTo({...opts,pitch:45,bearing:20});
         });
         const after=a.camera(),elapsed=performance.now()-start;
         const sorted=frames.slice().sort((x,y)=>x-y),q=f=>sorted.length?sorted[Math.ceil(f*sorted.length)-1]:null;
         return {elapsedMs:elapsed,frameSamples:frames.length,moveEvents,frameP50Ms:q(.5),frameP95Ms:q(.95),
           frameMaxMs:sorted.at(-1)??null,writes,changed:art==='pan'?Math.hypot(after.center[0]-before.center[0],after.center[1]-before.center[1])>1e-6:
-          art==='zoom'?after.zoom>before.zoom:after.pitch>before.pitch&&after.bearing!==before.bearing};
+          art==='zoom'?after.zoom>before.zoom:art==='zoomout'?after.zoom<before.zoom:after.pitch>before.pitch&&after.bearing!==before.bearing};
       }finally{done=true;cancelAnimationFrame(raf);map.off('move',onMove);restore.forEach(f=>f());}
     },art);
     const pan=await bewegung('pan'),zoom=await bewegung('zoom'),pitch=await bewegung('pitch');
@@ -105,6 +106,58 @@ const round=n=>Math.round(n*100)/100;
     // No all-visible assertion: collisions, viewport and pitch change the
     // displayed set. The isolated anchor is a real rendered hit after reset.
     await p.evaluate(()=>__last.map.jumpTo({center:[13.405,52.52],zoom:14,pitch:0,bearing:0}));
+    await anchorReady();
+    const zoomout=await bewegung('zoomout');
+    assert.ok(zoomout.changed&&zoomout.moveEvents>0,'actual dense zoom-out exercised');
+    // Wait for the real rendered hit index at every represented display
+    // target, not merely source readiness or a synthetic group count.
+    await p.waitForFunction(()=>{
+      const {map,a,R,model}=__last;if(!a.ready()||!map.loaded()||!map.areTilesLoaded())return false;
+      const d=R.entflechten(R.daten(model).quellen,map);
+      return d.gruppen.features.length>0&&d.gruppen.features.every(f=>a.hitTest(map.project(f.geometry.coordinates))?.gruppenKey===f.properties.gruppenKey)&&
+        d.punkte.features.every(f=>a.hitTest(map.project(f.geometry.coordinates))?.renderKey===f.properties.renderKey);
+    },null,{timeout:20000});
+    const dense=await p.evaluate(()=>{
+      const {map,a,R,model}=__last,snap=R.daten(model),start=performance.now();
+      const d=R.entflechten(snap.quellen,map),layoutMs=performance.now()-start;
+      const source=new Map(snap.quellen.punkte.features.map(f=>[f.properties.renderKey,map.project(f.geometry.coordinates)]));
+      const canvas=map.getCanvas(),w=canvas.clientWidth,h=canvas.clientHeight;
+      const visible=new Set([...source].filter(([,p])=>p.x>=0&&p.x<=w&&p.y>=0&&p.y<=h).map(([k])=>k));
+      const represented=[],positions=[];let maxDisplacementPx=0,allHits=true;
+      for(const f of d.punkte.features.concat(d.gruppen.features)){
+        const q=map.project(f.geometry.coordinates),isGroup=typeof f.properties.gruppenKey==='string';
+        const keys=isGroup?JSON.parse(f.properties.gruppenKey):[f.properties.renderKey];
+        const hit=a.hitTest(q);
+        allHits&&=isGroup?hit?.gruppenKey===f.properties.gruppenKey&&hit?.anzahl===keys.length:hit?.renderKey===keys[0];
+        represented.push(...keys);positions.push(q);
+        for(const k of keys){const p=source.get(k);maxDisplacementPx=Math.max(maxDisplacementPx,Math.hypot(q.x-p.x,q.y-p.y));}
+      }
+      let minSeparationPx=Infinity;
+      for(let i=0;i<positions.length;i++)for(let j=0;j<i;j++)minSeparationPx=Math.min(minSeparationPx,Math.hypot(positions[i].x-positions[j].x,positions[i].y-positions[j].y));
+      const first=d.gruppen.features[0],pos=map.project(first.geometry.coordinates),members=JSON.parse(first.properties.gruppenKey);
+      __last.denseGroup={key:first.properties.gruppenKey,member:members[0],count:members.length,point:[pos.x,pos.y]};
+      return {layoutMs,visibleOriginal:visible.size,offscreenOriginal:source.size-visible.size,represented:represented.length,
+        uniqueRepresented:new Set(represented).size,coverage:represented.every(k=>visible.has(k))&&represented.length===visible.size,
+        individual:d.punkte.features.length,groups:d.gruppen.features.length,allHits,maxDisplacementPx,
+        minSeparationPx:Number.isFinite(minSeparationPx)?minSeparationPx:null,
+        renderedGroups:new Set(map.queryRenderedFeatures({layers:['shadow-v2-gruppe']}).map(f=>f.properties.gruppenKey)).size};
+    });
+    assert.ok(dense.coverage&&dense.represented===dense.uniqueRepresented&&dense.allHits&&dense.groups>0,'complete dense representation: '+JSON.stringify(dense));
+    assert.equal(dense.visibleOriginal,counts.points);
+    assert.equal(dense.renderedGroups,dense.groups);
+    assert.ok(dense.maxDisplacementPx<=42,'bounded displacement: '+JSON.stringify(dense));
+    assert.ok(dense.minSeparationPx===null||dense.minSeparationPx>=23.9,'distinct dense display targets: '+JSON.stringify(dense));
+    const denseGroup=await p.evaluate(()=>__last.denseGroup);
+    await p.mouse.click(...denseGroup.point);
+    assert.equal(await p.evaluate(()=>__last.clicks.at(-1).gruppe),denseGroup.count,'real bundle click');
+    const invalid=await p.evaluate(()=>{
+      const {a,model,denseGroup:g}=__last;
+      a.setData({...model,marker:model.marker.filter(x=>x.renderKey!==g.member)});
+      return {old:a.gruppe(g.key),hit:a.hitTest({x:g.point[0],y:g.point[1]})?.gruppenKey||null};
+    });
+    assert.equal(invalid.old,null,'group invalid immediately on member removal');
+    assert.notEqual(invalid.hit,denseGroup.key,'stale rendered group rejected');
+    await p.evaluate(()=>{__last.a.setData(__last.model);__last.map.jumpTo({center:[13.405,52.52],zoom:14,pitch:0,bearing:0});});
     await anchorReady();
     const point=await p.evaluate(()=>{const {a,model}=__last;const q=a.project(model.marker[0].ll);return [q.x,q.y];});
     const startClick=performance.now();
@@ -126,7 +179,7 @@ const round=n=>Math.round(n*100)/100;
     const heapAfter=await heap();
     assert.deepEqual(await p.evaluate(()=>__last.errors),[]);
     assert.deepEqual(net,[],'no provider request');assert.deepEqual(errors,[]);
-    const stats={objects:n,...counts,initial,pan,zoom,pitch,click:{handlerMs:click.ms,roundtripMs:clickRoundtripMs},
+    const stats={objects:n,...counts,initial,pan,zoom,pitch,zoomout,dense,click:{handlerMs:click.ms,roundtripMs:clickRoundtripMs},
       filterSubmitMs:filtered.submitMs,restoredMs,mainJsHeapMiB:{before:heapBefore,loaded:heapLoaded,after:heapAfter},httpRequests:net.length};
     // Main-thread V8 heap only; not process, worker or GPU memory.
     console.log('K4 Last Messung: '+JSON.stringify(stats));
@@ -135,5 +188,5 @@ const round=n=>Math.round(n*100)/100;
    }finally{await p.close();}
   }
  }finally{await b.close();}
- console.log('OK: synthetische lokale Last mit 100 und 1000 Objekten, Kamerabewegungen, Klick, Filter und Wiederherstellung');
+ console.log('OK: synthetische lokale Last mit 100 und 1000 Objekten, Kamerabewegungen, dichte Zoom-out-Gruppen, Klick, Filter und Wiederherstellung');
 })().catch(e=>{console.error(e);process.exitCode=1;});
