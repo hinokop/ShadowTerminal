@@ -2134,6 +2134,14 @@ function sichtungKennung() {
   if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(b); else for (let i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256);
   return Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
 }
+/* Regular, validated module navigation shares the same pre-transition
+   camera hook. Imports, working states and access reset are deliberately
+   not navigation: their own authoritative state must take precedence. */
+function arbeitsmodulWechseln(modul) {
+  if (STATE.ui.modul === modul) return;
+  if (STATE.ui.modul === 'karte' && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.zielBeimVerlassen();
+  STATE.ui.modul = modul;
+}
 const ACTIONS = {
   /* Meldewesen-Korrektur: Beim Sitzungsstart beginnt die Bewertung bei "jetzt". Fenster, die während der Abwesenheit
      abliefen, werden nicht als Versäumnis gewertet, sondern nur vermerkt. */
@@ -2147,8 +2155,7 @@ const ACTIONS = {
     /* Phase 5b8: nur die Arbeitsmodule sind ansteuerbar; die alten Missionsmodule bleiben nur als Registrierung für gespeicherte Stände. */
     const m = ARBEITSMODULE.find(function (x) { return x.id === a.modul; });
     if (!m || STATE.ui.modul === m.id) return null;
-    if (STATE.ui.modul === 'karte' && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.zielBeimVerlassen();
-    STATE.ui.modul = m.id;
+    arbeitsmodulWechseln(m.id);
     return { modul: m.log, aktion: 'Modul geöffnet', detail: m.titel };
   },
   EXPORT: function (a) { return { modul: 'System', aktion: 'Zustand exportiert', detail: a.datei }; },
@@ -2240,7 +2247,7 @@ const ACTIONS = {
     const wechsel = a.navigieren && STATE.ui.modul !== 'dossier';
     if (!wechsel && STATE.dossiers.auswahl === e.id) return null;
     STATE.dossiers.auswahl = e.id;
-    if (wechsel) STATE.ui.modul = 'dossier';
+    if (wechsel) arbeitsmodulWechseln('dossier');
     return { modul: 'Dossier', aktion: 'Dossier geöffnet', detail: e.id + ' ' + e.name + ' (' + (dossierRegisternummer(e, STATE.dossiers.entitaeten[e.id]) || 'ohne') + ')' + (a.ueber ? ', über ' + a.ueber : '') };
   },
   DOSSIER_STATUS: function (a) {

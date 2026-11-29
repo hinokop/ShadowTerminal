@@ -126,6 +126,14 @@ const {APP}=require('./_pfad');
       }requestAnimationFrame(frame);
     });
     if(art==='modul')dispatch({type:'NAVIGATION',modul:'dossier'});
+    else if(art==='dossier'){
+      // A refused open must not finish the pending flight. Only the valid,
+      // explicit navigation is allowed to retain the target.
+      dispatch({type:'DOSSIER_GEOEFFNET',id:'__unbekannt__',navigieren:true});
+      if(STATE.ui.modul!=='karte'||!map.isMoving()||KARTE_V2_DEV.adapter()!==a)throw Error('rejected dossier navigation changed map');
+      dispatch({type:'DOSSIER_GEOEFFNET',id:'P-0001',navigieren:true});
+      if(STATE.ui.modul!=='dossier'||STATE.dossiers.auswahl!=='P-0001')throw Error('dossier navigation failed');
+    }
     else if(art==='reiter')$('ktab-protokoll').click();
     else if(art==='stand'){
       asAnwenden({modul:'karte',karte:{lat:52.54,lon:13.46,zoom:15.5}});renderModule();
@@ -134,9 +142,9 @@ const {APP}=require('./_pfad');
     }
     return {zwischen,altBereit:a.ready(),geteilt:{lat:VIEW.karte.lat,lon:VIEW.karte.lon,zoom:VIEW.karte.zoom}};
   },{art,id});
-  for(const art of ['modul','reiter','stand','gestoppt']){
+  for(const art of ['modul','dossier','reiter','stand','gestoppt']){
     const ab=await zielflug(art);assert.equal(ab.altBereit,false);
-    if(art==='modul'||art==='reiter'){
+    if(art==='modul'||art==='dossier'||art==='reiter'){
       nah(ab.geteilt.lon,13.4,'retained target longitude');nah(ab.geteilt.lat,52.5,'retained target latitude');nah(ab.geteilt.zoom,16.5,'retained target zoom');
     }else if(art==='stand'){
       nah(ab.geteilt.lon,13.46,'working state wins');nah(ab.geteilt.lat,52.54,'working state latitude');nah(ab.geteilt.zoom,15.5,'working state zoom');
@@ -176,6 +184,6 @@ const {APP}=require('./_pfad');
   assert.deepEqual(gueltig,{alt:true,neu:true,ungueltig:true,meldung:['Kartenkamera']});
   assert.equal(await p.evaluate(()=>VIEW.karte.zoom),22.5,'invalid camera leaves last valid position intact');
   assert.deepEqual(net,[]);assert.deepEqual(errors,[]);
-  console.log('OK: eigenständiges V2, Filter, Suche, Werkzeuge, Meldungen, Pin-Anlage, Navigation ohne SVG, unterbrochene Kamerafahrt, expliziter Sprung und Arbeitsstand bei maximalem Zoom');
+  console.log('OK: eigenständiges V2, Filter, Suche, Werkzeuge, Meldungen, Pin-Anlage, Navigation ohne SVG, unterbrochene Kamerafahrt, expliziter Sprung (auch Dossiernavigation), Arbeitsstand bei maximalem Zoom');
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
