@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {run,assertCamera,assertFlatNorth}=require('./_geospatial-k2-anbindung');
-run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfragen,bildAnfragen,wetterAnfragen,provider,providerDrain})=>{
+run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfragen,bildAnfragen,wetterAnfragen,provider,providerDrain,wmtsAnfragen})=>{
   await click([52.51,13.41],kb);
   const status=text=>p.waitForFunction(text=>$('k-v2-status')?.textContent.includes(text),text);
   const stilAbrufe=()=>anfragen.filter(x=>x.art==='stil').length;
@@ -302,6 +302,43 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
     assert.ok(bildAnfragen.length>noStore,'no-store images are not served from RAM');
     await p.click('#k-v2-leer');await status('Ohne Basiskarte');await settled();
   }finally{await p.evaluate(()=>window.__w3eRestore?.());}
+  // W3f: negotiate the actual raster tile matrix through real browser
+  // fetch/XML parsing; no hardcoded matrix IDs or guessed alignment.
+  await p.evaluate(cam=>KARTE_V2_DEV.adapter().flyTo({...cam,duration:0}),cam);
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
+  provider.bildCache='public, max-age=600';provider.wmts='ok';
+  let vorWMTS=wmtsAnfragen.length,vorWMS=bildAnfragen.length;
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');
+  await settled();await status(' · WMTS · ');
+  let requests=wmtsAnfragen.slice(vorWMTS);
+  assert.equal(requests.filter(x=>x.request==='GetCapabilities').length,1,'one capabilities probe for concurrent tiles');
+  assert.ok(requests.some(x=>x.request==='GetTile'),'compatible WMTS actually used');
+  assert.equal(bildAnfragen.length,vorWMS,'no WMS request for verified tile grid');
+  for(const a of requests.filter(x=>x.request==='GetTile')){
+    const q=a.params,z=Number(q.TILEMATRIX.split(':')[1]);
+    assert.equal(q.LAYER,'truedop_2024');assert.equal(q.TILEMATRIXSET,'fixture');
+    assert.equal(q.FORMAT,'image/png');assert.equal(q.STYLE,'default');
+    assert.ok(z>=10&&z<=20&&Number(q.TILEROW)>=0&&Number(q.TILEROW)<2**z&&Number(q.TILECOL)>=0&&Number(q.TILECOL)<2**z);
+    assert.ok(!q.key&&!a.referer);
+  }
+  await p.click('#k-v2-shadow');await status('Shadow bereit');await providerDrain();
+  vorWMTS=wmtsAnfragen.length;
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await settled();
+  assert.equal(wmtsAnfragen.slice(vorWMTS).filter(x=>x.request==='GetTile').length,0,'fresh WMTS bytes reused across vector switch');
+  assert.equal(bildAnfragen.length,vorWMS);
+  assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+  for(const mode of ['falschesRaster','tileFehler','xmlFehler']){
+    await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
+    provider.wmts=mode;vorWMS=bildAnfragen.length;vorWMTS=wmtsAnfragen.length;
+    await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await settled();
+    requests=wmtsAnfragen.slice(vorWMTS);
+    assert.equal(requests.filter(x=>x.request==='GetCapabilities').length,1);
+    assert.equal(requests.some(x=>x.request==='GetTile'),mode!=='falschesRaster');
+    assert.ok(bildAnfragen.length>vorWMS,'same dataset WMS fallback: '+mode);
+    assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+  }
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
+  provider.wmts='aus';provider.bildCache='no-store';
   assert.ok(bildAnfragen.every(a=>!new URL(a.url).searchParams.has('key')&&!a.referer));
   assert.ok(anfragen.every(a=>a.key===fixtureKey&&!a.referer));
 }).catch(e=>{console.error(e);process.exitCode=1;});

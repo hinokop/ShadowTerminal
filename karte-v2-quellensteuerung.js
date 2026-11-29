@@ -41,7 +41,7 @@
   }
   function rueckfall(c,grund){
     if(!aktiv(c)||!c.a||c.objektFehler)return;
-    const g=++c.generation;stop(c);hybridStop(c);c.rasterCache?.clear();c.modus='leer';c.phase='lokal-laden';c.lokalGrund=grund;c.bildQuelle=null;c.bildSourceId=null;c.key='';c.stilCache=null;c.stilKandidat=null;kachelReset(c);
+    const g=++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.clear();c.rasterCache?.clear();c.modus='leer';c.phase='lokal-laden';c.lokalGrund=grund;c.bildQuelle=null;c.bildSourceId=null;c.key='';c.stilCache=null;c.stilKandidat=null;kachelReset(c);
     knoepfe(c);gebaeudeKnoepfe(c);hinweis(c,'Lokaler Kartenstil wird wiederhergestellt.');
     try{c.a.setStyle(KARTE_V2_QUELLEN.leererStil());}
     catch(e){lokalFehler(c,'style',e);return;}
@@ -88,7 +88,7 @@
       bereich==='uebersicht'?'Weiter hineinzoomen.':
       c.kachelGeladen?'Bildkacheln geladen (seit Auswahl); tatsächliche Abdeckung visuell prüfen.':'Noch keine Bildkachel bestätigt.';
     const aufloesung=info.gsd>=1?info.gsd+' m':Math.round(info.gsd*100)+' cm';
-    hinweis(c,(c.modus==='hybrid'?'Hybrid · ':'')+info.name+' · '+info.aufnahme+' · nominal '+aufloesung+' · '+stand+
+    hinweis(c,(c.modus==='hybrid'?'Hybrid · ':'')+info.name+' · '+info.aufnahme+' · nominal '+aufloesung+' · '+(c.wmtsRouter?.status()?c.wmtsRouter.status()+' · ':'')+stand+
       (info.art==='Satellitenübersicht'?' Historische Übersicht, keine Gebäudedetailauflösung.':'')+
       (c.bildAusgefallen.length?' Automatischer Quellenrückfall.':'')+
       (c.kachelWarnung||c.ressourcenWarnung?' Teil-/Ladefehler.':'')+
@@ -131,7 +131,7 @@
     const rasterBleibt=!!(behalten&&id&&id===c.bildQuelle&&c.bildSourceId&&c.a.ready()&&!c.objektFehler&&
       !c.kachelWarnung&&!c.ressourcenWarnung&&!c.objektWarnung&&c.quellen.has(c.bildSourceId)&&
       c.map.getSource(c.bildSourceId)&&c.map.getLayer(Q.BILD_LAYER)?.source===c.bildSourceId);
-    ++c.generation;stop(c);if(!rasterBleibt)kachelReset(c);
+    ++c.generation;stop(c);if(!rasterBleibt){c.wmtsRouter?.stop();kachelReset(c);}
     c.key=c.hyb?.stil&&c.hyb.key===lokalKey()?c.hyb.key:'';c.stilCache=null;c.stilKandidat=null;
     c.bildQuelle=id;if(!rasterBleibt)c.bildSourceId=id?Q.BILD_ID+'-'+c.generation:null;
     if(id)c.quellen=new Set([c.bildSourceId]);
@@ -236,7 +236,7 @@
     if(!karteOnlineFreigegeben()){rueckfall(c,'Ohne Basiskarte · '+karteOnlineHinweis());return;}
     if(n==='luftbild'){bildWechseln(c,wieder);return;}
     if(n==='hybrid'){hybridWechseln(c,wieder,cache);return;}
-    hybridStop(c);
+    hybridStop(c);c.wmtsRouter?.stop();
     const key=lokalKey();
     if(!key){rueckfall(c,'Kein lokaler CARTO-Schlüssel');return;}
     const Q=KARTE_V2_QUELLEN, g=++c.generation;stop(c);kachelReset(c);

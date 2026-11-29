@@ -49,7 +49,7 @@ async function run(name,scenario){
  try{
   const p=await b.newPage({viewport:{width:1500,height:1100},reducedMotion:'reduce'});p.setDefaultTimeout(25000);
   await p.addInitScript(()=>{Element.prototype.requestFullscreen=function(){return Promise.resolve();};});
-  const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[];const provider={netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false,bildCache:'no-store'};p.on('pageerror',e=>errors.push(e.message));
+  const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[],wmtsAnfragen=[];const provider={wmts:'aus',netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false,bildCache:'no-store'};p.on('pageerror',e=>errors.push(e.message));
   const Q=require('../karte-v2-quellen');
   const tile='https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/{z}/{x}/{y}.mvt';
   // Leere, aber gültige MVT-Layer (Name buildings, Version 2, Extent 4096).
@@ -65,6 +65,27 @@ async function run(name,scenario){
     if(u.hostname==='api.open-meteo.com'){
       wetterAnfragen.push({lat:u.searchParams.get('latitude'),lon:u.searchParams.get('longitude')});
       return r.fulfill({json:{current:{temperature_2m:12,precipitation:0,weather_code:3,cloud_cover:80,wind_speed_10m:5,wind_direction_10m:90,wind_gusts_10m:6,visibility:20000,time:'2026-11-27T12:00'}},headers:{'access-control-allow-origin':'*'}});
+    }
+    if(['/services/wmts/truedop_2024','/mapproxy/dop20c_wmts/service','/geobasis/wmts_nw_dop'].includes(u.pathname)){
+      const request=u.searchParams.get('REQUEST');
+      wmtsAnfragen.push({host:u.hostname,request,params:Object.fromEntries(u.searchParams),referer:r.request().headers().referer||''});
+      const headers={'access-control-allow-origin':'*'};
+      if(provider.wmts==='aus'||u.pathname!=='/services/wmts/truedop_2024')return r.fulfill({status:404,headers});
+      if(request==='GetCapabilities'){
+        const world=20037508.342789244;
+        const matrices=Array.from({length:11},(_,i)=>{
+          const z=i+10,n=2**z,origin=provider.wmts==='falschesRaster'?'0 0':-world+' '+world;
+          return '<TileMatrix><ows:Identifier>grid:'+z+'</ows:Identifier><ScaleDenominator>'+2*world/(n*256*.00028)+'</ScaleDenominator><TopLeftCorner>'+origin+'</TopLeftCorner><TileWidth>256</TileWidth><TileHeight>256</TileHeight><MatrixWidth>'+n+'</MatrixWidth><MatrixHeight>'+n+'</MatrixHeight></TileMatrix>';
+        }).join('');
+        const xml='<Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" version="1.0.0"><Contents><Layer><ows:Identifier>truedop_2024</ows:Identifier><Style isDefault="true"><ows:Identifier>default</ows:Identifier></Style><Format>image/png</Format><TileMatrixSetLink><TileMatrixSet>fixture</TileMatrixSet></TileMatrixSetLink></Layer><TileMatrixSet><ows:Identifier>fixture</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG::3857</ows:SupportedCRS>'+matrices+'</TileMatrixSet></Contents></Capabilities>';
+        return r.fulfill({body:xml,contentType:'application/xml',headers});
+      }
+      if(request==='GetTile'){
+        if(provider.wmts==='tileFehler')return r.fulfill({status:500,headers});
+        if(provider.wmts==='xmlFehler')return r.fulfill({body:'<Exception/>',contentType:'application/xml',headers});
+        return r.fulfill({body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAAQMAAABmvDolAAAABlBMVEU/fFsAAABwZYnaAAAAH0lEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAvg0hAAABYOSdlwAAAABJRU5ErkJggg==",'base64'),contentType:'image/png',headers:{...headers,'cache-control':provider.bildCache}});
+      }
+      return r.fulfill({status:400,headers});
     }
     if(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','tiles.maps.eox.at'].includes(u.hostname)){
       bildAnfragen.push({url:u.href,referer:r.request().headers().referer||''});
@@ -86,7 +107,7 @@ async function run(name,scenario){
   };
   // Track actual outstanding provider requests, including aborted requests
   // from the preliminary raster-only hybrid style.
-  const providerHosts=new Set(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','tiles.maps.eox.at','basemaps.cartocdn.com','tiles.basemaps.cartocdn.com']);
+  const providerHosts=new Set(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','www.wmts.nrw.de','tiles.maps.eox.at','basemaps.cartocdn.com','tiles.basemaps.cartocdn.com']);
   const pendingProvider=new Set(),providerWaiters=new Set();
   p.on('request',req=>{if(providerHosts.has(new URL(req.url()).hostname))pendingProvider.add(req);});
   const providerDone=req=>{
@@ -192,7 +213,7 @@ async function run(name,scenario){
     assert.equal(await p.evaluate(id=>zielZugang(id)?.gesperrt,f.pin),true,'locked linked pin fixture');
     await p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
   };
-  await scenario({p,f,ka,kb,key,hit,click,ready,status,stilAbrufe,hybridBereit,providerDrain,anfragen,bildAnfragen,wetterAnfragen,provider,testKey,sperren});
+  await scenario({p,f,ka,kb,key,hit,click,ready,status,stilAbrufe,hybridBereit,providerDrain,anfragen,bildAnfragen,wetterAnfragen,wmtsAnfragen,provider,testKey,sperren});
   await p.close();
   assert.deepEqual(errors,[]);
  }finally{await b.close();}

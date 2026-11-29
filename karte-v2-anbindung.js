@@ -21,7 +21,8 @@
       }catch(e){}
       if(!rasterAktiv(c,url))return Promise.reject(new DOMException('Raster request cancelled','AbortError'));
       const cache=c.rasterCache||(c.rasterCache=KARTE_V2_QUELLEN.bildCache());
-      return cache.load(url,ac.signal,()=>rasterAktiv(c,url));
+      const router=c.wmtsRouter||(c.wmtsRouter=KARTE_V2_QUELLEN.wmtsRouter());
+      return router.load(c.bildQuelle,url,ac.signal,()=>rasterAktiv(c,url),cache);
     });
     rasterProtokoll=true;
   }
@@ -199,7 +200,7 @@
     else sitzungSichern(c);
     if(!c)return;
     clearTimeout(c.parkTimer);c.parkTimer=null;
-    ++c.generation;stop(c);hybridStop(c);c.rasterCache?.clear();c.rasterCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
+    ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.stop();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
     /* Ein Fehler beim Aufräumen darf die bestehende Anwendung nicht blockieren. */
     try{if(c.a)c.a.unmount();}catch(e){}
     try{if(c.map)c.map.remove();}catch(e){}

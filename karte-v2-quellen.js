@@ -311,6 +311,137 @@
       return raw.length===4&&raw.every(x=>x.trim()!=='')&&bb.every(x=>Number.isFinite(x)&&Math.abs(x)<=20037509)&&bb[0]<bb[2]&&bb[1]<bb[3];
     }catch(e){return false;}
   }
+  // W3f: officially published WMTS endpoints for exactly the existing
+  // datasets. The live capabilities must prove an XYZ-compatible grid.
+  // Never follow arbitrary resource URLs from XML, guess a CRS or stretch
+  // imagery from another projection. RLP stays WMS, EOX already WMTS.
+  const WMTS=Object.freeze({
+    berlin2024:{url:'https://gdi.berlin.de/services/wmts/truedop_2024',layer:'truedop_2024'},
+    brandenburg:{url:'https://isk.geobasis-bb.de/mapproxy/dop20c_wmts/service',layer:'bebb_dop20c'},
+    nrw:{url:'https://www.wmts.nrw.de/geobasis/wmts_nw_dop',layer:'nw_dop_rgb'}
+  });
+  const WORLD=20037508.342789244, WMTS_NS='http://www.opengis.net/wmts/1.0',OWS_NS='http://www.opengis.net/ows/1.1';
+  function wmtsMatrix(id,xml,Parser=globalThis.DOMParser){
+    if(!Object.hasOwn(WMTS,id)||typeof xml!=='string'||xml.length>2000000||/<!DOCTYPE|<!ENTITY/i.test(xml)||typeof Parser!=='function')return null;
+    const doc=new Parser().parseFromString(xml,'application/xml'),root=doc.documentElement;
+    if(root?.namespaceURI!==WMTS_NS||root.localName!=='Capabilities'||root.getAttribute('version')!=='1.0.0')return null;
+    const children=(e,n,ns=WMTS_NS)=>Array.from(e?.children||[]).filter(x=>x.localName===n&&x.namespaceURI===ns);
+    const child=(e,n,ns)=>children(e,n,ns)[0];
+    const value=(e,n,ns)=>child(e,n,ns)?.textContent.trim()||'';
+    const ident=e=>value(e,'Identifier',OWS_NS);
+    const safe=v=>typeof v==='string'&&v.length>0&&v.length<=160&&/^[a-zA-Z0-9_.:+-]+$/.test(v);
+    const contents=child(root,'Contents'),layers=children(contents,'Layer');
+    const exact=layers.filter(e=>ident(e)===WMTS[id].layer);
+    // Only the named dataset or a single unambiguous layer of its
+    // dedicated official endpoint; never choose among unrelated layers.
+    const layer=exact.length===1?exact[0]:exact.length===0&&layers.length===1?layers[0]:null;
+    if(!layer||!safe(ident(layer))||children(layer,'Dimension').length)return null;
+    const styles=children(layer,'Style'),defaults=styles.filter(e=>['true','1'].includes(e.getAttribute('isDefault')));
+    const style=defaults.length===1?ident(defaults[0]):defaults.length===0&&styles.length===1?ident(styles[0]):'';
+    const formats=children(layer,'Format').map(e=>e.textContent.trim());
+    const prefer=id==='brandenburg'?'image/jpeg':'image/png',format=[prefer,'image/png','image/jpeg'].find(f=>formats.includes(f));
+    if(!safe(style)||!format)return null;
+    const sets=children(contents,'TileMatrixSet');
+    const options=[];
+    for(const link of children(layer,'TileMatrixSetLink')){
+      const setId=value(link,'TileMatrixSet'),matches=sets.filter(e=>ident(e)===setId);
+      if(!safe(setId)||matches.length!==1)continue;
+      const set=matches[0],crs=value(set,'SupportedCRS',OWS_NS);
+      if(!/^(?:EPSG:3857|urn:ogc:def:crs:EPSG:[^:]*:3857|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/0\/3857)$/i.test(crs))continue;
+      const limits=child(link,'TileMatrixSetLimits'),matrix=new Map();
+      for(const m of children(set,'TileMatrix')){
+        const key=ident(m),width=Number(value(m,'MatrixWidth')),height=Number(value(m,'MatrixHeight'));
+        const z=Math.log2(width),scale=Number(value(m,'ScaleDenominator'));
+        const origin=value(m,'TopLeftCorner').split(/\s+/).map(Number);
+        if(!safe(key)||!Number.isInteger(z)||z<0||z>22||height!==width||Number(value(m,'TileWidth'))!==256||Number(value(m,'TileHeight'))!==256||
+          origin.length!==2||!origin.every(Number.isFinite)||Math.abs(origin[0]+WORLD)>.1||Math.abs(origin[1]-WORLD)>.1||
+          !Number.isFinite(scale)||Math.abs(scale*.00028*256*width/(2*WORLD)-1)>1e-8||matrix.has(z))continue;
+        let range=[0,width-1,0,width-1];
+        if(limits){
+          const lim=children(limits,'TileMatrixLimits').filter(e=>value(e,'TileMatrix')===key);
+          if(lim.length!==1)continue;
+          const values=['MinTileCol','MaxTileCol','MinTileRow','MaxTileRow'].map(k=>value(lim[0],k));
+          if(values.some(v=>!(/^\d+$/.test(v))))continue;
+          range=values.map(Number);
+          if(range.some(v=>v<0||v>=width)||range[0]>range[1]||range[2]>range[3])continue;
+        }
+        matrix.set(z,{key,range});
+      }
+      if(matrix.size)options.push({setId,matrix});
+    }
+    options.sort((a,b)=>b.matrix.size-a.matrix.size||a.setId.localeCompare(b.setId));
+    if(!options.length)return null;
+    return {layer:ident(layer),style,format,...options[0]};
+  }
+  function wmtsKachel(id,url,plan){
+    if(!plan||!Object.hasOwn(WMTS,id)||!bildKachelURL(id,url))return null;
+    const bb=new URL(url).searchParams.get('bbox').split(',').map(Number);
+    const z=Math.round(Math.log2(2*WORLD/(bb[2]-bb[0]))),n=2**z,m=plan.matrix.get(z);
+    if(!m)return null;
+    const span=2*WORLD/n,x=Math.round((bb[0]+WORLD)/span),y=Math.round((WORLD-bb[3])/span);
+    if(!Number.isInteger(x)||!Number.isInteger(y)||x<m.range[0]||x>m.range[1]||y<m.range[2]||y>m.range[3])return null;
+    const expected=[-WORLD+x*span,WORLD-(y+1)*span,-WORLD+(x+1)*span,WORLD-y*span];
+    if(bb.some((v,i)=>Math.abs(v-expected[i])>Math.min(.01,span*1e-5)))return null;
+    const u=new URL(WMTS[id].url);
+    for(const [k,v] of Object.entries({SERVICE:'WMTS',VERSION:'1.0.0',REQUEST:'GetTile',LAYER:plan.layer,STYLE:plan.style,FORMAT:plan.format,TILEMATRIXSET:plan.setId,TILEMATRIX:m.key,TILEROW:y,TILECOL:x}))u.searchParams.set(k,String(v));
+    return u.href;
+  }
+  // One bounded capabilities probe per active source selection. A negative
+  // result is sticky until the next selection; no speculative provider
+  // queries, no new requests while parked/offline. A failed tile uses the
+  // original WMS URL, not a different dataset or guessed coordinates.
+  function wmtsRouter(){
+    let current=null;
+    const cooldown=new Map();
+    function stop(){const old=current;current=null;old?.abort.abort();}
+    function clear(){stop();cooldown.clear();}
+    const status=()=>current?.stand||'';
+    async function load(id,url,signal,allowed,cache){
+      const valid=()=>!signal?.aborted&&allowed();
+      const cancelled=()=>new DOMException('Raster request cancelled','AbortError');
+      if(!valid())throw cancelled();
+      if(!Object.hasOwn(WMTS,id))return cache.load(url,signal,allowed);
+      if(current?.id!==id){
+        stop();
+        const c={id,abort:new AbortController(),failed:false,stand:'WMTS-Prüfung'};current=c;
+        // A missing/incompatible endpoint should not add 3.5 seconds to
+        // every subsequent style switch. Retain only the negative decision,
+        // never the response body. Explicit offline revocation clears it.
+        c.plan=(cooldown.get(id)||0)>Date.now()?Promise.resolve(null):(async()=>{
+          const timer=setTimeout(()=>c.abort.abort(),3500);
+          try{
+            const u=new URL(WMTS[id].url);u.searchParams.set('SERVICE','WMTS');u.searchParams.set('REQUEST','GetCapabilities');u.searchParams.set('VERSION','1.0.0');
+            const r=await fetch(u.href,{signal:c.abort.signal,cache:'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
+            if(!r.ok||Number(r.headers.get('content-length'))>2000000)return null;
+            return wmtsMatrix(id,await r.text());
+          }catch(e){return null;}finally{clearTimeout(timer);}
+        })();
+      }
+      const c=current,plan=await c.plan;
+      if(!valid()||current!==c)throw cancelled();
+      if(!plan&&(cooldown.get(id)||0)<=Date.now())cooldown.set(id,Date.now()+120000);
+      const target=!c.failed&&wmtsKachel(id,url,plan);
+      if(!target)c.stand=plan&&!c.failed?'WMS (Kachelmatrix nicht passend)':'WMS (WMTS nicht verfügbar)';
+      if(target){
+        const ac=new AbortController(),abort=()=>ac.abort();
+        signal?.addEventListener('abort',abort,{once:true});
+        c.abort.signal.addEventListener('abort',abort,{once:true});
+        if(signal?.aborted||c.abort.signal.aborted)abort();
+        const timer=setTimeout(abort,8000);
+        try{
+          const result=await cache.load(target,ac.signal,()=>valid()&&current===c,true);
+          if(!c.failed)c.stand='WMTS';return result;
+        }catch(e){
+          if(!valid()||current!==c)throw cancelled();
+          c.failed=true;c.stand='WMS (WMTS-Kachelfehler)';cooldown.set(id,Date.now()+120000);
+        }finally{
+          clearTimeout(timer);signal?.removeEventListener('abort',abort);c.abort.signal.removeEventListener('abort',abort);
+        }
+      }
+      return cache.load(url,signal,allowed);
+    }
+    return Object.freeze({load,stop,clear,status});
+  }
   // HTTP-fresh, explicitly requested raster responses only. This small LRU
   // lives on the active map context, not in localStorage/IndexedDB/disk.
   // Cache-Control/Expires are CORS-safelisted. No implicit freshness or
@@ -335,7 +466,7 @@
       return Number.isFinite(bis)?Math.min(bis,start+600000):0;
     }
     const abbruch=()=>new DOMException('Raster request cancelled','AbortError');
-    async function load(url,signal,erlaubt){
+    async function load(url,signal,erlaubt,striktesBild=false){
       const gueltig=()=>!signal?.aborted&&erlaubt();
       if(!gueltig())throw abbruch();
       const start=jetzt(),g=epoch;verfallen(start);
@@ -347,6 +478,12 @@
       const r=await fetcher(url,{signal,cache:'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
       if(!r.ok)throw Error('Raster response unavailable');
       const data=await r.arrayBuffer();
+      if(striktesBild){
+        const a=new Uint8Array(data),mime=r.headers.get('content-type')||'';
+        const png=/^image\/png(?:\s*;|$)/i.test(mime)&&a.length>=24&&[137,80,78,71,13,10,26,10].every((v,i)=>a[i]===v)&&new DataView(data).getUint32(16)===256&&new DataView(data).getUint32(20)===256;
+        const jpg=/^image\/jpeg(?:\s*;|$)/i.test(mime)&&a.length>4&&a[0]===255&&a[1]===216&&a[a.length-2]===255&&a[a.length-1]===217;
+        if(!png&&!jpg)throw Error('WMTS image unavailable');
+      }
       if(g!==epoch||!gueltig())throw abbruch();
       const t=jetzt(),bis=frist(r.headers,start);
       // Do not change MapLibre's handling of valid images with unusual
@@ -361,7 +498,7 @@
     }
     return Object.freeze({load,clear,drop});
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildStil, hybridStil, bildKachelURL, bildCache, BILD_ID, BILD_LAYER });
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildStil, hybridStil, bildKachelURL, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
