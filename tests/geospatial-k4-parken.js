@@ -17,8 +17,9 @@ run('W3a lokaler Kartenlebenszyklus',async({p,f,kb,ready,anfragen,bildAnfragen,w
     await p.waitForFunction(()=>__parkMap.loaded()&&__parkMap.areTilesLoaded()&&!__parkMap.isMoving());
     await providerDrain();
   };
-  const verlassen=async()=>{
-    await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'dossier'}));
+  const verlassen=async(reiter=false)=>{
+    if(reiter)await p.click('#ktab-protokoll');
+    else await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'dossier'}));
     assert.equal(await p.locator('#k-v2-map').count(),0);
     assert.equal(await p.locator('#k-v2-geparkt').count(),1);
     assert.equal(await p.evaluate(()=>KARTE_V2_DEV.adapter()===null&&!__parkAdapter.ready()&&__parkAdapter.hitTest([0,0])===null&&
@@ -38,6 +39,9 @@ run('W3a lokaler Kartenlebenszyklus',async({p,f,kb,ready,anfragen,bildAnfragen,w
   assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
   await p.waitForFunction(key=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===key;},kb);
   assert.equal(await p.evaluate(()=>{const a=KARTE_V2_DEV.adapter();return a.hitTest(a.project([52.5,13.4]))===null&&a.hitTest(a.project([52.505,13.395]))===null;}),true,'locked data absent on return');
+  await beobachten();await fertig();await verlassen(true);
+  await p.click('#ktab-karte');await ready();
+  assert.equal(await p.evaluate(()=>__parkMap.getContainer()===$('k-v2-map')&&__parkEntfernt===0&&KARTE_V2_DEV.adapter()!==__parkAdapter),true,'local protocol tab retains map');
   await beobachten();await fertig();await verlassen();
   // A newer authoritative working state must destroy the parked instance.
   await p.evaluate(()=>{asAnwenden({modul:'karte',karte:{lat:52.54,lon:13.46,zoom:15.5}});renderModule();});

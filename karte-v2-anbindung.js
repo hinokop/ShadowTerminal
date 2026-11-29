@@ -297,6 +297,13 @@
   function parkVerwerfen(){
     if(kontext?.geparkt)unmount();
   }
+  function parkEinstellungenPruefen(){
+    const c=kontext;
+    if(c?.geparkt&&c.modus!=='leer'&&
+       (!karteOnlineFreigegeben()||(c.parkKey&&c.parkKey!==lokalKey()))){
+      parkCacheVerwerfen();unmount(true,false);
+    }
+  }
   function bildOptionen(){
     const sel=$('k-v2-bildwahl');
     if(sel)for(const q of KARTE_V2_QUELLEN.bildListe())sel.appendChild(h('option',{value:q.id},q.name));
@@ -309,7 +316,8 @@
     // A newer explicit navigation or working state may not be overwritten
     // by a parked viewport. Rebuild normally if its camera differs.
     if(c.modus!=='leer'&&(c.parkKey&&c.parkKey!==lokalKey()||c.parkFrist<=Date.now()||parkFrist(c)===null)){parkCacheVerwerfen();return false;}
-    if(c.parkFehler||!z||!p||K.ansicht3d||karteAuftragsansicht()||
+    if(c.parkFehler){parkCacheVerwerfen();return false;}
+    if(!z||!p||K.ansicht3d||karteAuftragsansicht()||
        Math.abs(z.center[0]-p.center[0])>1e-8||Math.abs(z.center[1]-p.center[1])>1e-8||Math.abs(z.zoom-p.zoom)>1e-8)return false;
     try{
       clearTimeout(c.parkTimer);c.parkTimer=null;
@@ -399,6 +407,6 @@
   }
   /* Nur für die Entwicklungsansicht; Rückgabe der Adapterreferenz zur Prüfung
      tatsächlicher Treffer und des Lebenszyklus, kein zusätzlicher Datenbestand. */
-  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,modulVerlassen,parkVerwerfen,sync,mitte,kameraSetzen,zielBeimVerlassen,ansichtUmschalten,
+  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,sync,mitte,kameraSetzen,zielBeimVerlassen,ansichtUmschalten,
     get aktiviert(){return v2Aktiv();},get solo(){return solo&&v2Aktiv();},get rueckfall(){return rueckfall;},get rueckfallGrund(){return rueckfallGrund;},adapter:()=>aktiv(kontext)?kontext.a:null});
 })(window);

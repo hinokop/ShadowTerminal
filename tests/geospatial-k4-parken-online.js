@@ -87,6 +87,8 @@ run('W3b Online-Kartenlebenszyklus',async({p,f,kb,ready,status,hybridBereit,anfr
   assert.equal(await p.locator('#k-v2-geparkt').count(),1);
   const old=anfragen.length,key='K2C_ROTATED_W3+/k';
   await p.evaluate(k=>karteSchluesselWaehlen(k),key);
+  assert.equal(await p.evaluate(()=>__w3Removed),1,'key change destroys parked map immediately');
+  assert.equal(await p.locator('#k-v2-geparkt').count(),0);
   await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));await status('Shadow bereit');
   assert.equal(await p.evaluate(()=>__w3Removed),1);
   assert.equal(await p.locator('#k-v2-geparkt').count(),0);

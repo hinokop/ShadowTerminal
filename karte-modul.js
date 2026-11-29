@@ -51,6 +51,7 @@ function karteOnlineFreigegeben(){return VIEW.karte.onlineFreigabe===true&&!kart
 function karteOnlineFreigabeWaehlen(wert){
   if(typeof wert!=='boolean'||karteRueckfallOffline())return false;
   VIEW.karte.onlineFreigabe=wert;
+  if(typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.parkEinstellungenPruefen();
   return karteWahlSpeichern('online');
 }
 function karteOnlineHinweis(){
@@ -96,6 +97,7 @@ function karteSchluesselWaehlen(wert){
   // the optional local file. A key is not itself an online permission.
   K.cartoKey=k||karteDateiSchluessel();
   K.cartoKeyQuelle=k?'nutzer':K.cartoKey?'datei':'keine';
+  if(typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.parkEinstellungenPruefen();
   return karteWahlSpeichern('schluessel');
 }
 function karteSchluesselHinweis(){
@@ -2111,7 +2113,7 @@ function kartenReiter(aktiv) {
   kpAufraeumen();
   return h('div', { class: 'reiterleiste', role: 'tablist', 'aria-label': 'Bereiche der Karte' },
     [['karte', 'Lagekarte'], ['protokoll', kartenProtokollReiterText()]].map(function (x) {
-      return h('button', { type: 'button', role: 'tab', id: 'ktab-' + x[0], 'aria-selected': aktiv === x[0] ? 'true' : 'false', class: aktiv === x[0] ? 'reiter on' : 'reiter', onclick: function () { if (x[0] === 'protokoll' && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.zielBeimVerlassen(); VIEW.karte.reiter = x[0]; renderModule(); } }, x[1]);
+      return h('button', { type: 'button', role: 'tab', id: 'ktab-' + x[0], 'aria-selected': aktiv === x[0] ? 'true' : 'false', class: aktiv === x[0] ? 'reiter on' : 'reiter', onclick: function () { if (x[0] === 'protokoll' && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.modulVerlassen(); VIEW.karte.reiter = x[0]; renderModule(); } }, x[1]);
     }));
 }
 function kartenProtokollAnsicht() {
