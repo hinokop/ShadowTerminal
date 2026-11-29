@@ -2,6 +2,32 @@
 const assert=require('node:assert/strict');
 const {run}=require('./_geospatial-k2-anbindung');
 run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterAnfragen})=>{
+  // Center the real application camera on the linked fixture before the
+  // dense update. The comparison view has a different canvas extent from
+  // the standalone load fixture; no offscreen marker may satisfy this test.
+  const center=await p.evaluate(pinId=>{
+    const pin=PROFIL.pins.find(x=>x.id===pinId);
+    if(!pin)throw Error('missing linked fixture');
+    if(!KARTE_V2_DEV.kameraSetzen(pin.ll[0],pin.ll[1],16.5,false))throw Error('fixture camera not set');
+    return pin.ll.slice();
+  },f.pin);
+  const observe=()=>p.evaluate(()=>{
+    const a=KARTE_V2_DEV.adapter(),orig=maplibregl.Map.prototype.flyTo;
+    let map;
+    // Capture the real receiver without initiating another camera movement.
+    maplibregl.Map.prototype.flyTo=function(){map=this;return this;};
+    try{a.flyTo({});}finally{maplibregl.Map.prototype.flyTo=orig;}
+    if(!map)throw Error('real map not observed');window.__groupMap=map;
+  });
+  await observe();
+  await p.waitForFunction(()=>__groupMap.loaded()&&__groupMap.areTilesLoaded()&&!__groupMap.isMoving());
+  const fixtureProjection=await p.evaluate(ll=>{
+    const m=__groupMap,q=KARTE_V2_DEV.adapter().project(ll),canvas=m.getCanvas();
+    return {x:q.x,y:q.y,w:canvas.clientWidth,h:canvas.clientHeight,center:m.getCenter().toArray(),zoom:m.getZoom()};
+  },center);
+  assert.ok(fixtureProjection.w>56&&fixtureProjection.h>56&&
+    Math.abs(fixtureProjection.x-fixtureProjection.w/2)<1&&Math.abs(fixtureProjection.y-fixtureProjection.h/2)<1,
+    'dense fixture centered: '+JSON.stringify(fixtureProjection));
   const ids=await p.evaluate(pinId=>{
     const pin=PROFIL.pins.find(x=>x.id===pinId);
     if(!pin)throw Error('missing linked fixture');
@@ -12,33 +38,60 @@ run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterA
     }
     karteRendererDatenAktualisieren();return ids;
   },f.pin);
-  const observe=()=>p.evaluate(()=>{
-    const a=KARTE_V2_DEV.adapter(),orig=maplibregl.Map.prototype.flyTo;
-    let map;maplibregl.Map.prototype.flyTo=function(...args){map=this;return orig.apply(this,args);};
-    try{a.flyTo({...a.camera(),duration:0});}finally{maplibregl.Map.prototype.flyTo=orig;}
-    if(!map)throw Error('real map not observed');window.__groupMap=map;
-  });
+  const modelIds=await p.evaluate(()=>karteRenderModell().marker.map(x=>x.id));
+  assert.ok(ids.every(id=>modelIds.includes(id))&&modelIds.includes(f.pin),'all authorized fixture pins in actual model');
   const locate=async id=>{
     await observe();
-    await p.waitForFunction(id=>{
-      const a=KARTE_V2_DEV.adapter(),map=__groupMap,R=KARTE_V2_RENDERER;
-      if(!a?.ready()||!map.loaded()||!map.areTilesLoaded()||map.isMoving())return false;
-      const model=karteRenderModell(),marker=model.marker.find(x=>x.id===id);
-      if(!marker)return false;
+    await p.locator('#k-v2-map canvas.maplibregl-canvas').scrollIntoViewIfNeeded();
+    const planned=await p.evaluate(id=>{
+      const map=__groupMap,R=KARTE_V2_RENDERER,model=karteRenderModell(),marker=model.marker.find(x=>x.id===id);
+      if(!marker)return {error:'marker missing in authorized model',markers:model.marker.length};
+      const canvas=map.getCanvas(),q=map.project([marker.ll[1],marker.ll[0]]);
       const layout=R.entflechten(R.daten(model).quellen,map);
       const group=layout.gruppen.features.find(g=>JSON.parse(g.properties.gruppenKey).includes(marker.renderKey));
-      if(!group)return false;
-      const q=map.project(group.geometry.coordinates);
-      const h=a.hitTest(q);return h?.art==='gruppe'&&h.gruppenKey===group.properties.gruppenKey;
+      return {marker:marker.renderKey,position:[q.x,q.y],extent:[canvas.clientWidth,canvas.clientHeight],
+        center:map.getCenter().toArray(),zoom:map.getZoom(),groups:layout.gruppen.features.length,
+        group:group?{key:group.properties.gruppenKey,count:group.properties.anzahl}:null};
     },id);
-    await p.locator('#k-v2-map canvas.maplibregl-canvas').scrollIntoViewIfNeeded();
-    return p.evaluate(id=>{
-      const a=KARTE_V2_DEV.adapter(),map=__groupMap,R=KARTE_V2_RENDERER,m=karteRenderModell(),key=m.marker.find(x=>x.id===id).renderKey;
-      const g=R.entflechten(R.daten(m).quellen,map).gruppen.features.find(x=>JSON.parse(x.properties.gruppenKey).includes(key));
+    assert.ok(planned.group&&planned.group.count>=45,'expected visible dense layout: '+JSON.stringify(planned));
+    try{
+      await p.waitForFunction(key=>{
+        const a=KARTE_V2_DEV.adapter(),map=__groupMap;
+        if(!a?.ready()||!map.loaded()||!map.areTilesLoaded()||map.isMoving())return false;
+        // Use the actually submitted source rather than recomputing layout
+        // every polling frame. The registry and actual rendered hit must
+        // both agree with the independent planned membership.
+        const data=map.getSource('shadow-v2-gruppen')?.serialize().data;
+        const group=data?.features?.find(g=>g.properties.gruppenKey===key);
+        if(!group||!a.gruppe(key))return false;
+        const h=a.hitTest(map.project(group.geometry.coordinates));
+        return h?.art==='gruppe'&&h.gruppenKey===key;
+      },planned.group.key);
+    }catch(e){
+      const diagnose=await p.evaluate(key=>{
+        const a=KARTE_V2_DEV.adapter(),m=__groupMap,source=m.getSource('shadow-v2-gruppen');
+        const groups=source?.serialize().data?.features||[];
+        const expected=groups.find(g=>g.properties.gruppenKey===key);
+        const point=expected?m.project(expected.geometry.coordinates):null;
+        const rendered=m.getLayer('shadow-v2-gruppe')?m.queryRenderedFeatures({layers:['shadow-v2-gruppe']}):[];
+        const registry=a?.gruppe(key),hit=point&&a?.hitTest(point);
+        return {ready:a?.ready(),loaded:m.loaded(),tilesLoaded:m.areTilesLoaded(),moving:m.isMoving(),
+          sourceGroups:groups.map(g=>({count:g.properties.anzahl,key:g.properties.gruppenKey})),
+          renderedGroups:rendered.map(g=>({count:g.properties.anzahl,key:g.properties.gruppenKey,type:typeof g.properties.gruppenKey})),
+          registeredCount:registry?.anzahl??null,hit:hit?.art??null,hitCount:hit?.anzahl??null,
+          status:$('k-v2-status')?.textContent};
+      },planned.group.key);
+      throw Error('dense rendered hit missing: '+JSON.stringify({planned,diagnose}),{cause:e});
+    }
+    return p.evaluate(key=>{
+      const a=KARTE_V2_DEV.adapter(),map=__groupMap;
+      const g=map.getSource('shadow-v2-gruppen').serialize().data.features.find(x=>x.properties.gruppenKey===key);
       const q=map.project(g.geometry.coordinates),r=map.getCanvas().getBoundingClientRect();
-      if(document.elementFromPoint(r.left+q.x,r.top+q.y)!==map.getCanvas())throw Error('group target obscured');
-      return {point:[r.left+q.x,r.top+q.y],key:g.properties.gruppenKey,ids:a.gruppe(g.properties.gruppenKey).mitglieder.map(x=>x.id)};
-    },id);
+      if(document.elementFromPoint(r.left+q.x,r.top+q.y)!==map.getCanvas())throw Error('group target obscured: '+JSON.stringify({x:r.left+q.x,y:r.top+q.y,element:document.elementFromPoint(r.left+q.x,r.top+q.y)?.id}));
+      const h=a.hitTest(q);
+      if(h?.gruppenKey!==key)throw Error('group changed before click');
+      return {point:[r.left+q.x,r.top+q.y],key,ids:h.mitglieder.map(x=>x.id)};
+    },planned.group.key);
   };
   const open=async id=>{
     const g=await locate(id);await p.mouse.click(...g.point);
