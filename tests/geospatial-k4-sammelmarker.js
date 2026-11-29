@@ -28,7 +28,7 @@ run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterA
   assert.ok(fixtureProjection.w>56&&fixtureProjection.h>56&&
     Math.abs(fixtureProjection.x-fixtureProjection.w/2)<1&&Math.abs(fixtureProjection.y-fixtureProjection.h/2)<1,
     'dense fixture centered: '+JSON.stringify(fixtureProjection));
-  const ids=await p.evaluate(pinId=>{
+  const fixture=await p.evaluate(pinId=>{
     const pin=PROFIL.pins.find(x=>x.id===pinId);
     if(!pin)throw Error('missing linked fixture');
     const ids=[];
@@ -36,8 +36,15 @@ run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterA
       const id='PIN-'+(900+i);ids.push(id);
       PROFIL.pins.push({id,name:'Dichte Probe '+i,ll:pin.ll.slice(),zwecke:[],umgebung:{},notiz:'',t:nowIso()});
     }
-    karteRendererDatenAktualisieren();return ids;
+    // Exercise the real legacy SVG renderer against the shared model. It
+    // must never leak its visual fan-out into another renderer's input.
+    const model=karteRenderModell(),before=JSON.stringify(model);
+    zeichneKarte($('k-svg'),model);
+    const unchanged=JSON.stringify(model)===before;
+    karteRendererDatenAktualisieren();return {ids,unchanged};
   },f.pin);
+  assert.equal(fixture.unchanged,true,'SVG rendering preserves the shared authoritative model');
+  const {ids}=fixture;
   const modelIds=await p.evaluate(()=>karteRenderModell().marker.map(x=>x.id));
   assert.ok(ids.every(id=>modelIds.includes(id))&&modelIds.includes(f.pin),'all authorized fixture pins in actual model');
   const locate=async id=>{
@@ -90,6 +97,12 @@ run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterA
       if(document.elementFromPoint(r.left+q.x,r.top+q.y)!==map.getCanvas())throw Error('group target obscured: '+JSON.stringify({x:r.left+q.x,y:r.top+q.y,element:document.elementFromPoint(r.left+q.x,r.top+q.y)?.id}));
       const h=a.hitTest(q);
       if(h?.gruppenKey!==key)throw Error('group changed before click');
+      const model=karteRenderModell();
+      const trueCoordinates=h.mitglieder.every(x=>{
+        const m=model.marker.find(m=>m.renderKey===x.renderKey);
+        return m&&m.ll[0]===x.ll[0]&&m.ll[1]===x.ll[1];
+      });
+      if(!trueCoordinates)throw Error('group registry must retain authoritative coordinates');
       return {point:[r.left+q.x,r.top+q.y],key,ids:h.mitglieder.map(x=>x.id)};
     },planned.group.key);
   };

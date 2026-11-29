@@ -677,7 +677,9 @@ function zeichneKarte(svg, renderModell) {
     kids.push(s('circle', { cx: cx, cy: cy, r: r, class: 'k-fenster-fl ' + w.zustand }), s('circle', { cx: cx, cy: cy, r: r, class: 'k-fenster ' + w.zustand }, s('title', null, w.id + ' ' + w.titel + ' (' + w.zustand + ')')));
   });
   /* Markierungen und Verbindungen */
-  const modell = renderModell || karteRenderModell(), marker = modell.marker, def = karteAuftragsansicht(), pos = {};
+  /* SVG-Entflechtung darf den gemeinsamen autorisierten Snapshot nicht verändern.
+     Nur die lokalen Zeichenkopien erhalten llV/llW und verschobene Koordinaten. */
+  const modell = renderModell || karteRenderModell(), marker = modell.marker.map(m => ({ ...m, ll: m.ll.slice() })), def = karteAuftragsansicht(), pos = {};
   const ci = def && STATE.agent.checkin && STATE.agent.checkin.standortId, zielpersonen = def ? zielpersonenListe() : [];
   /* Markierungen, die sich überdecken, werden auf einem kleinen Kreis aufgefächert; ein Leitstrich führt zur wahren Lage */
   { const gruppen = [];
