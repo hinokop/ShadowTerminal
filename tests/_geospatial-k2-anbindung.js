@@ -49,7 +49,7 @@ async function run(name,scenario){
  try{
   const p=await b.newPage({viewport:{width:1500,height:1100},reducedMotion:'reduce'});p.setDefaultTimeout(25000);
   await p.addInitScript(()=>{Element.prototype.requestFullscreen=function(){return Promise.resolve();};});
-  const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[];const provider={netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false};p.on('pageerror',e=>errors.push(e.message));
+  const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[];const provider={netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false,bildCache:'no-store'};p.on('pageerror',e=>errors.push(e.message));
   const Q=require('../karte-v2-quellen');
   const tile='https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/{z}/{x}/{y}.mvt';
   // Leere, aber gültige MVT-Layer (Name buildings, Version 2, Extent 4096).
@@ -69,7 +69,7 @@ async function run(name,scenario){
     if(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','tiles.maps.eox.at'].includes(u.hostname)){
       bildAnfragen.push({url:u.href,referer:r.request().headers().referer||''});
       if(provider.bildFehler||(provider.berlinFehler&&u.hostname==='gdi.berlin.de'))return r.fulfill({status:500,body:'fixture',headers:{'access-control-allow-origin':'*'}});
-      return r.fulfill({body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAAQMAAABmvDolAAAABlBMVEU/fFsAAABwZYnaAAAAH0lEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAvg0hAAABYOSdlwAAAABJRU5ErkJggg==','base64'),contentType:'image/png',headers:{'access-control-allow-origin':'*','cache-control':'no-store'}});
+      return r.fulfill({body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAAQMAAABmvDolAAAABlBMVEU/fFsAAABwZYnaAAAAH0lEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAvg0hAAABYOSdlwAAAABJRU5ErkJggg==','base64'),contentType:'image/png',headers:{'access-control-allow-origin':'*','cache-control':provider.bildCache}});
     }
     if(bare===Q.stil('voyager')||bare===Q.stil('dunkel')){
       anfragen.push({art:'stil',key:u.searchParams.get('key'),referer:r.request().headers().referer||''});

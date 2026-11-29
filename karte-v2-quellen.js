@@ -289,7 +289,79 @@
     raster.layers.push(...linien,...texte);
     return raster;
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildStil, hybridStil, BILD_ID, BILD_LAYER });
+  // W3e: exactly the configured public raster endpoints, never arbitrary
+  // URLs, vector resources, credentials or application object data.
+  function bildKachelURL(id,url){
+    if(!Object.hasOwn(BILDQUELLEN,id)||typeof url!=='string')return false;
+    try{
+      const u=new URL(url),q=new URL(BILDQUELLEN[id].url);
+      if(u.protocol!=='https:'||u.origin!==q.origin||u.username||u.password||u.hash)return false;
+      if(id==='sentinel2016'){
+        const m=u.pathname.match(/^\/wmts\/1\.0\.0\/s2cloudless_3857\/default\/g\/(\d+)\/(\d+)\/(\d+)\.jpg$/);
+        if(!m||u.search)return false;
+        const [z,y,x]=m.slice(1).map(Number);
+        return z>=0&&z<=14&&x>=0&&y>=0&&x<2**z&&y<2**z;
+      }
+      if(u.pathname!==q.pathname||[...u.searchParams].length!==[...q.searchParams].length)return false;
+      for(const [k,v] of q.searchParams){
+        if(u.searchParams.getAll(k).length!==1)return false;
+        if(k!=='bbox'&&u.searchParams.get(k)!==v)return false;
+      }
+      const raw=u.searchParams.get('bbox')?.split(',')||[],bb=raw.map(Number);
+      return raw.length===4&&raw.every(x=>x.trim()!=='')&&bb.every(x=>Number.isFinite(x)&&Math.abs(x)<=20037509)&&bb[0]<bb[2]&&bb[1]<bb[3];
+    }catch(e){return false;}
+  }
+  // HTTP-fresh, explicitly requested raster responses only. This small LRU
+  // lives on the active map context, not in localStorage/IndexedDB/disk.
+  // Cache-Control/Expires are CORS-safelisted. No implicit freshness or
+  // serving stale/no-store/no-cache responses. Native HTTP revalidation
+  // still applies to misses. Never prefetch or retry in the background.
+  function bildCache({jetzt=Date.now,fetcher=(...a)=>fetch(...a),maxBytes=64*1024*1024,maxTiles=192}={}){
+    const tiles=new Map();let bytes=0,epoch=0;
+    function entfernen(k){const e=tiles.get(k);if(e){bytes-=e.data.byteLength;tiles.delete(k);}}
+    function drop(){tiles.clear();bytes=0;}
+    function clear(){drop();epoch++;}
+    function verfallen(t){for(const [k,e] of tiles)if(e.bis<=t+1000)entfernen(k);}
+    function frist(headers,start){
+      const cc=headers.get('cache-control')||'';
+      if(/(?:^|,)\s*(?:no-store|no-cache|private)\b/i.test(cc)||headers.get('vary')?.trim()==='*'||/no-cache/i.test(headers.get('pragma')||''))return 0;
+      const ma=[...cc.matchAll(/(?:^|,)\s*max-age\s*=\s*"?(\d+)"?\s*(?=,|$)/gi)];
+      if(ma.length>1)return 0;
+      const alter=Number(headers.get('age')||0),datum=Date.parse(headers.get('date')||'');
+      if(!Number.isFinite(alter)||alter<0)return 0;
+      const exp=Date.parse(headers.get('expires')||'');
+      let bis=ma.length?Math.min(start,Number.isFinite(datum)?datum:start)+Number(ma[0][1])*1000-alter*1000:exp;
+      if(Number.isFinite(exp))bis=Math.min(bis,exp);
+      return Number.isFinite(bis)?Math.min(bis,start+600000):0;
+    }
+    const abbruch=()=>new DOMException('Raster request cancelled','AbortError');
+    async function load(url,signal,erlaubt){
+      const gueltig=()=>!signal?.aborted&&erlaubt();
+      if(!gueltig())throw abbruch();
+      const start=jetzt(),g=epoch;verfallen(start);
+      const hit=tiles.get(url);
+      if(hit){
+        tiles.delete(url);tiles.set(url,hit);
+        return {data:hit.data.slice(0),cacheControl:'max-age='+Math.floor((hit.bis-start)/1000),expires:new Date(hit.bis).toUTCString()};
+      }
+      const r=await fetcher(url,{signal,cache:'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
+      if(!r.ok)throw Error('Raster response unavailable');
+      const data=await r.arrayBuffer();
+      if(g!==epoch||!gueltig())throw abbruch();
+      const t=jetzt(),bis=frist(r.headers,start);
+      // Do not change MapLibre's handling of valid images with unusual
+      // MIME metadata. Such responses simply bypass the extra RAM cache.
+      if(/^image\/(?:png|jpeg|jpg|webp)(?:\s*;|$)/i.test(r.headers.get('content-type')||'')&&
+         bis>t+1000&&data.byteLength>0&&data.byteLength<=Math.min(maxBytes,2*1024*1024)){
+        verfallen(t);entfernen(url);
+        while(tiles.size&&(tiles.size>=maxTiles||bytes+data.byteLength>maxBytes))entfernen(tiles.keys().next().value);
+        if(maxTiles>0&&data.byteLength<=maxBytes){tiles.set(url,{data:data.slice(0),bis});bytes+=data.byteLength;}
+      }
+      return {data,cacheControl:r.headers.get('cache-control'),expires:r.headers.get('expires')};
+    }
+    return Object.freeze({load,clear,drop});
+  }
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildStil, hybridStil, bildKachelURL, bildCache, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

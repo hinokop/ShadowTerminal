@@ -26,6 +26,7 @@
     const id=e.tile.tileID?.key;
     if(id!==undefined)c.kachelFehler.set(e.sourceId+':'+id,jetzt);
     c.kachelWarnung=true;
+    if(c.phase==='bild'&&e.sourceId===c.bildSourceId)c.rasterCache?.drop();
     hinweis(c,namen[c.modus]+' · einzelne Kacheln nicht verfügbar.');
     return true;
   }
@@ -40,7 +41,7 @@
   }
   function rueckfall(c,grund){
     if(!aktiv(c)||!c.a||c.objektFehler)return;
-    const g=++c.generation;stop(c);hybridStop(c);c.modus='leer';c.phase='lokal-laden';c.lokalGrund=grund;c.bildQuelle=null;c.bildSourceId=null;c.key='';c.stilCache=null;c.stilKandidat=null;kachelReset(c);
+    const g=++c.generation;stop(c);hybridStop(c);c.rasterCache?.clear();c.modus='leer';c.phase='lokal-laden';c.lokalGrund=grund;c.bildQuelle=null;c.bildSourceId=null;c.key='';c.stilCache=null;c.stilKandidat=null;kachelReset(c);
     knoepfe(c);gebaeudeKnoepfe(c);hinweis(c,'Lokaler Kartenstil wird wiederhergestellt.');
     try{c.a.setStyle(KARTE_V2_QUELLEN.leererStil());}
     catch(e){lokalFehler(c,'style',e);return;}
@@ -103,12 +104,36 @@
       c.hyb.bildManuellFehler=true;bildAktualisieren(c,true);
     }else rueckfall(c,grund);
   }
-  function bildAktualisieren(c,erzwingen=false){
+  // A verified, still-installed raster can remain visible while only
+  // its hybrid overlay is installed/removed. Never touch private layers.
+  // For a pending/unavailable style retain the normal full rebuild path.
+  function bildOverlayAnwenden(c,stil){
+    const map=c.map,alt=map.getStyle();
+    const ids=new Set(Object.keys(alt.sources).filter(id=>id.startsWith('shadow-v2-hybrid-')));
+    const neu=Object.keys(stil.sources).filter(id=>id.startsWith('shadow-v2-hybrid-'));
+    const layer=stil.layers.filter(l=>neu.includes(l.source));
+    const privat=new Set(KARTE_V2_RENDERER.quellenIds);
+    const davor=alt.layers.find(l=>privat.has(l.source))?.id;
+    if(!davor||layer.some(l=>alt.layers.some(a=>a.id===l.id&&!ids.has(a.source))))throw Error('Hybrid layer conflict');
+    for(const l of alt.layers.slice().reverse())if(ids.has(l.source))map.removeLayer(l.id);
+    for(const id of ids)map.removeSource(id);
+    if((alt.glyphs||null)!==(stil.glyphs||null))map.setGlyphs(stil.glyphs||null);
+    for(const id of neu){
+      map.addSource(id,stil.sources[id]);if(!map.getSource(id))throw Error('Hybrid source unavailable');
+    }
+    for(const l of layer){map.addLayer(l,davor);if(!map.getLayer(l.id))throw Error('Hybrid layer unavailable');}
+    if(!map.getSource(c.bildSourceId)||!map.getLayer(KARTE_V2_QUELLEN.BILD_LAYER))throw Error('Raster source unavailable');
+  }
+  function bildAktualisieren(c,erzwingen=false,behalten=false){
     if(!aktiv(c)||c.phase!=='bild')return;
     const Q=KARTE_V2_QUELLEN, id=bildKandidaten(c)[0]||null;
     if(!erzwingen&&id===c.bildQuelle){bildStatus(c);return;}
-    ++c.generation;stop(c);kachelReset(c);c.key=c.hyb?.stil&&c.hyb.key===lokalKey()?c.hyb.key:'';c.stilCache=null;c.stilKandidat=null;
-    c.bildQuelle=id;c.bildSourceId=id?Q.BILD_ID+'-'+c.generation:null;
+    const rasterBleibt=!!(behalten&&id&&id===c.bildQuelle&&c.bildSourceId&&c.a.ready()&&!c.objektFehler&&
+      !c.kachelWarnung&&!c.ressourcenWarnung&&!c.objektWarnung&&c.quellen.has(c.bildSourceId)&&
+      c.map.getSource(c.bildSourceId)&&c.map.getLayer(Q.BILD_LAYER)?.source===c.bildSourceId);
+    ++c.generation;stop(c);if(!rasterBleibt)kachelReset(c);
+    c.key=c.hyb?.stil&&c.hyb.key===lokalKey()?c.hyb.key:'';c.stilCache=null;c.stilKandidat=null;
+    c.bildQuelle=id;if(!rasterBleibt)c.bildSourceId=id?Q.BILD_ID+'-'+c.generation:null;
     if(id)c.quellen=new Set([c.bildSourceId]);
     let stil;
     const h=c.hyb;
@@ -124,13 +149,19 @@
         }catch(e){h.stil=null;h.vektorId=null;h.grund='CARTO-Hybridstil nicht verfügbar';c.key='';}
       }
     }
-    try{c.a.setStyle(stil||(id?Q.bildStil(id,c.bildSourceId):Q.leererStil()));sync();bildStatus(c);}
+    stil=stil||(id?Q.bildStil(id,c.bildSourceId):Q.leererStil());
+    if(rasterBleibt){
+      try{bildOverlayAnwenden(c,stil);sync();bildStatus(c);return;}
+      catch(e){bildAktualisieren(c,true,false);return;}
+    }
+    try{c.a.setStyle(stil);sync();bildStatus(c);}
     catch(e){if(h?.stil)hybridAusfall(c,'CARTO-Hybridstil nicht verfügbar');else if(id)bildAusfall(c,'Luftbild nicht verfügbar');else rueckfall(c,'Kartenstil nicht verfügbar');}
   }
   function bildWechseln(c,wieder=false){
+    const rasterBleibt=c.modus==='hybrid'&&c.phase==='bild';
     hybridStop(c);c.modus='luftbild';c.phase='bild';
     if(!wieder)c.bildAusgefallen=[];
-    knoepfe(c);gebaeudeKnoepfe(c);bildAktualisieren(c,true);
+    knoepfe(c);gebaeudeKnoepfe(c);bildAktualisieren(c,true,rasterBleibt);
   }
   function bildManuell(c,wahl){
     if(!aktiv(c)||c.phase!=='bild'||(wahl!=='auto'&&!KARTE_V2_QUELLEN.bildInfo(wahl)))return;
@@ -146,17 +177,23 @@
     const h=c.hyb;if(!aktiv(c)||!h)return;
     h.abort?.abort();clearTimeout(h.abrufTimer);clearTimeout(h.tileTimer);
     h.abort=null;h.laden=false;h.stil=null;h.grund=grund;c.key='';
-    bildAktualisieren(c,true);
+    bildAktualisieren(c,true,true);
   }
   async function hybridWechseln(c,wieder=false,alt=null){
+    const rasterBleibt=c.modus==='luftbild'&&c.phase==='bild';
+    // Shadow and Hybrid use the same validated raw Dark Matter style.
+    // Reuse it only from a successfully loaded, healthy current Shadow
+    // mode, not from explicit same-mode retries or failed states.
+    if(!wieder&&c.modus==='shadow'&&c.phase==='online'&&parkFrist(c)!==null&&c.stilCache?.modus==='shadow')
+      alt=c.stilCache;
     hybridStop(c);c.modus='hybrid';c.phase='bild';
     if(!wieder)c.bildAusgefallen=[];
     const key=lokalKey(),h={key,laden:!!key,grund:key?'':'Kein lokaler CARTO-Schlüssel',stil:null,zeit:0,abort:null,abrufTimer:null,tileTimer:null,bildManuellFehler:!!(wieder&&alt?.bildManuellFehler)};
     if(wieder&&alt?.grund){h.grund=alt.grund;h.laden=false;}
-    else if(wieder&&key&&alt?.stil&&Date.now()-alt.zeit<STIL_RAM_MS&&KARTE_V2_QUELLEN.styleCachebar(alt.stil,key)){
+    else if(key&&alt?.stil&&Date.now()-alt.zeit<STIL_RAM_MS&&KARTE_V2_QUELLEN.styleCachebar(alt.stil,key)){
       h.stil=alt.stil;h.zeit=alt.zeit;h.laden=false;
     }
-    c.hyb=h;knoepfe(c);gebaeudeKnoepfe(c);bildAktualisieren(c,true);
+    c.hyb=h;knoepfe(c);gebaeudeKnoepfe(c);bildAktualisieren(c,true,rasterBleibt);
     if(!aktiv(c)||c.hyb!==h||!h.laden)return;
     const Q=KARTE_V2_QUELLEN,ac=new AbortController();h.abort=ac;
     h.abrufTimer=setTimeout(()=>{if(aktiv(c)&&c.hyb===h)hybridAusfall(c,'CARTO-Stilzeitlimit');},25000);
@@ -167,7 +204,7 @@
       if(!aktiv(c)||c.hyb!==h||h.abort!==ac)return;
       // Kein Wiederverwenden eines Styles, der zu einem anderen Key geladen wurde.
       if(key!==lokalKey()){hybridAusfall(c,'CARTO-Schlüssel geändert');return;}
-      h.stil=s;h.zeit=Date.now();h.laden=false;bildAktualisieren(c,true);
+      h.stil=s;h.zeit=Date.now();h.laden=false;bildAktualisieren(c,true,true);
     }catch(e){if(aktiv(c)&&c.hyb===h&&h.abort===ac)hybridAusfall(c,'CARTO-Stil nicht verfügbar');}
     finally{clearTimeout(h.abrufTimer);if(h.abort===ac)h.abort=null;}
   }
@@ -329,7 +366,7 @@
         if(e?.sourceId?.startsWith('shadow-v2-hybrid-'))return;
         if(kachelFehlerEintragen(c,e)){if(c.phase==='bild')bildStatus(c);fehlerAuswertungPlanen(c);return;}
         if(e?.sourceId?.startsWith(KARTE_V2_QUELLEN.BILD_ID+'-')){
-          if(c.phase==='bild'&&e.sourceId===c.bildSourceId){c.ressourcenWarnung=true;bildStatus(c);fehlerAuswertungPlanen(c);}return;
+          if(c.phase==='bild'&&e.sourceId===c.bildSourceId){c.rasterCache?.drop();c.ressourcenWarnung=true;bildStatus(c);fehlerAuswertungPlanen(c);}return;
         }
         if(e?.sourceId?.startsWith('shadow-v2-')){
           c.objektWarnung=true;hinweis(c,'Eigene Kartenlayer konnten nicht aufgebaut werden.');return;

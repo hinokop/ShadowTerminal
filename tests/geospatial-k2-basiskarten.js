@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {run,assertCamera,assertFlatNorth}=require('./_geospatial-k2-anbindung');
-run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfragen,bildAnfragen,wetterAnfragen,provider})=>{
+run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfragen,bildAnfragen,wetterAnfragen,provider,providerDrain})=>{
   await click([52.51,13.41],kb);
   const status=text=>p.waitForFunction(text=>$('k-v2-status')?.textContent.includes(text),text);
   const stilAbrufe=()=>anfragen.filter(x=>x.art==='stil').length;
@@ -237,6 +237,71 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   provider.netz='ok';await p.click('#k-v2-hybrid');await hybridBereit();
   provider.bildFehler=true;await p.click('#k-v2-hybrid');await status('Keine geeignete Bildquelle verfügbar');await status('Vektorkacheln geladen');await hybridTreffer();
   provider.bildFehler=false;await p.click('#k-v2-leer');await status('Ohne Basiskarte');
+  // W3e: actual map/source identity plus provider counts, not a mock
+  // renderer or CSS-only visibility test. Keep no-store for live overlay
+  // transitions, so zero repeat requests cannot be explained by RAM reuse.
+  await p.evaluate(()=>{
+    const proto=maplibregl.Map.prototype,orig=proto.setStyle;
+    window.__w3eStyleCalls=0;
+    proto.setStyle=function(...args){window.__w3eMap=this;__w3eStyleCalls++;return orig.apply(this,args);};
+    window.__w3eRestore=()=>{proto.setStyle=orig;};
+  });
+  const settled=async()=>{
+    await p.waitForFunction(()=>__w3eMap.loaded()&&__w3eMap.areTilesLoaded()&&!__w3eMap.isMoving()&&KARTE_V2_DEV.adapter()?.ready());
+    await providerDrain();
+  };
+  const bildBereit=async()=>{await status('Bildkacheln geladen');await settled();};
+  try{
+    provider.bildCache='no-store';
+    await p.click('#k-v2-shadow');await status('Shadow bereit');await settled();
+    const shadowStile=stilAbrufe(),shadowCalls=await p.evaluate(()=>__w3eStyleCalls);
+    await p.click('#k-v2-hybrid');await hybridBereit();await settled();await hybridTreffer();
+    assert.equal(stilAbrufe(),shadowStile,'healthy Shadow raw style reused for Hybrid');
+    assert.equal(await p.evaluate(()=>__w3eStyleCalls),shadowCalls+1,'single combined style install');
+    await p.evaluate(()=>{
+      const id=Object.keys(__w3eMap.getStyle().sources).find(id=>id.startsWith('shadow-v2-bild-'));
+      if(!id)throw Error('real raster source missing');
+      window.__w3eRaster={id,source:__w3eMap.getSource(id),adapter:KARTE_V2_DEV.adapter(),calls:__w3eStyleCalls};
+    });
+    const checkLive=()=>p.evaluate(()=>__w3eMap.getSource(__w3eRaster.id)===__w3eRaster.source&&
+      KARTE_V2_DEV.adapter()===__w3eRaster.adapter&&__w3eStyleCalls===__w3eRaster.calls);
+    const beforeOverlay=bildAnfragen.length;
+    await p.click('#k-v2-luftbild');await bildBereit();await hybridTreffer();
+    assert.equal(await checkLive(),true,'removing overlay keeps real raster and local adapter');
+    assert.equal(bildAnfragen.length,beforeOverlay,'no raster requests on overlay removal');
+    await p.click('#k-v2-hybrid');await hybridBereit();await settled();await hybridTreffer();
+    assert.equal(await checkLive(),true,'adding overlay keeps real raster and local adapter');
+    assert.equal(bildAnfragen.length,beforeOverlay,'no raster requests on overlay installation');
+
+    // Explicit same-mode reload establishes a fresh HTTP-cacheable fixture.
+    // Playwright routing disables the ordinary browser HTTP cache; zero
+    // repeated provider requests therefore demonstrate application RAM reuse.
+    provider.bildCache='public, max-age=600';
+    await p.click('#k-v2-luftbild');await bildBereit();
+    const kalt=bildAnfragen.length;
+    await p.click('#k-v2-luftbild');await bildBereit();
+    assert.ok(bildAnfragen.length>kalt,'positive cold raster request control');
+    const warm=bildAnfragen.length;
+    for(const mode of ['shadow','voyager']){
+      await p.click('#k-v2-'+mode);await status(mode==='shadow'?'Shadow bereit':'Voyager bereit');await settled();
+      const vor=bildAnfragen.length;
+      await p.click('#k-v2-hybrid');await hybridBereit();await settled();await hybridTreffer();
+      assert.equal(bildAnfragen.length,vor,'HTTP-fresh image tiles reused after '+mode);
+      assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+      await p.click('#k-v2-luftbild');await bildBereit();
+      assert.equal(bildAnfragen.length,warm,'same extent stays warm through all modes');
+    }
+    await p.click('#k-v2-leer');await status('Ohne Basiskarte');await settled();
+    const nachOffline=bildAnfragen.length;
+    provider.bildCache='no-store';
+    await p.click('#k-v2-luftbild');await bildBereit();
+    assert.ok(bildAnfragen.length>nachOffline,'offline revocation discards image RAM');
+    await p.click('#k-v2-voyager');await status('Voyager bereit');await settled();
+    const noStore=bildAnfragen.length;
+    await p.click('#k-v2-luftbild');await bildBereit();
+    assert.ok(bildAnfragen.length>noStore,'no-store images are not served from RAM');
+    await p.click('#k-v2-leer');await status('Ohne Basiskarte');await settled();
+  }finally{await p.evaluate(()=>window.__w3eRestore?.());}
   assert.ok(bildAnfragen.every(a=>!new URL(a.url).searchParams.has('key')&&!a.referer));
   assert.ok(anfragen.every(a=>a.key===fixtureKey&&!a.referer));
 }).catch(e=>{console.error(e);process.exitCode=1;});

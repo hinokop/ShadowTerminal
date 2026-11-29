@@ -289,3 +289,57 @@ try {
   assert.equal(fs.existsSync(path.join(tmp,'nicht-erzeugt')),false);
 } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
 console.log('OK: K2a CARTO-Hostgrenzen, Schlüsselparameter, leere Karte und lokale MapLibre-Dateien');
+
+/* W3e: exact raster URL gate and bounded HTTP-fresh session cache. */
+for(const {id} of Q.bildListe()){
+  const raw=Q.bildStil(id).sources[Q.BILD_ID].tiles[0];
+  const url=raw.replace('{bbox-epsg-3857}','1,2,3,4').replace('{z}','10').replace('{y}','123').replace('{x}','456');
+  assert.equal(Q.bildKachelURL(id,url),true,id+' configured tile');
+  assert.equal(Q.bildKachelURL(id,url+(url.includes('?')?'&':'?')+'key=PRIVATE'),false,'no unexpected parameters');
+  assert.equal(Q.bildKachelURL(id,url.replace('https://','http://')),false);
+  assert.equal(Q.bildKachelURL(id,url.replace('https://','https://user@')),false);
+  assert.equal(Q.bildKachelURL('unknown',url),false);
+  for(const other of Q.bildListe().filter(q=>q.id!==id))assert.equal(Q.bildKachelURL(other.id,url),false);
+  if(raw.includes('{bbox-epsg-3857}'))assert.equal(Q.bildKachelURL(id,url.replace('1,2,3,4','4,2,1,3')),false);
+}
+(async()=>{
+  let t=1000000,calls=0,cc='public, max-age=60',allowed=true,bodySize=3,age=null,mime='image/png';
+  const fetcher=async(url,opts)=>{
+    calls++;
+    assert.equal(opts.credentials,'omit');assert.equal(opts.referrerPolicy,'no-referrer');
+    assert.equal(opts.redirect,'error');assert.equal(opts.cache,'no-cache');
+    const headers=new Map([['cache-control',cc],['age',age],['content-type',mime]]);
+    return {ok:true,headers:{get:k=>headers.get(k)||null},arrayBuffer:async()=>new Uint8Array(bodySize).buffer};
+  };
+  const C=Q.bildCache({jetzt:()=>t,fetcher,maxTiles:2,maxBytes:6}),signal=new AbortController().signal;
+  const load=url=>C.load(url,signal,()=>allowed);
+  const a=await load('a');assert.equal(calls,1);
+  new Uint8Array(a.data)[0]=99;
+  t+=10000;const hit=await load('a');assert.equal(calls,1);assert.equal(hit.cacheControl,'max-age=50');
+  assert.equal(new Uint8Array(hit.data)[0],0,'worker buffer cannot mutate RAM copy');
+  await load('b');await load('a');await load('c');assert.equal(calls,3);
+  await load('a');assert.equal(calls,3,'LRU keeps touched entry');
+  await load('b');assert.equal(calls,4,'LRU evicts oldest');
+  t+=61000;await load('a');assert.equal(calls,5,'expired bytes are not reused');
+  for(const control of ['no-store, max-age=60','no-cache','private, max-age=60','max-age=0','max-age=1','', 'max-age=60, max-age=30']){
+    C.clear();cc=control;const before=calls;await load('x');await load('x');
+    assert.equal(calls,before+2,'not reusable '+control);
+  }
+  cc='public, max-age=60';age='60';C.clear();let before=calls;
+  await load('x');await load('x');assert.equal(calls,before+2,'Age expires response');
+  age=null;bodySize=7;C.clear();before=calls;await load('x');await load('x');
+  assert.equal(calls,before+2,'oversized entry never retained');
+  bodySize=3;mime='application/octet-stream';C.clear();before=calls;await load('x');await load('x');
+  assert.equal(calls,before+2,'unusual MIME bypasses cache, not image decoder');
+  mime='image/png';await load('x');before=calls;C.drop();await load('x');
+  assert.equal(calls,before+1,'raster errors discard stored bytes');
+  allowed=false;before=calls;await assert.rejects(load('x'),{name:'AbortError'});assert.equal(calls,before);
+  allowed=true;const cancelled=new AbortController();cancelled.abort();
+  await assert.rejects(C.load('x',cancelled.signal,()=>true),{name:'AbortError'});
+  let release;
+  const delayed=Q.bildCache({jetzt:()=>t,fetcher:()=>new Promise(ok=>{release=ok;})});
+  const pending=delayed.load('x',signal,()=>true);delayed.clear();
+  release(await fetcher('x',{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-cache'}));
+  await assert.rejects(pending,{name:'AbortError'},'revocation invalidates late responses');
+  console.log('OK: W3e raster URL gate, HTTP freshness, LRU, revocation and cancellation');
+})().catch(e=>{console.error(e);process.exitCode=1;});

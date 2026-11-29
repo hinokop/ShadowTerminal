@@ -5,7 +5,26 @@
   'use strict';
   const modus=new URLSearchParams(location.search).get('geospatial-v2');
   const solo=modus==='solo',dev=modus==='1'||solo;
-  let kontext=null, laden=null, sitzung=null, voll=false, rueckfall=false, rueckfallGrund='';
+  let kontext=null, laden=null, sitzung=null, voll=false, rueckfall=false, rueckfallGrund='',rasterProtokoll=false,rasterSeq=0;
+  const RASTER_PROTO='shadow-raster://';
+  function rasterAktiv(c,url){
+    return aktiv(c)&&c.phase==='bild'&&karteOnlineFreigegeben()&&KARTE_V2_QUELLEN.bildKachelURL(c.bildQuelle,url);
+  }
+  function rasterProtokollStart(){
+    if(rasterProtokoll||typeof maplibregl.addProtocol!=='function')return;
+    maplibregl.addProtocol('shadow-raster',(params,ac)=>{
+      const c=kontext;
+      let url;
+      try{
+        const prefix=RASTER_PROTO+c?.rasterId+'/';
+        if(params.url.startsWith(prefix))url=decodeURIComponent(params.url.slice(prefix.length));
+      }catch(e){}
+      if(!rasterAktiv(c,url))return Promise.reject(new DOMException('Raster request cancelled','AbortError'));
+      const cache=c.rasterCache||(c.rasterCache=KARTE_V2_QUELLEN.bildCache());
+      return cache.load(url,ac.signal,()=>rasterAktiv(c,url));
+    });
+    rasterProtokoll=true;
+  }
   const v2Aktiv=()=>dev&&!rueckfall;
   /* Nur Opt-in, vor allen MapLibre-Netzanfragen. Die Standardansicht bleibt unverändert. */
   if(dev){
@@ -38,6 +57,7 @@
       .then(()=>typeof KARTE_V2_RENDERER==='undefined'?script('karte-v2-renderer.js'):null)
       .then(()=>typeof KARTE_V2_QUELLEN==='undefined'?script('karte-v2-quellen.js'):null)
       .then(()=>typeof KARTE_V2_DIAGNOSE==='undefined'?script('karte-v2-diagnose.js'):null)
+      .then(()=>rasterProtokollStart())
       .catch(e=>{laden=null;throw e;});
     return laden;
   }
@@ -179,7 +199,7 @@
     else sitzungSichern(c);
     if(!c)return;
     clearTimeout(c.parkTimer);c.parkTimer=null;
-    ++c.generation;stop(c);hybridStop(c);c.key='';c.stilCache=null;c.stilKandidat=null;
+    ++c.generation;stop(c);hybridStop(c);c.rasterCache?.clear();c.rasterCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
     /* Ein Fehler beim Aufräumen darf die bestehende Anwendung nicht blockieren. */
     try{if(c.a)c.a.unmount();}catch(e){}
     try{if(c.map)c.map.remove();}catch(e){}
@@ -258,7 +278,7 @@
     // Do not remove MapLibre inside a request or event callback.
     queueMicrotask(()=>{if(kontext===c&&c.geparkt){parkCacheVerwerfen();unmount(true,false);}});
   }
-  function anfrage(c,url){
+  function anfrage(c,url,typ){
     // No new remote request may be initiated through the parked map's
     // transform hook. Expiry or a hidden-map error invalidates reuse.
     if(c.geparkt){
@@ -266,6 +286,7 @@
       try{remote=!['file:','data:','blob:'].includes(new URL(url,location.href).protocol);}catch(e){}
       if(remote){parkUngueltig(c);return {url:'data:application/octet-stream;base64,'};}
     }
+    if(rasterProtokoll&&typ==='Tile'&&rasterAktiv(c,url))return {url:RASTER_PROTO+c.rasterId+'/'+encodeURIComponent(url)};
     return KARTE_V2_QUELLEN.cartoRequest(url,c.key);
   }
   function modulVerlassen(){
@@ -405,7 +426,7 @@
     if(kontext?.geparkt&&parkWieder(kontext,el,status))return;
     if(kontext)unmount(true,true);
     const alt=sitzung;
-    const c={el,status,map:null,a:null,modus:'leer',phase:'lokal',gebaeude:alt?.gebaeude||false,gebaeudeWahl:alt?.gebaeudeWahl??null,bildWahl:alt?.bildWahl||'auto',bildAusgefallen:alt?.bildAusgefallen?.slice()||[],bildQuelle:null,bildSourceId:null,hyb:null,key:'',stilCache:null,stilKandidat:null,generation:0,abort:null,timer:null,fehlerTimer:null};
+    const c={el,status,rasterId:++rasterSeq,map:null,a:null,modus:'leer',phase:'lokal',gebaeude:alt?.gebaeude||false,gebaeudeWahl:alt?.gebaeudeWahl??null,bildWahl:alt?.bildWahl||'auto',bildAusgefallen:alt?.bildAusgefallen?.slice()||[],bildQuelle:null,bildSourceId:null,hyb:null,key:'',stilCache:null,stilKandidat:null,generation:0,abort:null,timer:null,fehlerTimer:null};
     kontext=c;
     try{
       kachelReset(c);layout(c);
@@ -437,7 +458,7 @@
       c.map=new maplibregl.Map({container:el,style:stil,
         ...zielKamera(K.lat,K.lon,K.zoom),pitch:alt?.kamera?.pitch||0,bearing:alt?.kamera?.bearing||0,
         minZoom:KARTE_V2_KAMERA.minZoom,maxZoom:KARTE_V2_KAMERA.maxZoom,attributionControl:true,renderWorldCopies:false,
-        transformRequest:url=>anfrage(c,url)});
+        transformRequest:(url,typ)=>anfrage(c,url,typ)});
       startPhase='initialisierung';
       c.map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
       c.map.addControl(new maplibregl.ScaleControl({maxWidth:100,unit:'metric'}),'bottom-left');
