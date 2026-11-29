@@ -13,7 +13,7 @@ const KW = 960, KH = 540, DEG = Math.PI / 180;
 /* Shared V2 camera/working-state contract. The legacy logical zoom is
    the MapLibre zoom plus the historical offset, not a CSS-scale guarantee. */
 const KARTE_V2_KAMERA = Object.freeze({ maxLat: 85.051129, minZoom: 1.1, maxZoom: 22, zoomOffset: 0.5 });
-VIEW.karte = { cartoKey: '', cartoKeyQuelle: 'keine', onlineFreigabe: null, vergleichOnline: false, cartoStil: 'dark_all', zoneSetzen: false, statusOffen: false, lat: 50.5, lon: 8, zoom: 5, dt: 0, auswahl: null, pick: null, init: false, messen: false, messPts: [], spiel: null, flug: null, suche: '', anbieter: 'osm', url: '', dunkel: true,
+VIEW.karte = { cartoKey: '', cartoKeyQuelle: 'keine', onlineFreigabe: null, bildspeicher: false, vergleichOnline: false, cartoStil: 'dark_all', zoneSetzen: false, statusOffen: false, lat: 50.5, lon: 8, zoom: 5, dt: 0, auswahl: null, pick: null, init: false, messen: false, messPts: [], spiel: null, flug: null, suche: '', anbieter: 'osm', url: '', dunkel: true,
   ebenenOffen: true, quellenAus: {}, wetter: true,
   ebenen: { ausgang: true, standorte: true, orte: true, personen: true, organisationen: true, verbindungen: true, sichtungen: true, fenster: true, route: true, strecke: true, gelaende: true, strassen: true, namen: true, zonen: true, pins: true, kacheln: false } };
 try {
@@ -21,6 +21,7 @@ try {
   if (gespeichert && typeof gespeichert === 'object') {
     const freigabe=gespeichert.onlineFreigabe;
     if(freigabe?.quelle==='nutzer'&&typeof freigabe.wert==='boolean')VIEW.karte.onlineFreigabe=freigabe.wert;
+    VIEW.karte.bildspeicher=gespeichert.bildspeicher===true;
     const ebenen=gespeichert.ebenen&&typeof gespeichert.ebenen==='object'?gespeichert.ebenen:{};
     Object.keys(VIEW.karte.ebenen).forEach(function (k) { if (typeof ebenen[k] === 'boolean') VIEW.karte.ebenen[k] = ebenen[k]; });
     if (typeof ebenen.akteure === 'boolean' && typeof ebenen.personen !== 'boolean') { VIEW.karte.ebenen.personen = ebenen.akteure; VIEW.karte.ebenen.organisationen = ebenen.akteure; }
@@ -77,6 +78,8 @@ function karteWahlSpeichern(art='wahl') {
     }else if(art==='online'){
       if(typeof K.onlineFreigabe!=='boolean')return false;
       alt.onlineFreigabe={wert:K.onlineFreigabe,quelle:'nutzer'};
+    }else if(art==='bildspeicher'){
+      alt.bildspeicher=K.bildspeicher===true;
     }else if(art==='schluessel'){
       if(K.cartoKeyQuelle==='nutzer'&&K.cartoKey){
         alt.cartoKey=K.cartoKey;alt.cartoKeyQuelle='nutzer';
@@ -335,54 +338,70 @@ function kachelURL(z, x, y) {
    Der Dienst sendet "no-store"; der Browser-Cache hilft also nicht. Haltbarkeit 30 Tage, höchstens 4000 Kacheln. Fehlt der Speicher oder
    erlaubt der Dienst den Abruf nicht, lädt die Kachel wie bisher direkt. */
 const KCACHE = {
-  db: null, kaputt: false, TTL: 30 * 86400000, MAX: 4000, puts: 0,
+  db: null, offen: null, kaputt: false, TTL: 30 * 86400000, MAX: 4000, puts: 0, epoch: 0,
   oeffnen: function () {
-    return new Promise(function (ok, nein) {
-      if (KCACHE.kaputt) { nein(new Error('aus')); return; }
-      if (KCACHE.db) { ok(KCACHE.db); return; }
+    if(KCACHE.kaputt)return Promise.reject(Error('aus'));
+    if(KCACHE.db)return Promise.resolve(KCACHE.db);
+    if(KCACHE.offen)return KCACHE.offen;
+    KCACHE.offen=new Promise(function (ok, nein) {
       let r;
       try { r = indexedDB.open('fieldterminal.kacheln', 1); } catch (x) { KCACHE.kaputt = true; nein(x); return; }
       r.onupgradeneeded = function () { const st = r.result.createObjectStore('k'); st.createIndex('t', 't'); };
-      r.onsuccess = function () { KCACHE.db = r.result; ok(KCACHE.db); };
+      r.onsuccess = function () {
+        const db=r.result;KCACHE.db=db;
+        db.onversionchange=()=>{db.close();if(KCACHE.db===db)KCACHE.db=null;};
+        ok(db);
+      };
       r.onerror = function () { KCACHE.kaputt = true; nein(r.error); };
-    });
+    }).finally(()=>{KCACHE.offen=null;});
+    return KCACHE.offen;
   },
   get: function (key) {
     return KCACHE.oeffnen().then(function (db) {
       return new Promise(function (ok) {
         const q = db.transaction('k').objectStore('k').get(key);
-        q.onsuccess = function () { const v = q.result; ok(v && v.blob && Date.now() - v.t < KCACHE.TTL ? v.blob : null); };
+        q.onsuccess = function () { const v = q.result; ok(v && v.blob && Number.isFinite(v.t) && Date.now() - v.t >= 0 && Date.now() - v.t < KCACHE.TTL ? v.blob : null); };
         q.onerror = function () { ok(null); };
       });
     });
   },
-  put: function (key, blob) {
+  put: function (key, blob, guard = () => true, epoch = KCACHE.epoch) {
     return KCACHE.oeffnen().then(function (db) {
-      const st = db.transaction('k', 'readwrite').objectStore('k');
-      st.put({ blob: blob, t: Date.now() }, key);
-      if (++KCACHE.puts % 40 === 0) KCACHE.aufraeumen();
-    }).catch(function () {});
+      if(epoch!==KCACHE.epoch||!guard())return false;
+      return new Promise(function(ok,nein){
+        const tx=db.transaction('k','readwrite');
+        tx.oncomplete=()=>{if(++KCACHE.puts%40===0)KCACHE.aufraeumen();ok(true);};
+        tx.onerror=tx.onabort=()=>nein(tx.error);
+        tx.objectStore('k').put({blob:blob,t:Date.now()},key);
+      });
+    }).catch(function () {return false;});
   },
   aufraeumen: function () {
     KCACHE.oeffnen().then(function (db) {
       const st = db.transaction('k', 'readwrite').objectStore('k'), c = st.count();
       c.onsuccess = function () {
-        let zuviel = c.result - Math.round(KCACHE.MAX * 0.9);
-        if (c.result <= KCACHE.MAX) return;
-        st.index('t').openCursor().onsuccess = function (ev) { const cur = ev.target.result; if (cur && zuviel-- > 0) { cur.delete(); cur.continue(); } };
+        let zuviel=c.result>KCACHE.MAX?c.result-Math.round(KCACHE.MAX*.9):0;
+        const grenze=Date.now()-KCACHE.TTL;
+        st.index('t').openCursor().onsuccess=function(ev){
+          const cur=ev.target.result;if(!cur)return;
+          if(cur.key<grenze||zuviel>0){cur.delete();zuviel--;cur.continue();}
+        };
       };
     }).catch(function () {});
   },
   anzahl: function () { return KCACHE.oeffnen().then(function (db) { return new Promise(function (ok) { const c = db.transaction('k').objectStore('k').count(); c.onsuccess = function () { ok(c.result); }; c.onerror = function () { ok(0); }; }); }).catch(function () { return 0; }); },
-  leeren: function () { return KCACHE.oeffnen().then(function (db) { return new Promise(function (ok) { const q = db.transaction('k', 'readwrite').objectStore('k').clear(); q.onsuccess = q.onerror = function () { ok(); }; }); }).catch(function () {}); },
+  leeren: function () { KCACHE.epoch++; return KCACHE.oeffnen().then(function (db) { return new Promise(function (ok) {
+    const tx=db.transaction('k','readwrite');tx.oncomplete=()=>ok(true);tx.onerror=tx.onabort=()=>ok(false);tx.objectStore('k').clear();
+  }); }).catch(function () {return false;}); },
   laden: function (el, url) {
     const frei = function (u) { el.addEventListener('load', function () { try { URL.revokeObjectURL(u); } catch (x) {} }, { once: true }); };
     const direkt = function () { el.setAttribute('href', url); };
+    const epoch=KCACHE.epoch;
     KCACHE.get(url).then(function (blob) {
       if (blob) { const u = URL.createObjectURL(blob); frei(u); el.setAttribute('href', u); return; }
       return fetch(url, { mode: 'cors', cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('http'); return r.blob(); }).then(function (b) {
         if (!b || b.size < 100 || !/^image\//.test(b.type)) throw new Error('inhalt');
-        KCACHE.put(url, b);
+        KCACHE.put(url, b, ()=>true, epoch);
         const u = URL.createObjectURL(b); frei(u); el.setAttribute('href', u);
       });
     }).catch(direkt);
@@ -1503,7 +1522,11 @@ function eigeneZonePopup(zn, fertig) {
       h('button', { type: 'button', class: 'link', id: 'oz-zentrum', onclick: function () { karteFlug(zn.ll[0], zn.ll[1], Math.max(K.zoom, 15), karteAuswahlAnzeige, zn.id); } }, 'Zentrieren'),
       h('button', { type: 'button', class: 'link', id: 'oz-export', onclick: function () { kartenTxtExport('zone', zn.id); } }, 'Als TXT exportieren'), kartenExportLoeschenKnopf('zone', zn.id, null, 'oz-export-loeschen'),
       h('button', { type: 'button', class: 'link', id: 'oz-terminal', title: 'Im Terminal in /intel öffnen', onclick: function () { if (typeof terminalImTerminal === 'function') terminalImTerminal('zone', zn.id); } }, 'Im Terminal'),
-      VIEW.draft['oz-weg'] === zn.id ? h('button', { type: 'button', id: 'oz-weg-ja', onclick: function () { delete VIEW.draft['oz-weg']; K.auswahl = null; dispatch({ type: 'OZONE_ENTFERNT', id: zn.id }); } }, 'Wirklich entfernen')
+      VIEW.draft['oz-weg'] === zn.id ? h('button', { type: 'button', id: 'oz-weg-ja', onclick: function () {
+        const aktuell=(PROFIL.zonen||[]).find(z=>z.id===zn.id);
+        if(STATE.ui.modul!=='karte'||VIEW.draft['oz-weg']!==zn.id||K.auswahl!==zn.id||!aktuell||zoneGesperrt(aktuell))return;
+        delete VIEW.draft['oz-weg']; K.auswahl=null; dispatch({type:'OZONE_ENTFERNT',id:zn.id},{karteLoeschung:true});
+      } }, 'Wirklich entfernen')
         : h('button', { type: 'button', class: 'link', id: 'oz-weg', onclick: function () { VIEW.draft['oz-weg'] = zn.id; karteAuswahlAnzeige(); } }, 'Entfernen'))].filter(Boolean));
 }
 function zonePopup(zn, fertig) {
@@ -1815,9 +1838,9 @@ function karteAnlageAktualisieren(action) {
    path. It must not bypass persistence, protection or case-link cleanup. */
 function karteLoeschungAktualisieren(action) {
   const K=VIEW.karte;
-  if(action.type!=='PIN_ENTFERNT'||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.auswahl||
+  if(!['PIN_ENTFERNT','OZONE_ENTFERNT'].includes(action.type)||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.auswahl||
      karteAuftragsansicht()||!karteGemeinsamePaneele()||typeof KARTE_V2_DEV==='undefined'||!KARTE_V2_DEV.adapter()?.ready()||
-     (PROFIL.pins||[]).some(p=>p.id===action.id))return false;
+     (action.type==='PIN_ENTFERNT'?(PROFIL.pins||[]):(PROFIL.zonen||[])).some(p=>p.id===action.id))return false;
   K.auswahlIdentitaet=null;K.popupVersatz=null;K.mehr=[];K.mehrModus=false;
   if(K.bezug===action.id){K.bezug=null;K.bezugRenderKey=null;}
   if(!karteWerkzeugAktualisieren())return false;

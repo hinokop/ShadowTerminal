@@ -343,3 +343,31 @@ for(const {id} of Q.bildListe()){
   await assert.rejects(pending,{name:'AbortError'},'revocation invalidates late responses');
   console.log('OK: W3e raster URL gate, HTTP freshness, LRU, revocation and cancellation');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+/* W3g: canonical archive keys share only exactly aligned legacy pixels.
+   The original HTTP cache remains strict; storage opt-in is tested in
+   the real browser and IndexedDB lifecycle, not here. */
+{
+  const w=20037508.342789244,z=14,n=2**z,g=2*w/n,x=8802,y=5373;
+  const bbox=(x,y)=>[-w+x*g,w-(y+1)*g,-w+(x+1)*g,w-y*g].join(',');
+  const keys=[];
+  for(const id of ['berlin2024','brandenburg','rheinlandPfalz','nrw']){
+    const template=Q.bildStil(id).sources[Q.BILD_ID].tiles[0];
+    const url=template.replace('{bbox-epsg-3857}',bbox(x,y)),key=Q.bildSpeicherKey(id,url);
+    assert.ok(key,id+' valid grid');keys.push(key);
+    assert.notEqual(Q.bildSpeicherKey(id,template.replace('{bbox-epsg-3857}',bbox(x+1,y))),key);
+    assert.equal(Q.bildSpeicherKey(id,template.replace('{bbox-epsg-3857}','1,2,3,4')),null,'misaligned BBOX');
+    assert.equal(Q.bildSpeicherKey(id,url+'&key=PRIVATE'),null,'no credentials');
+    if(id==='berlin2024'){
+      const oldg=40075016.6856/n,o=20037508.3428,x0=-o+x*oldg,y1=o-y*oldg;
+      const legacy=template.replace('{bbox-epsg-3857}',[x0,y1-oldg,x0+oldg,y1].map(v=>v.toFixed(3)).join(','));
+      assert.equal(key,legacy,'legacy exact PNG cache key');
+    }
+  }
+  assert.equal(new Set(keys).size,4,'dataset identity');
+  const eox=Q.bildStil('sentinel2016').sources[Q.BILD_ID].tiles[0].replace('{z}','10').replace('{y}','123').replace('{x}','456');
+  assert.equal(Q.bildSpeicherKey('sentinel2016',eox),eox);
+  assert.equal(Q.bildSpeicherKey('sentinel2016',eox.replace('s2cloudless_3857','s2cloudless-2024_3857')),null);
+  assert.equal(Q.bildSpeicherFormat('berlin2024'),'image/png');
+  assert.equal(Q.bildSpeicherFormat('brandenburg'),'image/jpeg');
+}

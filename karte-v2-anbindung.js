@@ -22,9 +22,36 @@
       if(!rasterAktiv(c,url))return Promise.reject(new DOMException('Raster request cancelled','AbortError'));
       const cache=c.rasterCache||(c.rasterCache=KARTE_V2_QUELLEN.bildCache());
       const router=c.wmtsRouter||(c.wmtsRouter=KARTE_V2_QUELLEN.wmtsRouter());
-      return router.load(c.bildQuelle,url,ac.signal,()=>rasterAktiv(c,url),cache);
+      return rasterLaden(c,url,ac.signal,cache,router);
     });
     rasterProtokoll=true;
+  }
+  async function rasterLaden(c,url,signal,cache,router){
+    const Q=KARTE_V2_QUELLEN,id=c.bildQuelle,source=c.bildSourceId,valid=()=>!signal?.aborted&&c.bildSourceId===source&&rasterAktiv(c,url);
+    const key=VIEW.karte.bildspeicher===true?Q.bildSpeicherKey(id,url):null;
+    const epoch=KCACHE.epoch,archiv=()=>valid()&&VIEW.karte.bildspeicher===true&&KCACHE.epoch===epoch;
+    const abbruch=()=>new DOMException('Raster request cancelled','AbortError');
+    if(key){
+      let blob=null;
+      try{blob=await KCACHE.get(key);}catch(e){}
+      if(!valid())throw abbruch();
+      if(blob&&archiv()&&blob.size<=2*1024*1024){
+        try{
+          const data=await blob.arrayBuffer();
+          if(await Q.bildKopie(data,Q.bildSpeicherFormat(id))&&archiv()){
+            c.bildArchivTreffer=true;return {data};
+          }
+        }catch(e){}
+      }
+    }
+    if(!valid())throw abbruch();
+    const result=await router.load(id,url,signal,valid,cache);
+    if(key&&archiv()){
+      const blob=await Q.bildKopie(result.data,Q.bildSpeicherFormat(id));
+      if(blob&&archiv())await KCACHE.put(key,blob,archiv,epoch);
+    }
+    if(!valid())throw abbruch();
+    return result;
   }
   const v2Aktiv=()=>dev&&!rueckfall;
   /* Nur Opt-in, vor allen MapLibre-Netzanfragen. Die Standardansicht bleibt unverändert. */
@@ -326,12 +353,15 @@
   function vorRender(karteOffen){
     const c=kontext, sicher=!document.body.classList.contains('locked')&&!karteAuftragsansicht()&&!VIEW.karte.ansicht3d;
     if(c?.geparkt&&sicher)return;
-    // The age limit applies to a departed map, not an already visible
-    // healthy instance. All other provider guards remain unchanged.
-    const pruefzeit=Math.min(Date.now(),c?.stilCache?.zeit??Infinity,c?.hyb?.zeit??Infinity);
+    // Departure guards remain strict; active reparenting has different
+    // requirements and retains the current provider state.
+    // A visible stationary map is not a parked map. In particular a
+    // partial tile failure or an in-progress provider load must not turn
+    // unrelated object edits into full basemap reloads.
+    const quelleSicher=c&&(c.modus==='leer'||(karteOnlineFreigegeben()&&(!c.key||c.key===lokalKey())&&(!c.hyb?.key||c.hyb.key===lokalKey())));
     // In-flight camera animations have their own cancellation/target
     // contract (Z7). Retain only stationary contexts on a full render.
-    if(karteOffen&&sicher&&aktiv(c)&&c.a?.ready()&&!c.objektFehler&&!c.map.isMoving()&&parkFrist(c,pruefzeit)!==null){
+    if(karteOffen&&sicher&&aktiv(c)&&c.a?.ready()&&!c.objektFehler&&!c.map.isMoving()&&quelleSicher){
       try{
         const w=c.el.offsetWidth,h=c.el.offsetHeight;
         if(!w||!h)throw Error('map dimensions');

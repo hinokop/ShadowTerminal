@@ -339,6 +339,87 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   }
   await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
   provider.wmts='aus';provider.bildCache='no-store';
+  // W3g: separate user-authorized local image library. Real provider
+  // responses still say no-store and WMTS is unavailable. The HTTP RAM
+  // cache tests above remain unchanged with the new option disabled.
+  assert.equal(await p.evaluate(()=>VIEW.karte.bildspeicher),false);
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await settled();
+  await p.check('#k-v2-bildspeicher');
+  await p.click('#k-v2-bildspeicher-leeren');
+  await p.waitForFunction(()=>($('sys-msg')?.textContent||'').includes('Bildspeicher beider Karten geleert'));
+  assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')).bildspeicher),true);
+  const vorArchiv=bildAnfragen.length;
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await settled();
+  assert.ok(bildAnfragen.length>vorArchiv,'cold local image archive');
+  const gespeicherte=await p.evaluate(()=>KCACHE.anzahl());
+  assert.ok(gespeicherte>0,'real IndexedDB image copies');
+  const archivCounts=()=>[bildAnfragen.length,wmtsAnfragen.length];
+  const warmArchiv=archivCounts();
+  for(const mode of ['shadow','voyager']){
+    await p.click('#k-v2-'+mode);await status(mode==='shadow'?'Shadow bereit':'Voyager bereit');await settled();
+    await p.click('#k-v2-hybrid');await hybridBereit();await settled();await hybridTreffer();
+    await status('Lokaler Bildspeicher');
+    assert.deepEqual(archivCounts(),warmArchiv,'no raster/capabilities request on archive return '+mode);
+  }
+  // Destroy the complete live map and both RAM helpers. Reopen IndexedDB
+  // from disk, then test the exact same camera and persisted preference.
+  await p.evaluate(()=>{
+    const proto=maplibregl.Map.prototype,orig=proto.setStyle;
+    proto.setStyle=function(...args){window.__w3eMap=this;return orig.apply(this,args);};
+    window.__w3gRestore=()=>{proto.setStyle=orig;};
+    KARTE_V2_DEV.unmount(true,true);KCACHE.db?.close();KCACHE.db=null;renderModule();
+  });
+  await hybridBereit();await settled();await status('Lokaler Bildspeicher');
+  await p.evaluate(()=>window.__w3gRestore?.());
+  assert.deepEqual(archivCounts(),warmArchiv,'no raster request after full remount and IndexedDB reopen');
+  assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
+  // A real page reload removes all JS state, not just MapLibre.
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await settled();
+  await p.reload();
+  await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
+  await p.waitForFunction(()=>!document.body.classList.contains('locked'));
+  await p.evaluate(cam=>{
+    dispatch({type:'NAVIGATION',modul:'karte'});
+    Object.assign(VIEW.karte,{reiter:'karte',lat:cam.center[1],lon:cam.center[0],zoom:cam.zoom+KARTE_V2_KAMERA.zoomOffset,ansicht3d:false,init:true,wetter:false});
+    VIEW.karte.ebenen.kacheln=false;
+    renderModule();
+  },cam);
+  await ready();
+  assert.equal(await p.evaluate(()=>VIEW.karte.bildspeicher),true,'explicit preference after reload');
+  assert.equal(await p.evaluate(()=>KCACHE.anzahl()),gespeicherte,'real persistent copies survive reload');
+  await p.evaluate(()=>{
+    const proto=maplibregl.Map.prototype,orig=proto.setStyle;
+    proto.setStyle=function(...args){window.__w3eMap=this;return orig.apply(this,args);};
+    window.__w3gRestore=()=>{proto.setStyle=orig;};
+  });
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await status('Lokaler Bildspeicher');await settled();
+  assert.deepEqual(archivCounts(),warmArchiv,'no raster/capabilities request after document reload');
+  // Expiry is a data-age bound, not a sliding lifetime on each read.
+  await p.evaluate(async()=>{
+    const db=await KCACHE.oeffnen();
+    await new Promise((ok,no)=>{
+      const tx=db.transaction('k','readwrite'),st=tx.objectStore('k');
+      tx.oncomplete=ok;tx.onerror=tx.onabort=()=>no(tx.error);
+      st.openCursor().onsuccess=e=>{
+        const cur=e.target.result;if(!cur)return;
+        cur.update({...cur.value,t:Date.now()-KCACHE.TTL-1000});cur.continue();
+      };
+    });
+  });
+  await p.click('#k-v2-shadow');await status('Shadow bereit');await settled();
+  const expiredBefore=bildAnfragen.length;
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await settled();
+  assert.ok(bildAnfragen.length>expiredBefore,'expired local data refreshed');
+  const clearedBefore=bildAnfragen.length;
+  // Explicit clear must be honored. No persistence when off.
+  await p.click('#k-v2-bildspeicher-leeren');
+  await p.waitForFunction(async()=>await KCACHE.anzahl()===0);
+  await p.uncheck('#k-v2-bildspeicher');
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await settled();
+  assert.ok(bildAnfragen.length>clearedBefore,'cleared and disabled archive causes real raster fetch');
+  assert.equal(await p.evaluate(()=>KCACHE.anzahl()),0,'no disk writes without opt-in');
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await settled();
+  await p.evaluate(()=>window.__w3gRestore?.());
   assert.ok(bildAnfragen.every(a=>!new URL(a.url).searchParams.has('key')&&!a.referer));
   assert.ok(anfragen.every(a=>a.key===fixtureKey&&!a.referer));
 }).catch(e=>{console.error(e);process.exitCode=1;});

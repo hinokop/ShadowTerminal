@@ -64,6 +64,20 @@ run('W3b Online-Kartenlebenszyklus',async({p,f,kb,ready,status,hybridBereit,anfr
       assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),snapshot.cam);
       assert.deepEqual(counts(),before,'no provider reload on '+mode+' '+action);
     }
+    // W3g: use the real inspector's two-stage zone deletion, not a
+    // synthetic map update. Creation and deletion must preserve the
+    // actual provider sources, canvas, adapter, camera and request counts.
+    const zone=await p.evaluate(()=>{
+      dispatch({type:'OZONE_ANGELEGT',ll:[52.507,13.418],name:'W3g Zone'},{karteAnlage:true});
+      return PROFIL.zonen.at(-1).id;
+    });
+    await p.locator('#oz-weg').waitFor();
+    await p.click('#oz-weg');await p.click('#oz-weg-ja');
+    await p.waitForFunction(id=>!PROFIL.zonen.some(z=>z.id===id)&&!karteRenderModell().zonen.some(z=>z.id===id),zone);
+    await settled();
+    assert.equal(await p.evaluate(n=>__w3Removed===0&&__w3StyleCalls===n&&__w3Map.getCanvas()===__w3Canvas&&KARTE_V2_DEV.adapter()===__w3OldAdapter&&__w3Sources.every(([id,src])=>__w3Map.getSource(id)===src),snapshot.calls),true,'zone deletion keeps provider and adapter '+mode);
+    assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),snapshot.cam);
+    assert.deepEqual(counts(),before,'zone deletion makes no new provider requests '+mode);
     await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'dossier'}));
     assert.equal(await p.evaluate(()=>KARTE_V2_DEV.adapter()===null&&!__w3OldAdapter.ready()&&__w3OldAdapter.hitTest([0,0])===null&&__w3Map.getContainer()===$('k-v2-geparkt')&&$('k-v2-geparkt').inert&&$('k-v2-geparkt').getAttribute('aria-hidden')==='true'&&
       KARTE_V2_RENDERER.quellenIds.every(id=>!__w3Map.getSource(id))&&__w3Sources.every(([id,src])=>__w3Map.getSource(id)===src)&&__w3Removed===0),true,'parked provider and no private sources '+mode);

@@ -2943,7 +2943,7 @@ function dispatch(action, opt) {
     (action.type === 'PIN_ANGELEGT' || action.type === 'OZONE_ANGELEGT' || action.type === 'OZONE_STAND') &&
     STATE.ui.modul === 'karte' && typeof karteAnlageAktualisieren === 'function' &&
     karteAnlageAktualisieren(action);
-  const karteLoeschung = opt && opt.karteLoeschung === true && action.type === 'PIN_ENTFERNT' &&
+  const karteLoeschung = opt && opt.karteLoeschung === true && ['PIN_ENTFERNT','OZONE_ENTFERNT'].includes(action.type) &&
     STATE.ui.modul === 'karte' && typeof karteLoeschungAktualisieren === 'function' && karteLoeschungAktualisieren(action);
   render(karteAnlage || karteLoeschung || liste.every(function (e) { return e.leicht; })); /* (4) */
 }

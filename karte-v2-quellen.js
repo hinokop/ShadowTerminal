@@ -311,6 +311,42 @@
       return raw.length===4&&raw.every(x=>x.trim()!=='')&&bb.every(x=>Number.isFinite(x)&&Math.abs(x)<=20037509)&&bb[0]<bb[2]&&bb[1]<bb[3];
     }catch(e){return false;}
   }
+  // W3g: user-enabled local copies of public official orthophotos.
+  // Separate from HTTP caching; no CARTO or custom URLs. Exact
+  // dataset/format/extent, normalized to the legacy millimetre BBOX.
+  function bildSpeicherKey(id,url){
+    if(!bildKachelURL(id,url))return null;
+    // EOX 2016 only: CC BY 4.0, provider explicitly offers rendered tile
+    // downloads. No other imagery product or endpoint is admitted.
+    if(id==='sentinel2016')return new URL(url).href;
+    if(!['berlin2024','brandenburg','rheinlandPfalz','nrw'].includes(id))return null;
+    const u=new URL(url),bb=u.searchParams.get('bbox').split(',').map(Number);
+    const span=bb[2]-bb[0],z=Math.round(Math.log2(2*WORLD/span)),n=2**z,g=2*WORLD/n;
+    if(!Number.isInteger(z)||z<0||z>22)return null;
+    const x=Math.round((bb[0]+WORLD)/g),y=Math.round((WORLD-bb[3])/g);
+    if(x<0||x>=n||y<0||y>=n)return null;
+    const expected=[-WORLD+x*g,WORLD-(y+1)*g,-WORLD+(x+1)*g,WORLD-y*g];
+    if(bb.some((v,i)=>Math.abs(v-expected[i])>Math.min(.01,g*1e-5)))return null;
+    // Use the canonical original WMS template and exact legacy rounding.
+    // PNG copies of Berlin can be shared with SVG; no JPEG substitution.
+    const gAlt=40075016.6856/n,o=20037508.3428,x0=-o+x*gAlt,y1=o-y*gAlt;
+    const bbox=[x0,y1-gAlt,x0+gAlt,y1].map(v=>v.toFixed(3)).join(',');
+    const key=BILDQUELLEN[id].url.replace('{bbox-epsg-3857}',bbox);
+    return id==='rheinlandPfalz'?'v2-amtlich:'+new Date().getFullYear()+':'+key:key;
+  }
+  function bildSpeicherFormat(id){return ['brandenburg','sentinel2016'].includes(id)?'image/jpeg':'image/png';}
+  async function bildKopie(data,format){
+    if(!(data instanceof ArrayBuffer)||data.byteLength<100||data.byteLength>2*1024*1024)return null;
+    const a=new Uint8Array(data),type=[137,80,78,71,13,10,26,10].every((v,i)=>a[i]===v)?'image/png':
+      a[0]===255&&a[1]===216&&a[a.length-2]===255&&a[a.length-1]===217?'image/jpeg':null;
+    if(!type||type!==format)return null;
+    const blob=new Blob([data],{type});
+    // Validate the actual decoded size; do not archive exception bodies,
+    // corrupt bytes, or mislabeled/unaligned images.
+    if(typeof createImageBitmap!=='function')return null;
+    try{const img=await createImageBitmap(blob);try{return img.width===256&&img.height===256?blob:null;}finally{img.close();}}
+    catch(e){return null;}
+  }
   // W3f: officially published WMTS endpoints for exactly the existing
   // datasets. The live capabilities must prove an XYZ-compatible grid.
   // Never follow arbitrary resource URLs from XML, guess a CRS or stretch
@@ -498,7 +534,7 @@
     }
     return Object.freeze({load,clear,drop});
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildStil, hybridStil, bildKachelURL, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildStil, hybridStil, bildKachelURL, bildSpeicherKey, bildSpeicherFormat, bildKopie, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

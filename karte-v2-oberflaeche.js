@@ -235,7 +235,19 @@
             h('button',{type:'button',id:'k-v2-gebaeude',disabled:true,'aria-pressed':'false',onclick:()=>gebaeudeUmschalten(getKontext())},'Gebäude')])),
         h('div',{id:'k-v2-bildwahl-zeile',hidden:true},
           h('label',{for:'k-v2-bildwahl'},'Bildquelle '),
-          h('select',{id:'k-v2-bildwahl',disabled:true,onchange:e=>bildManuell(getKontext(),e.target.value)},h('option',{value:'auto'},'Automatisch'))),
+          h('select',{id:'k-v2-bildwahl',disabled:true,onchange:e=>bildManuell(getKontext(),e.target.value)},h('option',{value:'auto'},'Automatisch')),
+          h('label',{style:'margin-left:10px;',title:'Speichert ausdrücklich gewählte amtliche offene Bilddaten und Sentinel-2 2016 auf diesem Gerät. Nicht verschlüsselt; der Kartenausschnitt kann aus den Kacheln abgeleitet werden. Keine automatische Vorabladung.'},
+            h('input',{id:'k-v2-bildspeicher',type:'checkbox',checked:VIEW.karte.bildspeicher===true,onchange:e=>{
+              VIEW.karte.bildspeicher=e.target.checked;KCACHE.epoch++;
+              const ok=karteWahlSpeichern('bildspeicher');
+              meldung((VIEW.karte.bildspeicher?'Lokaler Bildspeicher aktiv (30 Tage). Bereits gespeicherte Bilder werden bei der nächsten Bildkachelwahl verwendet.':'Lokaler Bildspeicher aus; gespeicherte Bilder können separat gelöscht werden.')+(ok?'':' Einstellung konnte nicht gespeichert werden.'));
+            }}),' Lokaler Bildspeicher (30 Tage)'),
+          h('button',{id:'k-v2-bildspeicher-leeren',type:'button',class:'link',title:'Löscht den gemeinsamen lokalen Bildspeicher der alten und neuen Karte',onclick:async()=>{
+            const c=getKontext();if(!aktiv(c))return;
+            const ok=await KCACHE.leeren();if(!ok){meldung('Bildspeicher konnte nicht geleert werden.');return;}
+            KACHELN.clear();c.rasterCache?.clear();c.bildArchivTreffer=false;
+            meldung('Lokaler Bildspeicher beider Karten geleert. Bereits sichtbare Bildkacheln bleiben bis zum nächsten Kartenwechsel erhalten.');
+          }},'Leeren')),
         h('div',{id:'k-v2-platzierung',hidden:true}),
         h('div',{style:'display:flex;flex-direction:column;gap:5px;min-width:0;'},
           h('label',{for:'k-v2-suche',style:'font-size:10px;letter-spacing:.08em;text-transform:uppercase;opacity:.72;'},'Kartensuche'),
