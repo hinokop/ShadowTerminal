@@ -150,28 +150,70 @@ const round=n=>Math.round(n*100)/100;
     assert.equal(dense.renderedGroups,dense.groups);
     assert.ok(dense.maxDisplacementPx<=42,'bounded displacement: '+JSON.stringify(dense));
     assert.ok(dense.minSeparationPx===null||dense.minSeparationPx>=23.9,'distinct dense display targets: '+JSON.stringify(dense));
-    // Real MapLibre projection: the entire z10 fixture is far from the
-    // viewport edges. Small pure pans must retain every group membership
-    // and its adapter-local token, even if MapLibre's worker is still busy.
+    // Real MapLibre projection: exercise ten small pure pans with a
+    // rendered frame between camera changes, not a synchronous camera burst.
+    // Membership and tokens must stay equal at every step; actual rendered
+    // hit positions are recomputed from the current camera and source.
     const stabil=await p.evaluate(()=>{
-      const {map,a}=__last,cam=a.camera(),source=()=>map.getSource('shadow-v2-gruppen').serialize().data.features;
-      const stand=()=>source().map(f=>[f.properties.gruppenKey,a.gruppe(f.properties.gruppenKey)?.mitglieder.map(x=>x.renderKey)]).sort((a,b)=>a[0].localeCompare(b[0]));
-      const initial=JSON.stringify(stand());let changed=0;
-      for(let i=0;i<10;i++){
-        map.panBy([3,1],{duration:0});
-        if(JSON.stringify(stand())!==initial)changed++;
-      }
-      const moved=a.camera().center;
-      map.jumpTo(cam);
-      return {groups:source().length,changed,restored:JSON.stringify(stand())===initial,
-        moved:Math.hypot(moved[0]-cam.center[0],moved[1]-cam.center[1])>1e-6};
-    });
-    assert.ok(stabil.groups>0&&stabil.moved&&stabil.changed===0&&stabil.restored,'stable group tokens on actual flat pans: '+JSON.stringify(stabil));
-    const denseGroup=await p.evaluate(()=>__last.denseGroup);
-    await p.waitForFunction(g=>{
       const {map,a}=__last;
-      return map.loaded()&&map.areTilesLoaded()&&a.hitTest({x:g.point[0],y:g.point[1]})?.gruppenKey===g.key;
-    },denseGroup);
+      const stand=()=>map.getSource('shadow-v2-gruppen').serialize().data.features
+        .map(f=>[f.properties.gruppenKey,a.gruppe(f.properties.gruppenKey)?.mitglieder.map(x=>x.renderKey)])
+        .sort((a,b)=>a[0].localeCompare(b[0]));
+      __last.panStand=stand;__last.panCam=a.camera();
+      return stand();
+    });
+    assert.ok(stabil.length>0&&stabil.every(([,members])=>Array.isArray(members)&&members.length>1),'positive stable group baseline');
+    const sichtbareTreffer=async(phase)=>{
+      try{
+        await p.waitForFunction(()=>{
+          const {map,a,R,model}=__last;
+          if(!a.ready()||map.isMoving()||!map.loaded()||!map.areTilesLoaded())return false;
+          const d=R.entflechten(R.daten(model).quellen,map);
+          return d.gruppen.features.length>0&&d.gruppen.features.every(f=>{
+            const h=a.hitTest(map.project(f.geometry.coordinates)),keys=d.gruppenMitglieder.get(f.properties.gruppenKey);
+            return h?.art==='gruppe'&&JSON.stringify(h.mitglieder.map(x=>x.renderKey))===JSON.stringify(keys);
+          })&&d.punkte.features.every(f=>a.hitTest(map.project(f.geometry.coordinates))?.renderKey===f.properties.renderKey);
+        });
+      }catch(e){
+        const diagnose=await p.evaluate(()=>{
+          const {map,a,R,model}=__last,d=R.entflechten(R.daten(model).quellen,map);
+          const source=map.getSource('shadow-v2-gruppen').serialize().data.features;
+          return {camera:a.camera(),moving:map.isMoving(),loaded:map.loaded(),tiles:map.areTilesLoaded(),
+            source:source.map(f=>({key:f.properties.gruppenKey,anzahl:f.properties.anzahl,pos:map.project(f.geometry.coordinates)})),
+            rendered:map.queryRenderedFeatures({layers:['shadow-v2-gruppe']}).map(f=>f.properties.gruppenKey),
+            planned:d.gruppen.features.map(f=>({count:f.properties.anzahl,pos:map.project(f.geometry.coordinates),hit:a.hitTest(map.project(f.geometry.coordinates))?.gruppenKey??null}))};
+        });
+        throw Error('dense rendered hit missing at '+phase+': '+JSON.stringify(diagnose),{cause:e});
+      }
+    };
+    for(let i=0;i<10;i++){
+      const pan=await p.evaluate(()=>{
+        const {map,a,panStand}=__last,before=a.camera().center;
+        map.panBy([3,1],{duration:0});
+        const after=a.camera().center;
+        return {stand:panStand(),moved:Math.hypot(after[0]-before[0],after[1]-before[1])>1e-6};
+      });
+      assert.ok(pan.moved,'real flat pan '+i);
+      assert.deepEqual(pan.stand,stabil,'stable group tokens/membership at pan '+i);
+      await sichtbareTreffer('pan '+i);
+    }
+    const restored=await p.evaluate(()=>{
+      const {map,a,panCam,panStand}=__last;
+      map.jumpTo(panCam);
+      return {stand:panStand(),camera:a.camera(),expected:panCam};
+    });
+    assert.deepEqual(restored.stand,stabil,'stable groups after camera return');
+    assert.ok(restored.camera.center.every((v,i)=>Math.abs(v-restored.expected.center[i])<1e-8)&&
+      ['zoom','pitch','bearing'].every(k=>Math.abs(restored.camera[k]-restored.expected[k])<1e-8),'restored camera matches original');
+    await sichtbareTreffer('camera return');
+    const denseGroup=await p.evaluate(()=>{
+      const {map,a,denseGroup:g}=__last;
+      const f=map.getSource('shadow-v2-gruppen').serialize().data.features.find(f=>f.properties.gruppenKey===g.key);
+      if(!f)throw Error('original dense group token missing after return');
+      const q=map.project(f.geometry.coordinates),hit=a.hitTest(q);
+      if(hit?.gruppenKey!==g.key||hit.anzahl!==g.count||!hit.mitglieder.some(m=>m.renderKey===g.member))throw Error('original group not hittable after return');
+      g.point=[q.x,q.y];return g;
+    });
     await p.mouse.click(...denseGroup.point);
     assert.equal(await p.evaluate(()=>__last.clicks.at(-1).gruppe),denseGroup.count,'real bundle click');
     const invalid=await p.evaluate(()=>{
