@@ -176,20 +176,33 @@
         const key=gx+':'+gy;if(!grid.has(key))grid.set(key,[]);grid.get(key).push(g);
       }
     }
-    // The fallback is a bounded CSS-pixel grid, not a giant fan. Only
-    // currently on-screen objects participate; the authoritative snapshot
-    // and offscreen searchable objects remain untouched.
+    // Anchor the CSS-pixel lattice to a fixed geographic projection rather
+    // than the viewport. A flat pan translates both the objects and lattice;
+    // only cells entering/leaving the viewport need membership changes.
+    // Pitch/rotation/zoom can still change the projected layout.
     function raster(){
-      const pitch=28,nx=Math.max(1,Math.floor(w/pitch)),ny=Math.max(1,Math.floor(h/pitch));
-      const ox=(w-nx*pitch)/2,oy=(h-ny*pitch)/2,cells=new Map();
+      const pitch=28,anker=map.project([0,0]),cells=new Map();
+      function achse(a,extent){
+        // Keep lattice centers on screen (merge only the outer partial
+        // cells); clamping individual centers would create overlapping hits.
+        // Fall back to the centered lattice for a non-finite projection.
+        const origin=Number.isFinite(a)?a:(extent-Math.floor(extent/pitch)*pitch)/2;
+        const phase=((origin+pitch/2)%pitch+pitch)%pitch;
+        const min=Math.ceil(-phase/pitch),max=Math.floor((extent-phase)/pitch);
+        if(min>max)return {index:()=>0,mitte:()=>extent/2};
+        return {index:v=>Math.max(min,Math.min(max,Math.floor((v-phase)/pitch+.5+1e-8))),
+          mitte:i=>phase+i*pitch};
+      }
+      const ax=achse(anker?.x,w),ay=achse(anker?.y,h);
       for(const p of proj){
+        // Counts and selectable members remain exactly the visible objects.
+        // Offscreen-only objects must not become artificial on-screen hits.
         if(p.x<0||p.y<0||p.x>w||p.y>h)continue;
-        const ix=Math.max(0,Math.min(nx-1,Math.floor((p.x-ox)/pitch))),iy=Math.max(0,Math.min(ny-1,Math.floor((p.y-oy)/pitch)));
-        const k=ix+':'+iy;
-        if(!cells.has(k))cells.set(k,{x:ox+(ix+.5)*pitch,y:oy+(iy+.5)*pitch,member:[]});
+        const ix=ax.index(p.x),iy=ay.index(p.y),k=ix+':'+iy;
+        if(!cells.has(k))cells.set(k,{x:ax.mitte(ix),y:ay.mitte(iy),member:[]});
         cells.get(k).member.push(p);
       }
-      const punkte=[],leit=[],gruppen=[];
+      const punkte=[],leit=[],gruppen=[],gruppenMitglieder=new Map();
       // Keep isolated singletons at their true geographic positions, even
       // when a remote dense patch triggers the raster layout. Reserve the
       // centers of all other occupied cells and already accepted positions.
@@ -217,11 +230,15 @@
           if(!platz.has(k)&&Math.hypot(p.x-c.x,p.y-c.y)>0.1&&gueltig(ll))leit.push({type:'Feature',properties:{},geometry:linie(trueLL,ll)},
             {type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(trueLL)}});
         }else{
-          const key=JSON.stringify(member.map(p=>p.f.properties.renderKey));
+          // This layout-local key is only a lookup handle. The adapter
+          // substitutes a collision-free, lifetime-local token before any
+          // GeoJSON goes to MapLibre's worker.
+          const key='r'+k;
+          gruppenMitglieder.set(key,member.map(p=>p.f.properties.renderKey));
           gruppen.push({type:'Feature',properties:{gruppenKey:key,anzahl:member.length,symbol:gruppenSymbol(member.length)},geometry:{type:'Point',coordinates:coord}});
         }
       }
-      return {...quellen,punkte:fc(punkte),leit:fc(leit),gruppen:fc(gruppen)};
+      return {...quellen,punkte:fc(punkte),leit:fc(leit),gruppen:fc(gruppen),gruppenMitglieder};
     }
     if(gruppen.some(g=>g.length>5))return raster();
     const punkte=original.slice(),leit=[],positionen=[];
@@ -309,13 +326,35 @@
     let letzteBewegung=-Infinity,fehlerhaft=false,punktBasis=snapshot.quellen.punkte;
     const eigeneQuellen=new Set(Object.values(ids));
     const bildIds=Object.keys(formen).map(symbolId).concat(gruppenLabels.map(l=>P+'gruppe-'+l));
-    let gruppenIndex=new Map(),punktIndex=new Set();
-    function indexieren(){gruppenIndex=new Map(anzeige.gruppen.features.map(f=>[f.properties.gruppenKey,f.properties.anzahl]));punktIndex=new Set(anzeige.punkte.features.map(f=>f.properties.renderKey));}
+    let gruppenIndex=new Map(),gruppenSignaturen=new Map(),gruppenSeq=0,punktIndex=new Set();
+    function vorbereiten(layout){
+      const index=new Map(),signaturen=new Map();
+      const features=layout.gruppen.features.map(f=>{
+        const keys=layout.gruppenMitglieder?.get(f.properties.gruppenKey);
+        if(!keys||keys.length!==f.properties.anzahl)throw Error('invalid group membership');
+        // Compare exact canonical membership locally; never hash or recycle
+        // a token for a different group, even after filtering/worker lag.
+        const sig=JSON.stringify(keys);
+        let token=gruppenSignaturen.get(sig);
+        if(!token){
+          if(gruppenSeq>=Number.MAX_SAFE_INTEGER)throw Error('group sequence exhausted');
+          token='g'+(++gruppenSeq).toString(36);
+        }
+        if(index.has(token))throw Error('duplicate group membership');
+        index.set(token,keys);signaturen.set(sig,token);
+        return {...f,properties:{...f.properties,gruppenKey:token}};
+      });
+      const {gruppenMitglieder,...quellen}=layout;
+      return {quellen:{...quellen,gruppen:fc(features)},index,signaturen};
+    }
+    function indexieren(v){
+      gruppenIndex=v?.index||new Map();gruppenSignaturen=v?.signaturen||new Map();
+      punktIndex=new Set(anzeige.punkte.features.map(f=>f.properties.renderKey));
+    }
     function gruppe(k){
       if(!aktiv||!installiert||!gruppenIndex.has(k))return null;
-      let keys;try{keys=JSON.parse(k);}catch(e){return null;}
-      const mitglieder=keys.map(key=>snapshot.treffer.get(key));
-      if(mitglieder.length!==gruppenIndex.get(k)||mitglieder.some(h=>!h||h.art!=='marker'))return null;
+      const keys=gruppenIndex.get(k),mitglieder=keys.map(key=>snapshot.treffer.get(key));
+      if(mitglieder.some(h=>!h||h.art!=='marker'))return null;
       return {art:'gruppe',gruppenKey:k,anzahl:mitglieder.length,mitglieder:mitglieder.map(h=>({...h,ll:h.ll.slice()}))};
     }
     const bewegungsIntervall=100; // at most 10 local point-layout updates/s while moving
@@ -348,7 +387,8 @@
       try{
         for(const k of Object.keys(formen))map.addImage(symbolId(k),symbolBild(k),{pixelRatio:2});
         for(const label of gruppenLabels)map.addImage(P+'gruppe-'+label,gruppenBild(label),{pixelRatio:2});
-        anzeige={...entflechten(snapshot.quellen,map)};punktBasis=snapshot.quellen.punkte;indexieren();
+        const v=vorbereiten(entflechten(snapshot.quellen,map));
+        anzeige=v.quellen;punktBasis=snapshot.quellen.punkte;indexieren(v);
         for(const [k,id] of Object.entries(ids))map.addSource(id,{type:'geojson',data:anzeige[k]});
         for(const l of layer)map.addLayer(JSON.parse(JSON.stringify(l)));
         installiert=true;markieren();
@@ -366,7 +406,7 @@
     function aktualisieren(nurPunkte=false){
       if(!aktiv||!installiert)return;
       try{
-        const neu=entflechten(snapshot.quellen,map);
+        const v=vorbereiten(entflechten(snapshot.quellen,map)),neu=v.quellen;
         const keys=nurPunkte===true?['punkte','leit','gruppen']:Object.keys(ids);
         const gleicheBasis=quelleGleich(punktBasis,snapshot.quellen.punkte,false);
         for(const k of keys){
@@ -378,7 +418,7 @@
           }
           if(fehlerhaft)return;
         }
-        punktBasis=snapshot.quellen.punkte;indexieren();
+        punktBasis=snapshot.quellen.punkte;indexieren(v);
         if(nurPunkte!==true)markieren();
       }catch(e){fehler('update',e);}
     }

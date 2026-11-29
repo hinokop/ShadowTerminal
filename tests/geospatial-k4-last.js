@@ -114,7 +114,10 @@ const round=n=>Math.round(n*100)/100;
     await p.waitForFunction(()=>{
       const {map,a,R,model}=__last;if(!a.ready()||!map.loaded()||!map.areTilesLoaded())return false;
       const d=R.entflechten(R.daten(model).quellen,map);
-      return d.gruppen.features.length>0&&d.gruppen.features.every(f=>a.hitTest(map.project(f.geometry.coordinates))?.gruppenKey===f.properties.gruppenKey)&&
+      return d.gruppen.features.length>0&&d.gruppen.features.every(f=>{
+        const h=a.hitTest(map.project(f.geometry.coordinates)),keys=d.gruppenMitglieder.get(f.properties.gruppenKey);
+        return h?.art==='gruppe'&&JSON.stringify(h.mitglieder.map(x=>x.renderKey))===JSON.stringify(keys);
+      })&&
         d.punkte.features.every(f=>a.hitTest(map.project(f.geometry.coordinates))?.renderKey===f.properties.renderKey);
     },null,{timeout:20000});
     const dense=await p.evaluate(()=>{
@@ -126,16 +129,16 @@ const round=n=>Math.round(n*100)/100;
       const represented=[],positions=[];let maxDisplacementPx=0,allHits=true;
       for(const f of d.punkte.features.concat(d.gruppen.features)){
         const q=map.project(f.geometry.coordinates),isGroup=typeof f.properties.gruppenKey==='string';
-        const keys=isGroup?JSON.parse(f.properties.gruppenKey):[f.properties.renderKey];
+        const keys=isGroup?d.gruppenMitglieder.get(f.properties.gruppenKey):[f.properties.renderKey];
         const hit=a.hitTest(q);
-        allHits&&=isGroup?hit?.gruppenKey===f.properties.gruppenKey&&hit?.anzahl===keys.length:hit?.renderKey===keys[0];
+        allHits&&=isGroup?hit?.art==='gruppe'&&hit?.anzahl===keys.length&&/^g[0-9a-z]+$/.test(hit.gruppenKey)&&hit.gruppenKey.length<=12&&JSON.stringify(hit.mitglieder.map(x=>x.renderKey))===JSON.stringify(keys):hit?.renderKey===keys[0];
         represented.push(...keys);positions.push(q);
         for(const k of keys){const p=source.get(k);maxDisplacementPx=Math.max(maxDisplacementPx,Math.hypot(q.x-p.x,q.y-p.y));}
       }
       let minSeparationPx=Infinity;
       for(let i=0;i<positions.length;i++)for(let j=0;j<i;j++)minSeparationPx=Math.min(minSeparationPx,Math.hypot(positions[i].x-positions[j].x,positions[i].y-positions[j].y));
-      const first=d.gruppen.features[0],pos=map.project(first.geometry.coordinates),members=JSON.parse(first.properties.gruppenKey);
-      __last.denseGroup={key:first.properties.gruppenKey,member:members[0],count:members.length,point:[pos.x,pos.y]};
+      const first=d.gruppen.features[0],pos=map.project(first.geometry.coordinates),members=d.gruppenMitglieder.get(first.properties.gruppenKey);
+      __last.denseGroup={key:a.hitTest(pos)?.gruppenKey,member:members[0],count:members.length,point:[pos.x,pos.y]};
       return {layoutMs,visibleOriginal:visible.size,offscreenOriginal:source.size-visible.size,represented:represented.length,
         uniqueRepresented:new Set(represented).size,coverage:represented.every(k=>visible.has(k))&&represented.length===visible.size,
         individual:d.punkte.features.length,groups:d.gruppen.features.length,allHits,maxDisplacementPx,
@@ -147,7 +150,28 @@ const round=n=>Math.round(n*100)/100;
     assert.equal(dense.renderedGroups,dense.groups);
     assert.ok(dense.maxDisplacementPx<=42,'bounded displacement: '+JSON.stringify(dense));
     assert.ok(dense.minSeparationPx===null||dense.minSeparationPx>=23.9,'distinct dense display targets: '+JSON.stringify(dense));
+    // Real MapLibre projection: the entire z10 fixture is far from the
+    // viewport edges. Small pure pans must retain every group membership
+    // and its adapter-local token, even if MapLibre's worker is still busy.
+    const stabil=await p.evaluate(()=>{
+      const {map,a}=__last,cam=a.camera(),source=()=>map.getSource('shadow-v2-gruppen').serialize().data.features;
+      const stand=()=>source().map(f=>[f.properties.gruppenKey,a.gruppe(f.properties.gruppenKey)?.mitglieder.map(x=>x.renderKey)]).sort((a,b)=>a[0].localeCompare(b[0]));
+      const initial=JSON.stringify(stand());let changed=0;
+      for(let i=0;i<10;i++){
+        map.panBy([3,1],{duration:0});
+        if(JSON.stringify(stand())!==initial)changed++;
+      }
+      const moved=a.camera().center;
+      map.jumpTo(cam);
+      return {groups:source().length,changed,restored:JSON.stringify(stand())===initial,
+        moved:Math.hypot(moved[0]-cam.center[0],moved[1]-cam.center[1])>1e-6};
+    });
+    assert.ok(stabil.groups>0&&stabil.moved&&stabil.changed===0&&stabil.restored,'stable group tokens on actual flat pans: '+JSON.stringify(stabil));
     const denseGroup=await p.evaluate(()=>__last.denseGroup);
+    await p.waitForFunction(g=>{
+      const {map,a}=__last;
+      return map.loaded()&&map.areTilesLoaded()&&a.hitTest({x:g.point[0],y:g.point[1]})?.gruppenKey===g.key;
+    },denseGroup);
     await p.mouse.click(...denseGroup.point);
     assert.equal(await p.evaluate(()=>__last.clicks.at(-1).gruppe),denseGroup.count,'real bundle click');
     const invalid=await p.evaluate(()=>{

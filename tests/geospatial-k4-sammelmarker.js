@@ -55,30 +55,35 @@ run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterA
       if(!marker)return {error:'marker missing in authorized model',markers:model.marker.length};
       const canvas=map.getCanvas(),q=map.project([marker.ll[1],marker.ll[0]]);
       const layout=R.entflechten(R.daten(model).quellen,map);
-      const group=layout.gruppen.features.find(g=>JSON.parse(g.properties.gruppenKey).includes(marker.renderKey));
+      const group=layout.gruppen.features.find(g=>layout.gruppenMitglieder.get(g.properties.gruppenKey).includes(marker.renderKey));
       return {marker:marker.renderKey,position:[q.x,q.y],extent:[canvas.clientWidth,canvas.clientHeight],
         center:map.getCenter().toArray(),zoom:map.getZoom(),groups:layout.gruppen.features.length,
-        group:group?{key:group.properties.gruppenKey,count:group.properties.anzahl}:null};
+        group:group?{members:layout.gruppenMitglieder.get(group.properties.gruppenKey),count:group.properties.anzahl}:null};
     },id);
     assert.ok(planned.group&&planned.group.count>=45,'expected visible dense layout: '+JSON.stringify(planned));
+    let token;
     try{
-      await p.waitForFunction(key=>{
+      const handle=await p.waitForFunction(members=>{
         const a=KARTE_V2_DEV.adapter(),map=__groupMap;
         if(!a?.ready()||!map.loaded()||!map.areTilesLoaded()||map.isMoving())return false;
         // Use the actually submitted source rather than recomputing layout
         // every polling frame. The registry and actual rendered hit must
         // both agree with the independent planned membership.
         const data=map.getSource('shadow-v2-gruppen')?.serialize().data;
-        const group=data?.features?.find(g=>g.properties.gruppenKey===key);
-        if(!group||!a.gruppe(key))return false;
-        const h=a.hitTest(map.project(group.geometry.coordinates));
-        return h?.art==='gruppe'&&h.gruppenKey===key;
-      },planned.group.key);
+        const group=data?.features?.find(g=>JSON.stringify(a.gruppe(g.properties.gruppenKey)?.mitglieder.map(x=>x.renderKey))===JSON.stringify(members));
+        if(!group)return false;
+        const key=group.properties.gruppenKey,h=a.hitTest(map.project(group.geometry.coordinates));
+        return h?.art==='gruppe'&&h.gruppenKey===key?key:false;
+      },planned.group.members);
+      token=await handle.jsonValue();await handle.dispose();
+      assert.match(token,/^g[0-9a-z]+$/,'compact worker token');
+      assert.ok(token.length<=12);
     }catch(e){
-      const diagnose=await p.evaluate(key=>{
+      const diagnose=await p.evaluate(members=>{
         const a=KARTE_V2_DEV.adapter(),m=__groupMap,source=m.getSource('shadow-v2-gruppen');
         const groups=source?.serialize().data?.features||[];
-        const expected=groups.find(g=>g.properties.gruppenKey===key);
+        const expected=groups.find(g=>JSON.stringify(a?.gruppe(g.properties.gruppenKey)?.mitglieder.map(x=>x.renderKey))===JSON.stringify(members));
+        const key=expected?.properties.gruppenKey;
         const point=expected?m.project(expected.geometry.coordinates):null;
         const rendered=m.getLayer('shadow-v2-gruppe')?m.queryRenderedFeatures({layers:['shadow-v2-gruppe']}):[];
         const registry=a?.gruppe(key),hit=point&&a?.hitTest(point);
@@ -87,7 +92,7 @@ run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterA
           renderedGroups:rendered.map(g=>({count:g.properties.anzahl,key:g.properties.gruppenKey,type:typeof g.properties.gruppenKey})),
           registeredCount:registry?.anzahl??null,hit:hit?.art??null,hitCount:hit?.anzahl??null,
           status:$('k-v2-status')?.textContent};
-      },planned.group.key);
+      },planned.group.members);
       throw Error('dense rendered hit missing: '+JSON.stringify({planned,diagnose}),{cause:e});
     }
     return p.evaluate(key=>{
@@ -103,8 +108,8 @@ run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterA
         return m&&m.ll[0]===x.ll[0]&&m.ll[1]===x.ll[1];
       });
       if(!trueCoordinates)throw Error('group registry must retain authoritative coordinates');
-      return {point:[r.left+q.x,r.top+q.y],key,ids:h.mitglieder.map(x=>x.id)};
-    },planned.group.key);
+      return {point:[r.left+q.x,r.top+q.y],key,ids:h.mitglieder.map(x=>x.id),members:h.mitglieder.map(x=>x.renderKey)};
+    },token);
   };
   const open=async id=>{
     const g=await locate(id);await p.mouse.click(...g.point);
@@ -118,7 +123,7 @@ run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterA
   const first=await listed();assert.equal(first.length,40);
   await p.click('#k-v2-gruppe-weiter');const second=await listed();
   assert.equal(new Set(first.concat(second)).size,g.ids.length);
-  assert.deepEqual(first.concat(second).sort(),JSON.parse(g.key).sort(),'every member accessible, no duplicate');
+  assert.deepEqual(first.concat(second).sort(),g.members.slice().sort(),'every member accessible, no duplicate');
   // Select a real member from page two and use the normal inspector path.
   const key=second.at(-1),selected=await p.evaluate(key=>karteRenderModell().marker.find(x=>x.renderKey===key).id,key);
   await p.locator('#k-v2-gruppe-liste button').last().click();

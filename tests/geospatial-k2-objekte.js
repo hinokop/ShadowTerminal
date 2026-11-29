@@ -124,19 +124,52 @@ const ringMarker=[
    const marker=Array.from({length:800},(_,i)=>({id:'D'+i,renderKey:'D'+i,kat:'pin',name:'PRIVATE-NAME',ll:[52.52+Math.floor(i/40)*step,13.405+(i%40)*step]}));
    const snapshot=R.daten({marker}),before=JSON.stringify(snapshot.quellen),d=R.entflechten(snapshot.quellen,fake);
    const rev=R.entflechten(R.daten({marker:marker.slice().reverse()}).quellen,fake);
-   const keys=d.punkte.features.map(f=>f.properties.renderKey).concat(d.gruppen.features.flatMap(f=>JSON.parse(f.properties.gruppenKey)));
+   const keys=d.punkte.features.map(f=>f.properties.renderKey).concat(d.gruppen.features.flatMap(f=>d.gruppenMitglieder.get(f.properties.gruppenKey)));
    assert.equal(keys.length,800);assert.equal(new Set(keys).size,800);assert.equal(snapshot.treffer.size,800);
    assert.ok(d.gruppen.features.length>0&&d.gruppen.features.length<800);
    assert.equal(JSON.stringify(snapshot.quellen),before);assert.ok(!JSON.stringify(d).includes('PRIVATE-NAME'));
    assert.deepEqual(d.gruppen,rev.gruppen,'stable bundle membership and coordinates');
    for(const f of d.gruppen.features){
-     const q=fake.project(f.geometry.coordinates),members=JSON.parse(f.properties.gruppenKey);
+     const q=fake.project(f.geometry.coordinates),members=d.gruppenMitglieder.get(f.properties.gruppenKey);
      assert.equal(f.properties.anzahl,members.length);
      for(const k of members){
        const ll=snapshot.treffer.get(k).ll,p=fake.project([ll[1],ll[0]]);
        assert.ok(Math.hypot(p.x-q.x,p.y-q.y)<=42,'dense display displacement bounded');
      }
    }
+ }
+}
+// N1b: small flat pans move the geographic lattice, not its membership.
+{
+ let dx=0,dy=0;
+ const mock={
+   getCanvas:()=>({clientWidth:1000,clientHeight:800}),getCenter:()=>({lng:13.405}),
+   project:([x,y])=>({x:300+dx+(x-13.405)*10000,y:300+dy-(y-52.52)*10000}),
+   unproject:([x,y])=>({lng:13.405+(x-300-dx)/10000,lat:52.52-(y-300-dy)/10000})
+ };
+ const marker=Array.from({length:800},(_,i)=>({id:'ST'+i,renderKey:'ST'+i,kat:'pin',ll:[52.52-Math.floor(i/40)*.0007,13.405+(i%40)*.0007]}));
+ const snapshot=R.daten({marker}),membership=d=>d.gruppen.features.map(f=>JSON.stringify(d.gruppenMitglieder.get(f.properties.gruppenKey))).sort();
+ const baseline=R.entflechten(snapshot.quellen,mock),expected=membership(baseline);
+ assert.ok(expected.length>20,'positive control: numerous distinct groups');
+ for(let i=1;i<=60;i++){
+   dx=i*3;dy=i*.7;
+   const d=R.entflechten(snapshot.quellen,mock);
+   assert.deepEqual(membership(d),expected,'stable interior grouping at pan step '+i);
+   const represented=d.punkte.features.map(f=>f.properties.renderKey).concat(d.gruppen.features.flatMap(f=>d.gruppenMitglieder.get(f.properties.gruppenKey)));
+   assert.equal(represented.length,800);assert.equal(new Set(represented).size,800);
+ }
+ // Edges may change membership, but never lose a visible identity or
+ // pull an offscreen-only object into a clickable group.
+ dx=-305;dy=-308;
+ const d=R.entflechten(snapshot.quellen,mock);
+ const visible=marker.filter(m=>{const p=mock.project([m.ll[1],m.ll[0]]);return p.x>=0&&p.x<=1000&&p.y>=0&&p.y<=800;}).map(m=>m.renderKey).sort();
+ const keys=d.punkte.features.map(f=>f.properties.renderKey).concat(d.gruppen.features.flatMap(f=>d.gruppenMitglieder.get(f.properties.gruppenKey))).sort();
+ assert.ok(visible.length>0&&visible.length<800&&d.gruppen.features.length>0);
+ assert.deepEqual(keys,visible,'exact visible membership at partial edge cells');
+ const positions=d.punkte.features.concat(d.gruppen.features).map(f=>mock.project(f.geometry.coordinates));
+ for(let i=0;i<positions.length;i++){
+   const p=positions[i];assert.ok(p.x>=-1e-6&&p.x<=1000+1e-6&&p.y>=-1e-6&&p.y<=800+1e-6);
+   for(let j=0;j<i;j++)assert.ok(Math.hypot(p.x-positions[j].x,p.y-positions[j].y)>=23.9,'edge targets remain distinct');
  }
 }
 /* Adapter-level regression without browser timing: equivalent snapshots must
@@ -176,6 +209,43 @@ const ringMarker=[
  assert.equal(handlers.has('error'),false,'source error listener removed');
  assert.equal(handlers.has('move'),false,'movement listener removed');
  assert.equal(handlers.has('moveend'),false);
+}
+// N1b: worker payload is bounded even for 5000 members. Exact local
+// membership determines token identity, including equal-size substitutions.
+{
+ const sources=new Map(),layers=new Map(),images=new Set(),handlers=new Map(),writes=[];
+ let dx=0,workerKey=null;
+ const mock={
+   on:(e,fn)=>handlers.set(e,fn),off:e=>handlers.delete(e),
+   isStyleLoaded:()=>true,getSource:id=>sources.get(id),getLayer:id=>layers.get(id),hasImage:id=>images.has(id),
+   addSource:(id,s)=>sources.set(id,{data:s.data,setData(data){this.data=data;writes.push(id);}}),
+   addLayer:l=>layers.set(l.id,l),addImage:id=>images.add(id),setFilter:()=>{},
+   removeSource:id=>sources.delete(id),removeLayer:id=>layers.delete(id),removeImage:id=>images.delete(id),
+   getCanvas:()=>({clientWidth:1000,clientHeight:800}),getCenter:()=>({lng:13.405}),
+   project:([x,y])=>({x:500+dx+(x-13.405)*10000,y:400-(y-52.52)*10000}),
+   unproject:([x,y])=>({lng:13.405+(x-500-dx)/10000,lat:52.52-(y-400)/10000}),
+   queryRenderedFeatures:(p,{layers})=>layers[0]==='shadow-v2-gruppe'&&workerKey?[{properties:{gruppenKey:workerKey}}]:[]
+ };
+ const marker=Array.from({length:5000},(_,i)=>({id:'N'+i,renderKey:'N'+i+'-PRIVATE-IDENTITY',kat:'pin',ll:[52.52,13.405]}));
+ const a=R.adapter(mock),group=()=>sources.get('shadow-v2-gruppen').data.features[0];
+ a.setData({marker});
+ const first=group().properties.gruppenKey;
+ assert.match(first,/^g[0-9a-z]+$/);assert.ok(first.length<=12);
+ assert.ok(JSON.stringify(sources.get('shadow-v2-gruppen').data).length<500,'bounded GeoJSON');
+ assert.ok(!JSON.stringify(sources.get('shadow-v2-gruppen').data).includes('PRIVATE-IDENTITY'));
+ assert.equal(a.gruppe(first).mitglieder.length,5000);
+ writes.length=0;dx=3;handlers.get('moveend')();
+ assert.equal(group().properties.gruppenKey,first);assert.deepEqual(writes,[],'flat pan need not refresh unchanged geography');
+ const replacement={...marker[0],id:'new',renderKey:'replacement'};
+ workerKey=first;a.setData({marker:[replacement,...marker.slice(1)]});
+ const second=group().properties.gruppenKey;
+ assert.notEqual(first,second);assert.equal(a.gruppe(first),null);assert.equal(a.hitTest({x:0,y:0}),null,'stale worker hit rejected despite equal count');
+ assert.equal(a.gruppe(second).anzahl,5000);
+ a.setData({marker:[]});assert.equal(a.gruppe(second),null);
+ a.setData({marker});const third=group().properties.gruppenKey;
+ assert.notEqual(third,first);assert.notEqual(third,second);assert.equal(a.gruppe(first),null);
+ workerKey=third;assert.equal(a.hitTest({x:0,y:0}).anzahl,5000);
+ a.unmount();assert.equal(a.gruppe(third),null);
 }
 // Controlled clock: intermediate motion updates only local points/leader
 // lines; rapid events are throttled, moveend settles the exact final layout.
