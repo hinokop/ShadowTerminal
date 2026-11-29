@@ -307,7 +307,9 @@
     // The age limit applies to a departed map, not an already visible
     // healthy instance. All other provider guards remain unchanged.
     const pruefzeit=Math.min(Date.now(),c?.stilCache?.zeit??Infinity,c?.hyb?.zeit??Infinity);
-    if(karteOffen&&sicher&&aktiv(c)&&c.a?.ready()&&!c.objektFehler&&parkFrist(c,pruefzeit)!==null){
+    // In-flight camera animations have their own cancellation/target
+    // contract (Z7). Retain only stationary contexts on a full render.
+    if(karteOffen&&sicher&&aktiv(c)&&c.a?.ready()&&!c.objektFehler&&!c.map.isMoving()&&parkFrist(c,pruefzeit)!==null){
       try{
         const w=c.el.offsetWidth,h=c.el.offsetHeight;
         if(!w||!h)throw Error('map dimensions');
