@@ -1,31 +1,36 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const {APP}=require('./_pfad');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {pathToFileURL}=require('node:url');
+const {ROOT}=require('./_pfad');
 (async()=>{
- const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+ // A real, private application copy: never read or overwrite the repository
+ // key file, never modify the shared checkout used by parallel tests.
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ft-k4-key-'));
+ let b;
  try{
+  const html=fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
+  const assets=new Set(['index.html','libelle.png','karte3d.html','karte-v2-renderer.js','karte-v2-quellen.js','karte-v2-diagnose.js']);
+  for(const match of html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+\.(?:js|css))"/g)){
+    if(/^[\w.-]+\.(?:js|css)$/.test(match[1])&&match[1]!=='kartenschluessel.js')assets.add(match[1]);
+  }
+  for(const asset of assets)fs.copyFileSync(path.join(ROOT,asset),path.join(dir,asset));
+  fs.cpSync(path.join(ROOT,'vendor','maplibre-gl'),path.join(dir,'vendor','maplibre-gl'),{recursive:true});
+  const APP=pathToFileURL(path.join(dir,'index.html')).href;
+  const naechsteDatei=key=>{
+    fs.writeFileSync(path.join(dir,'kartenschluessel.js'),'window.KARTEN_SCHLUESSEL = {carto:'+JSON.stringify(key)+'};\n','utf8');
+  };
+  naechsteDatei('fixture-file-A');
+  b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
   const p=await b.newPage({viewport:{width:1500,height:1100},reducedMotion:'reduce'});
   const errors=[];p.on('pageerror',e=>errors.push(e.message));
-  // Inject the synthetic file value for the next document explicitly.
-  // file:// sessionStorage is not a reliable transport for the test input.
-  // Keep the real application localStorage untouched on later reloads.
+  await p.addInitScript(()=>{Element.prototype.requestFullscreen=()=>Promise.resolve();});
   const cdp=await p.context().newCDPSession(p);
-  let initId=null;
-  function fixtureDatei(key,seed){
-    if(window!==window.top)return;
-    Element.prototype.requestFullscreen=()=>Promise.resolve();
-    Object.defineProperty(window,'KARTEN_SCHLUESSEL',{configurable:true,get:()=>({carto:key}),set:()=>{}});
-    if(seed)localStorage.setItem('fieldterminal.v1.kartenwahl',JSON.stringify({anbieter:'carto',ebenen:{kacheln:false}}));
-  }
-  async function naechsteDatei(key,seed=false){
-    if(initId)await cdp.send('Page.removeScriptToEvaluateOnNewDocument',{identifier:initId});
-    const {identifier}=await cdp.send('Page.addScriptToEvaluateOnNewDocument',{
-      source:'('+fixtureDatei.toString()+')('+JSON.stringify(key)+','+JSON.stringify(seed)+');'
-    });
-    initId=identifier;
-  }
-  await naechsteDatei('fixture-file-A',true);
+  await cdp.send('Network.enable');
+  await cdp.send('Network.setCacheDisabled',{cacheDisabled:true});
   await p.route(/^https?:/,r=>r.abort());
   const login=async()=>{
     await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');
@@ -33,14 +38,19 @@ const {APP}=require('./_pfad');
   };
   const state=()=>p.evaluate(()=>({key:VIEW.karte.cartoKey,quelle:VIEW.karte.cartoKeyQuelle,
     datei:window.KARTEN_SCHLUESSEL.carto,saved:JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')||'{}'),hinweis:karteSchluesselHinweis()}));
-  await p.goto(APP);await login();
+  // Seed the initial legacy setting explicitly in the actual page, once.
+  // Subsequent reloads exercise genuine application storage, not a fixture
+  // getter or a recurring initialization script.
+  await p.goto(APP);
+  await p.evaluate(()=>localStorage.setItem(STORAGE_KEY+'.kartenwahl',JSON.stringify({anbieter:'carto',ebenen:{kacheln:false}})));
+  await p.reload();await login();
   await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));
   let s=await state();assert.equal(s.datei,'fixture-file-A','initial file fixture');assert.equal(s.key,'fixture-file-A');assert.equal(s.quelle,'datei');assert.equal(Object.hasOwn(s.saved,'cartoKey'),false);
   await p.locator('#ke-personen').uncheck();
   await p.evaluate(()=>{const s=asErfassen();asAnwenden(s);renderModule();});
   s=await state();assert.equal(Object.hasOwn(s.saved,'cartoKey'),false,'ordinary filter/working state do not copy file key');
   assert.equal(s.saved.ebenen.personen,false);
-  await naechsteDatei('fixture-file-B');
+  naechsteDatei('fixture-file-B');
   await p.reload();await login();s=await state();
   assert.equal(s.datei,'fixture-file-B','rotated fixture reached the new document');
   assert.equal(Object.hasOwn(s.saved,'cartoKey'),false,'no browser override after reload');
@@ -49,7 +59,7 @@ const {APP}=require('./_pfad');
   // Pre-existing equal copy: do not infer origin or remove automatically.
   await p.evaluate(()=>{const k=STORAGE_KEY+'.kartenwahl',s=JSON.parse(localStorage.getItem(k));s.cartoKey=VIEW.karte.cartoKey;delete s.cartoKeyQuelle;localStorage.setItem(k,JSON.stringify(s));});
   await p.reload();await login();s=await state();assert.equal(s.datei,'fixture-file-B');assert.equal(s.quelle,'browser-alt');assert.match(s.hinweis,/stimmt mit der Datei überein/);assert.ok(!s.hinweis.includes(s.key));
-  await naechsteDatei('fixture-file-C');
+  naechsteDatei('fixture-file-C');
   await p.reload();await login();s=await state();
   assert.equal(s.datei,'fixture-file-C','second rotated file reached the new document');
   assert.equal(s.key,'fixture-file-B');assert.equal(s.saved.cartoKey,'fixture-file-B');assert.match(s.hinweis,/Vorrang vor abweichender Datei/);
@@ -70,6 +80,6 @@ const {APP}=require('./_pfad');
   await p.evaluate(()=>{karteWahlSichern();karteRechercheFilterSichern();});
   s=await state();assert.equal(Object.hasOwn(s.saved,'cartoKey'),false);assert.deepEqual(errors,[]);
   await p.close();
- }finally{await b.close();}
+ }finally{try{if(b)await b.close();}finally{fs.rmSync(dir,{recursive:true,force:true});}}
  console.log('OK: Dateischlüssel, gewöhnliches Speichern, Rotation, Altbestand, ausdrückliche Browserwahl und Rückkehr zur Datei');
 })().catch(e=>{console.error(e);process.exitCode=1;});
