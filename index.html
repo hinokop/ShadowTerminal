@@ -2139,7 +2139,7 @@ function sichtungKennung() {
    not navigation: their own authoritative state must take precedence. */
 function arbeitsmodulWechseln(modul) {
   if (STATE.ui.modul === modul) return;
-  if (STATE.ui.modul === 'karte' && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.zielBeimVerlassen();
+  if (STATE.ui.modul === 'karte' && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.modulVerlassen();
   STATE.ui.modul = modul;
 }
 const ACTIONS = {
@@ -2918,6 +2918,7 @@ function dispatch(action, opt) {
   if (!handler) return;
   const ergebnis = handler(action);                      /* (1) */
   if (!ergebnis) return;
+  if (['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','MISSION_ANGENOMMEN'].includes(action.type) && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.parkVerwerfen();
   /* Nur eine ausdrückliche Annahme in dieser Sitzung öffnet die historische Kartenansicht.
      Ein gespeicherter Missionsbetrieb allein reicht dafür nicht. */
   if (action.type === 'MISSION_ANGENOMMEN') VIEW.missionsansicht = STATE;
