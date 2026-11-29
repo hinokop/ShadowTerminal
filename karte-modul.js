@@ -14,7 +14,7 @@ const KW = 960, KH = 540, DEG = Math.PI / 180;
    the MapLibre zoom plus the historical offset, not a CSS-scale guarantee. */
 const KARTE_V2_KAMERA = Object.freeze({ maxLat: 85.051129, minZoom: 1.1, maxZoom: 22, zoomOffset: 0.5 });
 VIEW.karte = { cartoKey: '', cartoKeyQuelle: 'keine', onlineFreigabe: null, vergleichOnline: false, cartoStil: 'dark_all', zoneSetzen: false, statusOffen: false, lat: 50.5, lon: 8, zoom: 5, dt: 0, auswahl: null, pick: null, init: false, messen: false, messPts: [], spiel: null, flug: null, suche: '', anbieter: 'osm', url: '', dunkel: true,
-  ebenenOffen: true, quellenAus: {}, wetter: true, wetterOnline: null,
+  ebenenOffen: true, quellenAus: {}, wetter: true,
   ebenen: { ausgang: true, standorte: true, orte: true, personen: true, organisationen: true, verbindungen: true, sichtungen: true, fenster: true, route: true, strecke: true, gelaende: true, strassen: true, namen: true, zonen: true, pins: true, kacheln: false } };
 try {
   const gespeichert = JSON.parse(window.localStorage.getItem(STORAGE_KEY + '.kartenwahl') || 'null');
@@ -1118,23 +1118,14 @@ const WMO_TEXT = { 0: 'klar', 1: 'überwiegend klar', 2: 'teils bewölkt', 3: 'b
   80: 'leichte Regenschauer', 81: 'Regenschauer', 82: 'heftige Regenschauer', 85: 'Schneeschauer', 86: 'heftige Schneeschauer', 95: 'Gewitter', 96: 'Gewitter mit Hagel', 99: 'schweres Gewitter mit Hagel' };
 const WETTER = { cache: {}, laufend: false, zuletzt: 0 };
 function windRichtung(grad) { return ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'][Math.round(((grad % 360) + 360) % 360 / 45) % 8]; }
-/* A deliberate V2 weather choice is independent of the basemap. Until
-   explicitly chosen, retain the previous online permission. SVG fallback
-   always respects the legacy offline switch. No new persisted permission. */
+/* Weather is on by default for an authorized online map. The local-only
+   basemap choice, an ungranted permission and technical fallback remain
+   network-free. No separate weather permission or persisted setting. */
 function karteWetterOnline() {
   const K=VIEW.karte;
   if(karteRueckfallOffline())return false;
-  // V2 weather has its own deliberate, session-only permission. Neither
-  // historical tile settings nor the new basemap permission imply weather.
-  if(karteV2RechercheAktiv())return K.wetterOnline===true;
+  if(karteV2RechercheAktiv())return karteOnlineFreigegeben();
   return !!K.ebenen&&K.ebenen.kacheln!==false;
-}
-function karteWetterOnlineWaehlen(wert) {
-  if(!karteGemeinsamePaneele())return false;
-  VIEW.karte.wetterOnline=!!wert;
-  if(!wert&&WETTER.retry){clearTimeout(WETTER.retry);WETTER.retry=null;}
-  karteStatusAkt();
-  return true;
 }
 function wetterStand(lat, lon) {
   if (!VIEW.karte.wetter || typeof fetch !== 'function') return null;
@@ -1444,9 +1435,12 @@ function kartenObjektZeigen(id) {
   if (!ziel || !ziel.ll || !zielZugang(id) || zielZugang(id).gesperrt) return false;
   K.pick = null; K.lat = ziel.ll[0]; K.lon = ziel.ll[1]; K.zoom = Math.max(K.zoom, 15); K.reiter = 'karte'; K.auswahl = id; K.popupVersatz = null;
   K.init = true;                  /* der Sprung legt die Ansicht fest; sonst ersetzte die Grundansicht beim ersten Öffnen der Karte Mitte und Zoom */
+  const vorherKarte=STATE.ui.modul==='karte';
   dispatch({ type: 'NAVIGATION', modul: 'karte' });
   if (typeof karteBezugSetzen === 'function') karteBezugSetzen(id);
-  renderModule();
+  // The navigation render already attached a map when coming from another
+  // module; same-module navigation still needs a fresh panel/camera update.
+  if (vorherKarte) renderModule();
   if (K.ansicht3d) karteFlug(ziel.ll[0], ziel.ll[1], K.zoom, null, id);
   return true;
 }

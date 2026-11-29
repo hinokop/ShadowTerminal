@@ -2918,7 +2918,7 @@ function dispatch(action, opt) {
   if (!handler) return;
   const ergebnis = handler(action);                      /* (1) */
   if (!ergebnis) return;
-  if (['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','MISSION_ANGENOMMEN'].includes(action.type) && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.parkVerwerfen();
+  if (['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','MISSION_ANGENOMMEN'].includes(action.type) && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.parkVerwerfen(true);
   /* Nur eine ausdrückliche Annahme in dieser Sitzung öffnet die historische Kartenansicht.
      Ein gespeicherter Missionsbetrieb allein reicht dafür nicht. */
   if (action.type === 'MISSION_ANGENOMMEN') VIEW.missionsansicht = STATE;
@@ -3916,6 +3916,7 @@ function renderModule() {
   if (typeof karteRendererVorRender === 'function') karteRendererVorRender(m.id);
   RENDERING = true;
   try { main.replaceChildren.apply(main, RENDER[m.id](m).filter(Boolean)); }
+  catch (e) { if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.renderAbbruch(); throw e; }
   finally { RENDERING = false; }
   if (typeof karteRendererNachRender === 'function') karteRendererNachRender();
   scrolls.forEach(function (x) {

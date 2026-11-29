@@ -22,7 +22,7 @@ const {APP}=require('./_pfad');
     dispatch({type:'PIN_ANGELEGT',name:'Lokaler Stil Testpin',ll:[52.5,13.4]});
     const id=PROFIL.pins.at(-1).id;
     Object.assign(VIEW.karte,{lat:52.5,lon:13.4,zoom:15,init:true,auswahl:id,cartoKey:''});
-    VIEW.karte.ebenen.kacheln=false;VIEW.karte.wetterOnline=false;
+    VIEW.karte.ebenen.kacheln=false;VIEW.karte.wetter=false;
     if(art==='vorlauf'){
      const orig=document.addEventListener;
      document.addEventListener=function(typ,fn,opts){

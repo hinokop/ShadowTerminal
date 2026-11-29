@@ -8,7 +8,7 @@
     for(const n of Object.keys(namen)){
       const el=$('k-v2-'+n);if(el){el.disabled=!c.a;el.setAttribute('aria-pressed',String(c.modus===n));}
     }
-    const freigabe=$('k-v2-online-freigabe');if(freigabe)freigabe.textContent=karteOnlineHinweis()+' Auswahl einer Online-Karte erlaubt Anbieteranfragen; der Anbieter sieht IP-Adresse und Kartenausschnitt, bei CARTO auch den Schlüssel. Ohne Basiskarte widerruft die Freigabe.';
+    const freigabe=$('k-v2-online-freigabe');if(freigabe)freigabe.textContent=karteOnlineHinweis()+' Auswahl einer Online-Karte erlaubt Anbieteranfragen; der Anbieter sieht IP-Adresse und Kartenausschnitt, bei CARTO auch den Schlüssel. Wetter ist dabei aktiv (Open-Meteo, auf 0,1° gerundeter Bezugspunkt). Ohne Basiskarte widerruft die Freigabe.';
     const row=$('k-v2-bildwahl-zeile'), sel=$('k-v2-bildwahl');
     const raster=['luftbild','hybrid'].includes(c.modus);
     if(row)row.hidden=!raster;
@@ -167,8 +167,6 @@
   }
   function werkzeugAnzeige(){
     const K=VIEW.karte;
-    const wetter=$('k-v2-wetter-online');
-    if(wetter){wetter.checked=karteWetterOnline();wetter.disabled=!getKontext()?.a;}
     const slot=$('k-v2-platzierung');
     if(slot){
       const maske=kartePlatzierungsMaske();
@@ -224,7 +222,8 @@
           gruppe('Basiskarte',Object.keys(namen).map(n=>h('button',{type:'button',id:'k-v2-'+n,disabled:true,'aria-pressed':String(n==='leer'),onclick:()=>{
             const c=getKontext();if(!aktiv(c)||!c.a)return;
             if(!karteOnlineFreigabeWaehlen(n!=='leer'))meldung('Online-Freigabe konnte nicht gespeichert werden; Wahl gilt in diesem Dokument.');
-            wechseln(c,n);
+            if(n==='leer'&&WETTER.retry){clearTimeout(WETTER.retry);WETTER.retry=null;}
+            wechseln(c,n);karteStatusAkt();
           }},namen[n]))),
           gruppe('Ausschnitt',[
             h('button',{type:'button',id:'k-v2-region',disabled:true,onclick:()=>karteRegionZeigen()},'Region'),
@@ -234,11 +233,6 @@
             h('button',{type:'button',id:'k-v2-flach',disabled:true,'aria-pressed':'true',onclick:()=>neigung(getKontext(),0)},'2D'),
             h('button',{type:'button',id:'k-v2-geneigt',disabled:true,'aria-pressed':'false',onclick:()=>neigung(getKontext(),60)},'3D-Neigung'),
             h('button',{type:'button',id:'k-v2-gebaeude',disabled:true,'aria-pressed':'false',onclick:()=>gebaeudeUmschalten(getKontext())},'Gebäude')])),
-        h('label',{style:'display:flex;align-items:center;gap:6px;flex-wrap:wrap;'},
-          h('input',{id:'k-v2-wetter-online',type:'checkbox',checked:karteWetterOnline(),disabled:true,
-            onchange:e=>{if(aktiv(getKontext())&&getKontext().a)karteWetterOnlineWaehlen(e.target.checked);}}),
-          h('span',null,'Wetter online'),
-          h('small',null,'Unabhängig von der Basiskarte · Open-Meteo erhält den auf 0,1° gerundeten Bezugspunkt.')),
         h('div',{id:'k-v2-bildwahl-zeile',hidden:true},
           h('label',{for:'k-v2-bildwahl'},'Bildquelle '),
           h('select',{id:'k-v2-bildwahl',disabled:true,onchange:e=>bildManuell(getKontext(),e.target.value)},h('option',{value:'auto'},'Automatisch'))),

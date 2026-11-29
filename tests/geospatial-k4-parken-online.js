@@ -11,7 +11,7 @@ run('W3b Online-Kartenlebenszyklus',async({p,f,kb,ready,status,hybridBereit,anfr
       constructor(opts){super(opts);window.__w3Map=this;window.__w3Transform=opts.transformRequest;}
     };
     window.__w3Restore=()=>{maplibregl.Map=Original;};
-    renderModule();
+    KARTE_V2_DEV.unmount(true,true);renderModule();
   });
   try{await ready();}finally{await p.evaluate(()=>window.__w3Restore());}
   const counts=()=>[anfragen.filter(x=>x.art==='stil').length,anfragen.filter(x=>x.art==='tile').length,bildAnfragen.length,wetterAnfragen.length];
@@ -44,6 +44,26 @@ run('W3b Online-Kartenlebenszyklus',async({p,f,kb,ready,status,hybridBereit,anfr
     });
     assert.ok(snapshot.sources>0,'positive provider control '+mode);
     if(mode==='hybrid')assert.equal(snapshot.sources,2);
+    // W3d: actual full renders, terminal mutation and terminal navigation
+    // must keep the same map AND adapter while the map module remains open.
+    await p.evaluate(()=>{window.__w3Canvas=__w3Map.getCanvas();});
+    for(const action of ['render','note','status','terminal-map']){
+      await p.evaluate(async({action,id})=>{
+        if(action==='render')renderModule();
+        else if(action==='note'){
+          const r=await dossierNotizDauerhaft(id,'W3d '+Date.now(),'Terminal');
+          if(!r?.ok)throw Error('terminal note failed');
+        }else if(action==='status'){
+          const d=STATE.dossiers.entitaeten[id],st=SCENARIO.dossierStatus.find(x=>x.id!==d.status);
+          if(!st)throw Error('missing status fixture');
+          dispatch({type:'DOSSIER_STATUS',id,status:st.id});
+        }else if(await terminalNavigation('map',[])!==0)throw Error('terminal map failed');
+      },{action,id:f.b});
+      await settled();
+      assert.equal(await p.evaluate(n=>__w3Removed===0&&__w3StyleCalls===n&&__w3Map.getContainer()===$('k-v2-map')&&__w3Map.getCanvas()===__w3Canvas&&KARTE_V2_DEV.adapter()===__w3OldAdapter&&__w3Sources.every(([id,src])=>__w3Map.getSource(id)===src),snapshot.calls),true,'same instance on '+mode+' '+action);
+      assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),snapshot.cam);
+      assert.deepEqual(counts(),before,'no provider reload on '+mode+' '+action);
+    }
     await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'dossier'}));
     assert.equal(await p.evaluate(()=>KARTE_V2_DEV.adapter()===null&&!__w3OldAdapter.ready()&&__w3OldAdapter.hitTest([0,0])===null&&__w3Map.getContainer()===$('k-v2-geparkt')&&$('k-v2-geparkt').inert&&$('k-v2-geparkt').getAttribute('aria-hidden')==='true'&&
       KARTE_V2_RENDERER.quellenIds.every(id=>!__w3Map.getSource(id))&&__w3Sources.every(([id,src])=>__w3Map.getSource(id)===src)&&__w3Removed===0),true,'parked provider and no private sources '+mode);
@@ -52,13 +72,25 @@ run('W3b Online-Kartenlebenszyklus',async({p,f,kb,ready,status,hybridBereit,anfr
       assert.equal(await p.locator('#k-v2-geparkt').count(),1);
     }
     await providerDrain();assert.deepEqual(counts(),before,'no provider request while parked '+mode);
-    await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));
+    assert.equal(await p.evaluate(()=>terminalNavigation('map',[])),0);
     await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready());
     await settled();
     assert.equal(await p.evaluate(n=>__w3Removed===0&&__w3StyleCalls===n&&__w3Map.getContainer()===$('k-v2-map')&&__w3Sources.every(([id,src])=>__w3Map.getSource(id)===src)&&KARTE_V2_DEV.adapter()!==__w3OldAdapter,snapshot.calls),true,'same map, style and provider source identity '+mode);
     assert.deepEqual(await p.evaluate(()=>[$('k-v2-map').offsetWidth,$('k-v2-map').offsetHeight]),[snapshot.w,snapshot.h],'same map extent '+mode);
     assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),snapshot.cam);
     assert.deepEqual(counts(),before,'no style/vector/raster/weather reload at unchanged extent '+mode);
+    if(mode==='shadow'){
+      await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'dossier'}));
+      assert.equal(await p.locator('#k-v2-geparkt').count(),1);
+      assert.equal(await p.evaluate(id=>terminalNavigation('map',[id]),f.pin),0);
+      await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready());
+      await settled();
+      assert.equal(await p.evaluate(()=>__w3Removed===0&&__w3Map.getCanvas()===__w3Canvas&&__w3Map.getContainer()===$('k-v2-map')),true,'explicit new camera retains parked provider map');
+      const target=await p.evaluate(()=>KARTE_V2_DEV.adapter().camera());
+      assert.ok(Math.abs(target.center[0]-13.395)<1e-8&&Math.abs(target.center[1]-52.505)<1e-8&&target.zoom>=14.5,'terminal target wins');
+      await p.evaluate(cam=>{VIEW.karte.bezug=null;VIEW.karte.auswahl=null;KARTE_V2_DEV.adapter().flyTo({...cam,duration:0});},snapshot.cam);
+      await settled();
+    }
   }
   await p.waitForFunction(key=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===key;},kb);
   assert.equal(await p.evaluate(()=>{const a=KARTE_V2_DEV.adapter();return a.hitTest(a.project([52.5,13.4]))===null&&a.hitTest(a.project([52.505,13.395]))===null;}),true,'current access after hybrid return');

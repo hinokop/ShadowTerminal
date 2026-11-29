@@ -3583,8 +3583,9 @@ function terminalSichtungZeigen(dossierId, siId) {
   if (!k) return false;
   const K = VIEW.karte;
   K.pick = null; K.lat = k.ll[0]; K.lon = k.ll[1]; K.zoom = Math.max(K.zoom, 15); K.reiter = 'karte'; K.init = true;
+  const vorherKarte=STATE.ui.modul==='karte';
   dispatch({ type: 'NAVIGATION', modul: 'karte' });
-  renderModule();
+  if(vorherKarte)renderModule();
   return true;
 }
 /* open/map mit einem Pfad in /intel: das Objekt des (kanonischen) Pfads; Dossiers, Pins und Zonen laufen danach über die bestehende
@@ -3641,9 +3642,10 @@ async function terminalNavigation(befehl, args, sudo = false) {
   if (befehl === 'open' && args[0] === 'export') return terminalVaultOeffnen(args.slice(1), sudo);
   if (terminalNavigationPfad(args)) return terminalIntelNavigation(befehl, args[0], sudo);
   if (befehl === 'map' && !args.length) {
+    const vorherKarte=STATE.ui.modul==='karte', vorherReiter=VIEW.karte.reiter;
     VIEW.karte.reiter = 'karte';
     dispatch({ type: 'NAVIGATION', modul: 'karte' });
-    renderModule();
+    if(vorherKarte&&vorherReiter!=='karte')renderModule();
     terminalNachNavigation();
     return 0;
   }

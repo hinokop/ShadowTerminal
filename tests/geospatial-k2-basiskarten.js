@@ -104,7 +104,7 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
   await p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
   assert.deepEqual(await p.evaluate(()=>VIEW.karte.messPts),[[52.51,13.41]]);
-  await p.evaluate(()=>{window.__alt=KARTE_V2_DEV.adapter();renderModule();});
+  await p.evaluate(()=>{window.__alt=KARTE_V2_DEV.adapter();KARTE_V2_DEV.unmount(true,true);renderModule();});
   await status('Bildkacheln geladen');
   assert.equal(await p.evaluate(()=>__alt.ready()),false);
   assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
@@ -197,7 +197,7 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   assert.ok(bericht.includes('Hausnummern:')&&bericht.includes('Extrusion: 0 aktive Layer'));
   assert.ok(!bericht.includes(fixtureKey)&&!bericht.includes('https://')&&!bericht.includes('K2 Sued')&&!bericht.includes('13.405'));
   const vorHybridRemount=stilAbrufe();
-  await p.evaluate(()=>{window.__alt=KARTE_V2_DEV.adapter();renderModule();});
+  await p.evaluate(()=>{window.__alt=KARTE_V2_DEV.adapter();KARTE_V2_DEV.unmount(true,true);renderModule();});
   await hybridBereit();await hybridTreffer();
   assert.equal(await p.evaluate(()=>__alt.ready()),false);
   assert.equal(stilAbrufe(),vorHybridRemount,'Hybrid-Stil im Sitzungs-RAM');

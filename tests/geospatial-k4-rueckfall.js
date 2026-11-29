@@ -92,7 +92,7 @@ const {APP}=require('./_pfad');
        // then exercise an actual local style fault in the same JS turn.
        await p.evaluate(()=>{
          VIEW.karte.anbieter='carto';VIEW.karte.ebenen.kacheln=true;
-         VIEW.karte.wetterOnline=false;karteWahlSichern();$('k-v2-leer').click();
+         VIEW.karte.wetter=false;karteWahlSichern();$('k-v2-leer').click();
        });
      }else await p.click('#k-v2-leer');
    }

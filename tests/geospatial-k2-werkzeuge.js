@@ -9,21 +9,24 @@ run("Werkzeuge und Wetter",async({p,f,kb,click,ready,status,stilAbrufe,hybridBer
     karteAuswahlAnzeige();
   });
   await ready();
-  // K3: shared Lagebox weather cache is independent of every V2 style.
-  // Enable the existing online weather permission without changing the map
-  // position or rebuilding the legacy renderer. No live request in CI.
+  // Weather is enabled by default for explicitly authorized online
+  // basemaps. The offline selection revokes both provider permissions.
   const vorWetter=wetterAnfragen.length;
   await p.evaluate(()=>{
-    const K=VIEW.karte;K.wetter=true;K.wetterOnline=true;K.ebenen.kacheln=true;K.statusOffen=true;
+    const K=VIEW.karte;K.wetter=true;K.ebenen.kacheln=false;K.statusOffen=true;
     K.bezug=null;K.bezugRenderKey=null;K.lat=52.505;K.lon=13.405;
     clearTimeout(WETTER.retry);WETTER.retry=null;WETTER.cache={};WETTER.zuletzt=0;
     KARTE_V2_DEV.sync();karteStatusAkt();
   });
+  assert.match(await p.locator('#k-st-wetter').innerText(),/Offline, keine Abfrage/);
+  assert.equal(wetterAnfragen.length,vorWetter);
+  assert.equal(await p.locator('#k-v2-wetter-online').count(),0,'no separate weather row');
+  await p.click('#k-v2-shadow');await status('Shadow bereit');
   await p.waitForFunction(()=>$('k-st-wetter')?.textContent.includes('12 °C')&&!WETTER.laufend);
   assert.equal(wetterAnfragen.length,vorWetter+1,'weather positive control');
   const wetterVorStil=wetterAnfragen.length;
   const wetterTextVor=await p.locator('#k-st-wetter').innerText();
-  for(const [modus,erwartet] of [['voyager','Voyager bereit'],['shadow','Shadow bereit'],['luftbild','Bildkacheln geladen'],['hybrid','Vektorkacheln geladen'],['leer','Ohne Basiskarte']]){
+  for(const [modus,erwartet] of [['voyager','Voyager bereit'],['shadow','Shadow bereit'],['luftbild','Bildkacheln geladen'],['hybrid','Vektorkacheln geladen']]){
     await p.click('#k-v2-'+modus);await status(erwartet);
     // Refresh through the real shared panel, e.g. after camera/UI updates.
     await p.evaluate(()=>karteStatusAkt());
@@ -40,27 +43,26 @@ run("Werkzeuge und Wetter",async({p,f,kb,click,ready,status,stilAbrufe,hybridBer
   await p.waitForFunction(()=>!WETTER.laufend&&$('k-st-wetter')?.textContent.includes('12 °C')&&WETTER.zuletzt>0);
   assert.equal(wetterAnfragen.length,wetterVorStil+1);
   assert.notEqual(wetterAnfragen.at(-1).lat,wetterAnfragen.at(-2).lat);
-  // Explicit V2 weather permission is independent of the legacy tile
-  // switch. Disabling it must block even an otherwise eligible request.
-  assert.equal(await p.locator('#k-v2-wetter-online').isChecked(),true);
+  // A single offline selection revokes map and weather access; no
+  // separate control. Re-authorizing the map automatically restores weather.
   const wetterVorAus=wetterAnfragen.length;
   const wetterCam=await p.evaluate(()=>{window.__wetterAdapter=KARTE_V2_DEV.adapter();return __wetterAdapter.camera();});
-  await p.uncheck('#k-v2-wetter-online');
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');
   assert.match(await p.locator('#k-st-wetter').innerText(),/Offline, keine Abfrage/);
   const offline=await p.evaluate(()=>{
     clearTimeout(WETTER.retry);WETTER.retry=null;WETTER.cache={};WETTER.zuletzt=0;
     const r=wetterStand(52.5,13.4);karteStatusAkt();return r;
   });
   assert.deepEqual(offline,{offline:true});assert.equal(wetterAnfragen.length,wetterVorAus);
-  await p.evaluate(()=>{VIEW.karte.ebenen.kacheln=false;});
-  await p.check('#k-v2-wetter-online');
+  await p.click('#k-v2-shadow');await status('Shadow bereit');
   await p.waitForFunction(()=>!WETTER.laufend&&$('k-st-wetter')?.textContent.includes('12 °C'));
-  assert.equal(wetterAnfragen.length,wetterVorAus+1,'explicit weather opt-in without legacy tiles');
-  assert.equal(await p.evaluate(()=>VIEW.karte.ebenen.kacheln),false,'weather does not enable tiles');
+  assert.equal(wetterAnfragen.length,wetterVorAus+1,'weather follows explicit online basemap permission');
+  assert.equal(await p.evaluate(()=>VIEW.karte.ebenen.kacheln),false,'weather does not enable legacy tiles');
   assert.equal(await p.evaluate(()=>__wetterAdapter===KARTE_V2_DEV.adapter()),true);
   assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),wetterCam);
-  await p.uncheck('#k-v2-wetter-online');
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');
   assert.match(await p.locator('#k-st-wetter').innerText(),/Offline, keine Abfrage/);
+  await p.evaluate(()=>{VIEW.karte.wetter=false;karteStatusAkt();});
   // Observe the actual MapLibre instance, setStyle calls and source instances.
   // "Bildkacheln geladen" only confirms one tile, not a fully settled viewport.
   await p.evaluate(()=>{

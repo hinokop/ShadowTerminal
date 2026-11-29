@@ -12,7 +12,7 @@ run("Zugang und Lebenszyklus",async({p,f,ka,kb,key,hit,click,ready,status,stilAb
   assert.equal(await p.locator('#k-auswahl').isVisible(),false,'locked selected object not rebound to other SI');
   assert.ok(!(await p.locator('#k-status').innerText()).includes('K2 Nord'));
   assert.equal(await p.evaluate(({si,key})=>karteBezugModell(si,key),{si:f.si,key:ka}),null);
-  assert.equal(await p.evaluate(()=>__alt.ready()),false,'alter Renderer freigegeben');
+  assert.equal(await p.evaluate(()=>__alt.ready()&&__alt===KARTE_V2_DEV.adapter()),true,'authorized snapshot updated in retained renderer');
   await ready();
   await p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
   assert.equal(await hit([52.5,13.4]),null);assert.equal(await hit([52.505,13.395]),null);assert.equal(await hit([52.505,13.415]),null);

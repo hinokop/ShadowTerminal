@@ -68,7 +68,7 @@ const {ROOT}=require('./_pfad');
   // Real solo input: explicitly set, then clear the browser override.
   await p.goto(APP+'?geospatial-v2=solo');await login();
   s=await state();assert.equal(s.datei,'fixture-file-C');assert.equal(s.key,'fixture-file-B');assert.equal(s.quelle,'browser-alt');
-  await p.evaluate(()=>{VIEW.karte.wetterOnline=false;dispatch({type:'NAVIGATION',modul:'karte'});});
+  await p.evaluate(()=>{VIEW.karte.wetter=false;dispatch({type:'NAVIGATION',modul:'karte'});});
   await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-leer')?.getAttribute('aria-pressed')==='true');
   await p.locator('details').filter({hasText:'Technische Hinweise und Diagnose'}).locator('summary').click();
   const feld=p.locator('#k-v2-carto-key'),uebernehmen=p.getByRole('button',{name:'Übernehmen',exact:true});

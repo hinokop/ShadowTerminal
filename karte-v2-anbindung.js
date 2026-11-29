@@ -23,7 +23,7 @@
   const {lokalKey,stop,hybridStop,kachelReset,bildPosition,bildAktualisieren,wechseln,parkFrist}=quelle;
   const {knoepfe,gebaeudeKnoepfe,legendeAktualisieren,kameraAnzeige,werkzeugAnzeige,layout,vollWaehlen,ansicht}=ui;
   function aktiv(c){
-    return c&&kontext===c&&!c.geparkt&&c.el.isConnected&&!document.body.classList.contains('locked')&&STATE.ui.modul==='karte'&&VIEW.karte.reiter!=='protokoll';
+    return c&&kontext===c&&!c.geparkt&&!c.umgehaengt&&c.el.isConnected&&!document.body.classList.contains('locked')&&STATE.ui.modul==='karte'&&VIEW.karte.reiter!=='protokoll';
   }
   function hinweis(c,text){if(aktiv(c))c.status.textContent=text;}
   function bibliothek(){
@@ -183,7 +183,7 @@
     /* Ein Fehler beim Aufräumen darf die bestehende Anwendung nicht blockieren. */
     try{if(c.a)c.a.unmount();}catch(e){}
     try{if(c.map)c.map.remove();}catch(e){}
-    if(c.geparkt)c.el.remove();
+    if(c.geparkt||c.umgehaengt)c.el.remove();
   }
   // Renderer callbacks can run inside style.load or even adapter construction.
   // Defer teardown until the MapLibre stack has returned; never tear down a
@@ -298,12 +298,63 @@
       if(Number.isFinite(frist))c.parkTimer=setTimeout(()=>{if(kontext===c&&c.geparkt){parkCacheVerwerfen();unmount(true,false);}},Math.max(0,frist-Date.now()));
     }catch(e){unmount(true,false);}
   }
+  // A synchronous module redraw is not a departure: preserve the live map
+  // and its adapter, but hide the container until the new authorized model
+  // has been installed. Never retain it across lock, mission or reset.
   function vorRender(karteOffen){
-    if(kontext?.geparkt&&!document.body.classList.contains('locked')&&!karteAuftragsansicht())return;
+    const c=kontext, sicher=!document.body.classList.contains('locked')&&!karteAuftragsansicht()&&!VIEW.karte.ansicht3d;
+    if(c?.geparkt&&sicher)return;
+    // The age limit applies to a departed map, not an already visible
+    // healthy instance. All other provider guards remain unchanged.
+    const pruefzeit=Math.min(Date.now(),c?.stilCache?.zeit??Infinity,c?.hyb?.zeit??Infinity);
+    if(karteOffen&&sicher&&aktiv(c)&&c.a?.ready()&&!c.objektFehler&&parkFrist(c,pruefzeit)!==null){
+      try{
+        const w=c.el.offsetWidth,h=c.el.offsetHeight;
+        if(!w||!h)throw Error('map dimensions');
+        c.renderStatus=c.status.textContent;
+        c.renderSuche=$('k-v2-suche')?.value||'';
+        c.renderSuchtyp=$('k-v2-suchtyp')?.value||'alle';
+        c.renderLegende=!!$('k-v2-legende')?.open;
+        c.umgehaengt=true;
+        c.el.id='k-v2-umgehaengt';c.el.inert=true;c.el.setAttribute('aria-hidden','true');
+        c.el.style.cssText='position:fixed;left:0;top:0;width:'+w+'px;height:'+h+'px;box-sizing:border-box;border:1px solid transparent;visibility:hidden;pointer-events:none;';
+        document.body.appendChild(c.el);
+        return;
+      }catch(e){}
+    }
     unmount(true,karteOffen);
   }
-  function parkVerwerfen(){
-    if(kontext?.geparkt)unmount();
+  function renderAbbruch(){
+    if(kontext?.umgehaengt)unmount(true,true);
+  }
+  function parkVerwerfen(alles=false){
+    if(alles||kontext?.geparkt)unmount();
+  }
+  function umhaengenWieder(c,el,status){
+    const K=VIEW.karte,z=zielKamera(K.lat,K.lon,K.zoom);
+    if(!z||K.ansicht3d||karteAuftragsansicht()||c.objektFehler){unmount(true,true);return false;}
+    try{
+      // Keep visibility hidden until sync has replaced any revoked data.
+      c.el.style.cssText=el.style.cssText+';visibility:hidden;';
+      c.el.id='k-v2-map';el.replaceWith(c.el);c.status=status;c.status.textContent=c.renderStatus;
+      c.umgehaengt=false;
+      bildOptionen();
+      if($('k-v2-suche'))$('k-v2-suche').value=c.renderSuche;
+      if($('k-v2-suchtyp'))$('k-v2-suchtyp').value=c.renderSuchtyp;
+      if($('k-v2-legende'))$('k-v2-legende').open=c.renderLegende;
+      sync();
+      const p=c.a.camera();
+      if(Math.abs(normLon(p.center[0])-z.center[0])>1e-8||Math.abs(p.center[1]-z.center[1])>1e-8||Math.abs(p.zoom-z.zoom)>1e-8)
+        kameraSetzen(K.lat,K.lon,K.zoom);
+      knoepfe(c);gebaeudeKnoepfe(c);$('k-v2-voll').disabled=false;
+      layout(c);kameraTeilen(c);karteAuswahlAnzeige();karteStatusAkt();kameraAnzeige(c);
+      c.el.inert=false;c.el.removeAttribute('aria-hidden');c.el.style.visibility='';
+      return true;
+    }catch(e){
+      // A failure after replacement must use the existing safe fallback.
+      if(c.umgehaengt){unmount(true,true);return false;}
+      queueMicrotask(()=>startFehler(c,'initialisierung',e));return true;
+    }
   }
   function parkEinstellungenPruefen(){
     const c=kontext;
@@ -321,12 +372,12 @@
   }
   function parkWieder(c,el,status){
     const K=VIEW.karte,z=zielKamera(K.lat,K.lon,K.zoom),p=c.parkKamera;
-    // A newer explicit navigation or working state may not be overwritten
-    // by a parked viewport. Rebuild normally if its camera differs.
+    // Explicit navigation may reuse provider resources, but its new VIEW
+    // camera wins. Working-state imports separately invalidate the park.
     if(c.modus!=='leer'&&(c.parkKey&&c.parkKey!==lokalKey()||c.parkFrist<=Date.now()||parkFrist(c)===null)){parkCacheVerwerfen();return false;}
     if(c.parkFehler){parkCacheVerwerfen();return false;}
-    if(!z||!p||K.ansicht3d||karteAuftragsansicht()||
-       Math.abs(z.center[0]-p.center[0])>1e-8||Math.abs(z.center[1]-p.center[1])>1e-8||Math.abs(z.zoom-p.zoom)>1e-8)return false;
+    if(!z||!p||K.ansicht3d||karteAuftragsansicht())return false;
+    const ziel={...p,...z,...(z.zoom<4?{pitch:0,bearing:0}:{})};
     try{
       clearTimeout(c.parkTimer);c.parkTimer=null;
       c.el.style.cssText=el.style.cssText;c.el.id='k-v2-map';c.el.hidden=false;c.el.inert=false;c.el.removeAttribute('aria-hidden');
@@ -334,7 +385,7 @@
       c.parkKamera=null;c.parkStatus=null;c.parkKey=null;c.parkFrist=null;
       bildOptionen();layout(c);c.map.resize();
       const aktuell=c.map.getCenter().toArray();
-      if(aktuell.some((v,i)=>Math.abs(v-p.center[i])>1e-9)||c.map.getZoom()!==p.zoom||c.map.getPitch()!==p.pitch||c.map.getBearing()!==p.bearing)c.map.jumpTo(p);
+      if(aktuell.some((v,i)=>Math.abs(v-ziel.center[i])>1e-9)||Math.abs(c.map.getZoom()-ziel.zoom)>1e-9||c.map.getPitch()!==ziel.pitch||c.map.getBearing()!==ziel.bearing)c.map.jumpTo(ziel);
       c.a=neuerAdapter(c,true);
       knoepfe(c);gebaeudeKnoepfe(c);sync();kameraTeilen(c);karteAuswahlAnzeige();karteStatusAkt();kameraAnzeige(c);
       $('k-v2-voll').disabled=false;layout(c);bildAktualisieren(c);
@@ -347,7 +398,8 @@
   function mount(){
     if(!v2Aktiv())return;
     const el=$('k-v2-map'),status=$('k-v2-status');
-    if(!el||!status||document.body.classList.contains('locked'))return;
+    if(!el||!status||document.body.classList.contains('locked')){renderAbbruch();return;}
+    if(kontext?.umgehaengt&&umhaengenWieder(kontext,el,status))return;
     if(kontext?.geparkt&&parkWieder(kontext,el,status))return;
     if(kontext)unmount(true,true);
     const alt=sitzung;
@@ -415,6 +467,6 @@
   }
   /* Nur für die Entwicklungsansicht; Rückgabe der Adapterreferenz zur Prüfung
      tatsächlicher Treffer und des Lebenszyklus, kein zusätzlicher Datenbestand. */
-  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,sync,mitte,kameraSetzen,zielBeimVerlassen,ansichtUmschalten,
+  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,renderAbbruch,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,sync,mitte,kameraSetzen,zielBeimVerlassen,ansichtUmschalten,
     get aktiviert(){return v2Aktiv();},get solo(){return solo&&v2Aktiv();},get rueckfall(){return rueckfall;},get rueckfallGrund(){return rueckfallGrund;},adapter:()=>aktiv(kontext)?kontext.a:null});
 })(window);
