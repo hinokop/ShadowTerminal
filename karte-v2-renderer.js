@@ -326,6 +326,6 @@
       unmount:()=>{if(!aktiv)return;aktiv=false;map.off('style.load',installieren);map.off('error',quellFehler);map.off('click',click);map.off('move',bewegung);map.off('moveend',bewegungEnde);map.off('resize',bewegungEnde);if(boxZoomWarAktiv)map.boxZoom.enable();if(installiert){for(const l of layer.slice().reverse())if(map.getLayer(l.id))map.removeLayer(l.id);for(const id of Object.values(ids))if(map.getSource(id))map.removeSource(id);for(const k of Object.keys(formen))if(map.hasImage(symbolId(k)))map.removeImage(symbolId(k));}snapshot=daten(null);anzeige=snapshot.quellen;punktBasis=snapshot.quellen.punkte;auswahl=null;markiert=undefined;installiert=false;}
     };
   }
-  const api=Object.freeze({daten,adapter,legende,symbolBild,entflechten});
+  const api=Object.freeze({daten,adapter,legende,symbolBild,entflechten,quellenIds:Object.freeze(Object.values(ids))});
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.KARTE_V2_RENDERER=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

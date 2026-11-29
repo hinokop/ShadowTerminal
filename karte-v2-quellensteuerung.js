@@ -292,6 +292,26 @@
       c.kachelErfolg=false;onlineHinweis(c);
     }else if(!nurFehler&&c.phase==='lokal'&&!c.status.textContent.includes('bleiben verfügbar'))hinweis(c,'Lokale Objektlayer bereit · keine Basiskarte · Kamera vorläufig unabhängig.');
   }
+  // Only fully confirmed, warning-free provider states can be retained.
+  // The existing ten-minute style cache lifetime also bounds live reuse.
+  function parkFrist(c,jetzt=Date.now()){
+    if(c.modus==='leer'&&c.phase==='lokal')return Infinity;
+    if(!karteOnlineFreigegeben()||c.abort||c.timer!==null||c.fehlerTimer!==null||
+       c.kachelWarnung||c.ressourcenWarnung||c.objektWarnung||c.kachelFehler.size)return null;
+    if(c.phase==='online'&&['shadow','voyager'].includes(c.modus)){
+      const cache=c.stilCache;
+      return c.kachelGeladen&&c.key===lokalKey()&&cache?.modus===c.modus&&
+        KARTE_V2_QUELLEN.styleCachebar(cache.stil,c.key)&&cache.zeit+STIL_RAM_MS>jetzt?cache.zeit+STIL_RAM_MS:null;
+    }
+    if(c.phase==='bild'&&c.bildQuelle&&c.kachelGeladen){
+      if(c.modus==='luftbild')return jetzt+STIL_RAM_MS;
+      const h=c.hyb;
+      if(c.modus==='hybrid'&&h?.stil&&h.geladen&&!h.laden&&!h.abort&&!h.warnung&&!h.grund&&
+         !h.fehler.size&&h.tileTimer===null&&h.key===lokalKey()&&c.key===h.key&&
+         KARTE_V2_QUELLEN.styleCachebar(h.stil,h.key)&&h.zeit+STIL_RAM_MS>jetzt)return h.zeit+STIL_RAM_MS;
+    }
+    return null;
+  }
   function ereignisse(c){
       c.map.on('sourcedata',e=>{
         if(!aktiv(c)||!['kacheln','online','bild'].includes(c.phase))return;
@@ -324,7 +344,7 @@
       c.map.on('style.load',()=>lokalBereit(c));
       c.map.on('idle',()=>{lokalBereit(c);kachelAuswerten(c);});
   }
-  return Object.freeze({lokalKey,stop,hybridStop,kachelReset,bildPosition,bildAktualisieren,bildManuell,wechseln,ereignisse});
+  return Object.freeze({lokalKey,stop,hybridStop,kachelReset,bildPosition,bildAktualisieren,bildManuell,wechseln,parkFrist,ereignisse});
   }
   root.KARTE_V2_QUELLENSTEUERUNG=Object.freeze({erstellen});
 })(window);
