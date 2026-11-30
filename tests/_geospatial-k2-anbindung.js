@@ -44,7 +44,10 @@ function assertFlatNorth(camera){
  assert.throws(()=>assertCamera({...cam,center:[13.4000001,52.5]},cam),assert.AssertionError);
 }
 
-async function run(name,scenario){
+// Default: the real production entry. Use comparison mode only for
+// assertions that deliberately require the legacy DOM / SVG renderer.
+async function run(name,scenario,{vergleich=false}={}){
+ if(typeof vergleich!=='boolean')throw TypeError('invalid comparison option');
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  try{
   const p=await b.newPage({viewport:{width:1500,height:1100},reducedMotion:'reduce'});p.setDefaultTimeout(25000);
@@ -124,7 +127,7 @@ async function run(name,scenario){
     });
   }
   await p.route(/^https?:/,route);
-  await p.goto(APP_STANDARD+'?geospatial-v2=1');
+  await p.goto(vergleich?APP_STANDARD+'?geospatial-v2=1':APP_STANDARD);
   await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
   await p.waitForFunction(()=>!document.body.classList.contains('locked'));
   const f=await p.evaluate(()=>{
@@ -161,7 +164,13 @@ async function run(name,scenario){
   }
   await ready();
   assert.equal(await p.locator('#k-v2-dunkel').count(),0,'Shadow ersetzt Dark Matter');
-  assert.ok(await p.locator('#k-svg').isVisible(),'SVG bleibt vorhanden');
+  assert.equal(await p.evaluate(()=>KARTE_V2_DEV.solo),!vergleich,'expected renderer mode');
+  if(vergleich)assert.ok(await p.locator('#k-svg').isVisible(),'SVG remains present for comparison');
+  else {
+    assert.equal(await p.locator('#k-svg').count(),0,'production map must have no SVG DOM');
+    assert.equal(await p.evaluate(()=>KARTE_ST===null),true,'no parallel legacy adapter');
+    assert.equal(new URL(p.url()).search,'','parameterless production entry');
+  }
   assert.equal(bildAnfragen.length,0,'keine Bildanfrage vor expliziter Wahl');
   const key=(...x)=>JSON.stringify(x), ka=key('sichtung',f.a,f.si),kb=key('sichtung',f.b,f.si);
   const hit=ll=>p.evaluate(ll=>{const a=KARTE_V2_DEV.adapter();return a.hitTest(a.project(ll));},ll);
@@ -217,6 +226,6 @@ async function run(name,scenario){
   await p.close();
   assert.deepEqual(errors,[]);
  }finally{await b.close();}
- console.log('OK: K2-Anbindung '+name);
+ console.log('OK: K2-Anbindung '+name+' ['+(vergleich?'Vergleich':'Standard')+']');
 }
 module.exports={run,assertCamera,assertFlatNorth};

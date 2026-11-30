@@ -80,7 +80,7 @@ Umgesetzt (Modul 8, `recherche-modul.js`): Fall, Quelle, Fassung, Beobachtung, F
 ## 8. Offene Fragen
 
 - Verschlüsselung: entschieden, nicht gefordert. Das Werkzeug ist ein privates Einzelnutzer-Werkzeug auf privaten Geräten und im privaten Repository. Die Zugangskulisse (Kennwort, Startsequenz) bleibt Stilmittel und wird nicht als Schutz dargestellt. Die Oberfläche zeigt „lokaler Speicher“, ohne Sicherheitsversprechen.
-- Karte: bleibt wie sie ist (2D und 3D, Start über `START_3D.bat`). Der Vertrag macht dazu keine Vorgabe.
+- Karte: V2 ist regulärer 2D-/3D-Renderer; automatischer SVG-Rückfall bleibt erhalten. Der Datenvertrag legt keine Rendererimplementierung fest. Windows-Start über `START_TERMINAL.bat`, Linux über `START.sh`.
 - Referenzfall: Radweg (Beschluss Juni, Pressemitteilung Juli, zwei Medien zitieren dieselbe Mitteilung).
 
 ## Umsetzungsstand Aussagenregister

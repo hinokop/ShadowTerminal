@@ -480,4 +480,4 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   await p.evaluate(()=>window.__w3gRestore?.());
   assert.ok(bildAnfragen.every(a=>!new URL(a.url).searchParams.has('key')&&!a.referer));
   assert.ok(anfragen.every(a=>a.key===fixtureKey&&!a.referer));
-}).catch(e=>{console.error(e);process.exitCode=1;});
+},{vergleich:true}).catch(e=>{console.error(e);process.exitCode=1;});
