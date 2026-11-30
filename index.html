@@ -810,6 +810,8 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 <script src="karte.js"></script>
 <script src="karte2.js"></script>
 <script src="kartenschluessel.js"></script>
+<script src="karte-geometrie.js"></script>
+<script src="karte-geometrie-profil.js"></script>
 <script>
 'use strict';
 /* Die Szenariodaten (globales Objekt SCENARIO) stehen in szenario.js und werden vor diesem Skript geladen.
@@ -1223,10 +1225,17 @@ function idMigrieren(obj, karte) {
 const PROFIL = (function () {
   const leer = function () { return { v: 1, eigene: [], eigeneKanten: [], ausgeblendeteKanten: [], daten: {}, seq: { eigen: 0, kante: 0, ausgang: 0 }, bilder: {}, galerie: {}, koord: {}, ausgang: [], pins: [], zonen: [], idv: 2, idmap: {}, karteBlanko: false, gesperrt: [], aenderungen: {}, dossierDaten: {}, tausch: {}, identitaet: null, dokFristen: {}, xmpp: null }; };
   let p = leer();
+  /* K5b-1: Nicht lesbare/unbekannte Profile dürfen nie durch ein leeres
+     Profil ersetzt werden. v2 erst nach vollständiger Rendererparität öffnen. */
   try {
-    const raw = window.localStorage.getItem(PROFIL_KEY);
-    if (raw) { const o = JSON.parse(raw); if (o && o.v === 1) p = Object.assign(leer(), o, { idv: o.idv, seq: Object.assign({ eigen: 0, kante: 0, ausgang: 0 }, o.seq || {}) }); }
-  } catch (e) { /* ohne Profil */ }
+    const l = KARTE_GEOMETRIE_PROFIL.laden(window.localStorage, PROFIL_KEY);
+    if (l.status === 'vorhanden') {
+      const o = l.profil;
+      p = Object.assign(leer(), o, { idv: o.idv, seq: Object.assign({ eigen: 0, kante: 0, ausgang: 0 }, o.seq || {}) });
+    } else if (l.status !== 'fehlt') Store.sperren(l.grund || 'Das gespeicherte Profil konnte nicht geöffnet werden',
+      'Das vorhandene Profil wurde nicht geöffnet. Änderungen an Zustand und Profil werden nicht gespeichert. Den ursprünglichen Profilordner sichern; ein Export dieser Sitzung ersetzt das ursprüngliche Profil nicht.');
+  } catch (e) { Store.sperren('Das gespeicherte Profil konnte nicht geöffnet werden',
+    'Änderungen an Zustand und Profil werden nicht gespeichert. Den ursprünglichen Profilordner sichern; ein Export dieser Sitzung ersetzt das ursprüngliche Profil nicht.'); }
   if (p.idv !== 2) {
     if (!p.idmap || typeof p.idmap !== 'object') p.idmap = {};
     const karte = p.idmap; delete p.idmap;                          /* die Zuordnung selbst bleibt unverändert */
@@ -2514,7 +2523,11 @@ const ACTIONS = {
   },
   PROFIL_IMPORT: function (a) {
     const q = a.profil;
-    if (!q || q.v !== 1 || !Array.isArray(q.eigene) || !Array.isArray(q.eigeneKanten)) return null;
+    if (Store.sperrgrund || !q || q.v !== 1 || !Array.isArray(q.eigene) || !Array.isArray(q.eigeneKanten)) return null;
+    /* Vor jeder Mutation: Geometrie-fremde/noch nicht unterstützte Profile
+       vollständig abweisen. Alte Kreisrecords bleiben unangetastet. */
+    const geometriePruefung = KARTE_GEOMETRIE_PROFIL.vorbereiten(q);
+    if (!geometriePruefung.ok) { meldung('Profil abgelehnt: ' + geometriePruefung.grund + '.'); return null; }
     { delete q.idmap; const km = idImportAbbilden(q.eigene, (STATE.dossiers.eigene || []).concat(PROFIL.eigene)); idMigrieren(q, km); q.idv = 2; }
     let neu = 0;
     const uebernommen = [];                                                                      /* Dossierdaten, die dieser Import neu ins Profil bringt (eigene und Standarddossiers) */
