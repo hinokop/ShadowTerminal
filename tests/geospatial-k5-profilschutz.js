@@ -30,6 +30,18 @@ const {APP_STANDARD}=require('./_pfad');
    dispatch({type:'OZONE_ANGELEGT',ll:[52.5,13.4],name:'K5 Altprobe'});
    return {state:__roh(STORAGE_KEY),profil:__roh(PROFIL_KEY)};
   });
+  // The validator must use only the candidate snapshot, even for an
+  // own dossier that is absent from the currently running STATE.
+  const snapshotCheck=await p.evaluate(raw=>{
+    const x=JSON.parse(raw);
+    const standard=isValidState(x);
+    x.dossiers.eigene.push({id:'P-0999'});
+    x.dossiers.auswahl='P-0999';
+    const own=isValidState(x);
+    x.dossiers.eigene=[];
+    return {standard,own,missing:isValidState(x)};
+  },base.state);
+  assert.deepEqual(snapshotCheck,{standard:true,own:true,missing:false});
   assert.equal(JSON.parse(base.profil).v,1);
   assert.ok(JSON.parse(base.profil).zonen.some(z=>z.name==='K5 Altprobe'&&z.r===200));
   const unknown=JSON.stringify({...JSON.parse(base.profil),v:99});

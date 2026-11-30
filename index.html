@@ -1559,7 +1559,8 @@ function isValidState(x) {
       typeof x.agent.notizen === 'string' && typeof x.agent.einschraenkungen === 'string' &&
       obj(D) && obj(D.entitaeten) && Array.isArray(D.eigene) && Array.isArray(D.eigeneKanten) &&
       D.eigene.every(function (e) { return obj(e) && typeof e.id === 'string'; }) &&
-      (!!entitaet(D.auswahl) || D.eigene.some(function (e) { return e.id === D.auswahl; })) &&
+      /* Nur der zu prüfende Snapshot zählt; STATE ist beim Journal-Wiederanlauf noch nicht initialisiert. */
+      (SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers, D.eigene).some(function (e) { return e.id === D.auswahl; })) &&
       SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers).every(function (e) { return obj(D.entitaeten[e.id]) && Array.isArray(D.entitaeten[e.id].notizen); }) &&
       Array.isArray(x.log) && (x.alterung === undefined || obj(x.alterung)) &&
       (x.altbestand === undefined || obj(x.altbestand));
