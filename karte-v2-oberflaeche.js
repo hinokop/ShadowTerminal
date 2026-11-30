@@ -216,7 +216,7 @@
     return h('section',{class:'panel',id:'k-v2-panel'},
       h('div',{class:'pad',style:'display:flex;flex-direction:column;gap:8px;min-width:0;'},
         h('div',{style:'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'},
-          h('strong',null,'Lagekarte · MapLibre'),h('small',null,root.KARTE_V2_DEV?.solo?'Eigenständige Testansicht':'Entwicklungsansicht'),
+          h('strong',null,'Lagekarte · MapLibre'),h('small',null,root.KARTE_V2_DEV?.solo?'Rechercheansicht':'Entwicklungsansicht (Vergleich)'),
           h('button',{type:'button',id:'k-v2-voll',disabled:true,'aria-pressed':String(getVoll()),onclick:()=>vollWaehlen(!getVoll())},getVoll()?'Vollbild verlassen (Esc)':'Vollbild')),
         h('div',{style:'display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;'},
           gruppe('Basiskarte',Object.keys(namen).map(n=>h('button',{type:'button',id:'k-v2-'+n,disabled:true,'aria-pressed':String(n==='leer'),onclick:()=>{

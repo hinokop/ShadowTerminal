@@ -1,7 +1,18 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const {APP}=require('./_pfad');
+const {APP,ROOT}=require('./_pfad');
+const fs=require('node:fs'),path=require('node:path');
+const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
+// K4g-1: the one normal Windows starter preserves the bridge, the
+// optional bridge-free path and the same project-local browser profile.
+const win=read('START_TERMINAL.bat'),edge=read('tools/start-edge.cmd'),linux=read('START.sh'),python=read('terminal_lokal.py');
+assert.match(win,/terminal_lokal\.py/);
+assert.ok(win.includes('--no-bridge')&&win.includes('tools\\start-edge.cmd'));
+assert.ok(python.includes('tools\\start-edge.cmd')&&python.includes('SHADOW_TERMINAL_FRAGMENT'));
+assert.ok(edge.includes('index.html?geospatial-v2=solo!SHADOW_TERMINAL_FRAGMENT!')&&edge.includes('%SHADOW_ROOT%profil')&&edge.includes('%~dp0..'));
+assert.ok(linux.includes('/index.html?geospatial-v2=solo')&&linux.includes('PROFIL="$DIR/profil"'));
+for(const f of ['START_3D.bat','START_GEOSPATIAL_SOLO.bat','START_GEOSPATIAL_V2.bat'])assert.equal(fs.existsSync(path.join(ROOT,f)),false,f+' retired');
 (async()=>{
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  try{

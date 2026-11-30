@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 #  Field Terminal - Start vom Stick (Linux / Kali)
-#  Entspricht START_3D.bat: oeffnet index.html in einem
+#  Regulaerer Linux-Start ohne lokale Python-Dateibruecke: oeffnet index.html in einem
 #  Chromium-Anwendungsfenster (ohne Adresszeile und Tabs). Das
 #  Browserprofil liegt im Ordner "profil" neben dieser Datei;
 #  Zustand, Protokoll und Kennungs-Hash reisen damit mit dem Stick.
@@ -78,7 +78,7 @@ kodieren() {
   done
   printf '%s' "$out"
 }
-URL="file://$(kodieren "$DIR")/index.html"
+URL="file://$(kodieren "$DIR")/index.html?geospatial-v2=solo"
 
 # Profilordner: bevorzugt auf dem Stick. Chromium legt darin Symlinks an (SingletonLock); auf FAT/exFAT/NTFS-Sticks
 # ohne Symlink-Unterstuetzung beendet er sich dann sofort oder zeigt ein schwarzes Fenster. Wir pruefen das vorab.

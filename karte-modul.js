@@ -1755,7 +1755,7 @@ function karte3dHost() {
 function karte3dRahmen() {
   if (!webglVorhanden()) return h('div', { class: 'k-3d k-3d-hinweis', id: 'k-3d-hinweis' },
     h('p', null, 'Die 3D-Ansicht benötigt Grafikbeschleunigung (WebGL). In diesem Fenster ist sie abgeschaltet.'),
-    h('p', { class: 'dim' }, 'Der Start über START_3D.bat lässt sie zu.'));
+    h('p', { class: 'dim' }, 'Der reguläre Start über START_TERMINAL.bat (Windows) bzw. START.sh (Linux) nutzt Grafikbeschleunigung.'));
   karte3dHost();
   const platz = h('div', { class: 'k-3d-platz' });
   KARTE3D.platz = platz;
@@ -2265,7 +2265,7 @@ function renderKarte(m) {
     K.ebenenOffen ? h('div', { class: 'k-eb-body' },
       suche,
       h('div', { class: 'k-eb-gruppe' }, 'Grundlage'),
-      karteV2RechercheAktiv()?h('p',{class:'k-eb-note'},'SVG-Vergleich: Online-Kacheln hier nur nach eigener Wahl für dieses Dokument; unabhängig von V2.'):null,
+      karteV2RechercheAktiv()?h('p',{class:'k-eb-note'},'SVG-Vergleich: Die Wahl wird als SVG-Einstellung gespeichert, gilt hier aber nur nach ausdrücklicher Freigabe im aktuellen Dokument. V2-Freigabe bleibt unabhängig.'):null,
       h('div', { class: 'k-seg k-basis', role: 'group', 'aria-label': 'Kartengrundlage' },
         h('button', { type: 'button', id: 'k-b-offline', disabled: rueckfallOffline, class: Z0.kacheln ? '' : 'aktiv', onclick: function () { K.ebenen.kacheln = false; K.vergleichOnline=false; karteWahlSichern(); renderModule(); } }, 'Offline'),
         h('button', { type: 'button', id: 'k-b-carto', disabled: rueckfallOffline, class: Z0.kacheln && K.anbieter === 'carto' ? 'aktiv' : '', title: 'Der Anbieter sieht Ausschnitt, IP-Adresse und Ihren Schlüssel', onclick: function () { K.anbieter = 'carto'; K.ebenen.kacheln = !!(K.cartoKey || '').trim(); K.vergleichOnline=K.ebenen.kacheln; K.keyHinweis = !K.ebenen.kacheln; karteWahlSichern(); renderModule(); } }, 'CARTO dunkel'),

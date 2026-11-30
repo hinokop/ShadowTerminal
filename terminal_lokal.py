@@ -778,7 +778,7 @@ def main():
                 except OSError:
                     pass  # Monitor discovery is optional. Keep the normal Edge start.
                 startup_sequence()
-                result = subprocess.run(["cmd.exe", "/d", "/c", "START_3D.bat"], cwd=PROJECT, env=env, check=False)
+                result = subprocess.run(["cmd.exe", "/d", "/c", r"tools\start-edge.cmd"], cwd=PROJECT, env=env, check=False)
                 if result.returncode:
                     raise SystemExit(result.returncode)
                 if not server.disconnected.is_set():
