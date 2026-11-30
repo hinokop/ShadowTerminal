@@ -9,8 +9,8 @@ const { chromium } = require('playwright');
 const PF = require('./_pfad');
 
 /* Statisch: alle lokal geladenen Skripte aus index.html plus der Inhalt von index.html selbst */
-const html = fs.readFileSync(PF.APP.replace(/^file:\/\//, ''), 'utf8');
-const dir = path.dirname(PF.APP.replace(/^file:\/\//, ''));
+const dir = PF.ROOT;
+const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
 const quellen = [['index.html', html]];
 for (const m of html.matchAll(/<script[^>]*\ssrc="([^"]+)"/g)) if (!/^https?:/.test(m[1]) && /\.js$/.test(m[1])) {
   const f = path.join(dir, m[1]); if (fs.existsSync(f)) quellen.push([m[1], fs.readFileSync(f, 'utf8')]);
