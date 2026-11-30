@@ -2,6 +2,7 @@
    Rendermodell aus K1. Kein Profilzugriff, kein Anbieterabruf, keine Dispatch-Aktion. */
 (function(root){
   'use strict';
+  const G=typeof module!=='undefined'&&module.exports?require('./karte-geometrie'):root.KARTE_GEOMETRIE;
   const P='shadow-v2-', ids={punkte:P+'punkte',zonen:P+'zonen',kanten:P+'kanten',mess:P+'mess',unsicherheit:P+'unsicherheit',leit:P+'leit',gruppen:P+'gruppen'};
   const farben={pin:'#2e9d4f',sichtung:'#d13b2f',person:'#2f7fd1',org:'#7a4fc9',ort:'#8e5bd6',ausgang:'#2e9d4f',standort:'#0f8a8a',zugriff:'#e08a00'};
   const linienfarben=Object.freeze({zone:'#e08a00',kante:'#879fb6',unsicherheit:farben.sichtung,auswahl:'#ffe66a',mess:'#fff'});
@@ -100,8 +101,12 @@
     }
     for(const z of zonen){
       if(!eindeutig(z))continue;
-      const g=ring(z.ll,z.r);if(!g)continue;
-      flaechen.push(feature(z,g));treffer.set(z.renderKey,{id:z.id,renderKey:z.renderKey,art:'zone',ll:z.ll.slice()});
+      // Profile geometries and standalone local zone fixtures use the same
+      // validated ring as SVG. Historical/uncertainty rings stay separate.
+      if(!G)continue;
+      const n=G.normalisieren(z);if(!n.ok)continue;
+      const g=G.ring(n.geometrie);
+      flaechen.push(feature(z,g));treffer.set(z.renderKey,{id:z.id,renderKey:z.renderKey,art:'zone',ll:n.ll.slice()});
     }
     for(const v of kanten){
       if(!eindeutig(v)||!dossier.get(v.von)||!dossier.get(v.nach))continue;

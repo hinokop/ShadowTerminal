@@ -625,6 +625,17 @@ function karteSuchSprung(id,key) {
   karteFlug(ll[0],ll[1],Math.max(K.zoom,16.5),karteAuswahlAnzeige,id);
   return true;
 }
+/* Same geographic ring as MapLibre, projected into the local SVG view.
+   Bounds use projected vertices, not a radius around the reference point. */
+function karteZonenPfad(zn, P) {
+  const geo = KARTE_GEOMETRIE.normalisieren(zn);
+  if (!geo.ok) return null;
+  const ring = KARTE_GEOMETRIE.ring(geo.geometrie).coordinates[0];
+  const xy = ring.map(p => [P.px(p[0]), P.py(p[1])]);
+  let xmin=Infinity, ymin=Infinity, xmax=-Infinity, ymax=-Infinity;
+  for(const [x,y] of xy){xmin=Math.min(xmin,x);ymin=Math.min(ymin,y);xmax=Math.max(xmax,x);ymax=Math.max(ymax,y);}
+  return {d:xy.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' ')+' Z', xmin,ymin,xmax,ymax, ll:geo.ll, typ:geo.geometrie.typ};
+}
 function zeichneKarte(svg, renderModell) {
   const K = VIEW.karte, P = karteProj(), Z = K.ebenen, zm = K.zoom;
   const vb = { lonMin: P.lon(0), lonMax: P.lon(KW), latMin: P.lat(KH), latMax: P.lat(0) };
@@ -743,6 +754,20 @@ function zeichneKarte(svg, renderModell) {
   if (Z.zonen !== false && zm >= 8) {
     const mpx = 40075017 * Math.cos(K.lat * DEG) / P.Wd;
     modell.zonen.forEach(function (zn) {
+      if(zn.profil){
+        const p=karteZonenPfad(zn,P);
+        if(!p||p.xmax< -12||p.xmin>KW+12||p.ymax< -12||p.ymin>KH+12)return;
+        const x=P.px(p.ll[1]),y=P.py(p.ll[0]),sel=K.auswahl===zn.id,mehr=(K.mehr||[]).includes(zn.id);
+        const label=p.typ==='kreis'?'Radius '+zn.r+' m':p.typ==='rechteck'?'Rechteck':'Polygon';
+        const g=s('g',{class:'k-zone profil eigen'+(sel?' sel':'')+(mehr?' mehr':''),'data-id':zn.id,'data-render-key':zn.renderKey},
+          s('title',null,'Zone '+zn.name+' · '+label+' · Stand '+fmtZ(zn.stand||zn.t)),
+          s('path',{d:p.d,class:'k-zone-fl'}),s('path',{d:p.d,class:'k-zone-ring'}),
+          s('path',{d:p.d,class:'k-zone-hit',style:'fill:transparent;pointer-events:all'}));
+        // Minimum hit target is interaction-only, never an inflated area.
+        if(Math.max(p.xmax-p.xmin,p.ymax-p.ymin)<18)g.appendChild(s('circle',{cx:x,cy:y,r:9,class:'k-zone-hit',style:'fill:transparent;pointer-events:all'}));
+        if(Math.max(p.xmax-p.xmin,p.ymax-p.ymin)>=32||sel)g.appendChild(s('text',{x:x,y:p.ymax+13,class:'k-zone-t','text-anchor':'middle'},zn.name));
+        kids.push(g);return;
+      }
       const x = P.px(zn.ll[1]), y = P.py(zn.ll[0]), r = Math.max(zn.art === 'zugriff' ? 7 : 9, zn.r / mpx);
       if (x < -r || x > KW + r || y < -r || y > KH + r) return;
       const zg = zn.art === 'zugriff', lg = zg || zn.profil ? null : zoneLage(zn), kl = zg ? 'zugriff' : zn.profil ? 'profil' : zoneKlasse(zn, lg), sel = K.auswahl === zn.id, mehr = (K.mehr || []).indexOf(zn.id) >= 0;
@@ -1041,7 +1066,12 @@ function karteZonen() {
   /* Phase 5b9: Missionszonen (ZA-/ZN-) entstanden nur mit Auftragsrahmen (zDef), der seit 5b7 nie besteht. */
   /* Eigene Zonen des Profils (ZO-nnn): unabhängig vom Auftrag, ohne Bewertung, Zeitgeber und Meldungen */
   (PROFIL.zonen || []).forEach(function (zn) {
-    if (!zoneGesperrt(zn)) out.push(Object.assign({}, zn, { auto: false, profil: true, art: 'ort' }));
+    if (!zn || zoneGesperrt(zn)) return;
+    const geo = KARTE_GEOMETRIE.normalisieren(zn);
+    if (!geo.ok) return; // No fabricated geometry. The original profile record is untouched.
+    const z = Object.assign({}, zn, { ll: geo.ll, auto: false, profil: true, art: 'ort' });
+    if (geo.geometrie.typ !== 'kreis') z.geometrie = geo.geometrie; // Detached nested coordinates.
+    out.push(z);
   });
   return out;
 }
@@ -1059,12 +1089,19 @@ function zonePositionen(e) {
 }
 /* Lage einer Zone: höchste Bewertung der Dossiers im Bereich, offene Zeitfenster, Sichtungen der letzten 24 Stunden, Zielpersonen */
 function zoneLage(zn) {
+  const geo=zn.profil?KARTE_GEOMETRIE.normalisieren(zn):null;
+  const nahe=ll=>{
+    if(!geo)return karteDistanz(ll,zn.ll)*1000<=zn.r+100;
+    if(!geo.ok)return false;
+    const d=KARTE_GEOMETRIE.abstand(geo.geometrie,ll);
+    return d!==null&&d<=100;
+  };
   const ents = pool().filter(function (e) {
     if (wissen(e) === 'unbekannt') return false;
     if (zn.abwesend && zn.abwesend[e.id] && Date.now() - Date.parse(zn.abwesend[e.id]) < 43200000) return false;
     const d = STATE.dossiers.entitaeten[e.id];
     if (!zn.auto && d && (d.sichtungen || []).some(function (si) { return si.zone === zn.id && frische('E', si.t).stufe !== 'veraltet'; })) return true;
-    return zonePositionen(e).some(function (ll) { return karteDistanz(ll, zn.ll) * 1000 <= zn.r + 100; });
+    return zonePositionen(e).some(function (ll) { return nahe(ll); });
   });
   const ortId = zn.auto ? (/\bL-\d{4}\b/.exec(zn.name) || [null])[0] : null;
   if (ortId && !ents.some(function (e) { return e.id === ortId; })) { const oe = entitaet(ortId); if (oe && wissen(oe) !== 'unbekannt') ents.push(oe); }
@@ -1072,9 +1109,9 @@ function zoneLage(zn) {
   ents.forEach(function (e) { const b = bedrohung(e); if (!top || b.stufe > top.stufe) top = { stufe: b.stufe, e: e }; });
   const orte = ents.filter(function (e) { return e.typ === 'Ort'; }).map(function (e) { return e.id; }).concat(zn.auto ? [zn.standort] : []);
   const def = zDef(), fenster = karteFenster(PROFIL.karteBlanko ? null : def).filter(function (w) { return w.ort && orte.indexOf(w.ort) >= 0 && w.zustand !== 'abgelaufen'; });
-  const si = karteMarker().filter(function (m) { return m.kat === 'sichtung' && karteDistanz(m.ll, zn.ll) * 1000 <= zn.r + 100; });
+  const si = karteMarker().filter(function (m) { return m.kat === 'sichtung' && nahe(m.ll); });
   const zp = zielpersonenListe();
-  const sts = def ? def.standorte.filter(function (st) { const ll = karteKoord(st.id); return ll && karteDistanz(ll, zn.ll) * 1000 <= zn.r + 100; }).map(function (st) { return st.id; }) : [];
+  const sts = def ? def.standorte.filter(function (st) { const ll = karteKoord(st.id); return ll && nahe(ll); }).map(function (st) { return st.id; }) : [];
   return { standorte: sts, ents: ents, personen: ents.filter(function (e) { return e.typ !== 'Ort'; }), stufe: top ? top.stufe : null, quelle: top ? top.e : null, fenster: fenster, sichtungen: si.length,
            ziel: ents.filter(function (e) { return zp.indexOf(e.id) >= 0; }), asset: ents.some(function (e) { return karteAssetId(e); }) };
 }

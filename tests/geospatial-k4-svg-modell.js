@@ -18,5 +18,32 @@ run('N1b SVG-Modellvertrag',async({p,f,ready,anfragen,bildAnfragen,wetterAnfrage
     return {unchanged:JSON.stringify(model)===before,all:ids.every(id=>model.marker.some(m=>m.id===id))};
   },f.pin);
   assert.deepEqual(result,{unchanged:true,all:true},'SVG rendering preserves the shared authoritative model');
+  const shapes=await p.evaluate(()=>{
+    const G=KARTE_GEOMETRIE,P=karteProj(),K=VIEW.karte;
+    const old=PROFIL.zonen,oldLayer=K.ebenen.zonen;
+    const f=[
+      {id:'ZO-9101',name:'Rechteckprobe',ll:[0,0],geometrie:{v:1,typ:'rechteck',ecken:[[K.lat-.0005,K.lon-.0005],[K.lat+.0005,K.lon+.0005]]}},
+      {id:'ZO-9102',name:'Polygonprobe',ll:[0,0],geometrie:{v:1,typ:'polygon',punkte:[[K.lat-.0005,K.lon-.0005],[K.lat-.0005,K.lon+.0005],[K.lat+.0005,K.lon]]}},
+      {id:'ZO-9103',name:'Ungültig',ll:[K.lat,K.lon],r:'200'}
+    ];
+    try{
+      K.ebenen.zonen=true;PROFIL.zonen=old.concat(f);
+      const before=JSON.stringify(PROFIL.zonen),model=karteRenderModell(),snapshot=JSON.stringify(model);
+      zeichneKarte($('k-svg'),model);
+      const exact=f.slice(0,2).every(z=>{
+        const n=G.normalisieren(z),p=G.ring(n.geometrie).coordinates[0].map(([lon,lat],i)=>(i?'L':'M')+P.px(lon)+' '+P.py(lat)).join(' ')+' Z';
+        const group=[...document.querySelectorAll('.k-zone')].find(x=>x.getAttribute('data-id')===z.id);
+        return group?.querySelector('.k-zone-fl')?.getAttribute('d')===p&&group?.querySelector('.k-zone-hit')?.getAttribute('d')===p;
+      });
+      const invalid=!model.zonen.some(z=>z.id===f[2].id)&&![...document.querySelectorAll('.k-zone')].some(x=>x.getAttribute('data-id')===f[2].id);
+      const intact=JSON.stringify(model)===snapshot;
+      model.zonen.find(z=>z.id===f[0].id).geometrie.ecken[0][0]=0;
+      const detached=JSON.stringify(PROFIL.zonen)===before;
+      K.ebenen.zonen=false;
+      const filtered=!karteRenderModell().zonen.length;
+      return {exact,invalid,intact,detached,filtered};
+    }finally{PROFIL.zonen=old;K.ebenen.zonen=oldLayer;zeichneKarte($('k-svg'));}
+  });
+  assert.deepEqual(shapes,{exact:true,invalid:true,intact:true,detached:true,filtered:true});
   assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],[0,0,0]);
 },{vergleich:true}).catch(e=>{console.error(e);process.exitCode=1;});
