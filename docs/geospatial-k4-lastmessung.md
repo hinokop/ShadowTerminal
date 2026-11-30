@@ -1,5 +1,7 @@
 # K4e-3b – Auswertung der synthetischen Kartenlast
 
+> Historischer Messstand vor Integration der V2-Standardkarte. Die unten genannten Karten-Teststarter wurden mit K4g entfernt; regulärer Windows-Start jetzt START_TERMINAL.bat, Linux START.sh. Messwerte und damaliger Ablauf bleiben als Nachweis unverändert.
+
 Stand: 28.11.2026. Messbasis: `ecb83e8573cf438b874b41ce615f6912f0fde134` (PR #142, Draft).
 - [Geospatial CI 46137650247](https://github.com/hinokop/ShadowTerminal/actions/runs/46137650247), Job 140956456832: **25/25 grün**.
 - [Standard-CI 46137650202](https://github.com/hinokop/ShadowTerminal/actions/runs/46137650202), Job 140956456656: **136/136 grün**.

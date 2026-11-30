@@ -18,7 +18,7 @@ Reale Schnittstellen (Archivbrücke, Nmap) bleiben. Das Hostdateisystem wird nic
 - Befehle liefern `{ code, stdout, stderr }` und eignen sich damit für Umleitungen. Der Shell-Zerleger (`terminalZerlegen`) kennt Quotes, `;`, `&&`, `||`; Umleitungen sind dort nicht vorgesehen.
 - Speicher heute: Zustand und Profil als JSON in `localStorage` (synchron, begrenzt, Monolith); Dateien der Recherche in IndexedDB `fieldterminal.recherche` (Store `dateien`, SHA-256 je Blob); Fallpaket mit Manifest und Prüfsummen. `navigator.storage.persist()` wird nicht aufgerufen.
 - Zugriffsregeln: `zielZugang(id)` ist die gemeinsame Entscheidung für Dossiers, Pins, Zonen; die Sichtbarkeit gesperrter Archivobjekte (Variante B, #133) sitzt zentral in `terminalBruecke('ls')` und als zweite Schranke in `TERMINAL_FS.sichtbar`.
-- Start (korrigiert nach Review #136): `START_TERMINAL.bat` startet `terminal_lokal.py`; dieser ruft auf Windows `START_3D.bat` als Edge-Starter auf (`--user-data-dir=profil` neben der Startdatei, Seite per `file:///`). `START_3D.bat` wird also indirekt verwendet und bleibt bestehen; die Dateibrücke läuft im Normalfall. Master Wayne startet sie nicht mehr von Hand.
+- Start: `START_TERMINAL.bat` startet `terminal_lokal.py`; dieser ruft auf Windows den internen Edge-Helfer `tools/start-edge.cmd` auf (Profilordner im Projektstamm, Seite per `file:///` mit Brückenfragment). Die Dateibrücke läuft im Normalfall. Optional ohne Brücke: `START_TERMINAL.bat --no-bridge`. Historisch rief Python `START_3D.bat` auf; dieser Starter wurde durch den internen Helfer ersetzt.
 
 ## 3. Mount-Tabelle und Richtlinienstufe
 
@@ -104,7 +104,7 @@ Vorgehen je Paket: gezielte Zwischentests während der Entwicklung, vollständig
 | D4 | `/home` getrennt vom Fallpaket, eigenes Sicherungspaket | entschieden (nach Empfehlung) |
 | D5 | Archivpfad: bestehenden Pfad `/<Archiv>` vorerst behalten, Alias `/mnt/archive` später nach Bedarf | entschieden (Review #136) |
 | D6 | Englische Dateinamen bevorzugt; Quotenwerte werden gemessen, nicht geschätzt; Namen der Sicherungsbefehle | teilweise entschieden (Review #136) |
-| D7 | `START_3D.bat` bleibt (wird von `terminal_lokal.py` aufgerufen); Zweitkopie über die Dateibrücke ist der Normalfall | geklärt (Review #136) |
+| D7 | Die Dateibrücke ist der Normalfall; historischer Edge-Starter `START_3D.bat` wurde durch `tools/start-edge.cmd` ersetzt. Zweitkopie über die Dateibrücke bleibt Normalfall. | geklärt (Review #136, später konsolidiert) |
 
 ## 9a. Präzisierungen aus dem Architekturreview (verbindlich für Paket 1)
 

@@ -292,4 +292,4 @@ run("Kamera, Platzierung und Suche",async({p,f,ka,kb,key,hit,click,ready,status,
     await providerDrain();
     assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],netzVor,'preset changes are local');
   }
-}).catch(e=>{console.error(e);process.exitCode=1;});
+},{vergleich:true}).catch(e=>{console.error(e);process.exitCode=1;});

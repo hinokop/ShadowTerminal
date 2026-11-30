@@ -2,9 +2,8 @@
 const assert=require('node:assert/strict');
 const {run}=require('./_geospatial-k2-anbindung');
 run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterAnfragen})=>{
-  // Center the real application camera on the linked fixture before the
-  // dense update. The comparison view has a different canvas extent from
-  // the standalone load fixture; no offscreen marker may satisfy this test.
+  // Center the real production application camera on the linked fixture
+  // before the dense update. No offscreen marker may satisfy this test.
   const center=await p.evaluate(pinId=>{
     const pin=PROFIL.pins.find(x=>x.id===pinId);
     if(!pin)throw Error('missing linked fixture');
@@ -36,14 +35,11 @@ run('N1 Sammelmarker und Zugriff',async({p,f,ready,anfragen,bildAnfragen,wetterA
       const id='PIN-'+(900+i);ids.push(id);
       PROFIL.pins.push({id,name:'Dichte Probe '+i,ll:pin.ll.slice(),zwecke:[],umgebung:{},notiz:'',t:nowIso()});
     }
-    // Exercise the real legacy SVG renderer against the shared model. It
-    // must never leak its visual fan-out into another renderer's input.
-    const model=karteRenderModell(),before=JSON.stringify(model);
-    zeichneKarte($('k-svg'),model);
-    const unchanged=JSON.stringify(model)===before;
-    karteRendererDatenAktualisieren();return {ids,unchanged};
+    // The legacy cross-renderer mutation regression now lives in its
+    // own explicit comparison test; this scenario exercises production.
+    if($('k-svg')||KARTE_ST!==null)throw Error('parallel SVG in production');
+    karteRendererDatenAktualisieren();return {ids};
   },f.pin);
-  assert.equal(fixture.unchanged,true,'SVG rendering preserves the shared authoritative model');
   const {ids}=fixture;
   const modelIds=await p.evaluate(()=>karteRenderModell().marker.map(x=>x.id));
   assert.ok(ids.every(id=>modelIds.includes(id))&&modelIds.includes(f.pin),'all authorized fixture pins in actual model');
