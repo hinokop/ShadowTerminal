@@ -1,10 +1,10 @@
-/* K2b-2b: explizite lokale Vergleichsansicht, kein Standardrendererwechsel.
-   Aktiv nur in index.html?geospatial-v2=1; kein persistenter Schalter.
-   K2c-1: explizite Vektorstile, lokaler Schlüssel, leerer bedienbarer Rückfall. */
+/* K4g-2: MapLibre ist die reguläre Recherchekarte, auch ohne URL-Parameter.
+   Explizite Test-URLs =1 (Vergleich), =svg (SVG-Regression), =solo (V2).
+   Kein persistenter Renderer-Schalter; technischer SVG-Rückfall bleibt. */
 (function(root){
   'use strict';
   const modus=new URLSearchParams(location.search).get('geospatial-v2');
-  const solo=modus==='solo',dev=modus==='1'||solo;
+  const dev=modus!=='svg',solo=dev&&modus!=='1';
   let kontext=null, laden=null, sitzung=null, voll=false, rueckfall=false, rueckfallGrund='',rasterProtokoll=false,rasterSeq=0;
   const RASTER_PROTO='shadow-raster://';
   function rasterAktiv(c,url){
@@ -80,7 +80,7 @@
     return result;
   }
   const v2Aktiv=()=>dev&&!rueckfall;
-  /* Nur Opt-in, vor allen MapLibre-Netzanfragen. Die Standardansicht bleibt unverändert. */
+  /* Vor allen MapLibre-Netzanfragen; kein Referrer im V2-Standard. */
   if(dev){
     const meta=document.createElement('meta');meta.name='referrer';meta.content='no-referrer';document.head.appendChild(meta);
   }
@@ -545,7 +545,7 @@
       else if(!alt)wechseln(c,'shadow');
     }).catch(e=>startFehler(c,startPhase,e));
   }
-  /* Nur für die Entwicklungsansicht; Rückgabe der Adapterreferenz zur Prüfung
+  /* Interne Renderer-Schnittstelle; Rückgabe der Adapterreferenz zur Prüfung
      tatsächlicher Treffer und des Lebenszyklus, kein zusätzlicher Datenbestand. */
   root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,renderAbbruch,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,sync,mitte,kameraSetzen,zielBeimVerlassen,ansichtUmschalten,
     get aktiviert(){return v2Aktiv();},get solo(){return solo&&v2Aktiv();},get rueckfall(){return rueckfall;},get rueckfallGrund(){return rueckfallGrund;},adapter:()=>aktiv(kontext)?kontext.a:null});

@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const {APP}=require('./_pfad');
+const {APP_STANDARD}=require('./_pfad');
 (async()=>{
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  try{
@@ -15,7 +15,7 @@ const {APP}=require('./_pfad');
     return r.fulfill({status:500,body:'fixture',headers:{'access-control-allow-origin':'*'}});
    });
    await p.addInitScript(()=>{Element.prototype.requestFullscreen=()=>Promise.resolve();window.__versuche=0;});
-   await p.goto(APP+'?geospatial-v2=solo');
+   await p.goto(APP_STANDARD);
    await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');
    await p.click('#gate-go');await p.waitForFunction(()=>!document.body.classList.contains('locked'));
    const id=await p.evaluate(art=>{

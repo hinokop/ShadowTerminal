@@ -78,7 +78,7 @@ kodieren() {
   done
   printf '%s' "$out"
 }
-URL="file://$(kodieren "$DIR")/index.html?geospatial-v2=solo"
+URL="file://$(kodieren "$DIR")/index.html"
 
 # Profilordner: bevorzugt auf dem Stick. Chromium legt darin Symlinks an (SingletonLock); auf FAT/exFAT/NTFS-Sticks
 # ohne Symlink-Unterstuetzung beendet er sich dann sofort oder zeigt ein schwarzes Fenster. Wir pruefen das vorab.

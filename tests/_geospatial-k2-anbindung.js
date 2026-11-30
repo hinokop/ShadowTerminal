@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const {APP}=require('./_pfad');
+const {APP_STANDARD}=require('./_pfad');
 // Mercator-Projektion und Rückprojektion beim Neigungswechsel verursachen
 // Rundungsreste. 1e-9 Grad (< 0,12 mm) toleriert nur numerisches Rauschen;
 // Zoom, Neigung, Drehung und beide Mittelpunktkoordinaten bleiben geprüft.
@@ -124,7 +124,7 @@ async function run(name,scenario){
     });
   }
   await p.route(/^https?:/,route);
-  await p.goto(APP+'?geospatial-v2=1');
+  await p.goto(APP_STANDARD+'?geospatial-v2=1');
   await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
   await p.waitForFunction(()=>!document.body.classList.contains('locked'));
   const f=await p.evaluate(()=>{

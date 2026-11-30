@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const {APP}=require('./_pfad');
+const {APP_STANDARD,SVG_APP}=require('./_pfad');
 // Independent startup/profile regression extracted from the long K2 integration scenario.
 (async()=>{
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
@@ -47,13 +47,15 @@ const {APP}=require('./_pfad');
   stored.on('pageerror',e=>errors.push(e.message));
   await stored.addInitScript(k=>{try{localStorage.setItem('fieldterminal.v1.kartenwahl',JSON.stringify({ebenen:{kacheln:true},cartoKey:k,anbieter:'osm'}));}catch(e){}},browserKey);
   await stored.route(/^https?:/,route);
-  await stored.goto(APP+'?geospatial-v2=1');
+  await stored.goto(APP_STANDARD);
   await stored.fill('#gate-pw','pw-test-123');if(await stored.isVisible('#gate-pw2'))await stored.fill('#gate-pw2','pw-test-123');await stored.click('#gate-go');
   await stored.waitForFunction(()=>!document.body.classList.contains('locked'));
   assert.ok(await stored.evaluate(k=>VIEW.karte.cartoKey===k,browserKey));
   const gespeichertVorher=anfragen.length,vorHttp=httpAnfragen.length;
   await stored.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));
   await stored.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-status')?.textContent.includes('noch nicht freigegeben'));
+  assert.equal(await stored.locator('#k-svg').count(),0,'parameterless production start has no parallel SVG');
+  assert.equal(await stored.evaluate(()=>KARTE_V2_DEV.solo&&KARTE_ST===null),true);
   assert.equal(httpAnfragen.length,vorHttp,'legacy true and stored key do not permit any research-map request');
   assert.equal(await stored.evaluate(()=>VIEW.karte.onlineFreigabe),null);
   await stored.locator('#k-v2-legende summary').click();await stored.uncheck('#k-v2-eb-pins');
@@ -103,7 +105,7 @@ const {APP}=require('./_pfad');
     filterSeite.on('pageerror',e=>errors.push(e.message));
     await filterSeite.addInitScript(wahl=>localStorage.setItem('fieldterminal.v1.kartenwahl',JSON.stringify(wahl)),gespeicherteFilter);
     await filterSeite.route(/^https?:/,route);
-    await filterSeite.goto(APP+'?geospatial-v2=1');
+    await filterSeite.goto(APP_STANDARD);
     await filterSeite.fill('#gate-pw','pw-test-123');if(await filterSeite.isVisible('#gate-pw2'))await filterSeite.fill('#gate-pw2','pw-test-123');await filterSeite.click('#gate-go');
     await filterSeite.waitForFunction(()=>!document.body.classList.contains('locked'));
     assert.equal(await filterSeite.evaluate(()=>VIEW.karte.ebenen.pins===false&&VIEW.karte.ebenen.zonen===false),true);
@@ -121,7 +123,7 @@ const {APP}=require('./_pfad');
     const offline=await b.newPage({reducedMotion:'reduce'});offline.on('pageerror',e=>errors.push(e.message));
     await offline.addInitScript(wahl=>localStorage.setItem('fieldterminal.v1.kartenwahl',JSON.stringify(wahl)),widerrufen);
     await offline.route(/^https?:/,route);const vorOffline=httpAnfragen.length;
-    await offline.goto(APP+'?geospatial-v2=1');
+    await offline.goto(APP_STANDARD);
     await offline.fill('#gate-pw','pw-test-123');if(await offline.isVisible('#gate-pw2'))await offline.fill('#gate-pw2','pw-test-123');await offline.click('#gate-go');
     await offline.waitForFunction(()=>!document.body.classList.contains('locked'));
     await offline.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));
@@ -130,7 +132,7 @@ const {APP}=require('./_pfad');
     assert.equal(httpAnfragen.length,vorOffline,'revocation survives restart despite legacy true and available key');
     await offline.close();
   }
-  const standard=await b.newPage({reducedMotion:'reduce'});standard.on('pageerror',e=>errors.push(e.message));await standard.route(/^https?:/,r=>r.abort());await standard.goto(APP);
+  const standard=await b.newPage({reducedMotion:'reduce'});standard.on('pageerror',e=>errors.push(e.message));await standard.route(/^https?:/,r=>r.abort());await standard.goto(SVG_APP);
   await standard.fill('#gate-pw','pw-test-123');if(await standard.isVisible('#gate-pw2'))await standard.fill('#gate-pw2','pw-test-123');await standard.click('#gate-go');
   await standard.waitForFunction(()=>!document.body.classList.contains('locked'));
   await standard.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));
@@ -141,10 +143,10 @@ const {APP}=require('./_pfad');
   assert.equal(await standard.locator('.karte-wrap #k-status').count(),1);
   assert.equal(await standard.locator('.karte-wrap #k-auswahl').count(),1);
   assert.equal(await standard.locator('#k-v2-inspektor-klapp').count(),0);
-  assert.equal(await standard.evaluate(()=>typeof maplibregl),'undefined','keine Bibliotheksladung ohne Opt-in');
+  assert.equal(await standard.evaluate(()=>typeof maplibregl),'undefined','keine Bibliotheksladung im expliziten SVG-Testmodus');
   assert.equal(await standard.evaluate(()=>typeof KARTE_V2_QUELLENSTEUERUNG.erstellen==='function'&&
-    typeof KARTE_V2_OBERFLAECHE.erstellen==='function'&&KARTE_V2_DEV.aktiviert===false&&KARTE_V2_DEV.adapter()===null),true,'passive factory scripts in standard view');
+    typeof KARTE_V2_OBERFLAECHE.erstellen==='function'&&KARTE_V2_DEV.aktiviert===false&&KARTE_V2_DEV.adapter()===null),true,'passive factory scripts in explicit SVG regression view');
   await standard.close();assert.deepEqual(errors,[]);
  }finally{await b.close();}
- console.log('OK: unbestimmte Freigabe, ausdrückliche Auswahl/Widerruf, Neustart, Browser-Schlüsselvorrang, Filterpersistenz, Shadow-Gebäudestandard/Override und unveränderter Standardstart');
+ console.log('OK: unbestimmte Freigabe, ausdrückliche Auswahl/Widerruf, Neustart, Browser-Schlüsselvorrang, Filterpersistenz, Shadow-Gebäudestandard/Override und V2-Standardstart / expliziter SVG-Testmodus');
 })().catch(e=>{console.error(e);process.exitCode=1;});

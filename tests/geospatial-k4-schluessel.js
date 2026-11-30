@@ -41,7 +41,7 @@ const {ROOT}=require('./_pfad');
   // Seed the initial legacy setting explicitly in the actual page, once.
   // Subsequent reloads exercise genuine application storage, not a fixture
   // getter or a recurring initialization script.
-  await p.goto(APP);
+  await p.goto(APP+'?geospatial-v2=svg');
   await p.evaluate(()=>localStorage.setItem(STORAGE_KEY+'.kartenwahl',JSON.stringify({anbieter:'carto',ebenen:{kacheln:false}})));
   await p.reload();await login();
   await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));
@@ -66,7 +66,7 @@ const {ROOT}=require('./_pfad');
   await p.evaluate(()=>{karteWahlSichern();karteRechercheFilterSichern();});
   s=await state();assert.equal(s.saved.cartoKey,'fixture-file-B');assert.equal(s.quelle,'browser-alt');
   // Real solo input: explicitly set, then clear the browser override.
-  await p.goto(APP+'?geospatial-v2=solo');await login();
+  await p.goto(APP);await login();
   s=await state();assert.equal(s.datei,'fixture-file-C');assert.equal(s.key,'fixture-file-B');assert.equal(s.quelle,'browser-alt');
   await p.evaluate(()=>{VIEW.karte.wetter=false;dispatch({type:'NAVIGATION',modul:'karte'});});
   await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-leer')?.getAttribute('aria-pressed')==='true');

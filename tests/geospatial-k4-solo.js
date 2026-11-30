@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const {APP,ROOT}=require('./_pfad');
+const {APP_STANDARD,ROOT}=require('./_pfad');
 const fs=require('node:fs'),path=require('node:path');
 const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
 // K4g-1: the one normal Windows starter preserves the bridge, the
@@ -10,8 +10,8 @@ const win=read('START_TERMINAL.bat'),edge=read('tools/start-edge.cmd'),linux=rea
 assert.match(win,/terminal_lokal\.py/);
 assert.ok(win.includes('--no-bridge')&&win.includes('tools\\start-edge.cmd'));
 assert.ok(python.includes('tools\\start-edge.cmd')&&python.includes('SHADOW_TERMINAL_FRAGMENT'));
-assert.ok(edge.includes('index.html?geospatial-v2=solo!SHADOW_TERMINAL_FRAGMENT!')&&edge.includes('%SHADOW_ROOT%profil')&&edge.includes('%~dp0..'));
-assert.ok(linux.includes('/index.html?geospatial-v2=solo')&&linux.includes('PROFIL="$DIR/profil"'));
+assert.ok(edge.includes('index.html!SHADOW_TERMINAL_FRAGMENT!')&&edge.includes('%SHADOW_ROOT%profil')&&edge.includes('%~dp0..'));
+assert.ok(linux.includes('/index.html')&&linux.includes('PROFIL="$DIR/profil"'));
 for(const f of ['START_3D.bat','START_GEOSPATIAL_SOLO.bat','START_GEOSPATIAL_V2.bat'])assert.equal(fs.existsSync(path.join(ROOT,f)),false,f+' retired');
 (async()=>{
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
@@ -20,7 +20,7 @@ for(const f of ['START_3D.bat','START_GEOSPATIAL_SOLO.bat','START_GEOSPATIAL_V2.
   const net=[],errors=[];p.on('pageerror',e=>errors.push(e.message));
   await p.route(/^https?:/,r=>{net.push(r.request().url());return r.abort();});
   await p.addInitScript(()=>{Element.prototype.requestFullscreen=()=>Promise.resolve();});
-  await p.goto(APP+'?geospatial-v2=solo');
+  await p.goto(APP_STANDARD);
   await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
   await p.waitForFunction(()=>!document.body.classList.contains('locked'));
   const id=await p.evaluate(()=>{
