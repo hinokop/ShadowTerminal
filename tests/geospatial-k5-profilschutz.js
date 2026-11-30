@@ -11,6 +11,7 @@ const {APP_STANDARD}=require('./_pfad');
    window.__roh=k=>get.call(localStorage,k);
    Storage.prototype.getItem=function(k){
     if(this===localStorage&&k==='fieldterminal.v1.profil'&&sessionStorage.getItem('k5-lesefehler')==='1')throw Error('Profil-Lesefehler (Test)');
+    if(this===localStorage&&k==='fieldterminal.v1.geometrie-transaktion'&&sessionStorage.getItem('k5-journal-lesefehler')==='1')throw Error('Journal-Lesefehler (Test)');
     return get.call(this,k);
    };
   });
@@ -59,7 +60,38 @@ const {APP_STANDARD}=require('./_pfad');
    return {memory:JSON.stringify([STATE,PROFIL])===before,state:__roh(STORAGE_KEY)===state,profil:__roh(PROFIL_KEY)===profil};
   },futureV1);
   assert.deepEqual(rejected,{memory:true,state:true,profil:true},'incompatible import before mutation');
+  // Inject the exact raw journal at the real parameterless start.
+  const journalKey='fieldterminal.v1.geometrie-transaktion';
+  const vor={zustand:base.state,profil:base.profil};
+  const changed=JSON.parse(base.state);changed.t0='2020-01-02T03:04:05.000Z';
+  const changedProfile=JSON.parse(base.profil);
+  changedProfile.zonen=changedProfile.zonen.filter(z=>z.name!=='K5 Altprobe');
+  const nach={zustand:JSON.stringify(changed),profil:JSON.stringify(changedProfile)};
+  const journal=JSON.stringify({v:1,vor,nach});
+  const inject=async(state,profil,raw,readFail=false)=>p.evaluate(({state,profil,raw,readFail,journalKey})=>{
+    localStorage.setItem(STORAGE_KEY,state);localStorage.setItem(PROFIL_KEY,profil);
+    if(raw===null)localStorage.removeItem(journalKey);else localStorage.setItem(journalKey,raw);
+    if(readFail)sessionStorage.setItem('k5-journal-lesefehler','1');else sessionStorage.removeItem('k5-journal-lesefehler');
+  },{state,profil,raw,readFail,journalKey});
+  for(const state of [vor.zustand,nach.zustand])for(const profil of [vor.profil,nach.profil]){
+    await inject(state,profil,journal);await login();
+    const r=await p.evaluate(k=>({status:K5_WIEDERANLAUF.status,lock:Store.sperrgrund,t0:STATE.t0,zone:PROFIL.zonen.some(z=>z.name==='K5 Altprobe'),journal:__roh(k)}),journalKey);
+    assert.deepEqual(r,{status:'zurueckgenommen',lock:null,t0:JSON.parse(vor.zustand).t0,zone:true,journal:null});
+  }
+  const badSchema=JSON.stringify({v:1,vor:{...vor,zustand:'{}'},nach});
+  const foreign=JSON.stringify({...changed, t0:'2021-01-02T03:04:05.000Z'});
+  for(const [state,profil,raw,readFail] of [[vor.zustand,vor.profil,'{defekt',false],[foreign,nach.profil,journal,false],[nach.zustand,nach.profil,badSchema,false],[nach.zustand,nach.profil,journal,true]]){
+    await inject(state,profil,raw,readFail);await login();
+    const r=await p.evaluate(k=>{
+      dispatch({type:'OZONE_ANGELEGT',ll:[52,13],name:'Nicht speichern'});
+      return {ok:K5_WIEDERANLAUF.ok,lock:Store.sperrgrund,save:profilSpeichern(),state:__roh(STORAGE_KEY),profil:__roh(PROFIL_KEY),journal:__roh(k)};
+    },journalKey);
+    assert.equal(r.ok,false);assert.ok(r.lock);assert.equal(r.save,false);
+    assert.equal(r.state,state);assert.equal(r.profil,profil);assert.equal(r.journal,raw);
+  }
+  await inject(vor.zustand,vor.profil,null);await login();
+  assert.equal(await p.evaluate(()=>Store.sperrgrund),null);
   assert.deepEqual(errors,[]);
-  console.log('OK: K5b-1 produktiver Profilschutz, Neustart und Import');
+  console.log('OK: K5 produktiver Profilschutz, Neustart, Import und Journal-Wiederanlauf');
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -93,4 +93,7 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  s=txStore({},(op,k)=>{if(op==='set'&&k===key)throw Error('quota');});
  check(P.transaktion(s,stateKey,empty,after).zurueckgenommen,'new profile failure');pair(s,empty,'missing keys restored');clean(s,'missing keys');
 
-console.log('OK: K5 Profilvertrag '+n+' assertions');
+// The production caller supplies the real state schema before undo.
+ s=txStore({...original,[journal]:jr});check(P.wiederanlauf(s,stateKey,{zustandGueltig:()=>false}).sperren,'state schema gate');equal(s.writes,[],'invalid state journal not touched');
+ s=txStore({...original,[journal]:jr});let validated=0;check(P.wiederanlauf(s,stateKey,{zustandGueltig:x=>{validated++;return x.v===5;}}).ok,'valid state schema accepted');equal(validated,2,'both state snapshots validated');clean(s,'schema accepted');
+ console.log('OK: K5 Profilvertrag '+n+' assertions');

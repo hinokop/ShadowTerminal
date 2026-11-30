@@ -1160,6 +1160,18 @@ const Store = (function () {
    Bilder, Aufnahmen und Kartenpositionen liegen nur dort, nicht im Spielstand.
    ===================================================================== */
 const PROFIL_KEY = STORAGE_KEY + '.profil';
+/* K5b-2b: Wiederanlauf vor PROFIL und vor Store.laden in init.
+   Bei unklarem Journal darf auch der In-Memory-Ersatz nicht als
+   regulärer Datenbestand behandelt oder in den Speicher geschrieben werden. */
+const K5_WIEDERANLAUF = (function () {
+  let r;
+  try {
+    r = KARTE_GEOMETRIE_PROFIL.wiederanlauf(window.localStorage, STORAGE_KEY, { zustandGueltig: isValidState });
+  } catch (e) { r = { ok: false, grund: 'Transaktionsjournal konnte nicht geprüft werden' }; }
+  if (!r.ok) Store.sperren(r.grund || 'Geometrietransaktion nicht bestätigt',
+    'Zustand und Profil werden nicht fortgeschrieben. Den ursprünglichen Profilordner einschließlich Transaktionsjournal sichern; diese Sitzung enthält keinen bestätigten Datenbestand.');
+  return r;
+})();
 /* Dossier-Nummern laufen je Typ durchgehend ab 0001 (Personen P-0001, Organisationen O-0001, Orte L-0001). Ältere Bestände (Beispiele 9051 ff., eigene 9101 ff.)
    werden einmalig umgeschrieben (Schlüssel und Zeichenketten in Zustand und Profil; Marker idv = 2); die Zuordnung eigener Dossiers liegt in PROFIL.idmap. */
 const ID_BASIS = { P: 17, O: 5, L: 9 };
@@ -1228,7 +1240,7 @@ const PROFIL = (function () {
   /* K5b-1: Nicht lesbare/unbekannte Profile dürfen nie durch ein leeres
      Profil ersetzt werden. v2 erst nach vollständiger Rendererparität öffnen. */
   try {
-    const l = KARTE_GEOMETRIE_PROFIL.laden(window.localStorage, PROFIL_KEY);
+    const l = K5_WIEDERANLAUF.ok ? KARTE_GEOMETRIE_PROFIL.laden(window.localStorage, PROFIL_KEY) : { status: 'gesperrt' };
     if (l.status === 'vorhanden') {
       const o = l.profil;
       p = Object.assign(leer(), o, { idv: o.idv, seq: Object.assign({ eigen: 0, kante: 0, ausgang: 0 }, o.seq || {}) });
@@ -4651,7 +4663,7 @@ function init() {
      überführt gespeichert. Scheitert die Sicherung oder das Speichern, läuft die Sitzung ohne Speichern des Zustands;
      der gespeicherte Stand bleibt unverändert. */
   PROFIL_AUFSCHUB.an = true;                                       /* Profil erst schreiben, wenn der Zustand geprüft gespeichert ist */
-  const L = Store.laden(), roh = L.roh, gelesen = L.wert;
+  const L = K5_WIEDERANLAUF.ok ? Store.laden() : { status: 'lesefehler', roh: null, wert: null }, roh = L.roh, gelesen = L.wert;
   if (L.status === 'lesefehler') Store.sperren('Der gespeicherte Zustand konnte nicht gelesen werden');
   else if (L.status === 'defekt') {
     Store.sichereDefekt(roh);
@@ -4747,6 +4759,7 @@ function init() {
   planeAlle();
   APP_BEREIT = true;
   if (Store.sperrgrund) meldung(Store.sperrgrund + '. ' + (Store.sperrzusatz || 'Änderungen am Zustand und am Profil werden in dieser Sitzung nicht gespeichert; der gespeicherte Stand bleibt unverändert. Vor dem nächsten Start Export anlegen und Speicherplatz prüfen.'));
+  else if (K5_WIEDERANLAUF.status === 'zurueckgenommen') meldung('Eine nicht bestätigte Geometrietransaktion wurde zurückgenommen. Der vorherige Speicherstand wurde bestätigt.');
   else if (ueberfuehrt) meldung('Gespeicherter Zustand in das Format ' + STATE_VERSION + ' überführt. Der bisherige Stand liegt unverändert unter "' + sicherung + '" im Browserspeicher.');
   if (Store.defektGesichert) meldung('Der gespeicherte Spielstand war nicht lesbar. Der alte Inhalt liegt unter "' + STORAGE_KEY + '.defekt" im Browserspeicher, ein neuer Zustand wurde angelegt.');
   if (AUTH_PENDING.length) dispatch({ type: 'AUTH_EREIGNIS', liste: AUTH_PENDING.splice(0) });

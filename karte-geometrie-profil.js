@@ -117,13 +117,14 @@
   }catch(e){return sperre('Rücknahme nicht bestätigt; Transaktionsjournal prüfen');}
  }
  // Call before either production loader, never after automatic state writes.
- function wiederanlauf(s,k){
+ function wiederanlauf(s,k,{zustandGueltig}={}){
   const keys=schluessel(k);
   try{
    const raw=s.getItem(keys.journal);
    if(raw===null)return {ok:true,status:'kein-journal'};
    const j=JSON.parse(raw);
    if(!object(j)||j.v!==1||!pruefePaar(j.vor,j.nach))return sperre('Ungültiges Transaktionsjournal');
+   if(zustandGueltig&&[j.vor.zustand,j.nach.zustand].some(v=>v!==null&&!zustandGueltig(JSON.parse(v))))return sperre('Zustandsformat im Transaktionsjournal ungültig');
    return ruecknahme(s,keys,raw,j);
   }catch(e){return sperre('Transaktionsjournal nicht lesbar');}
  }
