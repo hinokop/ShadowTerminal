@@ -49,4 +49,48 @@ for(const opts of [{writeFail:backup},{unconfirmed:backup},{readFail:backup},{re
 s=store({[key]:'changed'});check(!P.v1Sichern(s,key,roh).ok,'stale lease refused');equal(s.writes,[],'no stale writes');
 equal(P.v1Sichern(store(),key,null),{ok:true,schluessel:null},'no existing raw profile');
 check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
-console.log('OK: K5b-1 Profilvertrag '+n+' assertions');
+
+ // Raw two-key transaction: inject write, readback and rollback faults.
+ const stateKey='fieldterminal.v1',journal=stateKey+'.geometrie-transaktion';
+ const before={zustand:'{"v":5,"test":1}',profil:roh};
+ const after={zustand:'{"v":5,"test":2}',profil:JSON.stringify(P.vorbereiten(v2,{v2:true}).profil)};
+ const original={[stateKey]:before.zustand,[key]:before.profil};
+ function txStore(entries=original,hook=()=>{}){
+  const data=new Map(Object.entries(entries)),writes=[];
+  return {data,writes,getItem(k){hook('get',k,data);return data.has(k)?data.get(k):null;},
+   setItem(k,v){hook('set',k,data);writes.push(['set',k]);data.set(k,String(v));},
+   removeItem(k){hook('remove',k,data);writes.push(['remove',k]);data.delete(k);}};
+ }
+ function pair(s,p,label){equal(s.getItem(stateKey),p.zustand,label+' state');equal(s.getItem(key),p.profil,label+' profile');}
+ function clean(s,label){equal(s.getItem(journal),null,label+' journal cleared');}
+ s=txStore();check(P.transaktion(s,stateKey,before,after).ok,'transaction success');pair(s,after,'committed');clean(s,'commit');equal(s.getItem(backup),roh,'migration backup exact');
+ check(s.writes.findIndex(x=>x[1]===backup)<s.writes.findIndex(x=>x[1]===stateKey),'backup before primary');
+ s=txStore();check(P.transaktion(s,stateKey,before,before).ok,'no-op');equal(s.writes,[],'no-op no writes');
+ s=txStore({...original,[stateKey]:'{"v":5,"foreign":true}'});check(!P.transaktion(s,stateKey,before,after).ok,'stale pair rejected');equal(s.writes,[],'stale pair no writes');
+ s=txStore();check(!P.transaktion(s,stateKey,before,{...after,profil:s2}).ok,'noncanonical after rejected');equal(s.writes,[],'invalid no writes');
+ s=txStore();check(!P.transaktion(s,stateKey,before,{...after,profil:JSON.stringify({...alt,v:2})}).ok,'no empty migration');equal(s.writes,[],'empty migration no writes');
+ s=txStore({[stateKey]:after.zustand,[key]:after.profil});check(!P.transaktion(s,stateKey,after,before).ok,'no downgrade');equal(s.writes,[],'downgrade no writes');
+ for(const bad of [backup,journal,stateKey,key]){
+  let once=true;s=txStore(original,(op,k)=>{if(once&&op==='set'&&k===bad){once=false;throw Error('quota');}});
+  check(!P.transaktion(s,stateKey,before,after).ok,'write failure '+bad);pair(s,before,'rollback '+bad);clean(s,'failure '+bad);
+ }
+ let reads=0;s=txStore(original,(op,k,data)=>{if(op==='get'&&k===key&&data.get(k)===after.profil&&++reads===1)throw Error('readback');});
+ check(P.transaktion(s,stateKey,before,after).zurueckgenommen,'readback failure rolls back');pair(s,before,'readback');clean(s,'readback');
+ let failed=false;s=txStore(original,(op,k)=>{if(op==='set'&&k===key){failed=true;throw Error('quota');}if(failed&&op==='set'&&k===stateKey)throw Error('rollback');});
+ check(P.transaktion(s,stateKey,before,after).sperren,'failed rollback requires lock');check(s.data.has(journal),'journal retained on failed rollback');
+ let recovered=txStore(Object.fromEntries(s.data));check(P.wiederanlauf(recovered,stateKey).ok,'restart recovers partial write');pair(recovered,before,'restart');clean(recovered,'restart');
+ const jr=JSON.stringify({v:1,vor:before,nach:after});
+ for(const st of [before.zustand,after.zustand])for(const pr of [before.profil,after.profil]){
+  s=txStore({[stateKey]:st,[key]:pr,[journal]:jr});check(P.wiederanlauf(s,stateKey).ok,'recover every interruption');pair(s,before,'recover');clean(s,'recover');
+ }
+ s=txStore({...original,[journal]:jr,[stateKey]:'foreign'});check(P.wiederanlauf(s,stateKey).sperren,'foreign data blocks recovery');equal(s.writes,[],'foreign data not overwritten');
+ s=txStore({...original,[journal]:'broken'});check(P.wiederanlauf(s,stateKey).sperren,'corrupt journal blocks recovery');equal(s.writes,[],'corrupt journal retained');
+ check(P.transaktion(s,stateKey,before,after).sperren,'open journal blocks new transaction');
+ s=txStore();check(P.wiederanlauf(s,stateKey).ok,'no journal');equal(s.writes,[],'no recovery writes');
+ let noRemove=true;s=txStore(original,(op,k)=>{if(op==='remove'&&k===journal&&noRemove){noRemove=false;throw Error('remove');}});
+ check(P.transaktion(s,stateKey,before,after).zurueckgenommen,'journal cleanup failure rolls back');pair(s,before,'cleanup failure');clean(s,'cleanup failure');
+ const empty={zustand:null,profil:null};
+ s=txStore({},(op,k)=>{if(op==='set'&&k===key)throw Error('quota');});
+ check(P.transaktion(s,stateKey,empty,after).zurueckgenommen,'new profile failure');pair(s,empty,'missing keys restored');clean(s,'missing keys');
+
+console.log('OK: K5 Profilvertrag '+n+' assertions');
