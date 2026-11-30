@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 #  Field Terminal - Start vom Stick (Linux / Kali)
-#  Entspricht START_3D.bat: oeffnet index.html in einem
+#  Regulaerer Linux-Start ohne lokale Python-Dateibruecke: oeffnet index.html in einem
 #  Chromium-Anwendungsfenster (ohne Adresszeile und Tabs). Das
 #  Browserprofil liegt im Ordner "profil" neben dieser Datei;
 #  Zustand, Protokoll und Kennungs-Hash reisen damit mit dem Stick.

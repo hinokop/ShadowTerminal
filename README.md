@@ -6,8 +6,9 @@ Diese Datei beschreibt den Stand von `main`. Offene Pull Requests, die Reihenfol
 
 ## Start
 
-- Windows: `START_TERMINAL.bat` (Edge-Anwendungsfenster mit lokaler Dateibrücke, Python 3 erforderlich) oder `START_3D.bat` (ohne Dateibrücke, mit GPU; für die 3D-Ansicht nötig).
-- Linux: `START.sh` (Chromium-Anwendungsfenster).
+- Windows: `START_TERMINAL.bat` (Edge-Anwendungsfenster mit lokaler Dateibrücke, Python 3 erforderlich). Ohne Dateibrücke optional `START_TERMINAL.bat --no-bridge`. Der interne Edge-Helfer in `tools/` ist keine reguläre Startdatei.
+- Linux: `START.sh` (Chromium-Anwendungsfenster ohne Dateibrücke).
+- Beide regulären Starter öffnen die neue MapLibre-Lagekarte mit automatischem SVG-Rückfall. Onlinefreigaben, bestehender Profilordner und lokale Dateibrücke bleiben erhalten. Keine separaten Kartenstarter.
 - `index.html` bindet die lokale, nicht versionierte Datei `kartenschluessel.js` (Kartenschlüssel) ein; sie soll neben `index.html` liegen. Fehlt sie, ist beim Start eine Ladefehlermeldung für diese Datei zu erwarten (nicht getestet).
 
 ## Ist-Stand
