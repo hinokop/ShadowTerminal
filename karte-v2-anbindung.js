@@ -20,35 +20,61 @@
         if(params.url.startsWith(prefix))url=decodeURIComponent(params.url.slice(prefix.length));
       }catch(e){}
       if(!rasterAktiv(c,url))return Promise.reject(new DOMException('Raster request cancelled','AbortError'));
-      const cache=c.rasterCache||(c.rasterCache=KARTE_V2_QUELLEN.bildCache());
+      const cache=c.rasterCache||(c.rasterCache=KARTE_V2_QUELLEN.bildCache({fetcher:(...args)=>{
+        if(c.bildStat)c.bildStat.fetch++;
+        return fetch(...args);
+      }}));
       const router=c.wmtsRouter||(c.wmtsRouter=KARTE_V2_QUELLEN.wmtsRouter());
       return rasterLaden(c,url,ac.signal,cache,router);
     });
     rasterProtokoll=true;
   }
   async function rasterLaden(c,url,signal,cache,router){
-    const Q=KARTE_V2_QUELLEN,id=c.bildQuelle,source=c.bildSourceId,valid=()=>!signal?.aborted&&c.bildSourceId===source&&rasterAktiv(c,url);
+    const Q=KARTE_V2_QUELLEN,id=c.bildQuelle,source=c.bildSourceId,stat=c.bildStat;
+    const valid=()=>!signal?.aborted&&c.bildSourceId===source&&rasterAktiv(c,url);
     const key=VIEW.karte.bildspeicher===true?Q.bildSpeicherKey(id,url):null;
     const epoch=KCACHE.epoch,archiv=()=>valid()&&VIEW.karte.bildspeicher===true&&KCACHE.epoch===epoch;
     const abbruch=()=>new DOMException('Raster request cancelled','AbortError');
+    const plus=k=>{if(stat)stat[k]++;};
     if(key){
       let blob=null;
-      try{blob=await KCACHE.get(key);}catch(e){}
+      try{blob=await KCACHE.get(key);}catch(e){plus('lesefehler');}
       if(!valid())throw abbruch();
-      if(blob&&archiv()&&blob.size<=2*1024*1024){
+      if(blob&&archiv()){
+        let decoded=null;
         try{
-          const data=await blob.arrayBuffer();
-          if(await Q.bildKopie(data,Q.bildSpeicherFormat(id))&&archiv()){
-            c.bildArchivTreffer=true;return {data};
+          if(blob.size<=2*1024*1024)decoded=await Q.bildDekodieren(await blob.arrayBuffer(),Q.bildSpeicherFormat(id));
+          if(decoded&&archiv()){
+            c.bildArchivTreffer=true;plus('lokal');
+            // MapLibre 4.7.1 ImageRequest accepts an ImageBitmap from
+            // addProtocol. Transfer the validated image, not its encoded
+            // bytes, to avoid a second decode of every archived tile.
+            return {data:decoded.bild};
           }
         }catch(e){}
+        decoded?.bild.close();
+        if(!valid())throw abbruch();
+        if(archiv())plus('ungueltig');
       }
-    }
+      if(archiv())plus('fehlt');
+    }else if(VIEW.karte.bildspeicher===true)plus('keinKey');
     if(!valid())throw abbruch();
     const result=await router.load(id,url,signal,valid,cache);
     if(key&&archiv()){
-      const blob=await Q.bildKopie(result.data,Q.bildSpeicherFormat(id));
-      if(blob&&archiv())await KCACHE.put(key,blob,archiv,epoch);
+      const decoded=await Q.bildDekodieren(result.data,Q.bildSpeicherFormat(id));
+      if(decoded){
+        try{
+          if(archiv()){
+            const gespeichert=await KCACHE.put(key,decoded.blob,archiv,epoch);
+            if(archiv())plus(gespeichert?'gespeichert':'schreibfehler');
+          }
+          if(!valid())throw abbruch();
+          // The validated image is already decoded and can be uploaded
+          // directly. Preserve HTTP response metadata on the network path.
+          return {...result,data:decoded.bild};
+        }catch(e){decoded.bild.close();throw e;}
+      }
+      if(archiv())plus('ungueltig');
     }
     if(!valid())throw abbruch();
     return result;

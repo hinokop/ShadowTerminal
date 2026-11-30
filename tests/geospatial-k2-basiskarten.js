@@ -355,12 +355,40 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   assert.ok(gespeicherte>0,'real IndexedDB image copies');
   const archivCounts=()=>[bildAnfragen.length,wmtsAnfragen.length];
   const warmArchiv=archivCounts();
+  // W3h: actual browser decode instrumentation, only for the fixture
+  // image blobs (vector sprites and local map symbols do not count).
+  // The protocol must return the already decoded bitmap to MapLibre.
+  await p.evaluate(()=>{
+    const orig=window.createImageBitmap;
+    window.__w3hDecodes=0;
+    window.createImageBitmap=function(source,...args){
+      if(source instanceof Blob&&source.size===window.__w3hFixtureSize)window.__w3hDecodes++;
+      return orig.call(this,source,...args);
+    };
+    window.__w3hRestore=()=>{window.createImageBitmap=orig;};
+  });
+  const tileSize=await p.evaluate(async()=>{
+    const db=await KCACHE.oeffnen();
+    return new Promise((ok,no)=>{
+      const req=db.transaction('k').objectStore('k').openCursor();
+      req.onsuccess=()=>ok(req.result?.value?.blob?.size||0);req.onerror=()=>no(req.error);
+    });
+  });
+  assert.ok(tileSize>0,'fixture archive blob');
+  await p.evaluate(n=>window.__w3hFixtureSize=n,tileSize);
   for(const mode of ['shadow','voyager']){
     await p.click('#k-v2-'+mode);await status(mode==='shadow'?'Shadow bereit':'Voyager bereit');await settled();
     await p.click('#k-v2-hybrid');await hybridBereit();await settled();await hybridTreffer();
     await status('Lokaler Bildspeicher');
     assert.deepEqual(archivCounts(),warmArchiv,'no raster/capabilities request on archive return '+mode);
+    const statusText=await p.locator('#k-v2-status').textContent();
+    const counts=statusText.match(/Bildspeicher: (\d+) lokal, (\d+) fehlt, (\d+) Bildabrufe, (\d+) gespeichert, (\d+) Speicherabweichungen/);
+    assert.ok(counts&&Number(counts[1])>0,'redacted per-selection image statistics');
+    assert.deepEqual(counts.slice(2).map(Number),[0,0,0,0],'all visible requests from local archive');
+    const decoded=await p.evaluate(()=>{const n=window.__w3hDecodes;window.__w3hDecodes=0;return n;});
+    assert.equal(decoded,Number(counts[1]),'exactly one image decode per archive hit '+mode);
   }
+  await p.evaluate(()=>window.__w3hRestore());
   // Destroy the complete live map and both RAM helpers. Reopen IndexedDB
   // from disk, then test the exact same camera and persisted preference.
   await p.evaluate(()=>{
@@ -392,8 +420,38 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
     proto.setStyle=function(...args){window.__w3eMap=this;return orig.apply(this,args);};
     window.__w3gRestore=()=>{proto.setStyle=orig;};
   });
+  await p.evaluate(()=>{
+    const orig=KCACHE.get;
+    window.__w3hKeys=new Set();
+    KCACHE.get=function(key){window.__w3hKeys.add(key);return orig.call(this,key);};
+    window.__w3hGetRestore=()=>{KCACHE.get=orig;};
+  });
   await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await status('Lokaler Bildspeicher');await settled();
   assert.deepEqual(archivCounts(),warmArchiv,'no raster/capabilities request after document reload');
+  // Inject one bad entry from the exact visible requests, not a random
+  // offscreen key. The next selection must repair only that entry.
+  await p.evaluate(async()=>{
+    window.__w3hGetRestore();
+    const key=[...window.__w3hKeys][0];
+    if(!key)throw Error('missing visible archive key');
+    const db=await KCACHE.oeffnen();
+    await new Promise((ok,no)=>{
+      const tx=db.transaction('k','readwrite');
+      tx.oncomplete=ok;tx.onerror=tx.onabort=()=>no(tx.error);
+      tx.objectStore('k').put({t:Date.now(),blob:new Blob(['invalid image'],{type:'image/png'})},key);
+    });
+  });
+  await p.click('#k-v2-shadow');await status('Shadow bereit');await settled();
+  const badBefore=bildAnfragen.length;
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await settled();
+  assert.equal(bildAnfragen.length,badBefore+1,'only the corrupt visible archive entry is fetched again');
+  const repair=(await p.locator('#k-v2-status').textContent()).match(/Bildspeicher: (\d+) lokal, (\d+) fehlt, (\d+) Bildabrufe, (\d+) gespeichert, (\d+) Speicherabweichungen/);
+  assert.ok(repair&&Number(repair[1])>0);
+  assert.deepEqual(repair.slice(2).map(Number),[1,1,1,1],'one miss, one fetch, one repair, one invalid entry');
+  await p.click('#k-v2-shadow');await status('Shadow bereit');await settled();
+  const repairedBefore=bildAnfragen.length;
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await settled();
+  assert.equal(bildAnfragen.length,repairedBefore,'repaired archive is fully warm again');
   // Expiry is a data-age bound, not a sliding lifetime on each read.
   await p.evaluate(async()=>{
     const db=await KCACHE.oeffnen();

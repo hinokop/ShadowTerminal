@@ -15,7 +15,7 @@
     h.abort?.abort();clearTimeout(h.abrufTimer);clearTimeout(h.tileTimer);
   }
   function kachelReset(c){
-    c.bildArchivTreffer=false;c.quellen=new Set();c.kachelFehler=new Map();c.kachelGeladen=false;c.kachelErfolg=false;c.kachelWarnung=false;c.ressourcenWarnung=false;c.objektWarnung=false;
+    c.bildArchivTreffer=false;c.bildStat={lokal:0,fehlt:0,fetch:0,gespeichert:0,ungueltig:0,keinKey:0,lesefehler:0,schreibfehler:0};c.quellen=new Set();c.kachelFehler=new Map();c.kachelGeladen=false;c.kachelErfolg=false;c.kachelWarnung=false;c.ressourcenWarnung=false;c.objektWarnung=false;
   }
   function kachelFehlerEintragen(c,e){
     // MapLibre 4.7.1 SourceCache liefert tile und sourceId im Fehlerereignis.
@@ -89,6 +89,7 @@
       c.kachelGeladen?'Bildkacheln geladen (seit Auswahl); tatsächliche Abdeckung visuell prüfen.':'Noch keine Bildkachel bestätigt.';
     const aufloesung=info.gsd>=1?info.gsd+' m':Math.round(info.gsd*100)+' cm';
     hinweis(c,(c.modus==='hybrid'?'Hybrid · ':'')+info.name+' · '+info.aufnahme+' · nominal '+aufloesung+' · '+(c.wmtsRouter?.status()?c.wmtsRouter.status()+' · ':'')+(c.bildArchivTreffer?'Lokaler Bildspeicher · ':'')+stand+
+      (VIEW.karte.bildspeicher===true&&c.bildStat?' Bildspeicher: '+c.bildStat.lokal+' lokal, '+c.bildStat.fehlt+' fehlt, '+c.bildStat.fetch+' Bildabrufe, '+c.bildStat.gespeichert+' gespeichert, '+(c.bildStat.ungueltig+c.bildStat.keinKey+c.bildStat.lesefehler+c.bildStat.schreibfehler)+' Speicherabweichungen.':'')+
       (info.art==='Satellitenübersicht'?' Historische Übersicht, keine Gebäudedetailauflösung.':'')+
       (c.bildAusgefallen.length?' Automatischer Quellenrückfall.':'')+
       (c.kachelWarnung||c.ressourcenWarnung?' Teil-/Ladefehler.':'')+

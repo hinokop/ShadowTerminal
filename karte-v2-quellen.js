@@ -335,8 +335,10 @@
     return id==='rheinlandPfalz'?'v2-amtlich:'+new Date().getFullYear()+':'+key:key;
   }
   function bildSpeicherFormat(id){return ['brandenburg','sentinel2016'].includes(id)?'image/jpeg':'image/png';}
-  async function bildKopie(data,format){
-    if(!(data instanceof ArrayBuffer)||data.byteLength<100||data.byteLength>2*1024*1024)return null;
+  async function bildDekodieren(data,format){
+    // Size alone is not a validity test (e.g. highly compressed blank
+    // tiles). Keep the upper bound and validate signature and decode.
+    if(!(data instanceof ArrayBuffer)||data.byteLength<8||data.byteLength>2*1024*1024)return null;
     const a=new Uint8Array(data),type=[137,80,78,71,13,10,26,10].every((v,i)=>a[i]===v)?'image/png':
       a[0]===255&&a[1]===216&&a[a.length-2]===255&&a[a.length-1]===217?'image/jpeg':null;
     if(!type||type!==format)return null;
@@ -344,8 +346,11 @@
     // Validate the actual decoded size; do not archive exception bodies,
     // corrupt bytes, or mislabeled/unaligned images.
     if(typeof createImageBitmap!=='function')return null;
-    try{const img=await createImageBitmap(blob);try{return img.width===256&&img.height===256?blob:null;}finally{img.close();}}
-    catch(e){return null;}
+    try{
+      const bild=await createImageBitmap(blob);
+      if(bild.width===256&&bild.height===256)return {blob,bild};
+      bild.close();return null;
+    }catch(e){return null;}
   }
   // W3f: officially published WMTS endpoints for exactly the existing
   // datasets. The live capabilities must prove an XYZ-compatible grid.
@@ -534,7 +539,7 @@
     }
     return Object.freeze({load,clear,drop});
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildStil, hybridStil, bildKachelURL, bildSpeicherKey, bildSpeicherFormat, bildKopie, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildStil, hybridStil, bildKachelURL, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
