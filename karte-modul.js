@@ -628,6 +628,9 @@ function karteZoneZentrieren(id,fertig) {
   const z=karteZoneFinden(id),K=VIEW.karte;
   if(!z||!z.profil||K.ebenen.zonen===false)return false;
   karteBezugSetzen(id);
+  // The explicitly selected legacy iframe has no bounds-fit contract.
+  // Keep its exact geographic reference and former zoom behavior.
+  if(K.ansicht3d){karteFlug(z.ll[0],z.ll[1],Math.max(K.zoom,15),fertig,id);return true;}
   if(typeof KARTE_V2_DEV!=='undefined'&&KARTE_V2_DEV.kameraZone(id,fertig))return true;
   const ziel=karteZoneKamera(z,KW,KH,256,1.6,Math.max(K.zoom,15));
   if(!ziel)return false;

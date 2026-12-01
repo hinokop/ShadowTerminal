@@ -377,7 +377,13 @@ const ringMarker=[
   assert.equal((await hit([52.5205,13.401]))?.renderKey,'rectangle-hit');
   assert.equal((await hit([52.5204,13.4054]))?.renderKey,'polygon-hit');
   assert.equal(await hit([52.5218,13.4078]),null,'outside polygon, inside its bounds');
+  // Removing the selected marker must clear selection. Reintroducing it
+  // must not silently restore a stale selection. Explicitly select again
+  // before the original style-switch/selection regression continues.
+  assert.deepEqual(await p.evaluate(()=>__map.getFilter('shadow-v2-auswahl')),['==',['get','renderKey'],'']);
   await p.evaluate(model=>__adapter.setData(model),model);await warten();
+  assert.deepEqual(await p.evaluate(()=>__map.getFilter('shadow-v2-auswahl')),['==',['get','renderKey'],'']);
+  await p.evaluate(key=>__adapter.setSelection(key),a);
   assert.deepEqual(await p.evaluate(()=>__map.getFilter('shadow-v2-auswahl')),['==',['get','renderKey'],a]);
   const round=await p.evaluate(ll=>__adapter.unproject(__adapter.project(ll)),model.marker[0].ll);
   assert.ok(Math.abs(round[0]-52.52)<1e-6&&Math.abs(round[1]-13.4)<1e-6);
