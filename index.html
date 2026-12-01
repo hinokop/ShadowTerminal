@@ -1084,6 +1084,8 @@ const Store = (function () {
     sondeOk: function () { return probeOk; },
     isPersistent: function () { return ok && !Store.sperrgrund; },
     lastSaved: function () { return lastSaved; },
+    /* Only after the raw two-key journal has confirmed the commit. */
+    geometrieBestaetigt: function () { lastSaved = new Date(); ok = true; },
     /* belegter Platz aller Schlüssel dieser Anwendung in KB (Zeichen, Näherung; das Browserlimit liegt bei etwa 5 MB je Ursprung) */
     groesseKb: function () { try { let n = 0; for (let i = 0; i < window.localStorage.length; i++) { const k = window.localStorage.key(i); if (k && k.indexOf(STORAGE_KEY) === 0) n += k.length + (window.localStorage.getItem(k) || '').length; } return Math.round(n / 1024); } catch (e) { return 0; } },
     /* Phase 5c1b (Review #111): Lesen des gespeicherten Zustands mit eindeutigem Status, unabhängig von der Schreibprobe.
@@ -2880,6 +2882,53 @@ function missionsbetrieb() { return false; }
    das Zurückschreiben nicht, ist das Ergebnis ausdrücklich { fehler: 'EIO', inkonsistent: true }. Während eines Profilaufschubs oder einer
    Speichersperre wird nichts ausgeführt (EAGAIN). Ergebnis { ok, id } oder { fehler: 'EACCES' | 'ENOENT' | 'EINVAL' | 'EAGAIN' | 'EIO' }. */
 function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(function (k) { if (k !== 'leer') o[k] = PROFIL[k]; }); return JSON.stringify(o); }
+/* K5b-3b: live application adapter. Only v1 circle actions for now.
+   A foreign storage event invalidates the session's geometry write gate;
+   exact raw comparison also detects a change before its event arrives.
+   This is optimistic protection, not an exclusive cross-document lock. */
+let K5_FREMDSTAND = false;
+window.addEventListener('storage',function(ev){
+  if(ev.storageArea===window.localStorage&&(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion'))K5_FREMDSTAND=true;
+});
+function zoneGeometrieDauerhaft(a) {
+  const fehler=grund=>({ok:false,grund});
+  if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
+  if(Store.sperrgrund||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||PROFIL.v!==1)return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
+  if(!a||!['anlegen','bearbeiten'].includes(a.art))return fehler('Ungültige Zonenaktion');
+  if(a.art==='bearbeiten'){
+    const z=zielZugang(a.id);
+    if(!z||z.art!=='zone'||z.gesperrt||(z.dossier&&(!entitaet(z.dossier)||dossierGesperrt(entitaet(z.dossier)))))return fehler('Zone nicht verfügbar');
+  }
+  const zeit=nowIso(),s=window.localStorage;
+  let vor;
+  try{
+    vor={zustand:s.getItem(STORAGE_KEY),profil:s.getItem(PROFIL_KEY)};
+    if(s.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null){
+      Store.sperren('Offenes Geometrietransaktionsjournal','Zustand und Profil nicht fortschreiben; Originalordner und Journal sichern.');
+      return fehler(Store.sperrgrund);
+    }
+    // Never flush unrelated pending memory changes to create a matching
+    // pair; reject instead. The caller may retry after ordinary persistence.
+    if(vor.zustand!==JSON.stringify(STATE)||vor.profil!==dossierProfilText())return fehler('Speicherstand weicht von der laufenden Sitzung ab');
+  }catch(e){return fehler('Speicherstand nicht lesbar');}
+  const r=KARTE_GEOMETRIE_PROFIL.zoneTransaktion(s,STORAGE_KEY,vor,a,{zeit,zustandGueltig:isValidState,logLimit:LOG_LIMIT});
+  if(!r.ok){
+    if(r.sperren)Store.sperren(r.grund,'Geometrietransaktion nicht bestätigt; Originalordner einschließlich Journal sichern.');
+    return r;
+  }
+  if(r.status==='unveraendert')return r;
+  // Only these fields were changed by the verified transaction. Keep live
+  // references for dossiers, other profile modules and session state.
+  STATE.seq.log=r.zustand.seq.log;STATE.log=r.zustand.log;
+  PROFIL.seq.zone=r.profil.seq.zone;PROFIL.zonen=r.profil.zonen;
+  PROFIL.kartenProtokoll=r.profil.kartenProtokoll;
+  Store.geometrieBestaetigt();
+  VIEW.karte.auswahl=r.id;VIEW.karte.auswahlIdentitaet=null;VIEW.karte.popupVersatz=null;
+  VIEW.karte.mehr=[];VIEW.karte.mehrModus=false;
+  if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
+  render();
+  return {ok:true,status:r.status,id:r.id};
+}
 function dossierNotizDauerhaft(id, text, quelle) {
   const klar = String(text || '').trim();
   return dossierAktionDauerhaft(id, function (e) {

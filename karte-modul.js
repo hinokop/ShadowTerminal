@@ -2210,7 +2210,7 @@ function kpAufraeumen() {
 }
 /* Beim Laden: abgelaufene Einträge entfernen und nur das Protokoll im gespeicherten Profil nachziehen. profilSpeichern() ist hier
    nicht zulässig, weil es den Stand der Dossiers aus STATE übernähme, bevor die Anwendung gestartet ist. */
-if (kpVerfall()) {
+if (kpVerfall() && !Store.sperrgrund) {
   try {
     const roh = window.localStorage.getItem(PROFIL_KEY), o = roh ? JSON.parse(roh) : null;
     if (o && o.v === 1) { o.kartenProtokoll = PROFIL.kartenProtokoll; window.localStorage.setItem(PROFIL_KEY, JSON.stringify(o)); }

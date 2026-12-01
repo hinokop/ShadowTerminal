@@ -103,6 +103,47 @@ const {APP_STANDARD}=require('./_pfad');
   }
   await inject(vor.zustand,vor.profil,null);await login();
   assert.equal(await p.evaluate(()=>Store.sperrgrund),null);
+  // Real application adapter, still v1-only and not yet bound to tools.
+  const commit=await p.evaluate(()=>{
+    dispatch({type:'NAVIGATION',modul:'karte'});
+    // Explicitly establish a current, fully saved fixture. The adapter
+    // itself must never flush unrelated unsaved edits.
+    Store.save(STATE);profilSpeichern();
+    const z=PROFIL.zonen.find(z=>z.name==='K5 Altprobe'),id=z.id,rev=KARTE_GEOMETRIE_PROFIL.zoneRevision(z);
+    const before={state:__roh(STORAGE_KEY),profil:__roh(PROFIL_KEY),log:STATE.seq.log,kp:PROFIL.kartenProtokoll.seq,stand:z.stand};
+    const a={art:'bearbeiten',id,revision:rev,form:{ll:z.ll,r:321}};
+    const r=zoneGeometrieDauerhaft(a);
+    const neu=PROFIL.zonen.find(x=>x.id===id);
+    const exact=__roh(STORAGE_KEY)===JSON.stringify(STATE)&&__roh(PROFIL_KEY)===dossierProfilText();
+    const logs=STATE.seq.log===before.log+1&&PROFIL.kartenProtokoll.seq===before.kp+1;
+    const metadata=neu.stand===before.stand&&neu.r===321;
+    const saved=[__roh(STORAGE_KEY),__roh(PROFIL_KEY)];
+    const stale=zoneGeometrieDauerhaft(a);
+    const noop=zoneGeometrieDauerhaft({...a,revision:KARTE_GEOMETRIE_PROFIL.zoneRevision(neu)});
+    const future=zoneGeometrieDauerhaft({art:'anlegen',form:{geometrie:{v:1,typ:'rechteck',ecken:[[52,13],[52.01,13.01]]}}});
+    const unchanged=saved[0]===__roh(STORAGE_KEY)&&saved[1]===__roh(PROFIL_KEY);
+    const next={...a,revision:KARTE_GEOMETRIE_PROFIL.zoneRevision(neu),form:{ll:neu.ll,r:456}};
+    const set=Storage.prototype.setItem;
+    let fault;
+    try{
+      Storage.prototype.setItem=function(k,v){if(this===localStorage&&k===PROFIL_KEY)throw Error('quota');return set.call(this,k,v);};
+      fault=zoneGeometrieDauerhaft(next);
+    }finally{Storage.prototype.setItem=set;}
+    const rollback=!fault.ok&&fault.zurueckgenommen&&saved[0]===__roh(STORAGE_KEY)&&saved[1]===__roh(PROFIL_KEY)&&PROFIL.zonen.find(x=>x.id===id).r===321;
+    // Uncommitted memory change must be rejected, without flushing it.
+    neu.notiz='ungespeichert';
+    const dirty=zoneGeometrieDauerhaft({...next,revision:KARTE_GEOMETRIE_PROFIL.zoneRevision(neu)});
+    delete neu.notiz;Object.assign(neu,JSON.parse(saved[1]).zonen.find(x=>x.id===id));
+    const dirtyBlocked=!dirty.ok&&saved[1]===__roh(PROFIL_KEY);
+    const foreign=JSON.parse(saved[1]);foreign.zonen.find(x=>x.id===id).notiz='fremd';
+    localStorage.setItem(PROFIL_KEY,JSON.stringify(foreign));
+    const conflict=zoneGeometrieDauerhaft(next);
+    const conflictBlocked=!conflict.ok&&__roh(PROFIL_KEY)===JSON.stringify(foreign);
+    localStorage.setItem(PROFIL_KEY,saved[1]);
+    return {r,exact,logs,metadata,stale:!stale.ok,noop:noop.status,future:!future.ok,unchanged,rollback,dirtyBlocked,conflictBlocked,journal:__roh(STORAGE_KEY+'.geometrie-transaktion'),version:PROFIL.v};
+  });
+  assert.equal(commit.r.ok,true);
+  assert.deepEqual({...commit,r:undefined},{r:undefined,exact:true,logs:true,metadata:true,stale:true,noop:'unveraendert',future:true,unchanged:true,rollback:true,dirtyBlocked:true,conflictBlocked:true,journal:null,version:1});
   assert.deepEqual(errors,[]);
   console.log('OK: K5 produktiver Profilschutz, Neustart, Import und Journal-Wiederanlauf');
  }finally{await b.close();}
