@@ -3364,7 +3364,7 @@ function terminalZoneListe(args) {
     return suche ? 1 : 0;
   }
   terminalAusgabe(treffer.map(function (z) {
-    return z.id + '  ' + (zoneGesperrt(z) ? '[LOCKED]' : z.name || z.id);
+    return z.id + '  ' + (zoneGesperrt(z) ? '[LOCKED]' : (z.name || z.id)+(z.geometrie||!KARTE_GEOMETRIE.normalisieren(z).ok?' · '+zoneFormText(z,true):''));
   }));
   return 0;
 }

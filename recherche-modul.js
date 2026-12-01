@@ -332,7 +332,7 @@ function rechercheBelege(e) {
 
 /* Orte zum Dossier: Zonen und Pins, die auf dieses Dossier verweisen (Rückbezug der Verknüpfung auf der Karte) */
 function rechercheOrte(e) {
-  const liste = (PROFIL.zonen || []).filter(function (z) { return z.dossier === e.id; }).map(function (z) { return { id: z.id, art: 'Zone', name: z.name, zusatz: 'Radius ' + z.r + ' m' }; })
+  const liste = (PROFIL.zonen || []).filter(function (z) { return z.dossier === e.id; }).map(function (z) { return { id: z.id, art: 'Zone', name: z.name, zusatz: zoneFormText(z) }; })
     .concat((PROFIL.pins || []).filter(function (x) { return x.dossier === e.id; }).map(function (x) { return { id: x.id, art: 'Pin', name: x.name, zusatz: '' }; }));
   if (!liste.length) return null;
   return panel('Orte zu diesem Dossier', [h('span', { class: 'badge' }, String(liste.length))],

@@ -885,11 +885,43 @@ function pinText(x, L) {
   return z.join('\n');
 }
 /* Nur Profilobjekte exportieren, ohne abgeleitete Missions- oder Umgebungsdaten. */
+/* K5: shape-derived display, no placeholder radius. */
+function zoneMassText(w, flaeche, englisch=false) {
+  const gross=w>=(flaeche?1e6:1000),x=w/(gross?(flaeche?1e6:1000):1);
+  const wert=Number(x.toPrecision(3)).toString();
+  return (englisch?wert:wert.replace('.',','))+' '+(gross?'km':'m')+(flaeche?'²':'');
+}
+function zoneFormText(z, englisch=false) {
+  const n=KARTE_GEOMETRIE.normalisieren(z);
+  if(!n.ok)return englisch?'Not renderable':'Nicht darstellbar';
+  const g=n.geometrie;
+  if(g.typ==='kreis')return 'Radius '+g.r+' m';
+  return (g.typ==='rechteck'?(englisch?'Rectangle':'Rechteck'):'Polygon')+' · '+zoneMassText(KARTE_GEOMETRIE.masse(g).flaeche,true,englisch);
+}
+function zoneKoordinatenText(z) {
+  const n=KARTE_GEOMETRIE.normalisieren(z);
+  return (n.ok?n.ll.map(x=>x.toFixed(5)).join(', ')+' · ':'')+zoneFormText(z);
+}
+function zoneNichtDarstellbarHinweis() {
+  const ids=(PROFIL.zonen||[]).filter(z=>z&&!zoneGesperrt(z)&&!KARTE_GEOMETRIE.normalisieren(z).ok).map(z=>z.id).filter(id=>typeof id==='string'&&/^ZO-\d{3,15}$/.test(id));
+  return ids.length?h('p',{class:'note pad',id:'k-zone-ungueltig',role:'status'},'Nicht darstellbare Zonen (Originaldaten erhalten): '+ids.join(', ')):null;
+}
 function eigeneZoneText(x, L) {
   L = L || KARTE_TEXT_DE;
-  return [x.id + ' ' + x.name, L.position + ': ' + x.ll[0].toFixed(5) + ', ' + x.ll[1].toFixed(5),
-    L.radius + ': ' + x.r + ' m', L.notiz + ': ' + (x.notiz || L.leer), L.stand + ': ' + L.zeitStand(x.stand || x.t),
-    L.pruefung + ': ' + (x.standBemerkung || L.leer)].join('\n');
+  const n=KARTE_GEOMETRIE.normalisieren(x),en=L.englisch===true;
+  const meta=[L.notiz + ': ' + (x.notiz || L.leer), L.stand + ': ' + L.zeitStand(x.stand || x.t), L.pruefung + ': ' + (x.standBemerkung || L.leer)];
+  const kopf=[x.id+' '+x.name];
+  if(!n.ok)return kopf.concat(zoneFormText(x,en),meta).join('\n');
+  const g=n.geometrie;
+  if(g.typ==='kreis')return kopf.concat(L.position+': '+n.ll[0].toFixed(5)+', '+n.ll[1].toFixed(5),L.radius+': '+g.r+' m',meta).join('\n');
+  const q=KARTE_GEOMETRIE.masse(g),punkte=g.typ==='rechteck'?g.ecken:g.punkte;
+  return kopf.concat(
+    (en?'Shape: ':'Form: ')+(g.typ==='rechteck'?(en?'Rectangle':'Rechteck'):'Polygon'),
+    (en?'Reference point: ':'Referenzpunkt: ')+n.ll.map(v=>v.toFixed(7)).join(', '),
+    (en?'Area: ':'Fläche: ')+zoneMassText(q.flaeche,true,en),
+    (en?'Perimeter: ':'Umfang: ')+zoneMassText(q.umfang,false,en),
+    (g.typ==='rechteck'?(en?'Corners (SW, NE):':'Ecken (SW, NO):'):(en?'Vertices:':'Eckpunkte:')),
+    punkte.map((ll,i)=>(i+1)+'. '+ll.map(v=>v.toFixed(7)).join(', ')),meta).join('\n');
 }
 /* Bestätigte Sichtung als Textblatt: Sichtungsdaten und, falls vorhanden, die Daten des Entwurfs-Pins, aus dem sie entstand */
 function sichtungText(e, si) {
@@ -1488,8 +1520,12 @@ function dossierOptionen(gewaehlt) {
    Position oder Pin eines gesperrten Dossiers (zielZugang) */
 function kartenObjektZeigen(id) {
   const K = VIEW.karte, ziel = (PROFIL.zonen || []).concat(PROFIL.pins || []).find(function (x) { return x.id === id; });
-  if (!ziel || !ziel.ll || !zielZugang(id) || zielZugang(id).gesperrt) return false;
-  K.pick = null; K.lat = ziel.ll[0]; K.lon = ziel.ll[1]; K.zoom = Math.max(K.zoom, 15); K.reiter = 'karte'; K.auswahl = id; K.popupVersatz = null;
+  if (!ziel || !zielZugang(id) || zielZugang(id).gesperrt) return false;
+  const geo=zielZugang(id).art==='zone'?KARTE_GEOMETRIE.normalisieren(ziel):null;
+  if(geo&&!geo.ok){meldung('Zone nicht darstellbar; Originaldaten bleiben erhalten.');return false;}
+  const ll=geo?geo.ll:ziel.ll;
+  if(!ll)return false;
+  K.pick = null; K.lat = ll[0]; K.lon = ll[1]; K.zoom = Math.max(K.zoom, 15); K.reiter = 'karte'; K.auswahl = id; K.popupVersatz = null;
   K.init = true;                  /* der Sprung legt die Ansicht fest; sonst ersetzte die Grundansicht beim ersten Öffnen der Karte Mitte und Zoom */
   const vorherKarte=STATE.ui.modul==='karte';
   dispatch({ type: 'NAVIGATION', modul: 'karte' });
@@ -1497,7 +1533,7 @@ function kartenObjektZeigen(id) {
   // The navigation render already attached a map when coming from another
   // module; same-module navigation still needs a fresh panel/camera update.
   if (vorherKarte) renderModule();
-  if (K.ansicht3d) karteFlug(ziel.ll[0], ziel.ll[1], K.zoom, null, id);
+  if (K.ansicht3d) karteFlug(ll[0], ll[1], K.zoom, null, id);
   return true;
 }
 /* Eigene Zone (Profil): neutrale Darstellung ohne Bewertung, Handler und Zeitgeber; Schaltflächen benennen ihre tatsächliche Wirkung */
@@ -1510,7 +1546,7 @@ function eigeneZonePopup(zn, fertig) {
       : karteZoneFinden(zn.id);
     const sub = $('oz-koordinaten'), title = $('k-auswahl')?.querySelector('.k-pop-kopf strong');
     if (K.auswahl === zn.id && aktuell) {
-      if (sub) sub.textContent = aktuell.ll[0].toFixed(5) + ', ' + aktuell.ll[1].toFixed(5) + ' · Radius ' + aktuell.r + ' m';
+      if (sub) sub.textContent = zoneKoordinatenText(aktuell);
       if (title) title.textContent = aktuell.name;
     }
   };
@@ -1530,10 +1566,10 @@ function eigeneZonePopup(zn, fertig) {
   const andere = frei.filter(function (b) { return auswahl.indexOf(b) < 0; });
   const optionen = function (L) { return L.map(function (b) { return h('option', { value: b.id }, unterlageText(b.id)); }); };
   fertig(zn.name, [
-    h('p', { class: 'k-pop-sub', id: 'oz-koordinaten' }, zn.ll[0].toFixed(5) + ', ' + zn.ll[1].toFixed(5) + ' · Radius ' + zn.r + ' m'),
+    h('p', { class: 'k-pop-sub', id: 'oz-koordinaten' }, zoneKoordinatenText(zn)),
     h('div', { class: 'k-pop-form' },
       h('label', { for: 'oz-name' }, 'Name'), h('input', { type: 'text', id: 'oz-name', maxlength: '60', value: zn.name, onchange: function (ev) { ab({ name: ev.target.value }); } }),
-      h('label', { for: 'oz-r' }, 'Radius'), h('select', { id: 'oz-r', 'aria-label': 'Radius der Zone', onchange: function (ev) { ab({ r: Number(ev.target.value) }); } }, OZONE_RADIEN.map(function (r) { return h('option', { value: String(r), selected: r === zn.r }, r + ' m'); })),
+      !zn.geometrie ? h('label', { for: 'oz-r' }, 'Radius') : null, !zn.geometrie ? h('select', { id: 'oz-r', 'aria-label': 'Radius der Zone', onchange: function (ev) { ab({ r: Number(ev.target.value) }); } }, (OZONE_RADIEN.includes(zn.r)?OZONE_RADIEN:OZONE_RADIEN.concat(zn.r).sort((a,b)=>a-b)).map(function (r) { return h('option', { value: String(r), selected: r === zn.r }, r + ' m'); })) : null,
       h('label', { for: 'oz-dossier' }, 'Dossier'), h('select', { id: 'oz-dossier', 'aria-label': 'Dossier zur Zone', onchange: function (ev) { ab({ dossier: ev.target.value || null }); } },
         [h('option', { value: '' }, 'keines')].concat(dossierOptionen(zn.dossier))),
       h('label', { for: 'oz-notiz' }, 'Notiz'), h('textarea', { id: 'oz-notiz', rows: '3', maxlength: '1500', onchange: function (ev) { ab({ notiz: ev.target.value }); } }, zn.notiz || '')),
@@ -2247,7 +2283,7 @@ function renderKarte(m) {
   // Separate opt-in: no hidden SVG DOM, tile requests or adapter.
   if(!def&&typeof KARTE_V2_DEV!=='undefined'&&KARTE_V2_DEV.solo){
     K.ansicht3d=false;
-    return [modKopf(m),kartenReiter('karte'),KARTE_V2_DEV.ansicht()].filter(Boolean);
+    return [modKopf(m),kartenReiter('karte'),zoneNichtDarstellbarHinweis(),KARTE_V2_DEV.ansicht()].filter(Boolean);
   }
   const svg = s('svg', { id: 'k-svg', class: 'karte-svg' + (K.pick || K.pinSetzen || K.zoneSetzen || K.zugriffSetzen ? ' pick' : '') + (K.messen ? ' messen' : ''), viewBox: '0 0 ' + KW + ' ' + KH, role: 'application', tabindex: '-1', 'aria-label': 'Karte, mit Maus ziehen und Mausrad zoomen' });
   const st = karteSteuerung(svg); KARTE_ST = st;
@@ -2345,6 +2381,7 @@ function renderKarte(m) {
   const res = [
     modKopf(m),
     kartenReiter('karte'),
+    zoneNichtDarstellbarHinweis(),
     panel('Lagekarte', null,
       typeof KARTE_V2_DEV!=='undefined'&&KARTE_V2_DEV.rueckfall ?
         h('p',{id:'k-v2-rueckfall',class:'note pad',role:'status'},KARTE_V2_DEV.rueckfallGrund+' Die lokale SVG-Karte ist aktiv; Online-Kacheln wurden für diese Sitzung deaktiviert. Zum erneuten V2-Versuch die Anwendung neu laden.') : null,

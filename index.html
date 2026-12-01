@@ -2478,11 +2478,11 @@ const ACTIONS = {
     if (!x) return null;
     const vor = JSON.stringify([x.name, x.r, x.notiz, x.dossier || null]), teile = [];
     if (typeof a.name === 'string' && a.name.trim()) x.name = a.name.trim().slice(0, 60);
-    if (OZONE_RADIEN.indexOf(Number(a.r)) >= 0) x.r = Number(a.r);
+    if (!Object.prototype.hasOwnProperty.call(x,'geometrie') && OZONE_RADIEN.indexOf(Number(a.r)) >= 0) x.r = Number(a.r);
     if (typeof a.notiz === 'string') x.notiz = a.notiz.slice(0, 1500);
     if ('dossier' in a) { const de = a.dossier ? entitaet(a.dossier) : null; if (de) x.dossier = de.id; else delete x.dossier; }
     if (JSON.stringify([x.name, x.r, x.notiz, x.dossier || null]) === vor) return null;
-    return { modul: 'Karte', aktion: 'Zone geändert', leicht: true, objekt: x.id, objektName: x.name, detail: x.name + ', Radius ' + x.r + ' m' + (x.dossier ? ', Dossier ' + x.dossier : '') };
+    return { modul: 'Karte', aktion: 'Zone geändert', leicht: true, objekt: x.id, objektName: x.name, detail: x.name + ', ' + zoneFormText(x) + (x.dossier ? ', Dossier ' + x.dossier : '') };
   },
   OZONE_STAND: function (a) {
     const x = (PROFIL.zonen || []).find(function (y) { return y.id === a.id; });

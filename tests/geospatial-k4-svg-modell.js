@@ -39,11 +39,14 @@ run('N1b SVG-Modellvertrag',async({p,f,ready,anfragen,bildAnfragen,wetterAnfrage
       const intact=JSON.stringify(model)===snapshot;
       model.zonen.find(z=>z.id===f[0].id).geometrie.ecken[0][0]=0;
       const detached=JSON.stringify(PROFIL.zonen)===before;
+      const tx=eigeneZoneText(f[0]),invalidText=eigeneZoneText(f[2]);
+      const text=tx.includes('Form: Rechteck')&&tx.includes('Referenzpunkt:')&&tx.includes('Fläche:')&&tx.includes('Umfang:')&&tx.includes('Ecken (SW, NO):')&&!tx.includes('Radius:')&&invalidText.includes('Nicht darstellbar')&&!invalidText.includes('undefined');
+      const warning=zoneNichtDarstellbarHinweis()?.textContent.includes(f[2].id);
       K.ebenen.zonen=false;
       const filtered=!karteRenderModell().zonen.length;
-      return {exact,invalid,intact,detached,filtered};
+      return {exact,invalid,intact,detached,filtered,text,warning};
     }finally{PROFIL.zonen=old;K.ebenen.zonen=oldLayer;zeichneKarte($('k-svg'));}
   });
-  assert.deepEqual(shapes,{exact:true,invalid:true,intact:true,detached:true,filtered:true});
+  assert.deepEqual(shapes,{exact:true,invalid:true,intact:true,detached:true,filtered:true,text:true,warning:true});
   assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],[0,0,0]);
 },{vergleich:true}).catch(e=>{console.error(e);process.exitCode=1;});
