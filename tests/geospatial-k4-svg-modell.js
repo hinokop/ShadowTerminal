@@ -42,11 +42,18 @@ run('N1b SVG-Modellvertrag',async({p,f,ready,anfragen,bildAnfragen,wetterAnfrage
       const tx=eigeneZoneText(f[0]),invalidText=eigeneZoneText(f[2]);
       const text=tx.includes('Form: Rechteck')&&tx.includes('Referenzpunkt:')&&tx.includes('Fläche:')&&tx.includes('Umfang:')&&tx.includes('Ecken (SW, NO):')&&!tx.includes('Radius:')&&invalidText.includes('Nicht darstellbar')&&!invalidText.includes('undefined');
       const warning=zoneNichtDarstellbarHinweis()?.textContent.includes(f[2].id);
+      const large={ll:[0,0],geometrie:{v:1,typ:'rechteck',ecken:[[49,8],[51,11]]}};
+      const camera=karteZoneKamera(large,KW,KH,256,1.6,19);
+      const oldCamera={lat:K.lat,lon:K.lon,zoom:K.zoom};
+      Object.assign(K,camera);
+      const ring=karteZonenPfad(large,karteProj());
+      const fits=ring.xmin>=0&&ring.ymin>=0&&ring.xmax<=KW&&ring.ymax<=KH&&camera.zoom<8;
+      Object.assign(K,oldCamera);
       K.ebenen.zonen=false;
       const filtered=!karteRenderModell().zonen.length;
-      return {exact,invalid,intact,detached,filtered,text,warning};
+      return {exact,invalid,intact,detached,filtered,text,warning,fits};
     }finally{PROFIL.zonen=old;K.ebenen.zonen=oldLayer;zeichneKarte($('k-svg'));}
   });
-  assert.deepEqual(shapes,{exact:true,invalid:true,intact:true,detached:true,filtered:true,text:true,warning:true});
+  assert.deepEqual(shapes,{exact:true,invalid:true,intact:true,detached:true,filtered:true,text:true,warning:true,fits:true});
   assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],[0,0,0]);
 },{vergleich:true}).catch(e=>{console.error(e);process.exitCode=1;});

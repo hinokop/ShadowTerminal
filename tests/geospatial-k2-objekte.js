@@ -369,6 +369,14 @@ const ringMarker=[
   assert.equal((await hit([52.516,13.405])).renderKey,edge,'Verbindung innerhalb einer Zone');
   assert.equal((await hit(model.marker[3].ll)).renderKey,p1,'Marker vor Verbindung und Zone');
   assert.equal((await hit([52.517,13.405])).renderKey,'zone-overlap','Zone außerhalb der Verbindung');
+  const areaZones=[
+    {id:'ZO-111',renderKey:'rectangle-hit',geometrie:{v:1,typ:'rechteck',ecken:[[52.520,13.400],[52.521,13.402]]}},
+    {id:'ZO-112',renderKey:'polygon-hit',geometrie:{v:1,typ:'polygon',punkte:[[52.520,13.405],[52.520,13.408],[52.522,13.405]]}}
+  ];
+  await p.evaluate(zonen=>__adapter.setData({zonen}),areaZones);await warten();
+  assert.equal((await hit([52.5205,13.401]))?.renderKey,'rectangle-hit');
+  assert.equal((await hit([52.5204,13.4054]))?.renderKey,'polygon-hit');
+  assert.equal(await hit([52.5218,13.4078]),null,'outside polygon, inside its bounds');
   await p.evaluate(model=>__adapter.setData(model),model);await warten();
   assert.deepEqual(await p.evaluate(()=>__map.getFilter('shadow-v2-auswahl')),['==',['get','renderKey'],a]);
   const round=await p.evaluate(ll=>__adapter.unproject(__adapter.project(ll)),model.marker[0].ll);

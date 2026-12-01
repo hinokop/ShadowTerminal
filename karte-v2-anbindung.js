@@ -170,6 +170,7 @@
   function kameraSetzen(lat,lon,zoom,animiert=false,fertig,bezugId){
     const c=kontext,z=zielKamera(lat,lon,zoom),K=VIEW.karte;
     if(!v2Aktiv()||!z||K.ansicht3d||!aktiv(c))return false;
+    c.zoneFit=null;
     if(K.flug){cancelAnimationFrame(K.flug);K.flug=null;}
     if(!c.map||!c.a){
       K.lon=z.center[0];K.lat=z.center[1];K.zoom=z.zoom+KARTE_V2_KAMERA.zoomOffset;K.init=true;
@@ -192,6 +193,30 @@
     }else{
       c.map.jumpTo(z);kameraTeilen(c);if(fertig)fertig();
     }
+    return true;
+  }
+  /* Explicit whole-zone framing is a flat, north-up operation. It
+     deliberately changes orientation, but leaves ordinary clicks/pan/zoom
+     and non-zone destinations unchanged. Resolve authorization again on
+     delayed first mount; never fit an obsolete or newly locked zone. */
+  function kameraZone(id,fertig){
+    const c=kontext,K=VIEW.karte;
+    if(!v2Aktiv()||K.ansicht3d||!aktiv(c)||K.auswahl!==id)return false;
+    const x=kartePanelObjekt(id,null);
+    if(!x||x.art!=='zone'||!x.objekt.profil)return false;
+    const w=c.el.clientWidth||320,h=c.el.clientHeight||240,g=KARTE_V2_KAMERA;
+    const ziel=karteZoneKamera(x.objekt,w,h,512,g.minZoom,Math.min(g.maxZoom,Math.max(14.5,K.zoom-g.zoomOffset)));
+    if(!ziel)return false;
+    if(K.flug){cancelAnimationFrame(K.flug);K.flug=null;}
+    if(!c.map||!c.a){
+      c.zoneFit={id,fertig};
+      K.lat=ziel.lat;K.lon=ziel.lon;K.zoom=ziel.zoom+g.zoomOffset;K.init=true;
+      return true;
+    }
+    c.zoneFit=null;c.zielflug=null;c.map.stop();
+    c.map.jumpTo({center:[normLon(ziel.lon),ziel.lat],zoom:ziel.zoom,pitch:0,bearing:0});
+    kameraTeilen(c);kameraAnzeige(c);
+    if(fertig)fertig();
     return true;
   }
   function ansichtUmschalten(){
@@ -537,6 +562,7 @@
         if(flug&&c.zielflug===flug){c.zielflug=null;if(flug.fertig)flug.fertig();}
       });
       c.a=neuerAdapter(c);
+      if(c.zoneFit){const f=c.zoneFit;c.zoneFit=null;karteBezugSetzen(f.id);kameraZone(f.id,f.fertig);}
       quelle.ereignisse(c);
       knoepfe(c);gebaeudeKnoepfe(c);
       sync();kameraTeilen(c);karteAuswahlAnzeige();karteStatusAkt();kameraAnzeige(c);
@@ -547,6 +573,6 @@
   }
   /* Interne Renderer-Schnittstelle; Rückgabe der Adapterreferenz zur Prüfung
      tatsächlicher Treffer und des Lebenszyklus, kein zusätzlicher Datenbestand. */
-  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,renderAbbruch,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,sync,mitte,kameraSetzen,zielBeimVerlassen,ansichtUmschalten,
+  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,renderAbbruch,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,sync,mitte,kameraSetzen,kameraZone,zielBeimVerlassen,ansichtUmschalten,
     get aktiviert(){return v2Aktiv();},get solo(){return solo&&v2Aktiv();},get rueckfall(){return rueckfall;},get rueckfallGrund(){return rueckfallGrund;},adapter:()=>aktiv(kontext)?kontext.a:null});
 })(window);

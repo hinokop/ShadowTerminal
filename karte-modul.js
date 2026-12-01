@@ -112,7 +112,7 @@ function karteSchluesselHinweis(){
       (d&&d===K.cartoKey?' · stimmt mit der Datei überein.':d?' · hat Vorrang vor abweichender Datei.':'.');
   return 'CARTO-Schlüssel: aktueller Sitzungswert.';
 }
-function merc(lat) { return Math.log(Math.tan(Math.PI / 4 + Math.max(-85, Math.min(85, lat)) * DEG / 2)); }
+function merc(lat) { return Math.log(Math.tan(Math.PI / 4 + Math.max(-85.051129, Math.min(85.051129, lat)) * DEG / 2)); }
 function mercInv(y) { return (2 * Math.atan(Math.exp(y)) - Math.PI / 2) / DEG; }
 function karteProj() {
   const K = VIEW.karte, Wd = 256 * Math.pow(2, K.zoom), my0 = merc(K.lat);
@@ -611,6 +611,29 @@ function karteSuchTreffer(modell,frage,typ='alle') {
   }).filter(Boolean).sort((a,b)=>a.rank-b.rank||a.x.name.localeCompare(b.x.name,'de')||a.x.key.localeCompare(b.x.key))
     .slice(0,30).map(a=>a.x);
 }
+/* Analytic geographic bounds, fitted in the unrotated Mercator view.
+   tileSize belongs to the target renderer (SVG 256, MapLibre 512).
+   Keep a margin on both axes; cap zoom for small zones. No persistence. */
+function karteZoneKamera(zn,breite,hoehe,tileSize=256,minZoom=1.6,maxZoom=19) {
+  const n=KARTE_GEOMETRIE.normalisieren(zn);
+  if(!n.ok||![breite,hoehe,tileSize,minZoom,maxZoom].every(Number.isFinite)||breite<=0||hoehe<=0||tileSize<=0||maxZoom<minZoom)return null;
+  const [west,sued,ost,nord]=KARTE_GEOMETRIE.bounds(n.geometrie);
+  const rad=Math.PI/180, mercator=lat=>Math.log(Math.tan(Math.PI/4+lat*rad/2));
+  const ys=mercator(sued),yn=mercator(nord),dx=(ost-west)/360,dy=(yn-ys)/(2*Math.PI);
+  const zoom=Math.max(minZoom,Math.min(maxZoom,Math.log2(Math.min(breite*.76/(tileSize*dx),hoehe*.76/(tileSize*dy)))));
+  const lat=(2*Math.atan(Math.exp((ys+yn)/2))-Math.PI/2)/rad,lon=(west+ost)/2;
+  return {lat,lon,zoom};
+}
+function karteZoneZentrieren(id,fertig) {
+  const z=karteZoneFinden(id),K=VIEW.karte;
+  if(!z||!z.profil||K.ebenen.zonen===false)return false;
+  karteBezugSetzen(id);
+  if(typeof KARTE_V2_DEV!=='undefined'&&KARTE_V2_DEV.kameraZone(id,fertig))return true;
+  const ziel=karteZoneKamera(z,KW,KH,256,1.6,Math.max(K.zoom,15));
+  if(!ziel)return false;
+  karteFlug(ziel.lat,ziel.lon,ziel.zoom,fertig,id);
+  return true;
+}
 function karteSuchSprung(id,key) {
   const K=VIEW.karte;
   if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen)return false;
@@ -620,6 +643,7 @@ function karteSuchSprung(id,key) {
   if(x.art==='zone'){
     if(!kartePanelObjekt(id,null,modell))return false;
     karteWaehlen(id,false);
+    if(x.objekt.profil)return karteZoneZentrieren(id,karteAuswahlAnzeige);
   }else karteWaehlen(id,false,key);
   const ll=x.objekt.ll;
   karteFlug(ll[0],ll[1],Math.max(K.zoom,16.5),karteAuswahlAnzeige,id);
@@ -631,10 +655,13 @@ function karteZonenPfad(zn, P) {
   const geo = KARTE_GEOMETRIE.normalisieren(zn);
   if (!geo.ok) return null;
   const ring = KARTE_GEOMETRIE.ring(geo.geometrie).coordinates[0];
-  const xy = ring.map(p => [P.px(p[0]), P.py(p[1])]);
+  // A continuous circle can straddle the date line. Draw its nearest
+  // world copy, without changing geographic data or the persisted center.
+  const shift=360*Math.round((P.lon(KW/2)-geo.ll[1])/360);
+  const xy = ring.map(p => [P.px(p[0]+shift), P.py(p[1])]);
   let xmin=Infinity, ymin=Infinity, xmax=-Infinity, ymax=-Infinity;
   for(const [x,y] of xy){xmin=Math.min(xmin,x);ymin=Math.min(ymin,y);xmax=Math.max(xmax,x);ymax=Math.max(ymax,y);}
-  return {d:xy.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' ')+' Z', xmin,ymin,xmax,ymax, ll:geo.ll, typ:geo.geometrie.typ};
+  return {d:xy.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' ')+' Z', xmin,ymin,xmax,ymax, ll:[geo.ll[0],geo.ll[1]+shift], typ:geo.geometrie.typ};
 }
 function zeichneKarte(svg, renderModell) {
   const K = VIEW.karte, P = karteProj(), Z = K.ebenen, zm = K.zoom;
@@ -751,13 +778,14 @@ function zeichneKarte(svg, renderModell) {
     });
   }
   /* Lagezonen: je Standort eine Zone, dazu eigene; Radius in Metern, bewegen sich mit der Karte */
-  if (Z.zonen !== false && zm >= 8) {
+  if (Z.zonen !== false) {
     const mpx = 40075017 * Math.cos(K.lat * DEG) / P.Wd;
     modell.zonen.forEach(function (zn) {
       if(zn.profil){
         const p=karteZonenPfad(zn,P);
         if(!p||p.xmax< -12||p.xmin>KW+12||p.ymax< -12||p.ymin>KH+12)return;
         const x=P.px(p.ll[1]),y=P.py(p.ll[0]),sel=K.auswahl===zn.id,mehr=(K.mehr||[]).includes(zn.id);
+        if(zm<8&&!sel&&Math.max(p.xmax-p.xmin,p.ymax-p.ymin)<18)return;
         const label=p.typ==='kreis'?'Radius '+zn.r+' m':p.typ==='rechteck'?'Rechteck':'Polygon';
         const g=s('g',{class:'k-zone profil eigen'+(sel?' sel':'')+(mehr?' mehr':''),'data-id':zn.id,'data-render-key':zn.renderKey},
           s('title',null,'Zone '+zn.name+' · '+label+' · Stand '+fmtZ(zn.stand||zn.t)),
@@ -768,6 +796,7 @@ function zeichneKarte(svg, renderModell) {
         if(Math.max(p.xmax-p.xmin,p.ymax-p.ymin)>=32||sel)g.appendChild(s('text',{x:x,y:p.ymax+13,class:'k-zone-t','text-anchor':'middle'},zn.name));
         kids.push(g);return;
       }
+      if(zm<8)return;
       const x = P.px(zn.ll[1]), y = P.py(zn.ll[0]), r = Math.max(zn.art === 'zugriff' ? 7 : 9, zn.r / mpx);
       if (x < -r || x > KW + r || y < -r || y > KH + r) return;
       const zg = zn.art === 'zugriff', lg = zg || zn.profil ? null : zoneLage(zn), kl = zg ? 'zugriff' : zn.profil ? 'profil' : zoneKlasse(zn, lg), sel = K.auswahl === zn.id, mehr = (K.mehr || []).indexOf(zn.id) >= 0;
@@ -1533,7 +1562,8 @@ function kartenObjektZeigen(id) {
   // The navigation render already attached a map when coming from another
   // module; same-module navigation still needs a fresh panel/camera update.
   if (vorherKarte) renderModule();
-  if (K.ansicht3d) karteFlug(ll[0], ll[1], K.zoom, null, id);
+  if(geo&&K.ebenen.zonen!==false)karteZoneZentrieren(id,karteAuswahlAnzeige);
+  else if (K.ansicht3d) karteFlug(ll[0], ll[1], K.zoom, null, id);
   return true;
 }
 /* Eigene Zone (Profil): neutrale Darstellung ohne Bewertung, Handler und Zeitgeber; Schaltflächen benennen ihre tatsächliche Wirkung */
@@ -1592,7 +1622,7 @@ function eigeneZonePopup(zn, fertig) {
     h('div', { class: 'k-pop-akt' },
       h('button', { type: 'button', id: 'oz-stand', onclick: function () { const t = VIEW.draft['oz-bem-' + zn.id] || ''; delete VIEW.draft['oz-bem-' + zn.id]; dispatch({ type: 'OZONE_STAND', id: zn.id, bemerkung: t }, {karteAnlage:true}); } }, 'Stand aktualisieren'),
       h('button', { type: 'button', class: 'link', id: 'oz-protokoll', onclick: function () { K.kpObjekt = zn.id; K.kpFilter = ''; K.reiter = 'protokoll'; renderModule(); } }, 'Protokoll öffnen'),
-      h('button', { type: 'button', class: 'link', id: 'oz-zentrum', onclick: function () { karteFlug(zn.ll[0], zn.ll[1], Math.max(K.zoom, 15), karteAuswahlAnzeige, zn.id); } }, 'Zentrieren'),
+      h('button', { type: 'button', class: 'link', id: 'oz-zentrum', onclick: function () { karteZoneZentrieren(zn.id,karteAuswahlAnzeige); } }, 'Zentrieren'),
       h('button', { type: 'button', class: 'link', id: 'oz-export', onclick: function () { kartenTxtExport('zone', zn.id); } }, 'Als TXT exportieren'), kartenExportLoeschenKnopf('zone', zn.id, null, 'oz-export-loeschen'),
       h('button', { type: 'button', class: 'link', id: 'oz-terminal', title: 'Im Terminal in /intel öffnen', onclick: function () { if (typeof terminalImTerminal === 'function') terminalImTerminal('zone', zn.id); } }, 'Im Terminal'),
       VIEW.draft['oz-weg'] === zn.id ? h('button', { type: 'button', id: 'oz-weg-ja', onclick: function () {
@@ -1617,7 +1647,8 @@ function karteWaehlen(id, zentrieren, renderKey) {
   if (K.sichtungFokus && K.sichtungFokus !== neuKey) K.sichtungFokus = null;
   K.auswahl = id; K.auswahlIdentitaet = neuKey ? { id: id, key: neuKey } : null; K.mehr = [];
   const svg = $('k-svg');
-  if (zentrieren && m) { karteFlug(m.ll[0], m.ll[1], Math.max(K.zoom, 11), karteAuswahlAnzeige, id); }
+  if(zentrieren&&karteZoneFinden(id)?.profil)karteZoneZentrieren(id,karteAuswahlAnzeige);
+  else if (zentrieren && m) { karteFlug(m.ll[0], m.ll[1], Math.max(K.zoom, 11), karteAuswahlAnzeige, id); }
   else if (svg) zeichneKarte(svg);
   karteAuswahlAnzeige();
   if (K.ansicht3d) KARTE_3D_ADAPTER.setSelection(karteAuswahlNachricht());
