@@ -167,5 +167,95 @@
    }catch(ex){return sperre('Transaktionsausgang nicht bestätigt');}
   }
  }
- return Object.freeze({vorbereiten,laden,v1Sichern,transaktion,wiederanlauf});
+ // K5b-3: detached, authorized action preparation. The revision is
+ // runtime-only, canonical and conservative (all record fields, not just
+ // coordinates); an intervening note/check/link change invalidates a draft.
+ function kanon(x){
+  if(Array.isArray(x))return '['+x.map(kanon).join(',')+']';
+  if(object(x))return '{'+Object.keys(x).sort().filter(k=>x[k]!==undefined).map(k=>JSON.stringify(k)+':'+kanon(x[k])).join(',')+'}';
+  return JSON.stringify(x===undefined?null:x);
+ }
+ function zoneRevision(z){
+  if(!object(z)||!idOk(z))return null;
+  const n=G.normalisieren(z);if(!n.ok)return null;
+  const q=kopie(z);q.ll=n.ll;
+  if(n.geometrie.typ!=='kreis')q.geometrie=n.geometrie;
+  return kanon(q);
+ }
+ // Input shape is only geometry, never a caller-controlled metadata patch.
+ // New IDs are allocated from the latest profile; edits never change type.
+ function zoneVorbereiten(p,a,{zeit,v2=false}={}){
+  if(!object(a)||!['anlegen','bearbeiten'].includes(a.art)||typeof zeit!=='string'||!Number.isFinite(Date.parse(zeit)))return fail('Ungültige Zonenaktion');
+  const b=vorbereiten(p,{v2});if(!b.ok)return b;
+  const q=b.profil;
+  if(!Array.isArray(q.zonen)||!object(q.seq)||!Array.isArray(q.gesperrt))return fail('Unvollständiger Profilstand');
+  const form=a.form;
+  if(!object(form)||Object.keys(form).some(k=>!['ll','r','geometrie'].includes(k)))return fail('Ungültige Form');
+  const n=G.normalisieren(form);if(!n.ok)return fail('Geometrie ungültig');
+  const typ=n.geometrie.typ;
+  if(typ==='kreis'&&n.geometrie.r<1)return fail('Neuer Radius unter einem Meter');
+  if(typ!=='kreis'&&!v2)return fail('Neue Geometrie noch nicht freigegeben');
+  let z,alt=null;
+  if(a.art==='bearbeiten'){
+   if(!idOk(a))return fail('Ungültige Zonenkennung');
+   const hits=q.zonen.filter(x=>object(x)&&x.id===a.id);
+   if(hits.length!==1)return fail('Zone fehlt oder ist nicht eindeutig');
+   z=hits[0];
+   if(z.dossier&&q.gesperrt.includes(z.dossier))return fail('Zone gesperrt');
+   const rev=zoneRevision(z);
+   if(!rev||typeof a.revision!=='string'||rev!==a.revision)return fail('Zonenentwurf veraltet');
+   alt=G.normalisieren(z);
+   if(alt.geometrie.typ!==typ)return fail('Formumwandlung nicht unterstützt');
+   if(kanon(alt.geometrie)===kanon(n.geometrie))return {ok:true,status:'unveraendert',id:z.id};
+  }else{
+   if(a.id!==undefined||a.revision!==undefined)return fail('Neuanlage darf keine Kennung vorgeben');
+   const seq=q.seq.zone===undefined?0:q.seq.zone;
+   if(!Number.isSafeInteger(seq)||seq<0)return fail('Ungültiger Zonenzähler');
+   let max=seq;
+   for(const x of q.zonen)if(object(x)&&idOk(x))max=Math.max(max,Number(x.id.slice(3)));
+   if(max>=999999999999999)return fail('Zonenzähler erschöpft');
+   let nr=1;const namen=new Set(q.zonen.filter(object).map(x=>x.name));
+   while(namen.has('Zone '+nr))nr++;
+   q.seq.zone=max+1;
+   const name=typeof a.name==='string'&&a.name.trim()?a.name.trim().slice(0,60):'Zone '+nr;
+   z={id:'ZO-'+String(q.seq.zone).padStart(3,'0'),name,notiz:'',unterlagen:[],t:zeit,stand:zeit};
+   q.zonen.push(z);
+  }
+  z.ll=n.ll.slice();
+  if(typ==='kreis'){delete z.geometrie;z.r=n.geometrie.r;}
+  else{delete z.r;z.geometrie=n.geometrie;q.v=2;}
+  const fertig=vorbereiten(q,{v2});if(!fertig.ok)return fertig;
+  const aktion=alt?'Zone geändert':'Zone angelegt';
+  const formName=typ==='kreis'?'Radius '+z.r+' m':typ==='rechteck'?'Rechteck':'Polygon';
+  return {ok:true,status:'vorbereitet',id:z.id,profil:fertig.profil,ereignis:{modul:'Karte',aktion,objekt:z.id,objektName:z.name,detail:z.name+', '+formName}};
+ }
+ // Commit only from an explicitly supplied, current raw pair. No live
+ // application mutation/rendering; caller must own single-writer lifecycle,
+ // live authorization, schema validation and publication after success.
+ function zoneTransaktion(s,k,vor,a,{zeit,v2=false,zustandGueltig,logLimit=600}={}){
+  if(!paarOk(vor)||vor.zustand===null||vor.profil===null||typeof zustandGueltig!=='function'||!Number.isSafeInteger(logLimit)||logLimit<1)return fail('Unvollständiger Transaktionsauftrag');
+  let st,pr,plan;
+  try{
+   st=JSON.parse(vor.zustand);pr=JSON.parse(vor.profil);
+   if(!zustandGueltig(st)||!object(st.seq)||!Number.isSafeInteger(st.seq.log)||st.seq.log<0||st.seq.log>=Number.MAX_SAFE_INTEGER||!Array.isArray(st.log))return fail('Zustand ungültig');
+   plan=zoneVorbereiten(pr,a,{zeit,v2});if(!plan.ok)return plan;
+   // Check the expected pair even on no-op. No write or log on no-op.
+   const keys=schluessel(k);
+   if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
+   if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
+   if(plan.status==='unveraendert')return plan;
+   const P=plan.profil.kartenProtokoll;
+   if(!object(P)||!Number.isSafeInteger(P.seq)||P.seq<0||P.seq>=Number.MAX_SAFE_INTEGER||!Array.isArray(P.eintraege)||![0,24,48,72].includes(P.frist))return fail('Kartenprotokoll ungültig');
+   const e=plan.ereignis;
+   st.log.push({id:++st.seq.log,t:zeit,modul:e.modul,aktion:e.aktion,detail:e.detail});
+   if(st.log.length>logLimit)st.log.splice(0,st.log.length-logLimit);
+   P.eintraege.push({id:'KP-'+String(++P.seq).padStart(3,'0'),t:zeit,art:'Zone',aktion:e.aktion,text:e.detail,objekt:e.objekt,objektName:String(e.objektName||e.objekt).slice(0,60)});
+   if(P.frist){const grenze=Date.parse(zeit)-P.frist*3600000;P.eintraege=P.eintraege.filter(x=>Date.parse(x.t)>=grenze);}
+   if(!zustandGueltig(st))return fail('Zielzustand ungültig');
+   const nach={zustand:JSON.stringify(st),profil:JSON.stringify(plan.profil)};
+   const r=transaktion(s,k,vor,nach);
+   return r.ok?{...r,id:plan.id,zustand:st,profil:plan.profil}:r;
+  }catch(e){return fail('Zonenaktion konnte nicht vorbereitet werden');}
+ }
+ return Object.freeze({vorbereiten,laden,v1Sichern,transaktion,wiederanlauf,zoneRevision,zoneVorbereiten,zoneTransaktion});
 });
