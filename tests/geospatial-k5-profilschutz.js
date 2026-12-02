@@ -144,6 +144,30 @@ const {APP_STANDARD}=require('./_pfad');
   });
   assert.equal(commit.r.ok,true);
   assert.deepEqual({...commit,r:undefined},{r:undefined,exact:true,logs:true,metadata:true,stale:true,noop:'unveraendert',future:true,unchanged:true,rollback:true,dirtyBlocked:true,conflictBlocked:true,journal:null,version:1});
+  // A second document must be refused before running even the profile
+  // loader/recovery, and must not change the first document's raw pair.
+  assert.equal(await p.evaluate(()=>K5_SCHREIBZUGRIFF.exklusiv),true);
+  const primary=await p.evaluate(()=>[__roh(STORAGE_KEY),__roh(PROFIL_KEY)]);
+  const q=await c.newPage(),qErrors=[];q.on('pageerror',e=>qErrors.push(e.message));
+  await q.route(/^https?:/,r=>r.abort());
+  await q.goto(APP_STANDARD);
+  await q.waitForFunction(()=>window.K5_SCHREIBZUGRIFF?.modus==='gesperrt');
+  assert.match(await q.locator('#gate-msg').textContent(),/anderen Fenster/);
+  assert.equal(await q.evaluate(()=>typeof PROFIL), 'undefined','profile loader never executed');
+  assert.equal(await q.evaluate(()=>typeof Store), 'undefined','state loader never executed');
+  assert.deepEqual(await p.evaluate(()=>[__roh(STORAGE_KEY),__roh(PROFIL_KEY)]),primary);
+  assert.deepEqual(qErrors,[]);
+  // Lock lifetime is independent of authentication and tab visibility.
+  await p.close();
+  await q.reload();
+  await q.fill('#gate-pw','pw-test-123');
+  if(await q.isVisible('#gate-pw2'))await q.fill('#gate-pw2','pw-test-123');
+  await q.click('#gate-go');
+  await q.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
+  assert.equal(await q.evaluate(()=>K5_SCHREIBZUGRIFF.exklusiv),true,'released on document destruction');
+  assert.ok(await q.evaluate(()=>PROFIL.zonen.some(z=>z.name==='K5 Altprobe'&&z.r===321)),'confirmed profile survives takeover');
+  assert.deepEqual(qErrors,[]);
+  await q.close();
   assert.deepEqual(errors,[]);
   console.log('OK: K5 produktiver Profilschutz, Neustart, Import und Journal-Wiederanlauf');
  }finally{await b.close();}

@@ -760,7 +760,7 @@ body:not(.locked) #gate{display:none}
   <div class="gate-box" id="gate-box">
     <h1>Shadow Terminal</h1>
     <p class="gate-sub" id="gate-sub">Anmeldung</p>
-    <form class="gate-form" id="gate-form" autocomplete="off" novalidate>
+    <form class="gate-form" id="gate-form" autocomplete="off" novalidate hidden>
       <label for="gate-pw" id="gate-lbl">Zugangskennung</label>
       <input type="password" id="gate-pw" autocomplete="current-password" spellcheck="false">
       <div id="gate-pw2-wrap" hidden>
@@ -812,7 +812,7 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 <script src="kartenschluessel.js"></script>
 <script src="karte-geometrie.js"></script>
 <script src="karte-geometrie-profil.js"></script>
-<script>
+<script type="application/x-shadow-start">
 'use strict';
 /* Die Szenariodaten (globales Objekt SCENARIO) stehen in szenario.js und werden vor diesem Skript geladen.
    Auf oberster Ebene dieses Skripts wird SCENARIO nicht ausgewertet; fehlt die Datei, zeigt szenarioFehlt() eine Meldung. */
@@ -1130,6 +1130,7 @@ const Store = (function () {
     },
     /* Rückschreibversuch des Originaltexts nach unbestätigtem Speichern. Ergebnis: true nur, wenn das Original zeichengleich zurückgelesen wird. */
     wiederherstellen: function (raw) {
+      if(Store.sperrgrund)return false;
       try { window.localStorage.setItem(STORAGE_KEY, raw); return window.localStorage.getItem(STORAGE_KEY) === raw; } catch (e) { return false; }
     },
     /* Phase 5c1b: Sicherung des Rohtexts vor der Überführung. Eine vorhandene Sicherung wird nie überschrieben; weicht sie vom
@@ -1168,7 +1169,9 @@ const PROFIL_KEY = STORAGE_KEY + '.profil';
 const K5_WIEDERANLAUF = (function () {
   let r;
   try {
-    r = KARTE_GEOMETRIE_PROFIL.wiederanlauf(window.localStorage, STORAGE_KEY, { zustandGueltig: isValidState });
+    if(!K5_SCHREIBZUGRIFF.exklusiv && window.localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null)
+      r={ok:false,grund:'Exklusiver Profilzugriff für Journal-Wiederanlauf erforderlich'};
+    else r = KARTE_GEOMETRIE_PROFIL.wiederanlauf(window.localStorage, STORAGE_KEY, { zustandGueltig: isValidState });
   } catch (e) { r = { ok: false, grund: 'Transaktionsjournal konnte nicht geprüft werden' }; }
   if (!r.ok) Store.sperren(r.grund || 'Geometrietransaktion nicht bestätigt',
     'Zustand und Profil werden nicht fortgeschrieben. Den ursprünglichen Profilordner einschließlich Transaktionsjournal sichern; diese Sitzung enthält keinen bestätigten Datenbestand.');
@@ -2885,15 +2888,20 @@ function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(functio
 /* K5b-3b: live application adapter. Only v1 circle actions for now.
    A foreign storage event invalidates the session's geometry write gate;
    exact raw comparison also detects a change before its event arrives.
-   This is optimistic protection, not an exclusive cross-document lock. */
+   The startup Web Lock excludes cooperating documents. Any foreign write
+   nevertheless invalidates the session (e.g. old non-cooperating app). */
 let K5_FREMDSTAND = false;
 window.addEventListener('storage',function(ev){
-  if(ev.storageArea===window.localStorage&&(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion'))K5_FREMDSTAND=true;
+  if(ev.storageArea===window.localStorage&&(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion')){
+    K5_FREMDSTAND=true;
+    Store.sperren('Fremder Profil- oder Zustandszugriff','Gespeicherte Daten nicht fortschreiben. Andere Fenster schließen und Anwendung neu laden.');
+    if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT){renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}
+  }
 });
 function zoneGeometrieDauerhaft(a) {
   const fehler=grund=>({ok:false,grund});
   if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
-  if(Store.sperrgrund||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||PROFIL.v!==1)return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
+  if(!K5_SCHREIBZUGRIFF.exklusiv||Store.sperrgrund||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||PROFIL.v!==1)return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
   if(!a||!['anlegen','bearbeiten'].includes(a.art))return fehler('Ungültige Zonenaktion');
   if(a.art==='bearbeiten'){
     const z=zielZugang(a.id);
@@ -2973,6 +2981,7 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
   const rueck = function (schluessel, roh) {
     try {
       if (window.localStorage.getItem(schluessel) === roh) return true;
+      if(Store.sperrgrund)return false;
       if (roh === null) window.localStorage.removeItem(schluessel); else window.localStorage.setItem(schluessel, roh);
       return window.localStorage.getItem(schluessel) === roh;
     } catch (ex) { return false; }
@@ -4674,7 +4683,7 @@ const Zugang = (function () {
   return {
     start: function (cb) {
       initCb = cb; rec = authLaden();
-      const x = Store.load();
+      const x = K5_WIEDERANLAUF.ok ? Store.load() : null;
       Leiste.init(x && typeof x.kontext === 'string' ? x.kontext : (x && x.altbestand && typeof x.altbestand.kontext === 'string' ? x.altbestand.kontext : null));
       hintergrund();
       $('gate-form').addEventListener('submit', abschicken);
@@ -4816,25 +4825,30 @@ function init() {
   tick();
   setInterval(tick, 1000);
 }
-if (typeof SCENARIO === 'undefined' || !SCENARIO || !Array.isArray(SCENARIO.missionen) || !SCENARIO.missionen.length) szenarioFehlt();
-else window.addEventListener('load', function () { Zugang.start(init); });   /* nach allen Skripten, auch karte-modul.js */
+/* Invoked once by shadow-start.js, after all classic application scripts
+   have loaded under the document-lifetime writer lock. */
+function shadowAnwendungStarten() {
+  if (typeof SCENARIO === 'undefined' || !SCENARIO || !Array.isArray(SCENARIO.missionen) || !SCENARIO.missionen.length) szenarioFehlt();
+  else Zugang.start(init);
+}
 </script>
-<script src="karte-modul.js"></script>
-<script src="karte-v2-quellensteuerung.js"></script>
-<script src="karte-v2-oberflaeche.js"></script>
-<script src="karte-v2-anbindung.js"></script>
-<script src="akten-modul.js"></script>
-<script src="recherche-modul.js"></script>
-<script src="satellite.min.js"></script>
-<script src="terminal-locale.js"></script>
-<script src="terminal-vfs.js"></script>
-<script src="terminal-dateibefehle.js"></script>
-<script src="terminal-intel.js"></script>
-<script src="terminal-exporte.js"></script>
-<script src="terminal-recherche.js"></script>
-<script src="terminal-sys.js"></script>
-<script src="profil-modul.js"></script>
-<script src="fall-modul.js"></script>
-<script src="arbeitsstand-modul.js"></script>
+<script type="application/x-shadow-start" src="karte-modul.js"></script>
+<script type="application/x-shadow-start" src="karte-v2-quellensteuerung.js"></script>
+<script type="application/x-shadow-start" src="karte-v2-oberflaeche.js"></script>
+<script type="application/x-shadow-start" src="karte-v2-anbindung.js"></script>
+<script type="application/x-shadow-start" src="akten-modul.js"></script>
+<script type="application/x-shadow-start" src="recherche-modul.js"></script>
+<script type="application/x-shadow-start" src="satellite.min.js"></script>
+<script type="application/x-shadow-start" src="terminal-locale.js"></script>
+<script type="application/x-shadow-start" src="terminal-vfs.js"></script>
+<script type="application/x-shadow-start" src="terminal-dateibefehle.js"></script>
+<script type="application/x-shadow-start" src="terminal-intel.js"></script>
+<script type="application/x-shadow-start" src="terminal-exporte.js"></script>
+<script type="application/x-shadow-start" src="terminal-recherche.js"></script>
+<script type="application/x-shadow-start" src="terminal-sys.js"></script>
+<script type="application/x-shadow-start" src="profil-modul.js"></script>
+<script type="application/x-shadow-start" src="fall-modul.js"></script>
+<script type="application/x-shadow-start" src="arbeitsstand-modul.js"></script>
+<script src="shadow-start.js"></script>
 </body>
 </html>
