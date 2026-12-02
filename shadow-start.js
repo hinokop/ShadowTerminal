@@ -1,8 +1,7 @@
-/* Acquire a browser-origin exclusive writer lock BEFORE loading any
-   script which reads/recovers or writes the primary state/profile pair.
-   A lock is held for the document lifetime, including login and lock screen.
-   No localStorage lease, heartbeat or timeout can steal a live writer.
-   Older browsers without Web Locks may use the old v1 path only. */
+/* Register every cooperating document BEFORE the primary loaders run.
+   Existing v1 applications share the lock (including VFS multiwindow use).
+   Recovery and v2 require exclusive ownership of the same lock.
+   A held lock lasts for the document lifetime; no heartbeat can steal it. */
 (function(root){
   'use strict';
   let modus='wartet';
@@ -34,19 +33,43 @@
     form.hidden=false;
     root.shadowAnwendungStarten();
   }
+  // Only inspect format/journal under a shared lock. No recovery or
+  // application initialization runs until the appropriate lock is held.
+  // Read failures also require exclusivity, then the real loader reports
+  // its established protected-session diagnostic.
+  function brauchtExklusiv(){
+    try{
+      const s=root.localStorage;
+      if(s.getItem('fieldterminal.v1.geometrie-transaktion')!==null)return true;
+      const raw=s.getItem('fieldterminal.v1.profil');
+      if(raw===null)return false;
+      try{return JSON.parse(raw)?.v===2;}catch(e){return false;}
+    }catch(e){return true;}
+  }
+  async function halten(m){
+    modus=m;
+    try{await laden();}catch(e){sperre('Start fehlgeschlagen. Alle Anwendungsdateien prüfen und neu laden.');return;}
+    // Browser releases the lock on document destruction, not on logout.
+    await new Promise(()=>{});
+  }
   async function starten(){
     if(!root.navigator?.locks?.request){
       modus='altbrowser';await laden();return;
     }
-    // ifAvailable: a second window receives an explicit refusal rather
-    // than quietly waiting and later acquiring stale application state.
+    const belegt=()=>sperre('Exklusiver Profilzugriff ist in einem anderen Fenster belegt oder erforderlich. Andere Fenster schließen und hier neu laden.');
+    let exklusivNoetig=false;
+    await root.navigator.locks.request(NAME,{mode:'shared',ifAvailable:true},async lock=>{
+      if(!lock){belegt();return;}
+      if(brauchtExklusiv()){exklusivNoetig=true;return;}
+      await halten('geteilt');
+    });
+    if(!exklusivNoetig)return;
+    // The shared lease was released without running any loader. Reacquire
+    // exclusive ownership before looking at or changing the raw pair.
+    // The real recovery/loader re-reads current data, not the earlier probe.
     await root.navigator.locks.request(NAME,{mode:'exclusive',ifAvailable:true},async lock=>{
-      if(!lock){sperre('Shadow Terminal ist bereits in einem anderen Fenster geöffnet. Dieses schließen und hier neu laden.');return;}
-      modus='exklusiv';
-      try{await laden();}catch(e){sperre('Start fehlgeschlagen. Alle Anwendungsdateien prüfen und neu laden.');return;}
-      // Browser releases this lock when the owning document is destroyed.
-      // Never release on visibilitychange, lock screen or session logout.
-      await new Promise(()=>{});
+      if(!lock){belegt();return;}
+      await halten('exklusiv');
     });
   }
   starten().catch(()=>sperre('Exklusiver Profilzugriff nicht verfügbar. Browser und Profil prüfen; anschließend neu laden.'));

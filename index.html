@@ -2888,14 +2888,20 @@ function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(functio
 /* K5b-3b: live application adapter. Only v1 circle actions for now.
    A foreign storage event invalidates the session's geometry write gate;
    exact raw comparison also detects a change before its event arrives.
-   The startup Web Lock excludes cooperating documents. Any foreign write
-   nevertheless invalidates the session (e.g. old non-cooperating app). */
+   Shared v1 documents keep the established legacy multiwindow contract.
+   An exclusive recovery document is isolated from cooperating writers. */
 let K5_FREMDSTAND = false;
 window.addEventListener('storage',function(ev){
   if(ev.storageArea===window.localStorage&&(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion')){
     K5_FREMDSTAND=true;
-    Store.sperren('Fremder Profil- oder Zustandszugriff','Gespeicherte Daten nicht fortschreiben. Andere Fenster schließen und Anwendung neu laden.');
-    if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT){renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}
+    // Ordinary v1 changes still coexist as before; an exclusive owner,
+    // a foreign journal or a foreign v2 profile invalidates ALL writes.
+    let fremdV2=false;
+    if(ev.key===PROFIL_KEY&&ev.newValue!==null){try{fremdV2=JSON.parse(ev.newValue)?.v===2;}catch(e){}}
+    if(K5_SCHREIBZUGRIFF.exklusiv||fremdV2||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===null){
+      Store.sperren('Fremder Profil- oder Zustandszugriff','Gespeicherte Daten nicht fortschreiben. Andere Fenster schließen und Anwendung neu laden.');
+      if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT){renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}
+    }
   }
 });
 function zoneGeometrieDauerhaft(a) {

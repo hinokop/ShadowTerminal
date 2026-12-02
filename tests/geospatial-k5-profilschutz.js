@@ -26,6 +26,7 @@ const {APP_STANDARD}=require('./_pfad');
    await p.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
   };
   await login();
+  assert.equal(await p.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt','ordinary v1 retains shared startup');
   const base=await p.evaluate(()=>{
    dispatch({type:'OZONE_ANGELEGT',ll:[52.5,13.4],name:'K5 Altprobe'});
    return {state:__roh(STORAGE_KEY),profil:__roh(PROFIL_KEY)};
@@ -103,6 +104,28 @@ const {APP_STANDARD}=require('./_pfad');
   }
   await inject(vor.zustand,vor.profil,null);await login();
   assert.equal(await p.evaluate(()=>Store.sperrgrund),null);
+  assert.equal(await p.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt');
+  // Normal v1 windows coexist. Neither may run the new journalled
+  // geometry action until it has exclusive ownership.
+  const legacy=await c.newPage(),legacyErrors=[];
+  legacy.on('pageerror',e=>legacyErrors.push(e.message));
+  await legacy.route(/^https?:/,r=>r.abort());
+  await legacy.goto(APP_STANDARD);
+  await legacy.fill('#gate-pw','pw-test-123');
+  if(await legacy.isVisible('#gate-pw2'))await legacy.fill('#gate-pw2','pw-test-123');
+  await legacy.click('#gate-go');
+  await legacy.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
+  assert.equal(await legacy.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt');
+  assert.equal(await p.evaluate(()=>Store.sperrgrund),null,'legacy v1 foreign writes do not impose new global write lock');
+  assert.equal(await legacy.evaluate(()=>{dispatch({type:'NAVIGATION',modul:'karte'});return zoneGeometrieDauerhaft({art:'anlegen',form:{ll:[52,13],r:321}}).ok;}),false,'shared session cannot start journalled geometry action');
+  await legacy.close();
+  assert.deepEqual(legacyErrors,[]);
+  // Enter the real exclusive recovery path using the existing valid
+  // interruption fixture. No test-only lock bypass or product flag.
+  await inject(vor.zustand,vor.profil,journal);await login();
+  assert.equal(await p.evaluate(()=>K5_SCHREIBZUGRIFF.exklusiv),true);
+  assert.equal(await p.evaluate(()=>K5_WIEDERANLAUF.status),'zurueckgenommen');
+  assert.equal(await p.evaluate(()=>Store.sperrgrund),null);
   // Real application adapter, still v1-only and not yet bound to tools.
   const commit=await p.evaluate(()=>{
     dispatch({type:'NAVIGATION',modul:'karte'});
@@ -164,7 +187,7 @@ const {APP_STANDARD}=require('./_pfad');
   if(await q.isVisible('#gate-pw2'))await q.fill('#gate-pw2','pw-test-123');
   await q.click('#gate-go');
   await q.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
-  assert.equal(await q.evaluate(()=>K5_SCHREIBZUGRIFF.exklusiv),true,'released on document destruction');
+  assert.equal(await q.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt','released on document destruction; recovered v1 now shared');
   assert.ok(await q.evaluate(()=>PROFIL.zonen.some(z=>z.name==='K5 Altprobe'&&z.r===321)),'confirmed profile survives takeover');
   assert.deepEqual(qErrors,[]);
   await q.close();
