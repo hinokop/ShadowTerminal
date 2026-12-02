@@ -1082,7 +1082,8 @@ const Store = (function () {
   return {
     /* Ergebnis der Schreibprobe beim Start (unabhängig von späteren Schreibfehlern) */
     sondeOk: function () { return probeOk; },
-    isPersistent: function () { return ok && !Store.sperrgrund; },
+    isPersistent: function () { return ok && !Store.sperrgrund && K5_SCHREIBZUGRIFF.schreibbar; },
+    schreibenErlaubt: function () { return !Store.sperrgrund && K5_SCHREIBZUGRIFF.schreibbar; },
     lastSaved: function () { return lastSaved; },
     /* Only after the raw two-key journal has confirmed the commit. */
     geometrieBestaetigt: function () { lastSaved = new Date(); ok = true; },
@@ -1105,6 +1106,7 @@ const Store = (function () {
     defektGesichert: false,
     sichereDefekt: function (raw) {
       Store.defektGesichert = false;
+      if(!K5_SCHREIBZUGRIFF.schreibbar)return;
       try {
         /* Ein leerer Text trägt keinen Inhalt; eine frühere, nicht leere Ablage wird dadurch nicht überschrieben */
         const frueher = String(raw) === '' ? window.localStorage.getItem(STORAGE_KEY + '.defekt') : null;
@@ -1116,7 +1118,7 @@ const Store = (function () {
     /* Jeder Aufruf versucht es erneut: nach vollem Speicher erholt sich das Sichern, sobald wieder Platz ist. Ergebnis: true = geschrieben.
        Ist das Speichern gesperrt (Sicherung oder Überführung gescheitert, siehe sperren), bleibt der gespeicherte Stand unberührt. */
     save: function (state) {
-      if (Store.sperrgrund) return false;
+      if (!Store.schreibenErlaubt()) return false;
       try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); lastSaved = new Date(); ok = true; return true; }
       catch (e) { ok = false; return false; }
     },
@@ -1130,13 +1132,13 @@ const Store = (function () {
     },
     /* Rückschreibversuch des Originaltexts nach unbestätigtem Speichern. Ergebnis: true nur, wenn das Original zeichengleich zurückgelesen wird. */
     wiederherstellen: function (raw) {
-      if(Store.sperrgrund)return false;
+      if(!Store.schreibenErlaubt())return false;
       try { window.localStorage.setItem(STORAGE_KEY, raw); return window.localStorage.getItem(STORAGE_KEY) === raw; } catch (e) { return false; }
     },
     /* Phase 5c1b: Sicherung des Rohtexts vor der Überführung. Eine vorhandene Sicherung wird nie überschrieben; weicht sie vom
        aktuellen Text ab, entsteht eine weitere unter eigenem Schlüssel. Ergebnis: Schlüssel der geprüften Sicherung oder null. */
     altstandSichern: function (raw) {
-      if (typeof raw !== 'string') return null;
+      if (!Store.schreibenErlaubt() || typeof raw !== 'string') return null;
       const lesen = function (k) { try { return window.localStorage.getItem(k); } catch (e) { return undefined; } };
       const vorhanden = lesen(ALTSTAND_SICHERUNG_KEY);
       if (vorhanden === raw) return ALTSTAND_SICHERUNG_KEY;
@@ -1310,6 +1312,7 @@ function zonenImportieren(q, abbildung) {
 }
 const PROFIL_AKTIONEN = { TEXT_GEAENDERT: 1, IMPORT: 1, LEGENDE_GEWECHSELT: 1, NACHRICHT_TEXT_GEAENDERT: 1, PERSON_UEBERMITTELN: 1, DOSSIER_ANGELEGT: 1, DOSSIER_GELOESCHT: 1, VERBINDUNG_ANGELEGT: 1, DOSSIER_NOTIZ: 1, DOSSIER_NOTIZ_GELOESCHT: 1, SICHTUNG_HINZU: 1, SICHTUNG_ENTFERNT: 1, SICHTUNG_BEWERTET: 1, DOSSIER_STATUS: 1, DOSSIER_BILD: 1, LEGENDE_BILD: 1, DOSSIER_FOTO_HINZU: 1, DOSSIER_FOTO_ENTFERNT: 1, DOSSIER_ORT: 1, DOSSIER_BEARBEITET: 1, DOSSIER_KURZLAGE: 1, DOSSIER_ZURUECKGESETZT: 1, AUSGANG_ANGELEGT: 1, AUSGANG_GELOESCHT: 1, AUSGANG_ORT: 1, PROFIL_IMPORT: 1, PROFIL_LEEREN: 1, PIN_ANGELEGT: 1, PIN_GEAENDERT: 1, PIN_ENTFERNT: 1, DOSSIER_SPERREN: 1, DOSSIER_ENTSPERREN: 1, OZONE_ANGELEGT: 1, OZONE_GEAENDERT: 1, OZONE_STAND: 1, OZONE_UNTERLAGE: 1, OZONE_ENTFERNT: 1, EXPORT_VERMERKT: 1, SICHTUNG_KENNUNG: 1, ARBEITSSTAND_GESPEICHERT: 1 };
 function profilSpeichern() {
+  if(!K5_SCHREIBZUGRIFF.schreibbar)return false;
   if (STATE && STATE.dossiers) {
     const d = STATE.dossiers, daten = {};
     d.eigene.forEach(function (e) { if (d.entitaeten[e.id]) daten[e.id] = d.entitaeten[e.id]; });
@@ -2904,6 +2907,50 @@ window.addEventListener('storage',function(ev){
     }
   }
 });
+/* Request the exclusive lease only for an explicitly submitted geometry
+   action. Preserve the detached request and exact current raw pair across
+   the asynchronous upgrade. No hidden flush, no automatic retry. */
+async function zoneGeometrieExklusiv(a){
+  const fehler=grund=>({ok:false,grund});
+  if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
+  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||PROFIL.v!==1)return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
+  if(K5_SCHREIBZUGRIFF.exklusiv)return zoneGeometrieDauerhaft(a);
+  if(K5_SCHREIBZUGRIFF.modus!=='geteilt')return fehler('Exklusiver Profilzugriff nicht verfügbar');
+  let auftrag,vor;
+  const s=window.localStorage;
+  try{
+    auftrag=JSON.parse(JSON.stringify(a));
+    const plan=KARTE_GEOMETRIE_PROFIL.zoneVorbereiten(PROFIL,auftrag,{zeit:nowIso()});
+    if(!plan.ok)return plan;
+    if(auftrag.art==='bearbeiten'){
+      const z=zielZugang(auftrag.id);
+      if(!z||z.art!=='zone'||z.gesperrt||(z.dossier&&(!entitaet(z.dossier)||dossierGesperrt(entitaet(z.dossier)))))return fehler('Zone nicht verfügbar');
+    }
+    vor={zustand:JSON.stringify(STATE),profil:dossierProfilText()};
+    if(s.getItem(STORAGE_KEY)!==vor.zustand||s.getItem(PROFIL_KEY)!==vor.profil||s.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null)return fehler('Speicherstand weicht von der laufenden Sitzung ab');
+    if(plan.status==='unveraendert')return plan;
+  }catch(e){return fehler('Zonenaktion konnte nicht vorbereitet werden');}
+  const aktuell=()=>!Store.sperrgrund&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
+    s.getItem(STORAGE_KEY)===vor.zustand&&s.getItem(PROFIL_KEY)===vor.profil&&s.getItem(STORAGE_KEY+'.geometrie-transaktion')===null&&
+    JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
+  const r=await K5_SCHREIBZUGRIFF.exklusivWechseln(aktuell);
+  if(!r.ok){
+    if(K5_SCHREIBZUGRIFF.modus==='gesperrt'){
+      Store.sperren('Profilstand während Schreibsperrenwechsel nicht bestätigt','Gespeicherte Daten nicht fortschreiben. Andere Fenster schließen und Anwendung neu laden.');
+      renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);
+    }
+    return fehler(r.status==='belegt'?'Andere Fenster geöffnet; vor Geometriespeicherung schließen':'Exklusiver Profilzugriff nicht bestätigt');
+  }
+  // Recheck after the asynchronous boundary, including current session,
+  // dossier access and the exact geometry revision in the existing adapter.
+  try{
+    if(!aktuell()){
+      Store.sperren('Profilstand nach Schreibsperrenwechsel nicht bestätigt','Andere Fenster schließen und Anwendung neu laden.');
+      return fehler(Store.sperrgrund);
+    }
+  }catch(e){Store.sperren('Profilstand nach Schreibsperrenwechsel nicht lesbar');return fehler(Store.sperrgrund);}
+  return zoneGeometrieDauerhaft(auftrag);
+}
 function zoneGeometrieDauerhaft(a) {
   const fehler=grund=>({ok:false,grund});
   if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
@@ -2968,7 +3015,7 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
   const e = entitaet(id);
   if (!e || !STATE.dossiers.entitaeten[e.id]) return { fehler: 'ENOENT' };
   if (dossierGesperrt(e)) return { fehler: 'EACCES' };
-  if (PROFIL_AUFSCHUB.an || Store.sperrgrund) return { fehler: 'EAGAIN' };
+  if (PROFIL_AUFSCHUB.an || !Store.schreibenErlaubt()) return { fehler: 'EAGAIN' };
   let rohZustand, rohProfil;
   try { rohZustand = window.localStorage.getItem(STORAGE_KEY); rohProfil = window.localStorage.getItem(PROFIL_KEY); } catch (ex) { return { fehler: 'EIO' }; }
   const kopie = function (o) { return JSON.parse(JSON.stringify(o)); };
@@ -2987,7 +3034,7 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
   const rueck = function (schluessel, roh) {
     try {
       if (window.localStorage.getItem(schluessel) === roh) return true;
-      if(Store.sperrgrund)return false;
+      if(!Store.schreibenErlaubt())return false;
       if (roh === null) window.localStorage.removeItem(schluessel); else window.localStorage.setItem(schluessel, roh);
       return window.localStorage.getItem(schluessel) === roh;
     } catch (ex) { return false; }

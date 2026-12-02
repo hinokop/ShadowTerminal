@@ -4,11 +4,13 @@
    A held lock lasts for the document lifetime; no heartbeat can steal it. */
 (function(root){
   'use strict';
-  let modus='wartet';
+  let modus='wartet',freigeben=null,geteiltFertig=null;
   const NAME='shadow-terminal.fieldterminal.v1';
   root.K5_SCHREIBZUGRIFF=Object.freeze({
     get modus(){return modus;},
-    get exklusiv(){return modus==='exklusiv';}
+    get exklusiv(){return modus==='exklusiv';},
+    get schreibbar(){return ['geteilt','exklusiv','altbrowser'].includes(modus);},
+    exklusivWechseln
   });
   const doc=root.document;
   const form=doc.getElementById('gate-form'),msg=doc.getElementById('gate-msg');
@@ -50,7 +52,49 @@
     modus=m;
     try{await laden();}catch(e){sperre('Start fehlgeschlagen. Alle Anwendungsdateien prüfen und neu laden.');return;}
     // Browser releases the lock on document destruction, not on logout.
-    await new Promise(()=>{});
+    // Only the explicit upgrade may release an ordinary shared lease.
+    await new Promise(frei=>{freigeben=frei;});
+    freigeben=null;
+  }
+  // Acquire a replacement lease without executing the loaders a second time.
+  // Validation runs synchronously under the new lease, while all primary
+  // writes are still disabled. No waiting queue and no stealing.
+  function ersatzSperre(m,pruefen){
+    return new Promise(antwort=>{
+      let fertig;
+      try{
+        fertig=root.navigator.locks.request(NAME,{mode:m==='exklusiv'?'exclusive':'shared',ifAvailable:true},async lock=>{
+          if(!lock){antwort('belegt');return;}
+          let sicher=false;
+          try{sicher=(m==='exklusiv'||!brauchtExklusiv())&&pruefen()===true;}catch(e){}
+          if(!sicher){modus='gesperrt';antwort('veraltet');return;}
+          modus=m;
+          const leben=new Promise(frei=>{freigeben=frei;});
+          antwort('ok');
+          await leben;freigeben=null;
+        });
+      }catch(e){antwort('fehler');return;}
+      if(m==='geteilt')geteiltFertig=fertig;
+      fertig.catch(()=>antwort('fehler'));
+    });
+  }
+  async function exklusivWechseln(pruefen){
+    if(typeof pruefen!=='function')return {ok:false,status:'ungueltig'};
+    if(modus==='exklusiv')return {ok:true,status:'exklusiv'};
+    if(modus!=='geteilt'||!freigeben||!geteiltFertig)return {ok:false,status:'nicht-verfuegbar'};
+    modus='wechsel'; // disable writes BEFORE releasing the original lease
+    try{
+      const alt=geteiltFertig;freigeben();await alt;
+      const ex=await ersatzSperre('exklusiv',pruefen);
+      if(ex==='ok')return {ok:true,status:'exklusiv'};
+      if(ex==='belegt'){
+        const geteilt=await ersatzSperre('geteilt',pruefen);
+        if(geteilt==='ok')return {ok:false,status:'belegt'};
+      }
+    }catch(e){}
+    // No reliable current lease or snapshot: never resume old writes.
+    modus='gesperrt';
+    return {ok:false,status:'gesperrt'};
   }
   async function starten(){
     if(!root.navigator?.locks?.request){
@@ -58,11 +102,12 @@
     }
     const belegt=()=>sperre('Exklusiver Profilzugriff ist in einem anderen Fenster belegt oder erforderlich. Andere Fenster schließen und hier neu laden.');
     let exklusivNoetig=false;
-    await root.navigator.locks.request(NAME,{mode:'shared',ifAvailable:true},async lock=>{
+    geteiltFertig=root.navigator.locks.request(NAME,{mode:'shared',ifAvailable:true},async lock=>{
       if(!lock){belegt();return;}
       if(brauchtExklusiv()){exklusivNoetig=true;return;}
       await halten('geteilt');
     });
+    await geteiltFertig;
     if(!exklusivNoetig)return;
     // The shared lease was released without running any loader. Reacquire
     // exclusive ownership before looking at or changing the raw pair.

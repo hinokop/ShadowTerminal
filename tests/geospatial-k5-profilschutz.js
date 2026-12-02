@@ -120,6 +120,49 @@ const {APP_STANDARD}=require('./_pfad');
   assert.equal(await legacy.evaluate(()=>{dispatch({type:'NAVIGATION',modul:'karte'});return zoneGeometrieDauerhaft({art:'anlegen',form:{ll:[52,13],r:321}}).ok;}),false,'shared session cannot start journalled geometry action');
   await legacy.close();
   assert.deepEqual(legacyErrors,[]);
+  // Real shared-to-exclusive transition, not just an exclusive recovery
+  // fixture. A concurrent ordinary (pre-login) document holds a shared lease.
+  await inject(vor.zustand,vor.profil,null);await login();
+  await p.evaluate(()=>{dispatch({type:'NAVIGATION',modul:'karte'});Store.save(STATE);profilSpeichern();});
+  const blocker=await c.newPage(),blockerErrors=[];
+  blocker.on('pageerror',e=>blockerErrors.push(e.message));
+  await blocker.route(/^https?:/,r=>r.abort());
+  await blocker.goto(APP_STANDARD);
+  await blocker.locator('#gate-pw').waitFor({state:'visible'});
+  assert.equal(await blocker.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt');
+  const blocked=await p.evaluate(async()=>{
+    const z=PROFIL.zonen.find(z=>z.name==='K5 Altprobe');
+    const before=[__roh(STORAGE_KEY),__roh(PROFIL_KEY)];
+    const pending=zoneGeometrieExklusiv({art:'bearbeiten',id:z.id,revision:KARTE_GEOMETRIE_PROFIL.zoneRevision(z),form:{ll:z.ll,r:222}});
+    const during=K5_SCHREIBZUGRIFF.modus==='wechsel'&&!Store.save(STATE)&&!profilSpeichern()&&!Store.wiederherstellen(before[0]);
+    const r=await pending;
+    return {ok:r.ok,grund:r.grund,during,modus:K5_SCHREIBZUGRIFF.modus,lock:Store.sperrgrund,unchanged:before[0]===__roh(STORAGE_KEY)&&before[1]===__roh(PROFIL_KEY)};
+  });
+  assert.equal(blocked.ok,false);assert.match(blocked.grund,/Andere Fenster/);
+  assert.deepEqual({...blocked,grund:undefined},{ok:false,grund:undefined,during:true,modus:'geteilt',lock:null,unchanged:true});
+  await blocker.close();assert.deepEqual(blockerErrors,[]);
+  const upgraded=await p.evaluate(async()=>{
+    const z=PROFIL.zonen.find(z=>z.name==='K5 Altprobe'),id=z.id,log=STATE.seq.log,kp=PROFIL.kartenProtokoll.seq;
+    const action={art:'bearbeiten',id,revision:KARTE_GEOMETRIE_PROFIL.zoneRevision(z),form:{ll:z.ll.slice(),r:222}};
+    const pending=zoneGeometrieExklusiv(action);
+    action.form.r=999;
+    const r=await pending;
+    return {ok:r.ok,modus:K5_SCHREIBZUGRIFF.modus,r:PROFIL.zonen.find(x=>x.id===id).r,exact:__roh(STORAGE_KEY)===JSON.stringify(STATE)&&__roh(PROFIL_KEY)===dossierProfilText(),logs:STATE.seq.log===log+1&&PROFIL.kartenProtokoll.seq===kp+1};
+  });
+  assert.deepEqual(upgraded,{ok:true,modus:'exklusiv',r:222,exact:true,logs:true});
+  // Foreign raw change in the lease gap: refuse the candidate and keep
+  // every normal primary write/rollback blocked. No overwriting on retry.
+  await inject(vor.zustand,vor.profil,null);await login();
+  const drift=await p.evaluate(async()=>{
+    dispatch({type:'NAVIGATION',modul:'karte'});Store.save(STATE);profilSpeichern();
+    const z=PROFIL.zonen.find(z=>z.name==='K5 Altprobe'),state=__roh(STORAGE_KEY),raw=__roh(PROFIL_KEY);
+    const pending=zoneGeometrieExklusiv({art:'bearbeiten',id:z.id,revision:KARTE_GEOMETRIE_PROFIL.zoneRevision(z),form:{ll:z.ll,r:333}});
+    const fremd=JSON.parse(raw);fremd.zonen.find(x=>x.id===z.id).notiz='fremde Revision';
+    localStorage.setItem(PROFIL_KEY,JSON.stringify(fremd));
+    const r=await pending;
+    return {ok:r.ok,modus:K5_SCHREIBZUGRIFF.modus,lock:!!Store.sperrgrund,blocked:!Store.save(STATE)&&!profilSpeichern()&&!Store.wiederherstellen(state),unchanged:__roh(STORAGE_KEY)===state&&__roh(PROFIL_KEY)===JSON.stringify(fremd)};
+  });
+  assert.deepEqual(drift,{ok:false,modus:'gesperrt',lock:true,blocked:true,unchanged:true});
   // Enter the real exclusive recovery path using the existing valid
   // interruption fixture. No test-only lock bypass or product flag.
   await inject(vor.zustand,vor.profil,journal);await login();
