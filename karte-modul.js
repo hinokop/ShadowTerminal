@@ -1964,7 +1964,8 @@ function karteEntwurfDragFabrik(surface,{aktiv,akzeptiert,project,unproject}){
     if(alt&&redraw&&aktiv()&&karteEntwurfAktuell()===alt.e)karteEntwurfAktualisieren();
   }
   function candidate(ev){
-    if(!g||!aktiv()||karteEntwurfAktuell()!==g.e||g.e.draft!==g.base||g.e.busy)return false;
+    const alt=g;
+    if(!alt||!aktiv()||karteEntwurfAktuell()!==alt.e||g!==alt||alt.e.draft!==alt.base||alt.e.busy)return false;
     const pos=position(ev),dx=pos[0]-g.start[0],dy=pos[1]-g.start[1];
     if(!g.moved&&Math.hypot(dx,dy)<3)return true;
     g.moved=true;
@@ -1997,7 +1998,7 @@ function karteEntwurfDragFabrik(surface,{aktiv,akzeptiert,project,unproject}){
     stop(ev);
     if(!candidate(ev)){cancel(true);return;}
     if(frame===null)frame=requestAnimationFrame(()=>{
-      frame=null;if(g&&aktiv()&&karteEntwurfAktuell()===g.e)karteRendererDatenAktualisieren();
+      frame=null;const alt=g;if(alt&&aktiv()&&karteEntwurfAktuell()===alt.e&&g===alt)karteRendererDatenAktualisieren();
     });
   }
   function up(ev){

@@ -55,4 +55,39 @@ ck(render.quellen.entwurf.features.every(f=>Object.keys(f.properties).length===0
 eq(JSON.stringify(model),before,'renderer no mutation');
 eq(R.daten(model,{entwurf:D.vorschau(invalid)}).treffer.size,1,'preview registry isolated');
 eq(R.daten(model,{}).quellen.entwurf.features,[],'clear preview');
+// Execute the actual production gesture factory with a controlled
+// pointer surface. Revocation may synchronously cancel the same gesture.
+{
+ const fs=require('node:fs'),path=require('node:path');
+ const src=fs.readFileSync(path.join(__dirname,'..','karte-modul.js'),'utf8');
+ const start=src.indexOf('function karteEntwurfDragFabrik('),end=src.indexOf('function karteEntwurfGueltig(',start);
+ ck(start>=0&&end>start,'production drag factory found');
+ const handlers=new Map(),win=new Map();let cap=null,raf=null,redraws=0,revoked=false,e;
+ const surface={addEventListener:(k,f)=>handlers.set(k,f),removeEventListener:k=>handlers.delete(k),setPointerCapture:p=>cap=p,hasPointerCapture:p=>cap===p,releasePointerCapture:()=>{cap=null;}};
+ let base=D.anlegen('rechteck').entwurf;
+ for(const ll of [[52,13],[52.01,13.01]])base=D.schritt(base,{art:'klick',ll}).entwurf;
+ e={draft:base,index:0,busy:false};
+ const make=new Function('KARTE_GEOMETRIE_ENTWURF','karteEntwurfAktuell','karteEntwurfAnzeige','karteEntwurfAktualisieren','karteRendererDatenAktualisieren','requestAnimationFrame','cancelAnimationFrame','window',src.slice(start,end)+';return karteEntwurfDragFabrik;');
+ const factory=make(D,()=>{if(revoked){e?.drag?.cancel();return null;}return e;},()=>{},()=>redraws++,()=>redraws++,f=>{raf=f;return 1},()=>{raf=null},{addEventListener:(k,f)=>win.set(k,f),removeEventListener:k=>win.delete(k)});
+ const ctrl=factory(surface,{aktiv:()=>true,akzeptiert:()=>true,project:ll=>[ll[1]*10000,ll[0]*10000],unproject:xy=>[xy[1]/10000,xy[0]/10000]});
+ const ev=(k,x,y,extra={})=>{let stopped=false;handlers.get(k)?.({clientX:x,clientY:y,pointerId:1,pointerType:'mouse',button:0,isPrimary:true,preventDefault(){},stopImmediatePropagation(){stopped=true},...extra});return stopped;};
+ ck(!ev('pointerdown',0,0),'ordinary click untouched');
+ ck(ev('pointerdown',130100,520100)&&cap===1,'grip capture');
+ ev('pointermove',130110,520110);ev('pointermove',130120,520120);
+ ck(e.draft===base&&e.drag.candidate.verlauf.length===base.verlauf.length+1&&!!raf,'detached candidate and one undo');
+ ev('pointerup',130120,520120);
+ ck(!e.drag&&cap===null&&raf===null&&e.draft.verlauf.length===base.verlauf.length+1,'release and one undo');
+ ck(ev('click',130120,520120),'gesture click consumed');
+ const old=e.draft;
+ ck(ev('pointerdown',130120,520120),'new drag');ev('pointermove',130140,520140);ev('pointercancel',130140,520140);
+ ck(e.draft===old&&!e.drag&&cap===null,'pointercancel no edit');
+ ck(ev('pointerdown',130120,520120),'revocable drag');revoked=true;ev('pointermove',130140,520140);
+ ck(!e.drag&&cap===null&&e.draft===old,'revocation in move');
+ revoked=false;ck(ev('pointerdown',130120,520120),'revocable frame');ev('pointermove',130140,520140);
+ revoked=true;const pending=raf;pending();
+ ck(!e.drag&&cap===null&&e.draft===old,'revocation in frame');
+ revoked=false;ck(!ev('pointerdown',130120,520120,{pointerType:'touch'}),'touch not hijacked');
+ ck(ev('pointerdown',130120,520120),'dispose gesture');ctrl.dispose();
+ ck(!e.drag&&cap===null&&handlers.size===0&&win.size===0,'dispose releases all handlers');
+}
 console.log('OK: K5c Entwurfsvertrag '+n+' assertions');
