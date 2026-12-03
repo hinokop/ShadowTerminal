@@ -203,6 +203,8 @@ Terminalsyntax sind Beispiele, keine bestehenden Befehle. Vor Implementierung Na
 
 ### 6.2 Quellenvertrag
 
+**Regionaler Pilot und Konzeptnachtrag (03.12.2026):** [K6 – Quellenarchitektur und regionaler Pilot Berlin, NRW, Hamburg](k6-quellenpilot-berlin-nrw-hamburg.md). Enthält Kamera-/RSS-Kandidaten, Wiedergabeklassen, Quellenmanager, Inspektor- und Meldungs-Wireframes, Terminalintegration, Watchlists und Pilotumfang. K6 bereitet den Quellenvertrag vor; produktive Video-/RSS-Funktionen bleiben Phase 3 bzw. 5. Alle Anbieter, Einbettungsrechte und Endpunkte vor Umsetzung separat prüfen.
+
 Minimaler gemeinsamer Vertrag: stabile ID; Typ; Titel; Anbieter/Original-URL; reale/berechnete/simulierte Herkunft; Freigabe und Nutzungsrechte; Abruf-/Beobachtungszeit; optional geografische Zuordnung; verfügbar/stale/offline/fehlerhaft/unbekannt; Cache- und Löschregeln. Kein Status AVAILABLE ohne tatsächliche Grundlage. Keine pauschale Zugriffserlaubnis für beliebige URLs oder automatisches Weiterreichen interner Daten an Anbieter. Schlüssel nicht in Git, Quelleninhalte nicht als aktives HTML ausführen.
 
 Abnahme: Offline-Verhalten, deaktivierte Ebene, gespeicherte Ansichten, Filterparität und Kartenkamera; nachvollziehbare Abruf-/Cachegrenzen. Bestehende K4-Lastmessung als Referenz, auf aktuellem Stand neu messen.
