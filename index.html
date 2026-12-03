@@ -2960,6 +2960,80 @@ window.addEventListener('storage',function(ev){
     }
   }
 });
+/* K5b-4c: internal journalled full-profile import, v1 only until the
+   v2 reader and all remaining consumers are released together.
+   Never fall back to the unjournalled legacy dispatch on failure. */
+async function profilImportExklusiv(quelle,datei){
+  const fehler=grund=>({ok:false,grund});
+  const sitzung=()=>APP_BEREIT&&STATE&&!document.body.classList.contains('locked')&&!Zugang.beendet();
+  if(!sitzung())return fehler('Keine aktive Sitzung');
+  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||PROFIL.v!==1||
+    !['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus))return fehler('Exklusiver Profilimport nicht verfügbar');
+  const s=window.localStorage;
+  let vor,plan;
+  const sperren=grund=>{
+    Store.sperren(grund,'Gespeicherte Daten nicht fortschreiben. Originalordner einschließlich Journal sichern und Anwendung neu laden.');
+    try{renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}catch(e){}
+    return fehler(Store.sperrgrund);
+  };
+  try{
+    vor={zustand:JSON.stringify(STATE),profil:dossierProfilText()};
+    if(s.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null)return sperren('Offenes Geometrietransaktionsjournal');
+    if(s.getItem(STORAGE_KEY)!==vor.zustand||s.getItem(PROFIL_KEY)!==vor.profil)return fehler('Speicherstand weicht von der laufenden Sitzung ab');
+    // Detached source and whole target, prepared once. Do not retain
+    // mutable caller input across an await or regenerate random IDs.
+    plan=profilImportVorbereiten(vor,quelle,datei);
+    if(!plan.ok)return plan;
+    // The existing scenario publication expects these fields to be
+    // present. Reject an unusable standard-dossier override before I/O.
+    for(const e of SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers)){
+      const b=plan.profil.aenderungen[e.id]||e._orig;
+      if(!b||typeof b.name!=='string'||typeof b.land!=='string'||typeof b.rolle!=='string'||
+        !Array.isArray(b.aliase)||!b.aliase.every(x=>typeof x==='string')||!Array.isArray(b.eckdaten)||!b.eckdaten.every(x=>typeof x==='string')||
+        !b.bedrohung||!Number.isFinite(b.bedrohung.stufe)||typeof b.bedrohung.begruendung!=='string')return fehler('Dossieränderung im Importziel ungültig');
+    }
+  }catch(e){return fehler('Profilimport konnte nicht vorbereitet werden');}
+  const aktuell=()=>!Store.sperrgrund&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
+    s.getItem(STORAGE_KEY)===vor.zustand&&s.getItem(PROFIL_KEY)===vor.profil&&s.getItem(STORAGE_KEY+'.geometrie-transaktion')===null&&
+    JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
+  if(!K5_SCHREIBZUGRIFF.exklusiv){
+    const r=await K5_SCHREIBZUGRIFF.exklusivWechseln(aktuell);
+    if(!r.ok){
+      if(K5_SCHREIBZUGRIFF.modus==='gesperrt')return sperren('Profilstand während Schreibsperrenwechsel nicht bestätigt');
+      return fehler(r.status==='belegt'?'Andere Fenster geöffnet; vor Profilimport schließen':'Exklusiver Profilzugriff nicht bestätigt');
+    }
+  }
+  if(!sitzung())return fehler('Keine aktive Sitzung');
+  try{if(!aktuell())return sperren('Profilstand vor Importcommit nicht bestätigt');}
+  catch(e){return sperren('Profilstand vor Importcommit nicht lesbar');}
+  const r=KARTE_GEOMETRIE_PROFIL.transaktion(s,STORAGE_KEY,vor,plan.nach);
+  if(!r.ok){
+    if(r.sperren)sperren(r.grund);
+    return r;
+  }
+  // The committed pair is authoritative. Never restore an old pair
+  // after confirmation merely because UI publication failed.
+  try{
+    const uebernehmen=(ziel,neu,auslassen)=>{
+      for(const k of Object.keys(ziel))if(k!==auslassen&&!Object.prototype.hasOwnProperty.call(neu,k))delete ziel[k];
+      for(const k of Object.keys(neu))if(JSON.stringify(ziel[k])!==JSON.stringify(neu[k]))ziel[k]=neu[k];
+    };
+    uebernehmen(STATE,plan.zustand);
+    uebernehmen(PROFIL,plan.profil,'leer');
+    // Reconnect the live state/profile dossier aliases without writing.
+    profilSpiegeln(STATE,PROFIL);
+    if(JSON.stringify(STATE)!==plan.nach.zustand||dossierProfilText()!==plan.nach.profil)throw Error('Live readback');
+    aenderungenAnwenden();
+    Store.geometrieBestaetigt();
+    if(typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.parkVerwerfen(true);
+    if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
+    render();
+  }catch(e){
+    sperren('Profilimport gespeichert, Sitzungsübernahme nicht bestätigt');
+    return {ok:false,gespeichert:true,grund:Store.sperrgrund};
+  }
+  return {ok:true,status:r.status};
+}
 /* Request the exclusive lease only for an explicitly submitted geometry
    action. Preserve the detached request and exact current raw pair across
    the asynchronous upgrade. No hidden flush, no automatic retry. */

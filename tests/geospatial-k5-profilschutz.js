@@ -254,6 +254,41 @@ const {APP_STANDARD}=require('./_pfad');
   await q.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
   assert.equal(await q.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt','released on document destruction; recovered v1 now shared');
   assert.ok(await q.evaluate(()=>PROFIL.zonen.some(z=>z.name==='K5 Altprobe'&&z.r===321)),'confirmed profile survives takeover');
+  // A full v1 import through the new adapter uses the same shared-to-
+  // exclusive gate and raw journal. Keep the public legacy import intact.
+  const imported=await q.evaluate(async()=>{
+    Store.save(STATE);profilSpeichern();
+    const before=[__roh(STORAGE_KEY),__roh(PROFIL_KEY)],log=STATE.seq.log;
+    const source={v:1,eigene:[],eigeneKanten:[],seq:{zone:950},
+      profiltexte:{notizen:{text:'K5 Journalimport',t:'2026-12-03T12:00:00.000Z'}},
+      zonen:[{id:'ZO-950',name:'K5 Journalzone',ll:[52.51,13.41],r:400,unterlagen:[]}]};
+    const initial=JSON.stringify(source);
+    // Acquire the actual exclusive lease; fail during the second raw
+    // write. No candidate publication or duplicate protocol event.
+    const set=Storage.prototype.setItem;
+    let fault;
+    try{
+      Storage.prototype.setItem=function(k,v){if(this===localStorage&&k===PROFIL_KEY)throw Error('quota');return set.call(this,k,v);};
+      fault=await profilImportExklusiv(source,'k5-journal.json');
+    }finally{Storage.prototype.setItem=set;}
+    const rollback=!fault.ok&&fault.zurueckgenommen&&before[0]===__roh(STORAGE_KEY)&&before[1]===__roh(PROFIL_KEY)&&STATE.seq.log===log&&!PROFIL.zonen.some(z=>z.id==='ZO-950');
+    const invalid=await profilImportExklusiv({...source,v:2},'future.json');
+    const invalidBlocked=!invalid.ok&&before[0]===__roh(STORAGE_KEY)&&before[1]===__roh(PROFIL_KEY);
+    const ok=await profilImportExklusiv(source,'k5-journal.json');
+    const committed=ok.ok&&PROFIL.zonen.some(z=>z.id==='ZO-950'&&z.r===400)&&STATE.seq.log===log+1&&STATE.log.at(-1).aktion==='Profil geladen';
+    const aliases=PROFIL.eigene===STATE.dossiers.eigene&&PROFIL.eigeneKanten===STATE.dossiers.eigeneKanten;
+    const exact=__roh(STORAGE_KEY)===JSON.stringify(STATE)&&__roh(PROFIL_KEY)===dossierProfilText();
+    const repeated=await profilImportExklusiv(source,'k5-journal.json');
+    return {rollback,invalidBlocked,committed,aliases,exact,repeat:repeated.ok&&PROFIL.zonen.filter(z=>z.id==='ZO-950').length===1,old:PROFIL.zonen.some(z=>z.name==='K5 Altprobe'&&z.r===321),source:JSON.stringify(source)===initial,modus:K5_SCHREIBZUGRIFF.modus,version:PROFIL.v,journal:__roh(STORAGE_KEY+'.geometrie-transaktion')};
+  });
+  assert.deepEqual(imported,{rollback:true,invalidBlocked:true,committed:true,aliases:true,exact:true,repeat:true,old:true,source:true,modus:'exklusiv',version:1,journal:null});
+  await q.reload();
+  await q.fill('#gate-pw','pw-test-123');
+  if(await q.isVisible('#gate-pw2'))await q.fill('#gate-pw2','pw-test-123');
+  await q.click('#gate-go');
+  await q.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
+  assert.ok(await q.evaluate(()=>PROFIL.zonen.some(z=>z.id==='ZO-950'&&z.r===400)));
+  assert.equal(await q.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt');
   assert.deepEqual(qErrors,[]);
   await q.close();
   assert.deepEqual(errors,[]);
