@@ -275,7 +275,7 @@ const {APP_STANDARD}=require('./_pfad');
       fault=await profilImportExklusiv(source,'k5-journal.json');
     }finally{Storage.prototype.setItem=set;}
     const rollback=!fault.ok&&fault.zurueckgenommen&&before[0]===__roh(STORAGE_KEY)&&before[1]===__roh(PROFIL_KEY)&&STATE.seq.log===log&&!PROFIL.zonen.some(z=>z.id==='ZO-950');
-    const invalid=await profilImportExklusiv({...source,v:2},'future.json');
+    const invalid=await profilImportExklusiv({...source,v:2,zonen:[{...source.zonen[0],geometrie:{v:1,typ:'rechteck',ecken:[[52,13],[52.01,13.01]]}}]},'invalid-v2.json');
     const invalidBlocked=!invalid.ok&&before[0]===__roh(STORAGE_KEY)&&before[1]===__roh(PROFIL_KEY);
     const ok=await profilImportExklusiv(source,'k5-journal.json');
     const committed=ok.ok&&PROFIL.zonen.some(z=>z.id==='ZO-950'&&z.r===400)&&STATE.seq.log===log+1&&STATE.log.at(-1).aktion==='Profil geladen';
@@ -355,6 +355,69 @@ const {APP_STANDARD}=require('./_pfad');
   await q.evaluate(()=>sessionStorage.removeItem('k5-ohne-lock'));
   await loginQ();
   assert.deepEqual(await q.evaluate(()=>({version:PROFIL.v,mode:K5_SCHREIBZUGRIFF.modus,lock:Store.sperrgrund})),{version:2,mode:'exklusiv',lock:null});
+  // Actual file picker: a v2 target must also journal v1 inputs.
+  // Never let the old live handler bypass the version boundary.
+  await q.click('#nav-dossier');
+  const routed=await q.evaluate(async()=>{
+    Store.save(STATE);profilSpeichern(); // establish exact committed fixture
+    const before=[__roh(STORAGE_KEY),__roh(PROFIL_KEY)],log=STATE.seq.log;
+    const source={v:1,eigene:[],eigeneKanten:[],zonen:[{id:'ZO-970',name:'V1 nach V2',ll:[52,13],r:555,unterlagen:[]}]};
+    const direct=ACTIONS.PROFIL_IMPORT({type:'PROFIL_IMPORT',profil:source,datei:'bypass.json'});
+    const blocked=direct===null&&before[0]===__roh(STORAGE_KEY)&&before[1]===__roh(PROFIL_KEY);
+    const set=Storage.prototype.setItem;let fault;
+    try{
+      Storage.prototype.setItem=function(k,v){if(this===localStorage&&k===PROFIL_KEY)throw Error('quota');return set.call(this,k,v);};
+      fault=await dispatch({type:'PROFIL_IMPORT',profil:source,datei:'v1-in-v2.json'});
+    }finally{Storage.prototype.setItem=set;}
+    const rollback=!fault.ok&&fault.zurueckgenommen&&before[0]===__roh(STORAGE_KEY)&&before[1]===__roh(PROFIL_KEY)&&STATE.seq.log===log&&!PROFIL.zonen.some(z=>z.id==='ZO-970');
+    const ok=await dispatch({type:'PROFIL_IMPORT',profil:source,datei:'v1-in-v2.json'});
+    return {blocked,rollback,ok:ok.ok,version:PROFIL.v,rawVersion:JSON.parse(__roh(PROFIL_KEY)).v,zone:PROFIL.zonen.some(z=>z.id==='ZO-970'&&z.r===555),journal:__roh(STORAGE_KEY+'.geometrie-transaktion')};
+  });
+  assert.deepEqual(routed,{blocked:true,rollback:true,ok:true,version:2,rawVersion:2,zone:true,journal:null});
+  const payload={v:2,eigene:[],eigeneKanten:[],seq:{zone:980},zonen:[{id:'ZO-980',name:'K5 Datei-Polygon',ll:[0,0],geometrie:{v:1,typ:'polygon',punkte:[[52.5,13.4],[52.5,13.41],[52.51,13.4]]},unterlagen:[]}]};
+  const upload=async(page,obj,name)=>page.locator('#file-profil').setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(obj))});
+  await upload(q,payload,'v2-in-v2.json');
+  await q.waitForFunction(()=>document.getElementById('sys-msg').textContent.includes('Profil geladen: v2-in-v2.json'));
+  assert.ok(await q.evaluate(()=>PROFIL.zonen.some(z=>z.id==='ZO-980'&&z.geometrie?.typ==='polygon'&&!('r'in z))));
+  await upload(q,payload,'v2-wiederholung.json');
+  await q.waitForFunction(()=>document.getElementById('sys-msg').textContent.includes('Profil geladen: v2-wiederholung.json'));
+  assert.equal(await q.evaluate(()=>PROFIL.zonen.filter(z=>z.id==='ZO-980').length),1);
+  // Real exported file, not just the live profile object.
+  const download= q.waitForEvent('download');
+  await q.click('#btn-profil-ex');
+  const saved=JSON.parse(require('node:fs').readFileSync(await (await download).path(),'utf8'));
+  assert.equal(saved.v,2);assert.ok(saved.zonen.some(z=>z.id==='ZO-980'&&z.geometrie?.typ==='polygon'&&!('r'in z)));
+  // A separate fresh browser context demonstrates first migration through
+  // the public import UI, independently of the first geometry-save test.
+  const fresh=await b.newContext({viewport:{width:1400,height:1000},reducedMotion:'reduce'});
+  const w=await fresh.newPage(),wErrors=[];w.on('pageerror',e=>wErrors.push(e.message));
+  await w.route(/^https?:/,r=>r.abort());
+  await w.goto(APP_STANDARD);await w.fill('#gate-pw','pw-test-123');
+  if(await w.isVisible('#gate-pw2'))await w.fill('#gate-pw2','pw-test-123');
+  await w.click('#gate-go');
+  await w.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
+  await w.evaluate(()=>dispatch({type:'OZONE_ANGELEGT',ll:[52.5,13.4],name:'K5 Import-Altzone'}));
+  await w.click('#nav-dossier');
+  const freshBefore=await w.evaluate(()=>({state:localStorage.getItem(STORAGE_KEY),profil:localStorage.getItem(PROFIL_KEY),exact:localStorage.getItem(STORAGE_KEY)===JSON.stringify(STATE)&&localStorage.getItem(PROFIL_KEY)===dossierProfilText(),mode:K5_SCHREIBZUGRIFF.modus}));
+  assert.equal(freshBefore.exact,true);assert.equal(freshBefore.mode,'geteilt');
+  const collision={...payload,seq:{zone:980},zonen:[{...payload.zonen[0],id:JSON.parse(freshBefore.profil).zonen[0].id}]};
+  // Invalid source cannot cause backup, lease upgrade or partial import.
+  await upload(w,{...collision,zonen:[{...collision.zonen[0],r:250}]},'ungueltig.json');
+  await w.waitForFunction(()=>document.getElementById('sys-msg').textContent.includes('Profil abgelehnt:'));
+  assert.deepEqual(await w.evaluate(()=>({state:localStorage.getItem(STORAGE_KEY),profil:localStorage.getItem(PROFIL_KEY),backup:localStorage.getItem(PROFIL_KEY+'.v1-sicherung'),mode:K5_SCHREIBZUGRIFF.modus})),{state:freshBefore.state,profil:freshBefore.profil,backup:null,mode:'geteilt'});
+  await upload(w,collision,'erste-v2-migration.json');
+  await w.waitForFunction(()=>document.getElementById('sys-msg').textContent.includes('Profil geladen: erste-v2-migration.json'));
+  const migrated=await w.evaluate(before=>{
+    const z=PROFIL.zonen.find(z=>z.importVon===JSON.parse(before).zonen[0].id);
+    return {version:PROFIL.v,mode:K5_SCHREIBZUGRIFF.modus,backup:localStorage.getItem(PROFIL_KEY+'.v1-sicherung')===before,old:JSON.stringify(PROFIL.zonen[0])===JSON.stringify(JSON.parse(before).zonen[0]),id:z?.id,shape:z?.geometrie.typ,noRadius:!!z&&!('r'in z),journal:localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')};
+  },freshBefore.profil);
+  assert.deepEqual(migrated,{version:2,mode:'exklusiv',backup:true,old:true,id:'ZO-981',shape:'polygon',noRadius:true,journal:null});
+  await w.reload();await w.fill('#gate-pw','pw-test-123');
+  if(await w.isVisible('#gate-pw2'))await w.fill('#gate-pw2','pw-test-123');
+  await w.click('#gate-go');
+  await w.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
+  assert.ok(await w.evaluate(()=>PROFIL.v===2&&K5_SCHREIBZUGRIFF.exklusiv&&PROFIL.zonen.some(z=>z.id==='ZO-981'&&z.geometrie?.typ==='polygon')));
+  assert.deepEqual(wErrors,[]);await fresh.close();
   assert.deepEqual(qErrors,[]);
   await q.close();
   assert.deepEqual(errors,[]);

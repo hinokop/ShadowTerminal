@@ -2547,7 +2547,8 @@ const ACTIONS = {
     return { modul: 'Profil', aktion: 'Position eines Ausgangsorts gesetzt', detail: x.id + ' ' + x.name };
   },
   PROFIL_IMPORT: function (a) {
-    if (!Store.schreibenErlaubt() || !a.profil || a.profil.v !== 1 || !Array.isArray(a.profil.eigene) || !Array.isArray(a.profil.eigeneKanten)) return null;
+    // v2 inputs or targets must never enter the legacy live merge.
+    if (!Store.schreibenErlaubt() || PROFIL.v !== 1 || !a.profil || a.profil.v !== 1 || !Array.isArray(a.profil.eigene) || !Array.isArray(a.profil.eigeneKanten)) return null;
     const geometriePruefung=KARTE_GEOMETRIE_PROFIL.vorbereiten(a.profil);
     if(!geometriePruefung.ok){meldung('Profil abgelehnt: '+geometriePruefung.grund+'.');return null;}
     return profilImportKern(STATE,PROFIL,geometriePruefung.profil,a.datei,true);
@@ -2962,15 +2963,15 @@ window.addEventListener('storage',function(ev){
     }
   }
 });
-/* K5b-4c: internal journalled full-profile import, v1 only until the
-   v2 reader and all remaining consumers are released together.
-   Never fall back to the unjournalled legacy dispatch on failure. */
+/* K5b-4e: journalled full-profile import for v1/v2. Any source or
+   target v2 must use this path. Never fall back to the legacy dispatch
+   after a denied or failed transaction. */
 async function profilImportExklusiv(quelle,datei){
   const fehler=grund=>({ok:false,grund});
   const sitzung=()=>APP_BEREIT&&STATE&&!document.body.classList.contains('locked')&&!Zugang.beendet();
   if(!sitzung())return fehler('Keine aktive Sitzung');
-  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||PROFIL.v!==1||
-    !['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus))return fehler('Exklusiver Profilimport nicht verfügbar');
+  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v)||
+    !['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus)||(PROFIL.v===2&&!K5_SCHREIBZUGRIFF.exklusiv))return fehler('Exklusiver Profilimport nicht verfügbar');
   const s=window.localStorage;
   let vor,plan;
   const sperren=grund=>{
@@ -2984,7 +2985,7 @@ async function profilImportExklusiv(quelle,datei){
     if(s.getItem(STORAGE_KEY)!==vor.zustand||s.getItem(PROFIL_KEY)!==vor.profil)return fehler('Speicherstand weicht von der laufenden Sitzung ab');
     // Detached source and whole target, prepared once. Do not retain
     // mutable caller input across an await or regenerate random IDs.
-    plan=profilImportVorbereiten(vor,quelle,datei);
+    plan=profilImportVorbereiten(vor,quelle,datei,{v2:true});
     if(!plan.ok)return plan;
     // The existing scenario publication expects these fields to be
     // present. Reject an unusable standard-dossier override before I/O.
@@ -3188,6 +3189,12 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
 }
 /* opt.kontrolliert: ohne eigene Speicherung (Schritt 3); der Aufrufer übernimmt den geprüften Commit (dossierNotizDauerhaft) */
 function dispatch(action, opt) {
+  // Route both directions at the central boundary, including callers
+  // other than the file picker. A controlled legacy dispatch cannot
+  // bypass the v2 journal; its asynchronous result is explicit.
+  if(action.type==='PROFIL_IMPORT'&&(PROFIL.v===2||action.profil?.v===2)){
+    return profilImportExklusiv(action.profil,action.datei);
+  }
   const handler = ACTIONS[action.type];
   if (!handler) return;
   const ergebnis = handler(action);                      /* (1) */
@@ -4105,7 +4112,7 @@ function profilPanel() {
   const n = PROFIL.eigene.length, f = Object.keys(PROFIL.galerie).reduce(function (a, k) { return a + PROFIL.galerie[k].length; }, 0);
   return panel('Profil', [h('span', { class: 'badge' }, profilGroesseKb() + ' kB')],
     h('p', { class: 'note pad' }, 'Eigene Dossiers (' + n + '), Ausgangsorte (' + PROFIL.ausgang.length + '), Bilder (' + Object.keys(PROFIL.bilder).length + '), Aufnahmen (' + f + ') und Kartenpositionen (' + Object.keys(PROFIL.koord).length +
-      ') liegen im Profil und bleiben beim Zurücksetzen erhalten. Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.'),
+      ') liegen im Profil und bleiben beim Zurücksetzen erhalten. Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.'+(PROFIL.v===2?' Profilformat 2: nur mit einer kompatiblen Anwendung und exklusivem Profilzugriff öffnen. Bei der ersten lokalen Umstellung wird der v1-Rohstand gesichert.':'')),
     h('div', { class: 'row top' },
       h('button', { type: 'button', id: 'btn-profil-ex', onclick: profilExportieren }, 'Profil sichern'),
       h('label', { for: 'file-profil' }, 'Profil laden'),
@@ -4129,11 +4136,21 @@ function profilExportieren() {
 function profilImportieren(file) {
   const r = new FileReader();
   r.onerror = function () { meldung('Profil nicht lesbar.'); };
-  r.onload = function () {
+  r.onload = async function () {
     let o = null;
     try { o = JSON.parse(String(r.result)); } catch (e) { /* ungültig */ }
-    if (!o || o.v !== 1) { meldung('Profil abgelehnt: kein gültiges Profil.'); return; }
-    dispatch({ type: 'PROFIL_IMPORT', profil: o, datei: file.name });
+    if (!o || ![1,2].includes(o.v)) { meldung('Profil abgelehnt: kein gültiges Profil.'); return; }
+    if(PROFIL.v!==2&&o.v===1){
+      dispatch({type:'PROFIL_IMPORT',profil:o,datei:file.name});
+      return;
+    }
+    try{
+      const erg=await dispatch({type:'PROFIL_IMPORT',profil:o,datei:file.name});
+      if(erg?.ok)meldung('Profil geladen: '+file.name);
+      else if(erg?.gespeichert)meldung(erg.grund+'. Anwendung neu laden.');
+      else if(Store.sperrgrund)meldung(Store.sperrgrund+'. '+(Store.sperrzusatz||'Gespeicherte Daten nicht fortschreiben; Anwendung neu laden.'));
+      else meldung('Profil abgelehnt: '+(erg?.grund||'Import nicht bestätigt')+'.');
+    }catch(e){meldung('Profilimport nicht bestätigt. Speicherstand prüfen; nicht erneut importieren, bevor der Stand geklärt ist.');}
   };
   r.readAsText(file);
 }

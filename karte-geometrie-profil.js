@@ -37,8 +37,8 @@
   return {ok:true,profil:q,neueGeometrien:geos.size};
  }
  // Read once. Missing is distinct from empty, invalid or inaccessible.
- // Until renderers and consumers support v2 the production loader passes
- // v2:false; it must not present future shapes as editable legacy circles.
+ // Production enables v2 only under the exclusive document lease.
+ // Default callers still accept v1 only.
  function laden(speicher,key,{v2=false}={}){
   let roh;
   try{roh=speicher.getItem(key);}catch(e){return {status:'lesefehler',roh:null,grund:'Das gespeicherte Profil konnte nicht gelesen werden'};}
