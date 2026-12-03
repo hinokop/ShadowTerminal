@@ -7,6 +7,7 @@ const {APP_STANDARD}=require('./_pfad');
  try{
   const c=await b.newContext({viewport:{width:1400,height:1000},reducedMotion:'reduce'});
   await c.addInitScript(()=>{
+   if(sessionStorage.getItem('k5-ohne-lock')==='1')Object.defineProperty(navigator,'locks',{value:undefined});
    const get=Storage.prototype.getItem;
    window.__roh=k=>get.call(localStorage,k);
    Storage.prototype.getItem=function(k){
@@ -46,7 +47,9 @@ const {APP_STANDARD}=require('./_pfad');
   assert.equal(JSON.parse(base.profil).v,1);
   assert.ok(JSON.parse(base.profil).zonen.some(z=>z.name==='K5 Altprobe'&&z.r===200));
   const unknown=JSON.stringify({...JSON.parse(base.profil),v:99});
-  const v2=JSON.stringify({...JSON.parse(base.profil),v:2});
+  // v2 itself is now readable under an exclusive lease; invalid v2
+  // geometry must still protect the original raw profile.
+  const v2=JSON.stringify({...JSON.parse(base.profil),v:2,zonen:[{id:'ZO-999',r:200,geometrie:{v:1,typ:'rechteck',ecken:[[52,13],[52.01,13.01]]}}]});
   const futureV1=JSON.stringify({...JSON.parse(base.profil),zonen:[{id:'ZO-999',geometrie:{v:1,typ:'rechteck',ecken:[[52,13],[52.01,13.01]]}}]});
   for(const [raw,lesefehler] of [[unknown,false],[v2,false],[futureV1,false],['',false],['{defekt',false],[base.profil,true]]){
    await p.evaluate(({state,raw,lesefehler})=>{
@@ -191,7 +194,7 @@ const {APP_STANDARD}=require('./_pfad');
   assert.equal(await p.evaluate(()=>K5_SCHREIBZUGRIFF.exklusiv),true);
   assert.equal(await p.evaluate(()=>K5_WIEDERANLAUF.status),'zurueckgenommen');
   assert.equal(await p.evaluate(()=>Store.sperrgrund),null);
-  // Real application adapter, still v1-only and not yet bound to tools.
+  // Real circle adapter; circle-only saves must remain v1.
   const commit=await p.evaluate(()=>{
     dispatch({type:'NAVIGATION',modul:'karte'});
     // Explicitly establish a current, fully saved fixture. The adapter
@@ -208,7 +211,7 @@ const {APP_STANDARD}=require('./_pfad');
     const saved=[__roh(STORAGE_KEY),__roh(PROFIL_KEY)];
     const stale=zoneGeometrieDauerhaft(a);
     const noop=zoneGeometrieDauerhaft({...a,revision:KARTE_GEOMETRIE_PROFIL.zoneRevision(neu)});
-    const future=zoneGeometrieDauerhaft({art:'anlegen',form:{geometrie:{v:1,typ:'rechteck',ecken:[[52,13],[52.01,13.01]]}}});
+    const future=zoneGeometrieDauerhaft({art:'anlegen',form:{r:200,geometrie:{v:1,typ:'rechteck',ecken:[[52,13],[52.01,13.01]]}}});
     const unchanged=saved[0]===__roh(STORAGE_KEY)&&saved[1]===__roh(PROFIL_KEY);
     const next={...a,revision:KARTE_GEOMETRIE_PROFIL.zoneRevision(neu),form:{ll:neu.ll,r:456}};
     const set=Storage.prototype.setItem;
@@ -289,6 +292,69 @@ const {APP_STANDARD}=require('./_pfad');
   await q.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
   assert.ok(await q.evaluate(()=>PROFIL.zonen.some(z=>z.id==='ZO-950'&&z.r===400)));
   assert.equal(await q.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt');
+  // First durable noncircle geometry: no eager migration on prepare,
+  // verified raw backup BEFORE the journal, rollback of both primaries.
+  const migration=await q.evaluate(async()=>{
+    dispatch({type:'NAVIGATION',modul:'karte'});Store.save(STATE);profilSpeichern();
+    const before=[__roh(STORAGE_KEY),__roh(PROFIL_KEY)],bk=PROFIL_KEY+'.v1-sicherung',jk=STORAGE_KEY+'.geometrie-transaktion';
+    const old=JSON.stringify(PROFIL.zonen),log=STATE.seq.log,kp=PROFIL.kartenProtokoll.seq;
+    const action={art:'anlegen',name:'K5 Rechteck',form:{geometrie:{v:1,typ:'rechteck',ecken:[[52.51,13.41],[52.5,13.4]]}}};
+    const plan=KARTE_GEOMETRIE_PROFIL.zoneVorbereiten(PROFIL,action,{zeit:nowIso(),v2:true});
+    const staged=plan.ok&&plan.profil.v===2&&PROFIL.v===1&&__roh(PROFIL_KEY)===before[1]&&__roh(bk)===null;
+    const set=Storage.prototype.setItem;
+    let backupFault,profileFault;
+    try{
+      Storage.prototype.setItem=function(k,v){if(this===localStorage&&k===bk)throw Error('backup quota');return set.call(this,k,v);};
+      backupFault=await zoneGeometrieExklusiv(action);
+    }finally{Storage.prototype.setItem=set;}
+    const denied=!backupFault.ok&&PROFIL.v===1&&JSON.stringify(PROFIL.zonen)===old&&__roh(STORAGE_KEY)===before[0]&&__roh(PROFIL_KEY)===before[1]&&__roh(jk)===null;
+    try{
+      Storage.prototype.setItem=function(k,v){if(this===localStorage&&k===PROFIL_KEY)throw Error('profile quota');return set.call(this,k,v);};
+      profileFault=await zoneGeometrieExklusiv(action);
+    }finally{Storage.prototype.setItem=set;}
+    const rollback=!profileFault.ok&&profileFault.zurueckgenommen&&PROFIL.v===1&&JSON.stringify(PROFIL.zonen)===old&&__roh(STORAGE_KEY)===before[0]&&__roh(PROFIL_KEY)===before[1]&&__roh(bk)===before[1]&&__roh(jk)===null;
+    const r=await zoneGeometrieExklusiv(action),z=PROFIL.zonen.find(z=>z.id===r.id);
+    const exact=__roh(STORAGE_KEY)===JSON.stringify(STATE)&&__roh(PROFIL_KEY)===dossierProfilText();
+    const commit=r.ok&&PROFIL.v===2&&z?.geometrie.typ==='rechteck'&&!('r'in z)&&JSON.stringify(PROFIL.zonen.slice(0,-1))===old&&STATE.seq.log===log+1&&PROFIL.kartenProtokoll.seq===kp+1;
+    return {staged,denied,rollback,exact,commit,backup:__roh(bk)===before[1],journal:__roh(jk),modus:K5_SCHREIBZUGRIFF.modus,id:r.id};
+  });
+  assert.match(migration.id,/^ZO-/);
+  assert.deepEqual({...migration,id:undefined},{staged:true,denied:true,rollback:true,exact:true,commit:true,backup:true,journal:null,modus:'exklusiv',id:undefined});
+  const loginQ=async()=>{
+    await q.reload();await q.fill('#gate-pw','pw-test-123');
+    if(await q.isVisible('#gate-pw2'))await q.fill('#gate-pw2','pw-test-123');
+    await q.click('#gate-go');
+    await q.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
+  };
+  await loginQ();
+  const afterReload=await q.evaluate(id=>{
+    const z=PROFIL.zonen.find(z=>z.id===id);
+    return {version:PROFIL.v,mode:K5_SCHREIBZUGRIFF.modus,lock:Store.sperrgrund,shape:z?.geometrie.typ,old:PROFIL.zonen.some(z=>z.name==='K5 Altprobe'&&z.r===321),noRadius:!!z&&!('r'in z)};
+  },migration.id);
+  assert.deepEqual(afterReload,{version:2,mode:'exklusiv',lock:null,shape:'rechteck',old:true,noRadius:true});
+  // Ordinary persistence, edit, creation and removal retain local v2.
+  const edits=await q.evaluate(async id=>{
+    dispatch({type:'NAVIGATION',modul:'karte'});Store.save(STATE);profilSpeichern();
+    const z=PROFIL.zonen.find(z=>z.id===id),rev=KARTE_GEOMETRIE_PROFIL.zoneRevision(z);
+    const edit=await zoneGeometrieExklusiv({art:'bearbeiten',id,revision:rev,form:{geometrie:{v:1,typ:'rechteck',ecken:[[52.5,13.4],[52.52,13.42]]}}});
+    const edited=PROFIL.zonen.find(z=>z.id===id),a={art:'bearbeiten',id,revision:KARTE_GEOMETRIE_PROFIL.zoneRevision(edited),form:{geometrie:edited.geometrie}};
+    const noop=await zoneGeometrieExklusiv(a);
+    const polygon=await zoneGeometrieExklusiv({art:'anlegen',name:'K5 Polygon',form:{geometrie:{v:1,typ:'polygon',punkte:[[52.5,13.4],[52.5,13.41],[52.51,13.4]]}}});
+    const ring=PROFIL.zonen.find(z=>z.id===polygon.id);
+    const ok=edit.ok&&noop.status==='unveraendert'&&polygon.ok&&ring?.geometrie.typ==='polygon'&&edited.geometrie.ecken[1][0]===52.52;
+    dispatch({type:'OZONE_ENTFERNT',id});dispatch({type:'OZONE_ENTFERNT',id:polygon.id});
+    return {ok,version:PROFIL.v,rawVersion:JSON.parse(__roh(PROFIL_KEY)).v,noncircles:PROFIL.zonen.some(z=>z.geometrie),old:PROFIL.zonen.some(z=>z.name==='K5 Altprobe'&&z.r===321)};
+  },migration.id);
+  assert.deepEqual(edits,{ok:true,version:2,rawVersion:2,noncircles:false,old:true});
+  // No locks: even a v2 profile consisting entirely of circles remains
+  // protected. The raw pair is not downgraded or overwritten.
+  const v2Pair=await q.evaluate(()=>{sessionStorage.setItem('k5-ohne-lock','1');return [__roh(STORAGE_KEY),__roh(PROFIL_KEY)];});
+  await loginQ();
+  const noLocks=await q.evaluate(()=>({mode:K5_SCHREIBZUGRIFF.modus,lock:!!Store.sperrgrund,save:Store.save(STATE),profilSave:profilSpeichern(),pair:[__roh(STORAGE_KEY),__roh(PROFIL_KEY)]}));
+  assert.deepEqual(noLocks,{mode:'altbrowser',lock:true,save:false,profilSave:false,pair:v2Pair});
+  await q.evaluate(()=>sessionStorage.removeItem('k5-ohne-lock'));
+  await loginQ();
+  assert.deepEqual(await q.evaluate(()=>({version:PROFIL.v,mode:K5_SCHREIBZUGRIFF.modus,lock:Store.sperrgrund})),{version:2,mode:'exklusiv',lock:null});
   assert.deepEqual(qErrors,[]);
   await q.close();
   assert.deepEqual(errors,[]);

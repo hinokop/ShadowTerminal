@@ -2224,7 +2224,10 @@ function kpAufraeumen() {
 if (kpVerfall() && Store.schreibenErlaubt()) {
   try {
     const roh = window.localStorage.getItem(PROFIL_KEY), o = roh ? JSON.parse(roh) : null;
-    if (o && o.v === 1) { o.kartenProtokoll = PROFIL.kartenProtokoll; window.localStorage.setItem(PROFIL_KEY, JSON.stringify(o)); }
+    if (o && o.v === PROFIL.v && (o.v === 1 || (o.v === 2 && K5_SCHREIBZUGRIFF.exklusiv && KARTE_GEOMETRIE_PROFIL.vorbereiten(o,{v2:true}).ok))) {
+      o.kartenProtokoll = PROFIL.kartenProtokoll;
+      window.localStorage.setItem(PROFIL_KEY, JSON.stringify(o));
+    }
   } catch (ex) { /* bleibt im Arbeitsspeicher; die nächste Speicherung zieht es nach */ }
 }
 ACTIONS.KARTENPROTOKOLL_FRIST = function (a) {

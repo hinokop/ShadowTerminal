@@ -1244,10 +1244,11 @@ function idMigrieren(obj, karte) {
 const PROFIL = (function () {
   const leer = function () { return { v: 1, eigene: [], eigeneKanten: [], ausgeblendeteKanten: [], daten: {}, seq: { eigen: 0, kante: 0, ausgang: 0 }, bilder: {}, galerie: {}, koord: {}, ausgang: [], pins: [], zonen: [], idv: 2, idmap: {}, karteBlanko: false, gesperrt: [], aenderungen: {}, dossierDaten: {}, tausch: {}, identitaet: null, dokFristen: {}, xmpp: null }; };
   let p = leer();
-  /* K5b-1: Nicht lesbare/unbekannte Profile dürfen nie durch ein leeres
-     Profil ersetzt werden. v2 erst nach vollständiger Rendererparität öffnen. */
+  /* Nicht lesbare/unbekannte Profile dürfen nie durch ein leeres
+     Profil ersetzt werden. v2 nur unter bestätigtem exklusivem Zugriff;
+     ohne Web Locks bleibt der bisherige v1-Vertrag bestehen. */
   try {
-    const l = K5_WIEDERANLAUF.ok ? KARTE_GEOMETRIE_PROFIL.laden(window.localStorage, PROFIL_KEY) : { status: 'gesperrt' };
+    const l = K5_WIEDERANLAUF.ok ? KARTE_GEOMETRIE_PROFIL.laden(window.localStorage, PROFIL_KEY, {v2:K5_SCHREIBZUGRIFF.exklusiv}) : { status: 'gesperrt' };
     if (l.status === 'vorhanden') {
       const o = l.profil;
       p = Object.assign(leer(), o, { idv: o.idv, seq: Object.assign({ eigen: 0, kante: 0, ausgang: 0 }, o.seq || {}) });
@@ -1333,7 +1334,7 @@ function profilSpiegeln(zustand, profil) {
   }
 }
 function profilSpeichern() {
-  if(!K5_SCHREIBZUGRIFF.schreibbar)return false;
+  if(!K5_SCHREIBZUGRIFF.schreibbar||(PROFIL.v===2&&!K5_SCHREIBZUGRIFF.exklusiv))return false;
   profilSpiegeln(STATE,PROFIL);
   /* Phase 5c1b (Review #111): Solange der Zustand nicht geprüft gespeichert ist, wird das Profil nicht fortgeschrieben (Aufschub); ist die
      Zustandsspeicherung gesperrt, bleibt auch das gespeicherte Profil unverändert. So entsteht keine Teilmigration. */
@@ -2941,7 +2942,8 @@ function profilImportVorbereiten(vor,quelle,datei,{v2=false,zeit=nowIso()}={}){
   }catch(e){return fehler('Profilimport konnte nicht vollständig vorbereitet werden');}
 }
 function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(function (k) { if (k !== 'leer') o[k] = PROFIL[k]; }); return JSON.stringify(o); }
-/* K5b-3b: live application adapter. Only v1 circle actions for now.
+/* K5b: live application adapter. v2 is reached only by a confirmed
+   exclusive journalled geometry transaction (no eager migration).
    A foreign storage event invalidates the session's geometry write gate;
    exact raw comparison also detects a change before its event arrives.
    Shared v1 documents keep the established legacy multiwindow contract.
@@ -3040,14 +3042,14 @@ async function profilImportExklusiv(quelle,datei){
 async function zoneGeometrieExklusiv(a){
   const fehler=grund=>({ok:false,grund});
   if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
-  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||PROFIL.v!==1)return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
+  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v))return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
   if(K5_SCHREIBZUGRIFF.exklusiv)return zoneGeometrieDauerhaft(a);
   if(K5_SCHREIBZUGRIFF.modus!=='geteilt')return fehler('Exklusiver Profilzugriff nicht verfügbar');
   let auftrag,vor;
   const s=window.localStorage;
   try{
     auftrag=JSON.parse(JSON.stringify(a));
-    const plan=KARTE_GEOMETRIE_PROFIL.zoneVorbereiten(PROFIL,auftrag,{zeit:nowIso()});
+    const plan=KARTE_GEOMETRIE_PROFIL.zoneVorbereiten(PROFIL,auftrag,{zeit:nowIso(),v2:true});
     if(!plan.ok)return plan;
     if(auftrag.art==='bearbeiten'){
       const z=zielZugang(auftrag.id);
@@ -3081,7 +3083,7 @@ async function zoneGeometrieExklusiv(a){
 function zoneGeometrieDauerhaft(a) {
   const fehler=grund=>({ok:false,grund});
   if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
-  if(!K5_SCHREIBZUGRIFF.exklusiv||Store.sperrgrund||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||PROFIL.v!==1)return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
+  if(!K5_SCHREIBZUGRIFF.exklusiv||Store.sperrgrund||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v))return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
   if(!a||!['anlegen','bearbeiten'].includes(a.art))return fehler('Ungültige Zonenaktion');
   if(a.art==='bearbeiten'){
     const z=zielZugang(a.id);
@@ -3099,7 +3101,7 @@ function zoneGeometrieDauerhaft(a) {
     // pair; reject instead. The caller may retry after ordinary persistence.
     if(vor.zustand!==JSON.stringify(STATE)||vor.profil!==dossierProfilText())return fehler('Speicherstand weicht von der laufenden Sitzung ab');
   }catch(e){return fehler('Speicherstand nicht lesbar');}
-  const r=KARTE_GEOMETRIE_PROFIL.zoneTransaktion(s,STORAGE_KEY,vor,a,{zeit,zustandGueltig:isValidState,logLimit:LOG_LIMIT});
+  const r=KARTE_GEOMETRIE_PROFIL.zoneTransaktion(s,STORAGE_KEY,vor,a,{zeit,v2:true,zustandGueltig:isValidState,logLimit:LOG_LIMIT});
   if(!r.ok){
     if(r.sperren)Store.sperren(r.grund,'Geometrietransaktion nicht bestätigt; Originalordner einschließlich Journal sichern.');
     return r;
@@ -3107,14 +3109,22 @@ function zoneGeometrieDauerhaft(a) {
   if(r.status==='unveraendert')return r;
   // Only these fields were changed by the verified transaction. Keep live
   // references for dossiers, other profile modules and session state.
-  STATE.seq.log=r.zustand.seq.log;STATE.log=r.zustand.log;
-  PROFIL.seq.zone=r.profil.seq.zone;PROFIL.zonen=r.profil.zonen;
-  PROFIL.kartenProtokoll=r.profil.kartenProtokoll;
-  Store.geometrieBestaetigt();
-  VIEW.karte.auswahl=r.id;VIEW.karte.auswahlIdentitaet=null;VIEW.karte.popupVersatz=null;
-  VIEW.karte.mehr=[];VIEW.karte.mehrModus=false;
-  if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
-  render();
+  try{
+    STATE.seq.log=r.zustand.seq.log;STATE.log=r.zustand.log;
+    PROFIL.v=r.profil.v;
+    PROFIL.seq.zone=r.profil.seq.zone;PROFIL.zonen=r.profil.zonen;
+    PROFIL.kartenProtokoll=r.profil.kartenProtokoll;
+    if(s.getItem(STORAGE_KEY)!==JSON.stringify(STATE)||s.getItem(PROFIL_KEY)!==dossierProfilText())throw Error('Live readback');
+    Store.geometrieBestaetigt();
+    VIEW.karte.auswahl=r.id;VIEW.karte.auswahlIdentitaet=null;VIEW.karte.popupVersatz=null;
+    VIEW.karte.mehr=[];VIEW.karte.mehrModus=false;
+    if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
+    render();
+  }catch(e){
+    Store.sperren('Geometrie gespeichert, Sitzungsübernahme nicht bestätigt','Gespeicherte Daten nicht fortschreiben. Originalordner sichern und Anwendung neu laden.');
+    try{renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}catch(ex){}
+    return {ok:false,gespeichert:true,grund:Store.sperrgrund};
+  }
   return {ok:true,status:r.status,id:r.id};
 }
 function dossierNotizDauerhaft(id, text, quelle) {
