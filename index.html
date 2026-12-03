@@ -1913,7 +1913,10 @@ function adresseHinterlegt(e) {
    STATE.alterung.faktor: 1 = Echtzeit, 0 = Alterung aus, höhere Werte = Zeitraffer (Regie).
    ===================================================================== */
 const ALT_GRENZE = { A: 7 * 86400000, B: 7 * 86400000, C: 72 * 3600000, D: 72 * 3600000, E: 24 * 3600000, F: 24 * 3600000 };
-function altS() { if (!STATE.alterung) STATE.alterung = { faktor: 1 }; return STATE.alterung; }
+/* Missing optional legacy aging setting means the default factor 1.
+   Reading freshness during rendering must not mutate a saved state. */
+const ALT_FAKTOR_STANDARD = Object.freeze({ faktor: 1 });
+function altS() { return STATE.alterung || ALT_FAKTOR_STANDARD; }
 function frische(q, t) {
   const g = ALT_GRENZE[q] || ALT_GRENZE.F, ms = Date.parse(t);
   if (!isFinite(ms)) return { ms: 0, grenze: g, verhaeltnis: 0, stufe: 'aktuell', abwertung: 0, text: '' };

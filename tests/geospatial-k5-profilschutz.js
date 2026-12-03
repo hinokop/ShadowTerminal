@@ -397,9 +397,26 @@ const {APP_STANDARD}=require('./_pfad');
   await w.click('#gate-go');
   await w.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
   await w.evaluate(()=>dispatch({type:'OZONE_ANGELEGT',ll:[52.5,13.4],name:'K5 Import-Altzone'}));
+  // A fresh format-5 state may omit the optional aging setting. The
+  // actual dossier graph calls frische during rendering. That read must
+  // not create a new state field after dispatch has persisted its log.
+  const freshness=await w.evaluate(()=>{
+    const before=JSON.stringify(STATE),raw=localStorage.getItem(STORAGE_KEY);
+    const missing=!Object.prototype.hasOwnProperty.call(STATE,'alterung');
+    const f=frische('E',new Date(Date.now()-60000).toISOString());
+    return {missing,pure:JSON.stringify(STATE)===before,raw:localStorage.getItem(STORAGE_KEY)===raw,factor:altS().faktor,positive:f.verhaeltnis>0};
+  });
+  assert.deepEqual(freshness,{missing:true,pure:true,raw:true,factor:1,positive:true});
   await w.click('#nav-dossier');
-  const freshBefore=await w.evaluate(()=>({state:localStorage.getItem(STORAGE_KEY),profil:localStorage.getItem(PROFIL_KEY),exact:localStorage.getItem(STORAGE_KEY)===JSON.stringify(STATE)&&localStorage.getItem(PROFIL_KEY)===dossierProfilText(),mode:K5_SCHREIBZUGRIFF.modus}));
-  assert.equal(freshBefore.exact,true);assert.equal(freshBefore.mode,'geteilt');
+  const freshBefore=await w.evaluate(()=>{
+    const state=localStorage.getItem(STORAGE_KEY),profil=localStorage.getItem(PROFIL_KEY);
+    const liveState=JSON.stringify(STATE),liveProfile=dossierProfilText();
+    // Field names only: a mismatch must remain a failed precondition,
+    // never repaired by a test-only save or raw overwrite.
+    const delta=(a,b)=>{if(!a)return ['<missing>'];const x=JSON.parse(a),y=JSON.parse(b);return [...new Set(Object.keys(x).concat(Object.keys(y)))].filter(k=>JSON.stringify(x[k])!==JSON.stringify(y[k]));};
+    return {state,profil,exact:state===liveState&&profil===liveProfile,deltaState:delta(state,liveState),deltaProfil:delta(profil,liveProfile),mode:K5_SCHREIBZUGRIFF.modus};
+  });
+  assert.equal(freshBefore.exact,true,'fresh raw/live pair: '+JSON.stringify({state:freshBefore.deltaState,profil:freshBefore.deltaProfil}));assert.equal(freshBefore.mode,'geteilt');
   const collision={...payload,seq:{zone:980},zonen:[{...payload.zonen[0],id:JSON.parse(freshBefore.profil).zonen[0].id}]};
   // Invalid source cannot cause backup, lease upgrade or partial import.
   await upload(w,{...collision,zonen:[{...collision.zonen[0],r:250}]},'ungueltig.json');
