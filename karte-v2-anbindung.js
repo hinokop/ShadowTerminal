@@ -280,6 +280,7 @@
     clearTimeout(c.parkTimer);c.parkTimer=null;
     ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.stop();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
     /* Ein Fehler beim Aufräumen darf die bestehende Anwendung nicht blockieren. */
+    try{c.formDrag?.dispose();c.formDrag=null;}catch(e){}
     try{if(c.a)c.a.unmount();}catch(e){}
     try{if(c.map)c.map.remove();}catch(e){}
     if(c.geparkt||c.umgehaengt)c.el.remove();
@@ -383,6 +384,7 @@
       const basis=Object.keys(c.map.getStyle().sources).filter(id=>!privat.has(id));
       const w=c.el.offsetWidth,h=c.el.offsetHeight;
       c.geparkt=true;voll=false;c.gruppenWahl=null;
+      c.formDrag?.dispose();c.formDrag=null;
       c.a.unmount();c.a=null;
       // Preserve exactly the provider sources, never private application data.
       const rest=Object.keys(c.map.getStyle().sources);
@@ -473,6 +475,13 @@
     if(sel)for(const q of KARTE_V2_QUELLEN.bildListe())sel.appendChild(h('option',{value:q.id},q.name));
   }
   function neuerAdapter(c,installNow=false){
+    c.formDrag?.dispose();
+    c.formDrag=karteEntwurfDragFabrik(c.el,{
+      aktiv:()=>aktiv(c)&&!!c.a?.ready(),
+      akzeptiert:ev=>ev.target===c.map.getCanvas(),
+      project:ll=>{const q=c.a.project(ll),r=c.map.getCanvas().getBoundingClientRect();return q?[r.left+q.x,r.top+q.y]:null;},
+      unproject:xy=>{const r=c.map.getCanvas().getBoundingClientRect();return c.a.unproject([xy[0]-r.left,xy[1]-r.top]);}
+    });
     return KARTE_V2_RENDERER.adapter(c.map,{installNow,onClick:e=>klick(c,e),onError:(_text,phase,e)=>objektFehler(c,phase,e)});
   }
   function parkWieder(c,el,status){

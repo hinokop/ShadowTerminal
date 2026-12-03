@@ -2957,6 +2957,10 @@ let K5_FREMDSTAND = false;
 window.addEventListener('storage',function(ev){
   if(ev.storageArea===window.localStorage&&(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion')){
     K5_FREMDSTAND=true;
+    if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&VIEW.karte?.formEditor){
+      karteEntwurfVerwerfen();
+      if(STATE.ui.modul==='karte'&&!document.body.classList.contains('locked'))karteEntwurfAktualisieren();
+    }
     // Ordinary v1 changes still coexist as before; an exclusive owner,
     // a foreign journal or a foreign v2 profile invalidates ALL writes.
     let fremdV2=false;
@@ -4283,7 +4287,7 @@ function meldung(text) {
 
 /* leicht = true: Modulbereich bleibt stehen, nur die Änderungszeitstempel der Freitextfelder werden nachgeführt */
 function render(leicht) {
-  if(VIEW.karte?.formEditor&&typeof karteEntwurfAktuell==='function')karteEntwurfAktuell();
+  if(VIEW.karte?.formEditor&&typeof karteEntwurfAktuell==='function'&&!karteEntwurfAktuell()&&STATE.ui.modul==='karte'&&!document.body.classList.contains('locked'))karteEntwurfAktualisieren();
   renderBanner(); renderHeader(); renderNav();
   if (leicht) {
     document.querySelectorAll('[data-geaendert]').forEach(function (e) { e.textContent = fmtZ(STATE.agent[e.getAttribute('data-geaendert') + 'Geaendert']); });

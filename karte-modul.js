@@ -1859,6 +1859,7 @@ function karte3dFolgen() {
   KARTE3D.folge = requestAnimationFrame(karte3dFolgen);
 }
 function karteRendererVorRender(modul) {
+  VIEW.karte.formEditor?.drag?.cancel();
   if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.vorRender(modul === 'karte' && VIEW.karte.reiter !== 'protokoll');
   if (KARTE_ST) { KARTE_ST.unmount(); KARTE_ST = null; }
   const K = VIEW.karte;
@@ -1939,7 +1940,82 @@ function karte3dEingang(d, fr) {
    eigentliche Objektanlage/Messung bleibt im Klickvertrag. */
 /* V2: reine Werkzeugzustände ohne Modul-/MapLibre-Neuaufbau aktualisieren. */
 /* Shared, transient geometry editor; never part of STATE or PROFIL. */
-function karteEntwurfVerwerfen(){if(VIEW.karte)VIEW.karte.formEditor=null;}
+function karteEntwurfVerwerfen(){if(VIEW.karte){const e=VIEW.karte.formEditor;VIEW.karte.formEditor=null;e?.drag?.cancel();}}
+/* One gesture = at most one undo record. The transient candidate is
+   rendered during the drag, while the actual draft remains unchanged
+   until pointerup. Pointer capture belongs to the surface, never a
+   persistent object or a worker-rendered feature. */
+function karteEntwurfDragFabrik(surface,{aktiv,akzeptiert,project,unproject}){
+  let g=null,frame=null,clickBlock=false;
+  const on=(typ,fn)=>surface.addEventListener(typ,fn,true);
+  const off=(typ,fn)=>surface.removeEventListener(typ,fn,true);
+  const stop=ev=>{ev.preventDefault();ev.stopImmediatePropagation();};
+  function position(ev){return [ev.clientX,ev.clientY];}
+  function release(){
+    if(frame!==null){cancelAnimationFrame(frame);frame=null;}
+    const alt=g;g=null;
+    if(!alt)return null;
+    if(alt.e.drag===alt)alt.e.drag=null;
+    try{if(surface.hasPointerCapture(alt.pointer))surface.releasePointerCapture(alt.pointer);}catch(ex){}
+    return alt;
+  }
+  function cancel(redraw=false){
+    const alt=release();
+    if(alt&&redraw&&aktiv()&&karteEntwurfAktuell()===alt.e)karteEntwurfAktualisieren();
+  }
+  function candidate(ev){
+    if(!g||!aktiv()||karteEntwurfAktuell()!==g.e||g.e.draft!==g.base||g.e.busy)return false;
+    const pos=position(ev),dx=pos[0]-g.start[0],dy=pos[1]-g.start[1];
+    if(!g.moved&&Math.hypot(dx,dy)<3)return true;
+    g.moved=true;
+    const ll=unproject([g.origin[0]+dx,g.origin[1]+dy]);
+    const r=KARTE_GEOMETRIE_ENTWURF.schritt(g.base,{art:'punkt',index:g.index,ll});
+    g.candidate=r.ok?r.entwurf:null;
+    return true;
+  }
+  function down(ev){
+    if(g){stop(ev);return;}
+    clickBlock=false;
+    if(!aktiv()||!akzeptiert(ev)||ev.button!==0||ev.isPrimary===false||ev.pointerType!=='mouse')return;
+    const e=karteEntwurfAktuell();if(!e||e.busy||!e.draft.punkte.length)return;
+    const start=position(ev);
+    let index=-1,origin=null,dist=10;
+    for(let i=0;i<e.draft.punkte.length;i++){
+      const p=project(e.draft.punkte[i]);if(!p||!p.every(Number.isFinite))continue;
+      const v=Math.hypot(p[0]-start[0],p[1]-start[1]);
+      if(v<dist||(v===dist&&i===e.index)){dist=v;index=i;origin=p;}
+    }
+    if(index<0)return;
+    try{surface.setPointerCapture(ev.pointerId);}catch(ex){return;}
+    stop(ev);clickBlock=true;
+    g={e,base:e.draft,index,origin,start,pointer:ev.pointerId,moved:false,candidate:null,cancel};
+    e.drag=g;e.index=index;e.verschieben=false;e.fehler='';
+    karteEntwurfAnzeige();
+  }
+  function move(ev){
+    if(!g||ev.pointerId!==g.pointer)return;
+    stop(ev);
+    if(!candidate(ev)){cancel(true);return;}
+    if(frame===null)frame=requestAnimationFrame(()=>{
+      frame=null;if(g&&aktiv()&&karteEntwurfAktuell()===g.e)karteRendererDatenAktualisieren();
+    });
+  }
+  function up(ev){
+    if(!g||ev.pointerId!==g.pointer)return;
+    stop(ev);const ok=candidate(ev),alt=release();
+    if(!alt||!ok||karteEntwurfAktuell()!==alt.e)return;
+    if(alt.moved&&alt.candidate)alt.e.draft=alt.candidate;
+    if(alt.moved&&!alt.candidate)alt.e.fehler='Punkt außerhalb des zulässigen Kartenbereichs.';
+    karteEntwurfAktualisieren();
+  }
+  function lost(ev){if(g&&ev.pointerId===g.pointer)cancel(true);}
+  function click(ev){if(clickBlock){clickBlock=false;stop(ev);}}
+  function blur(){cancel(true);}
+  const handlers=[['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',lost],['lostpointercapture',lost],['click',click]];
+  handlers.forEach(([typ,fn])=>on(typ,fn));window.addEventListener('blur',blur);
+  return {cancel,dispose(){cancel();handlers.forEach(([typ,fn])=>off(typ,fn));window.removeEventListener('blur',blur);}};
+}
+
 function karteEntwurfGueltig(e){
   const K=VIEW.karte;
   if(!e||!APP_BEREIT||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.ansicht3d||document.body.classList.contains('locked')||Zugang.beendet()||Store.sperrgrund||K5_FREMDSTAND)return false;
@@ -1955,7 +2031,7 @@ function karteEntwurfAktuell(){
   return e||null;
 }
 function karteEntwurfVorschau(){
-  const e=karteEntwurfAktuell();return e?KARTE_GEOMETRIE_ENTWURF.vorschau(e.draft):null;
+  const e=karteEntwurfAktuell();return e?KARTE_GEOMETRIE_ENTWURF.vorschau(e.drag?.candidate||e.draft):null;
 }
 function karteEntwurfAktualisieren(){
   const K=VIEW.karte,svg=$('k-svg');
@@ -1964,7 +2040,7 @@ function karteEntwurfAktualisieren(){
 }
 function karteEntwurfStart(typ,id){
   const K=VIEW.karte;
-  if(K.formEditor?.busy||K.pick||K.ansicht3d||!Store.schreibenErlaubt()||!['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus))return false;
+  if(K.formEditor?.busy||K.formEditor?.drag||K.pick||K.ansicht3d||!Store.schreibenErlaubt()||!['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus))return false;
   let r;
   if(id){
     const z=zielZugang(id);if(!z||z.art!=='zone'||z.gesperrt)return false;
@@ -1978,14 +2054,14 @@ function karteEntwurfStart(typ,id){
   return true;
 }
 function karteEntwurfSchritt(e,a){
-  if(karteEntwurfAktuell()!==e||e.busy)return false;
+  if(karteEntwurfAktuell()!==e||e.busy||e.drag)return false;
   const r=KARTE_GEOMETRIE_ENTWURF.schritt(e.draft,a);
   if(r.ok){e.draft=r.entwurf;e.index=Math.min(e.index,Math.max(0,e.draft.punkte.length-1));e.fehler='';}
   else e.fehler=r.grund;
   karteEntwurfAktualisieren();return r.ok;
 }
 async function karteEntwurfSpeichern(e){
-  if(karteEntwurfAktuell()!==e||e.busy)return;
+  if(karteEntwurfAktuell()!==e||e.busy||e.drag)return;
   const r=KARTE_GEOMETRIE_ENTWURF.auftrag(e.draft);
   if(!r.ok){e.fehler=r.grund;karteEntwurfAktualisieren();return;}
   e.busy=true;e.fehler='';karteEntwurfAnzeige();
@@ -2019,21 +2095,21 @@ function karteEntwurfAnzeige(){
     if(!slot)continue;
     slot.hidden=!e;
     if(!e){slot.replaceChildren();slot._formStand=null;continue;}
-    const stand=[e,e.draft,e.index,e.verschieben,e.busy,e.fehler];
+    const stand=[e,e.draft,e.index,e.verschieben,e.busy,e.fehler,!!e.drag];
     if(slot._formStand?.every((v,i)=>v===stand[i]))continue;
     slot._formStand=stand;
-    const d=e.draft,n=KARTE_GEOMETRIE_ENTWURF.pruefen(d),id=x=>prefix+'-form-'+x;
-    const button=(key,label,fn,disabled=false)=>h('button',{id:id(key),type:'button',disabled:disabled||e.busy,onclick:()=>{if(karteEntwurfAktuell()===e&&!e.busy)fn();}},label);
-    const pt=d.punkte[e.index],lat=h('input',{id:id('lat'),type:'number',step:'any',value:pt?pt[0]:'',disabled:e.busy,'aria-label':'Breitengrad',style:'width:125px;'});
-    const lon=h('input',{id:id('lon'),type:'number',step:'any',value:pt?pt[1]:'',disabled:e.busy,'aria-label':'Längengrad',style:'width:125px;'});
-    const radius=h('input',{id:id('radius'),type:'number',step:'any',min:1,max:1000000,value:d.radius??'',disabled:e.busy,'aria-label':'Radius in Metern',style:'width:125px;'});
+    const d=e.draft,n=KARTE_GEOMETRIE_ENTWURF.pruefen(d),id=x=>prefix+'-form-'+x,gesperrt=e.busy||!!e.drag;
+    const button=(key,label,fn,disabled=false)=>h('button',{id:id(key),type:'button',disabled:disabled||gesperrt,onclick:()=>{if(karteEntwurfAktuell()===e&&!gesperrt&&!e.drag&&!e.busy)fn();}},label);
+    const pt=d.punkte[e.index],lat=h('input',{id:id('lat'),type:'number',step:'any',value:pt?pt[0]:'',disabled:gesperrt,'aria-label':'Breitengrad',style:'width:125px;'});
+    const lon=h('input',{id:id('lon'),type:'number',step:'any',value:pt?pt[1]:'',disabled:gesperrt,'aria-label':'Längengrad',style:'width:125px;'});
+    const radius=h('input',{id:id('radius'),type:'number',step:'any',min:1,max:1000000,value:d.radius??'',disabled:gesperrt,'aria-label':'Radius in Metern',style:'width:125px;'});
     const coords=()=>[lat.valueAsNumber,lon.valueAsNumber];
     slot.replaceChildren(
       h('strong',null,({kreis:'Kreis',rechteck:'Rechteck',polygon:'Polygon'})[d.typ]+' · '+(d.art==='bearbeiten'?'Geometrie bearbeiten':'Neue Zone')),
-      h('p',{class:'note',id:id('status'),role:'status'},e.busy?'Speicherung läuft …':e.fehler||(!n.ok?n.grund:'Fläche: '+zoneMassText(n.masse.flaeche,true)+' · Umfang: '+zoneMassText(n.masse.umfang,false))),
-      h('small',null,e.verschieben?'Nächster Kartenklick verschiebt den gewählten Punkt.':d.typ==='kreis'?'Mittelpunkt und Radius per Kartenklick oder Eingabe.':'Eckpunkte auf der Karte wählen oder Koordinaten eingeben.'),
+      h('p',{class:'note',id:id('status'),role:'status'},e.busy?'Speicherung läuft …':e.drag?'Punkt wird verschoben …':e.fehler||(!n.ok?n.grund:'Fläche: '+zoneMassText(n.masse.flaeche,true)+' · Umfang: '+zoneMassText(n.masse.umfang,false))),
+      h('small',null,e.verschieben?'Nächster Kartenklick verschiebt den gewählten Punkt.':d.typ==='kreis'?'Mittelpunkt per Maus ziehen; Radius per Kartenklick oder Eingabe.':'Eckpunkte setzen, direkt mit der Maus ziehen oder Koordinaten eingeben.'),
       h('div',{class:'row',style:'flex-wrap:wrap;gap:6px;'},
-        h('select',{id:id('punkt'),'aria-label':'Bearbeitungspunkt',value:String(e.index),disabled:e.busy,onchange:ev=>{e.index=Number(ev.target.value);e.verschieben=false;karteEntwurfAnzeige();}},(d.punkte.length?d.punkte:[null]).map((x,i)=>h('option',{value:String(i)},d.typ==='kreis'?'Mittelpunkt':'Punkt '+(i+1)))),
+        h('select',{id:id('punkt'),'aria-label':'Bearbeitungspunkt',value:String(e.index),disabled:gesperrt,onchange:ev=>{e.index=Number(ev.target.value);e.verschieben=false;karteEntwurfAnzeige();}},(d.punkte.length?d.punkte:[null]).map((x,i)=>h('option',{value:String(i)},d.typ==='kreis'?'Mittelpunkt':'Punkt '+(i+1)))),
         lat,lon,button('anwenden','Punkt übernehmen',()=>karteEntwurfSchritt(e,{art:'punkt',index:e.index,ll:coords()})),
         button('hinzu','Punkt hinzufügen',()=>karteEntwurfSchritt(e,{art:'punkt',index:d.punkte.length,ll:coords()}),d.punkte.length>=(d.typ==='kreis'?1:d.typ==='rechteck'?2:256)),
         button('verschieben',e.verschieben?'Verschieben aktiv':'Auf Karte verschieben',()=>{e.verschieben=!e.verschieben;karteEntwurfAnzeige();},!pt),
@@ -2144,7 +2220,7 @@ function karteKlickVerarbeiten(eingabe, neu) {
   }
   if(K.formEditor){
     const e=karteEntwurfAktuell();
-    if(e&&!e.busy){const a=e.verschieben?{art:'punkt',index:e.index,ll}:{art:'klick',ll};e.verschieben=false;karteEntwurfSchritt(e,a);}
+    if(e&&!e.busy&&!e.drag){const a=e.verschieben?{art:'punkt',index:e.index,ll}:{art:'klick',ll};e.verschieben=false;karteEntwurfSchritt(e,a);}
     else if(!e)karteEntwurfAktualisieren();
     return;
   }
@@ -2208,6 +2284,7 @@ function karteSteuerung(svg) {
   const unmount = function () {
     if (entfernt) return;
     entfernt = true;
+    formDrag?.dispose();
     if (frame !== null && frame !== undefined) cancelAnimationFrame(frame);
     frame = null; ausstehend = false; zug = null;
     hoerer.forEach(function (x) { svg.removeEventListener(x[0], x[1], x[2]); }); hoerer.length = 0;
@@ -2227,6 +2304,13 @@ function karteSteuerung(svg) {
     return [(ev.clientX - r.left) * KW / r.width, (ev.clientY - r.top) * KH / r.height];
   };
   let zug = null;
+  // Mouse-only handles. Convert screen coordinates using the current SVG
+  // viewBox and nearest world copy. Ordinary pan/click listeners stay intact.
+  const formDrag=typeof karteEntwurfDragFabrik==='function'?karteEntwurfDragFabrik(svg,{
+    aktiv,akzeptiert:()=>true,
+    project:ll=>{const P=karteProj(),r=svg.getBoundingClientRect(),lon=ll[1]+360*Math.round((P.lon(KW/2)-ll[1])/360);return [r.left+P.px(lon)*r.width/KW,r.top+P.py(ll[0])*r.height/KH];},
+    unproject:xy=>{const P=karteProj(),r=svg.getBoundingClientRect(),lon=P.lon((xy[0]-r.left)*KW/r.width);return [P.lat((xy[1]-r.top)*KH/r.height),((lon+180)%360+360)%360-180];}
+  }):null;
   on('wheel', function (ev) { ev.preventDefault(); const c = koordUm(ev); zoomUm(ev.deltaY < 0 ? 0.5 : -0.5, c[0], c[1]); }, { passive: false });
   on('pointerdown', function (ev) {
     if (ev.button > 0) return;
