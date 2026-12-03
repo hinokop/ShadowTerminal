@@ -1,0 +1,45 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {run}=require('./_geospatial-k2-anbindung');
+run('K5c Geometrieeditor',async({p,f,click,ready,anfragen,bildAnfragen,wetterAnfragen})=>{
+ const snapshot=()=>p.evaluate(()=>({s:localStorage.getItem(STORAGE_KEY),p:localStorage.getItem(PROFIL_KEY),n:STATE.seq.log,z:PROFIL.zonen.length}));
+ const before=await snapshot();
+ await p.selectOption('#k-v2-form-wahl','rechteck');
+ await p.locator('#k-v2-form-editor').waitFor({state:'visible'});
+ await click([52.503,13.403]);await click([52.507,13.407]);
+ assert.equal(await p.locator('#k-v2-form-save').isEnabled(),true);
+ assert.deepEqual(await snapshot(),before,'draft only');
+ assert.equal(await p.evaluate(()=>KARTE_V2_DEV.adapter().hitTest(KARTE_V2_DEV.adapter().project([52.506,13.406]))?.id||null),null,'preview not a hit');
+ await p.click('#k-v2-form-undo');
+ assert.equal(await p.locator('#k-v2-form-save').isEnabled(),false);
+ await p.click('#k-v2-form-cancel');
+ assert.equal(await p.locator('#k-v2-form-editor').isVisible(),false);
+ assert.deepEqual(await snapshot(),before);
+ await p.selectOption('#k-v2-form-wahl','polygon');
+ for(const ll of [[52.503,13.403],[52.503,13.407],[52.507,13.407]]){
+  await p.fill('#k-v2-form-lat',String(ll[0]));await p.fill('#k-v2-form-lon',String(ll[1]));await p.click('#k-v2-form-hinzu');
+ }
+ assert.equal(await p.locator('#k-v2-form-save').isEnabled(),true);
+ assert.deepEqual(await snapshot(),before);
+ await p.click('#k-v2-form-save');
+ await p.waitForFunction(()=>PROFIL.v===2&&!VIEW.karte.formEditor);
+ await ready();
+ const z=await p.evaluate(()=>PROFIL.zonen.at(-1));
+ assert.equal(z.geometrie.typ,'polygon');assert.ok(!('r'in z));
+ assert.equal((await snapshot()).n,before.n+1);
+ assert.equal((await snapshot()).z,before.z+1);
+ await p.locator('#oz-geometrie').click();
+ await p.fill('#k-v2-form-lat','52.502');await p.fill('#k-v2-form-lon','13.402');await p.click('#k-v2-form-anwenden');
+ assert.equal(await p.locator('#k-v2-form-save').isEnabled(),true);
+ await p.click('#k-v2-form-save');
+ await p.waitForFunction(()=>!VIEW.karte.formEditor);
+ await ready();
+ assert.equal(await p.evaluate(id=>PROFIL.zonen.find(x=>x.id===id).geometrie.punkte.some(ll=>ll[0]===52.502&&ll[1]===13.402),z.id),true);
+ assert.equal((await snapshot()).n,before.n+2);
+ await p.evaluate(id=>{karteWaehlen(id,false);},f.zone);
+ await p.locator('#oz-geometrie').click();
+ await p.evaluate(id=>dispatch({type:'DOSSIER_SPERREN',id}),f.a);
+ assert.equal(await p.evaluate(()=>VIEW.karte.formEditor),null);
+ assert.equal(await p.locator('#k-v2-form-editor').isVisible(),false);
+ assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],[0,0,0]);
+}).catch(e=>{console.error(e);process.exitCode=1;});

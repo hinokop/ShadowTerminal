@@ -125,7 +125,7 @@
   function sync(modell){
     const c=kontext;if(!aktiv(c)||!c.a)return;
     const m=modell||karteRenderModell();
-    c.a.setData(m,{mess:VIEW.karte.messPts});
+    c.a.setData(m,{mess:VIEW.karte.messPts,entwurf:karteEntwurfVorschau()});
     c.a.setSelection(auswahl(m));legendeAktualisieren();werkzeugAnzeige();ui.sucheAktualisieren(m);ui.gruppeAktualisieren(m);
   }
   // VIEW.karte owns geographic center and scale; V2 keeps its orientation.
@@ -238,7 +238,7 @@
     if(t?.art==='gruppe'){
       // A bundle is a display construct, never a pin, placement or measurement target.
       const K=VIEW.karte;
-      if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen){meldung('Sammelmarker: Werkzeug beenden oder näher heranzoomen.');return;}
+      if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||K.formEditor){meldung('Sammelmarker: Werkzeug beenden oder näher heranzoomen.');return;}
       if(!c.a?.gruppe(t.gruppenKey))return;
       c.gruppenWahl={key:t.gruppenKey,seite:0};ui.gruppeAktualisieren(m,true);return;
     }
@@ -249,7 +249,7 @@
     const lon=e.ll[1], ll=[e.ll[0],lon>=-180&&lon<=180?lon:((lon%360+540)%360)-180];
     if(Math.abs(ll[0])>90)return;
     c.zielflug=null;
-    const K=VIEW.karte, werkzeug=K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen;
+    const K=VIEW.karte, werkzeug=K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||K.formEditor;
     karteKlickVerarbeiten({ll,markerId:t&&t.art==='marker'?t.id:null,markerKey:t&&t.art==='marker'?t.renderKey:null,
       zoneId:t&&t.art==='zone'?t.id:null,kanteId:t&&t.art==='verbindung'?t.id:null,mehr:!!e.mehr},karteRendererDatenAktualisieren);
     if(!werkzeug&&aktiv(c)){
@@ -517,7 +517,8 @@
       if(['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName)&&e.target.type!=='checkbox'&&e.target.type!=='radio')return;
       if(!voll&&!$('k-v2-panel')?.contains(e.target))return;
       const K=VIEW.karte;
-      if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen){
+      if(K.formEditor){e.preventDefault();e.stopPropagation();karteEntwurfAbbrechen();return;}
+      if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||K.formEditor){
         e.preventDefault();e.stopPropagation();
         K.pick=null;K.pinSetzen=false;K.zoneSetzen=false;K.zugriffSetzen=false;K.messen=false;K.messPts=[];
         if(!karteWerkzeugAktualisieren())renderModule();

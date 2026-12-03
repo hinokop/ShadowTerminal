@@ -43,6 +43,7 @@ function asKarteKameraGueltig(k) {
 function asAnwenden(s) {
   const uebersprungen = [];
   if (!s || typeof s !== 'object') return { ok: false, uebersprungen: uebersprungen };
+  if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
   if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.parkVerwerfen();
   if (typeof s.dossier === 'string' && s.dossier) {
     const e = entitaet(s.dossier);

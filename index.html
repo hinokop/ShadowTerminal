@@ -2971,6 +2971,7 @@ window.addEventListener('storage',function(ev){
    target v2 must use this path. Never fall back to the legacy dispatch
    after a denied or failed transaction. */
 async function profilImportExklusiv(quelle,datei){
+  if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
   const fehler=grund=>({ok:false,grund});
   const sitzung=()=>APP_BEREIT&&STATE&&!document.body.classList.contains('locked')&&!Zugang.beendet();
   if(!sitzung())return fehler('Keine aktive Sitzung');
@@ -3044,10 +3045,11 @@ async function profilImportExklusiv(quelle,datei){
 /* Request the exclusive lease only for an explicitly submitted geometry
    action. Preserve the detached request and exact current raw pair across
    the asynchronous upgrade. No hidden flush, no automatic retry. */
-async function zoneGeometrieExklusiv(a){
+async function zoneGeometrieExklusiv(a,nochAktuell=()=>true){
   const fehler=grund=>({ok:false,grund});
   if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
   if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v))return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
+  if(!nochAktuell())return fehler('Entwurf verworfen');
   if(K5_SCHREIBZUGRIFF.exklusiv)return zoneGeometrieDauerhaft(a);
   if(K5_SCHREIBZUGRIFF.modus!=='geteilt')return fehler('Exklusiver Profilzugriff nicht verfügbar');
   let auftrag,vor;
@@ -3083,6 +3085,7 @@ async function zoneGeometrieExklusiv(a){
       return fehler(Store.sperrgrund);
     }
   }catch(e){Store.sperren('Profilstand nach Schreibsperrenwechsel nicht lesbar');return fehler(Store.sperrgrund);}
+  if(!nochAktuell())return fehler('Entwurf verworfen');
   return zoneGeometrieDauerhaft(auftrag);
 }
 function zoneGeometrieDauerhaft(a) {
@@ -3193,6 +3196,7 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
 }
 /* opt.kontrolliert: ohne eigene Speicherung (Schritt 3); der Aufrufer übernimmt den geprüften Commit (dossierNotizDauerhaft) */
 function dispatch(action, opt) {
+  if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN'].includes(action.type)&&typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
   // Route both directions at the central boundary, including callers
   // other than the file picker. A controlled legacy dispatch cannot
   // bypass the v2 journal; its asynchronous result is explicit.
@@ -4196,7 +4200,7 @@ const RENDER = {
 };
 
 function renderModule() {
-  if (STATE.ui.modul !== 'karte' && VIEW.karte) { if (VIEW.karte.pick && VIEW.karte.pick.startsWith('X:')) VIEW.karte.pick = null; VIEW.karte.messen = false; VIEW.karte.pinSetzen = false; VIEW.karte.zoneSetzen = false; VIEW.karte.zugriffSetzen = false; VIEW.karte.mehr = []; VIEW.karte.mehrModus = false; VIEW.karte.messPts = []; if (VIEW.karte.spiel) { clearInterval(VIEW.karte.spiel); VIEW.karte.spiel = null; } }
+  if (STATE.ui.modul !== 'karte' && VIEW.karte) { if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen(); if (VIEW.karte.pick && VIEW.karte.pick.startsWith('X:')) VIEW.karte.pick = null; VIEW.karte.messen = false; VIEW.karte.pinSetzen = false; VIEW.karte.zoneSetzen = false; VIEW.karte.zugriffSetzen = false; VIEW.karte.mehr = []; VIEW.karte.mehrModus = false; VIEW.karte.messPts = []; if (VIEW.karte.spiel) { clearInterval(VIEW.karte.spiel); VIEW.karte.spiel = null; } }
   const m = ARBEITSMODULE.find(function (x) { return x.id === STATE.ui.modul; }) || ARBEITSMODULE[0];   /* Phase 5b8: nur Arbeitsmodule haben Renderer */
   const main = $('main'), act = document.activeElement;
   let halten = null;
@@ -4279,6 +4283,7 @@ function meldung(text) {
 
 /* leicht = true: Modulbereich bleibt stehen, nur die Änderungszeitstempel der Freitextfelder werden nachgeführt */
 function render(leicht) {
+  if(VIEW.karte?.formEditor&&typeof karteEntwurfAktuell==='function')karteEntwurfAktuell();
   renderBanner(); renderHeader(); renderNav();
   if (leicht) {
     document.querySelectorAll('[data-geaendert]').forEach(function (e) { e.textContent = fmtZ(STATE.agent[e.getAttribute('data-geaendert') + 'Geaendert']); });
@@ -4694,6 +4699,7 @@ const Zugang = (function () {
     if (!APP_BEREIT || document.body.classList.contains('locked')) return;
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
     document.body.classList.add('locked');
+    if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
     if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.unmount();
     Leiste.relais(0);
     wieder = true;
