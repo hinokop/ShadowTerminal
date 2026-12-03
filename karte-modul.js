@@ -666,6 +666,20 @@ function karteZonenPfad(zn, P) {
   for(const [x,y] of xy){xmin=Math.min(xmin,x);ymin=Math.min(ymin,y);xmax=Math.max(xmax,x);ymax=Math.max(ymax,y);}
   return {d:xy.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' ')+' Z', xmin,ymin,xmax,ymax, ll:[geo.ll[0],geo.ll[1]+shift], typ:geo.geometrie.typ};
 }
+/* Detached preview contract; never insert draft geometry into the
+   authorized object model or attach data-id / hit classes. */
+function karteEntwurfSVG(v,P) {
+  if(!v)return null;
+  const kinder=[],pfad=v.form&&karteZonenPfad(v.form,P);
+  if(pfad)kinder.push(s('path',{d:pfad.d,fill:'#75d9e8','fill-opacity':.14,stroke:'#75d9e8','stroke-width':2,'stroke-dasharray':'4 4'}));
+  const max=KARTE_GEOMETRIE.grenzen;
+  for(const ll of (Array.isArray(v.punkte)?v.punkte:[]).slice(0,max.MAXPTS)){
+    if(!Array.isArray(ll)||ll.length!==2||!ll.every(Number.isFinite)||Math.abs(ll[0])>max.MAXLAT||Math.abs(ll[1])>180)continue;
+    const lon=ll[1]+360*Math.round((P.lon(KW/2)-ll[1])/360);
+    kinder.push(s('circle',{cx:P.px(lon),cy:P.py(ll[0]),r:5,fill:'#75d9e8',stroke:'#101820','stroke-width':2}));
+  }
+  return s('g',{class:'k-entwurf',style:'pointer-events:none'},...kinder);
+}
 function zeichneKarte(svg, renderModell) {
   const K = VIEW.karte, P = karteProj(), Z = K.ebenen, zm = K.zoom;
   const vb = { lonMin: P.lon(0), lonMax: P.lon(KW), latMin: P.lat(KH), latMax: P.lat(0) };
@@ -859,6 +873,7 @@ function zeichneKarte(svg, renderModell) {
     }
     q.forEach(function (p) { kids.push(s('circle', { cx: p[0], cy: p[1], r: 4, class: 'k-mess-p' })); });
   }
+  const entwurf=karteEntwurfSVG(renderModell?.entwurf,P);if(entwurf)kids.push(entwurf);
   /* Maßstab, Quellenangabe, Rahmen */
   const kmProPx = 40075.017 * Math.cos(K.lat * DEG) / P.Wd, km = karteSchritt([0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000], 90, 1 / kmProPx), len = km / kmProPx;
   kids.push(s('line', { x1: 16, y1: KH - 18, x2: 16 + len, y2: KH - 18, class: 'k-mass' }), s('text', { x: 16, y: KH - 24, class: 'k-text' }, km < 1 ? Math.round(km * 1000) + ' m' : km + ' km'));

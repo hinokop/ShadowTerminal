@@ -3,7 +3,7 @@
 (function(root){
   'use strict';
   const G=typeof module!=='undefined'&&module.exports?require('./karte-geometrie'):root.KARTE_GEOMETRIE;
-  const P='shadow-v2-', ids={punkte:P+'punkte',zonen:P+'zonen',kanten:P+'kanten',mess:P+'mess',unsicherheit:P+'unsicherheit',leit:P+'leit',gruppen:P+'gruppen'};
+  const P='shadow-v2-', ids={punkte:P+'punkte',zonen:P+'zonen',kanten:P+'kanten',mess:P+'mess',unsicherheit:P+'unsicherheit',leit:P+'leit',gruppen:P+'gruppen',entwurf:P+'entwurf'};
   const farben={pin:'#2e9d4f',sichtung:'#d13b2f',person:'#2f7fd1',org:'#7a4fc9',ort:'#8e5bd6',ausgang:'#2e9d4f',standort:'#0f8a8a',zugriff:'#e08a00'};
   const linienfarben=Object.freeze({zone:'#e08a00',kante:'#879fb6',unsicherheit:farben.sichtung,auswahl:'#ffe66a',mess:'#fff'});
   // K3d-2: shared local symbol vocabulary, independent of provider sprites.
@@ -116,7 +116,15 @@
     const mp=arr(o.mess).slice(0,2).filter(gueltig);
     mp.forEach(ll=>mess.push({type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(ll)}}));
     if(mp.length===2)mess.push({type:'Feature',properties:{},geometry:linie(mp[0],mp[1])});
-    return {quellen:{punkte:fc(punkte),zonen:fc(flaechen),kanten:fc(verbindungen),mess:fc(mess),unsicherheit:fc(unsicherheit),leit:fc([]),gruppen:fc([])},treffer};
+    const entwurf=[];
+    const v=o.entwurf;
+    if(v&&G){
+      const n=v.form?G.normalisieren(v.form):null;
+      if(n?.ok)entwurf.push({type:'Feature',properties:{},geometry:G.ring(n.geometrie)});
+      for(const ll of arr(v.punkte).slice(0,G.grenzen.MAXPTS).filter(gueltig))
+        entwurf.push({type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(ll)}});
+    }
+    return {quellen:{punkte:fc(punkte),zonen:fc(flaechen),kanten:fc(verbindungen),mess:fc(mess),unsicherheit:fc(unsicherheit),leit:fc([]),gruppen:fc([]),entwurf:fc(entwurf)},treffer};
   }
   // Fixed local bitmap labels: no glyph service, no dynamic sprite cache.
   // Exact counts are in the accessible member list; large badges use bands.
@@ -297,6 +305,9 @@
     {id:P+'kante',type:'line',source:ids.kanten,paint:{'line-color':linienfarben.kante,'line-width':3}},
     {id:P+'mess-line',type:'line',source:ids.mess,filter:['==',['geometry-type'],'LineString'],paint:{'line-color':linienfarben.mess,'line-width':3}},
     {id:P+'mess-point',type:'circle',source:ids.mess,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':5,'circle-color':linienfarben.mess,'circle-stroke-width':2,'circle-stroke-color':'#101820'}},
+    {id:P+'entwurf-fill',type:'fill',source:ids.entwurf,filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':'#75d9e8','fill-opacity':.14}},
+    {id:P+'entwurf-line',type:'line',source:ids.entwurf,filter:['==',['geometry-type'],'Polygon'],paint:{'line-color':'#75d9e8','line-width':2,'line-dasharray':[2,2]}},
+    {id:P+'entwurf-punkt',type:'circle',source:ids.entwurf,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':5,'circle-color':'#75d9e8','circle-stroke-width':2,'circle-stroke-color':'#101820'}},
     {id:P+'auswahl-zone',type:'line',source:ids.zonen,filter:['==',['get','renderKey'],''],paint:{'line-color':linienfarben.auswahl,'line-width':4}},
     {id:P+'auswahl-kante',type:'line',source:ids.kanten,filter:['==',['get','renderKey'],''],paint:{'line-color':linienfarben.auswahl,'line-width':5}},
     {id:P+'leit-kontur',type:'line',source:ids.leit,filter:['==',['geometry-type'],'LineString'],paint:{'line-color':'#101820','line-width':3,'line-opacity':.8}},
