@@ -257,5 +257,64 @@
    return r.ok?{...r,id:plan.id,zustand:st,profil:plan.profil}:r;
   }catch(e){return fail('Zonenaktion konnte nicht vorbereitet werden');}
  }
- return Object.freeze({vorbereiten,laden,v1Sichern,transaktion,wiederanlauf,zoneRevision,zoneVorbereiten,zoneTransaktion});
+ // Detached zone-only import plan. The full profile import must first
+ // resolve dossier and observation IDs, then pass those mappings here.
+ // No live globals, no persistence, no mutation of either input.
+ function zonenImportPlan(lokal,quelle,{dossierZuordnen=()=>null,unterlageZuordnen=()=>null}={}){
+  const A=vorbereiten(lokal,{v2:true}),B=vorbereiten(quelle,{v2:true});
+  if(!A.ok)return A;if(!B.ok)return B;
+  if(typeof dossierZuordnen!=='function'||typeof unterlageZuordnen!=='function')return fail('Importabbildung ungültig');
+  const q=A.profil,eing=B.profil.zonen||[];
+  if(!object(q.seq))return fail('Lokaler Zonenzähler fehlt');
+  const a=q.seq.zone===undefined?0:q.seq.zone,b=B.profil.seq?.zone===undefined?0:B.profil.seq.zone;
+  const maxId=999999999999999;
+  if(![a,b].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=maxId))return fail('Zonenzähler ungültig');
+  q.zonen=q.zonen||[];
+  const nummer=x=>object(x)&&idOk(x)?Number(x.id.slice(3)):0;
+  let max=Math.max(a,b);
+  for(const z of q.zonen.concat(eing))max=Math.max(max,nummer(z));
+  let neuAnzahl=0,konflikte=0,doppelt=0,verworfen=0;
+  const abbildung=[];
+  const inhalt=z=>{const c={...z};for(const k of ['id','name','importVon','importName'])delete c[k];return c;};
+  // Canonical comparisons for new shapes; existing circle comparisons
+  // deliberately retain the original legacy JSON/order semantics.
+  const gleich=(x,y)=>neu(x)||neu(y)?kanon(x)===kanon(y):JSON.stringify(x)===JSON.stringify(y);
+  try{
+   for(const x0 of eing){
+    // Preserve the established incoming circle eligibility contract.
+    // New shapes already have a derived, finite reference from preflight.
+    if(!object(x0)||typeof x0.id!=='string'||!Array.isArray(x0.ll)||x0.ll.length!==2||!x0.ll.every(v=>isFinite(v)))continue;
+    const x=kopie(x0),v0=verworfen;
+    if(x.dossier){
+     const id=dossierZuordnen(x.dossier);
+     if(typeof id==='string'&&id)x.dossier=id;
+     else{delete x.dossier;verworfen++;}
+    }
+    const u0=Array.isArray(x.unterlagen)?x.unterlagen:[];
+    x.unterlagen=Array.from(new Set(u0.map(unterlageZuordnen).filter(u=>typeof u==='string'&&u)));
+    verworfen+=u0.length-x.unterlagen.length;
+    const hits=q.zonen.filter(y=>object(y)&&y.id===x.id);
+    let id=x.id;
+    if(!hits.length){q.zonen.push(x);neuAnzahl++;}
+    else if(hits.length===1&&gleich(hits[0],x)){doppelt++;verworfen=v0;}
+    else{
+     const bereits=q.zonen.find(y=>object(y)&&y.importVon===x.id&&y.importName===(x.name||'Zone')&&gleich(inhalt(y),inhalt(x)));
+     if(bereits){id=bereits.id;doppelt++;verworfen=v0;}
+     else{
+      if(max>=maxId)return fail('Zonenzähler erschöpft');
+      id='ZO-'+String(++max).padStart(3,'0');
+      q.zonen.push({...x,id,name:(x.name||'Zone')+' (Import '+x.id+')',importVon:x.id,importName:x.name||'Zone'});
+      konflikte++;
+     }
+    }
+    abbildung.push({von:x0.id,nach:id});
+   }
+   q.seq.zone=max;
+   // A v2 source with only legacy circles does not force local migration.
+   if(q.zonen.some(neu))q.v=2;
+   const fertig=vorbereiten(q,{v2:true});if(!fertig.ok)return fertig;
+   return {ok:true,profil:fertig.profil,neu:neuAnzahl,konflikte,doppelt,verworfen,abbildung};
+  }catch(e){return fail('Zonenimport konnte nicht vorbereitet werden');}
+ }
+ return Object.freeze({vorbereiten,laden,v1Sichern,transaktion,wiederanlauf,zoneRevision,zoneVorbereiten,zoneTransaktion,zonenImportPlan});
 });

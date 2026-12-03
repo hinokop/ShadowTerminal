@@ -138,4 +138,34 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  s=txStore({...entries,[key]:JSON.stringify({...ap,gesperrt:['P-001']})});check(!P.zoneTransaktion(s,stateKey,av,edit,{zeit,zustandGueltig:valid}).ok,'stale raw pair blocked');equal(s.writes,[],'stale action no writes');
  s=txStore(entries);check(!P.zoneTransaktion(s,stateKey,av,edit,{zeit,zustandGueltig:()=>false}).ok,'state schema rejected');equal(s.writes,[],'invalid state no writes');
  equal(JSON.stringify(ap),av.profil,'original profile unchanged after all actions');
+ // Canonical, detached import plan before any full-profile mutation.
+ const lp={v:1,seq:{zone:9},zonen:[{id:'ZO-004',name:'Altzone',ll:[52,13],r:200,unterlagen:[]},{id:'ZO-008',name:'Unverändert',ll:[52,13],r:'200'}],eigene:[]};
+ const shape={...neu,name:'Flächenprobe',dossier:'P-001',unterlagen:['B-001','B-002','B-003']};
+ const src={v:2,seq:{zone:12},zonen:[shape],eigene:[]};
+ const lraw=JSON.stringify(lp),sraw=JSON.stringify(src);
+ const map={dossierZuordnen:id=>id==='P-001'?'P-010':null,unterlageZuordnen:id=>id==='B-003'?null:'B-010'};
+ let imp=P.zonenImportPlan(lp,src,map);
+ check(imp.ok,'detached v2 import plan');equal(imp.profil.v,2,'first imported area stages v2');
+ equal(imp.profil.zonen.slice(0,2),lp.zonen,'existing circles exactly retained');
+ equal(imp.konflikte,1,'circle/area ID conflict');equal(imp.profil.seq.zone,13,'reserve all incoming and local IDs');
+ equal(imp.abbildung,[{von:'ZO-004',nach:'ZO-013'}],'stable remapping');
+ const imported=imp.profil.zonen[2];equal(imported.dossier,'P-010','mapped dossier');equal(imported.unterlagen,['B-010'],'mapped and deduplicated observations');
+ equal(imp.verworfen,2,'lost/duplicate references counted');check(!('r' in imported),'no invented radius');
+ check(G.enthaelt(imported.geometrie,imported.ll),'derived reference point');
+ const rotated={...src,zonen:[{...shape,ll:[0,0],geometrie:{...shape.geometrie,punkte:shape.geometrie.punkte.slice(1).concat(shape.geometrie.punkte.slice(0,1))}}]};
+ const repeat=P.zonenImportPlan(imp.profil,rotated,map);
+ check(repeat.ok,'canonical repeat');equal(repeat.doppelt,1,'rotated ring same import');equal(repeat.profil,imp.profil,'repeat no additional copy');
+ equal(repeat.abbildung,imp.abbildung,'repeat same remapping');
+ const renamed=P.zonenImportPlan(imp.profil,{...src,zonen:[{...shape,name:'Andere Bezeichnung'}]},map);
+ check(renamed.ok&&renamed.konflikte===1,'renamed source is separate revision');
+ equal(renamed.profil.zonen.at(-1).id,'ZO-014','new name receives fresh monotone ID');
+ const onlyCircles=P.zonenImportPlan(lp,{v:2,zonen:[],seq:{zone:10}},map);
+ check(onlyCircles.ok&&onlyCircles.profil.v===1,'empty v2 source does not migrate v1');
+ const existingV2=P.zonenImportPlan({...lp,v:2},{v:1,zonen:[]},map);
+ check(existingV2.ok&&existingV2.profil.v===2,'no local version downgrade');
+ for(const bad of [{...src,v:1},{...src,zonen:[{...shape,r:200}]},{...src,zonen:[shape,shape]},{...src,seq:{zone:1000000000000000}},{...src,seq:{zone:999999999999999}}]){
+  const raw=JSON.stringify(bad);check(!P.zonenImportPlan(lp,bad,map).ok,'invalid or exhausted candidate rejected');equal(JSON.stringify(bad),raw,'invalid source unchanged');
+ }
+ check(!P.zonenImportPlan(lp,src,{...map,dossierZuordnen:()=>{throw Error('mapping');}}).ok,'failed mapping atomic');
+ equal(JSON.stringify(lp),lraw,'local input unchanged');equal(JSON.stringify(src),sraw,'source input unchanged');
  console.log('OK: K5 Profilvertrag '+n+' assertions');

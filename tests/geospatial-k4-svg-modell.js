@@ -36,6 +36,12 @@ run('N1b SVG-Modellvertrag',async({p,f,ready,anfragen,bildAnfragen,wetterAnfrage
         return group?.querySelector('.k-zone-fl')?.getAttribute('d')===p&&group?.querySelector('.k-zone-hit')?.getAttribute('d')===p;
       });
       const invalid=!model.zonen.some(z=>z.id===f[2].id)&&![...document.querySelectorAll('.k-zone')].some(x=>x.getAttribute('data-id')===f[2].id);
+      const frame=karte3dDaten(model);
+      const frameExact=f.slice(0,2).every(z=>{
+        const x=frame.zonen.find(y=>y.id===z.id),n=G.normalisieren(z);
+        return x?.profil===true&&!('r' in x)&&!('dossier' in x)&&!('notiz' in x)&&
+          JSON.stringify(x.geometrie)===JSON.stringify(n.geometrie)&&JSON.stringify(x.ll)===JSON.stringify(n.ll);
+      })&&!frame.zonen.some(x=>x.id===f[2].id);
       const intact=JSON.stringify(model)===snapshot;
       model.zonen.find(z=>z.id===f[0].id).geometrie.ecken[0][0]=0;
       const detached=JSON.stringify(PROFIL.zonen)===before;
@@ -51,9 +57,9 @@ run('N1b SVG-Modellvertrag',async({p,f,ready,anfragen,bildAnfragen,wetterAnfrage
       Object.assign(K,oldCamera);
       K.ebenen.zonen=false;
       const filtered=!karteRenderModell().zonen.length;
-      return {exact,invalid,intact,detached,filtered,text,warning,fits};
+      return {exact,invalid,intact,detached,filtered,text,warning,fits,frameExact};
     }finally{PROFIL.zonen=old;K.ebenen.zonen=oldLayer;zeichneKarte($('k-svg'));}
   });
-  assert.deepEqual(shapes,{exact:true,invalid:true,intact:true,detached:true,filtered:true,text:true,warning:true,fits:true});
+  assert.deepEqual(shapes,{exact:true,invalid:true,intact:true,detached:true,filtered:true,text:true,warning:true,fits:true,frameExact:true});
   assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],[0,0,0]);
 },{vergleich:true}).catch(e=>{console.error(e);process.exitCode=1;});
