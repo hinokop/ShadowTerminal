@@ -73,6 +73,28 @@ const {APP_STANDARD}=require('./_pfad');
    return {memory:JSON.stringify([STATE,PROFIL])===before,state:__roh(STORAGE_KEY)===state,profil:__roh(PROFIL_KEY)===profil};
   },futureV1);
   assert.deepEqual(rejected,{memory:true,state:true,profil:true},'incompatible import before mutation');
+  // Prepare the entire candidate (dossier, research, note, geometry,
+  // protocol and mirror) on detached snapshots; neither success nor failure
+  // may publish to live application state or write the primary pair.
+  const staged=await p.evaluate(()=>{
+    const before={zustand:__roh(STORAGE_KEY),profil:__roh(PROFIL_KEY)};
+    const live=JSON.stringify([STATE,PROFIL,SCENARIO.entitaeten,SCENARIO.standard.dossiers]);
+    const oldMap=rchProfilZusammenfuehren.abbildung;
+    const t='2026-12-03T12:00:00.000Z';
+    const incoming={v:2,eigene:[],eigeneKanten:[],seq:{zone:900},
+      profiltexte:{notizen:{text:'K5 Importprobe',t}},
+      recherche:{faelle:[{id:'F-901',titel:'K5 Importfall'}],quellen:[{id:'Q-901',fall:'F-901'}],fassungen:[{id:'V-901',quelle:'Q-901'}],beobachtungen:[{id:'B-901',fassung:'V-901',dossiers:['P-0003']}],aussagen:[]},
+      zonen:[{id:'ZO-900',name:'K5 Importfläche',dossier:'P-0003',unterlagen:['B-901'],geometrie:{v:1,typ:'rechteck',ecken:[[52.51,13.41],[52.5,13.4]]}}]};
+    const source=JSON.stringify(incoming);
+    const p0=profilImportVorbereiten(before,incoming,'k5.json',{v2:true,zeit:t});
+    const v1=profilImportVorbereiten(before,incoming,'k5.json',{zeit:t});
+    const invalid=profilImportVorbereiten(before,{...incoming,zonen:[{...incoming.zonen[0],r:200}]},'bad.json',{v2:true,zeit:t});
+    const malformed=profilImportVorbereiten(before,{...incoming,aenderungen:{'P-0003':null},recherche:{...incoming.recherche,beobachtungen:[null]}},'bad2.json',{v2:true,zeit:t});
+    const z=p0.profil?.zonen.find(z=>z.id==='ZO-900');
+    const again=p0.ok?profilImportVorbereiten(p0.nach,incoming,'k5.json',{v2:true,zeit:t}):null;
+    return {ok:p0.ok,version:p0.profil?.v,zone:!!z&&!('r'in z)&&z.dossier==='P-0003'&&z.unterlagen.length===1&&p0.profil.recherche.beobachtungen.some(b=>b.id===z.unterlagen[0]),old:p0.profil?.zonen.some(z=>z.name==='K5 Altprobe'&&z.r===200),log:p0.zustand?.seq.log===STATE.seq.log+1&&p0.zustand.log.at(-1).aktion==='Profil geladen',repeat:again?.ok&&again.profil.zonen.filter(z=>z.name==='K5 Importfläche').length===1,notes:p0.profil?.profiltexte.notizen.text==='K5 Importprobe'||p0.profil?.profiltexte.notizen.verdraengt.some(x=>x.text==='K5 Importprobe'),gated:!v1.ok,invalid:!invalid.ok,malformed:!malformed.ok,source:JSON.stringify(incoming)===source,live:JSON.stringify([STATE,PROFIL,SCENARIO.entitaeten,SCENARIO.standard.dossiers])===live&&rchProfilZusammenfuehren.abbildung===oldMap,raw:before.zustand===__roh(STORAGE_KEY)&&before.profil===__roh(PROFIL_KEY)};
+  });
+  assert.deepEqual(staged,{ok:true,version:2,zone:true,old:true,log:true,repeat:true,notes:true,gated:true,invalid:true,malformed:true,source:true,live:true,raw:true});
   // Inject the exact raw journal at the real parameterless start.
   const journalKey='fieldterminal.v1.geometrie-transaktion';
   const vor={zustand:base.state,profil:base.profil};
