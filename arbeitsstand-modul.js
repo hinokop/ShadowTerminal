@@ -44,6 +44,7 @@ function asAnwenden(s) {
   const uebersprungen = [];
   if (!s || typeof s !== 'object') return { ok: false, uebersprungen: uebersprungen };
   if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
+  if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen();
   if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.parkVerwerfen();
   if (typeof s.dossier === 'string' && s.dossier) {
     const e = entitaet(s.dossier);

@@ -56,4 +56,33 @@ ck(R.daten(model,{messung:invalid}).quellen.mess.features.every(f=>f.geometry.ty
  ck(!draw(invalid,P).children.some(n=>n.attrs.d?.endsWith(' Z')),'SVG no invalid fill');
  eq(draw(null,P),null,'SVG clear');
 }
+{
+ const fs=require('node:fs'),path=require('node:path');
+ const src=fs.readFileSync(path.join(__dirname,'..','karte-modul.js'),'utf8'),start=src.indexOf('function karteMessungVerwerfen('),end=src.indexOf('function karteMessungWahl(',start);
+ ck(start>=0&&end>start,'controller found');
+ // Actual controller uses marker registry and immutable kernel; fake only UI and session boundaries.
+ const K={},VIEW={karte:K},STATE={ui:{modul:'karte'}};
+ let locked=false,markers=[{id:'SI-001',key:'A',ll:[52,13]},{id:'SI-001',key:'B',ll:[53,14]}];
+ const factory=new Function('VIEW','STATE','APP_BEREIT','document','Zugang','K5_FREMDSTAND','KARTE_MESSUNG','karteMarker','karteMarkerFinden','karteMarkerSchluessel','karteEntwurfVerwerfen','karteWerkzeugAktualisieren','renderModule','karteMessungAnzeige','karteRendererDatenAktualisieren',src.slice(start,end)+';return {karteMessungStart,karteMessungAktuell,karteMessungAktiv,karteMessungKlick,karteMessungAktion,karteMessungVerwerfen};');
+ const find=(id,key,list=markers)=>{const a=list.filter(m=>m.id===id&&(!key||m.key===key));return a.length===1?a[0]:null;};
+ const api=factory(VIEW,STATE,true,{body:{classList:{contains:()=>locked}}},{beendet:()=>false},false,M,()=>markers,find,m=>m.key,()=>{K.formEditor=null;},()=>true,()=>{},()=>{},()=>{});
+ ck(api.karteMessungStart('strecke'),'start');let e=K.messErweitert;
+ ck(!api.karteMessungKlick(e,{markerId:'SI-001',ll:[0,0]}),'ambiguous snap not free point');
+ eq(e.messung.punkte,[],'no stale point');
+ ck(api.karteMessungKlick(e,{markerId:'SI-001',markerKey:'A',ll:[0,0]}),'identity snap');
+ eq(e.messung.punkte,[[52,13]],'true position');
+ ck(api.karteMessungKlick(e,{ll:[52.01,13.01]}),'free point');
+ ck(api.karteMessungAktion(e,'fertig')&&!api.karteMessungAktiv(),'finish');
+ ck(!api.karteMessungKlick(e,{ll:[52.02,13.02]}),'finished no append');
+ ck(api.karteMessungAktion(e,'zurueck')&&api.karteMessungAktiv(),'undo reopens');
+ eq(e.refs,[{id:'SI-001',key:'A'}],'undo aligned provenance');
+ markers=markers.slice(1);eq(api.karteMessungAktuell(),null,'revoked exact marker, same number remains');
+ ck(!api.karteMessungAktion(e,'loeschen'),'stale callback');
+ ck(api.karteMessungStart('koordinaten'),'new mode');e=K.messErweitert;
+ ck(api.karteMessungKlick(e,{markerId:'SI-001',markerKey:'B',ll:[0,0]}),'snap B');
+ markers=[{...markers[0],ll:[53,14.01]}];eq(api.karteMessungAktuell(),null,'position changed');
+ ck(api.karteMessungStart('koordinaten'),'start free');e=K.messErweitert;ck(api.karteMessungKlick(e,{ll:[1,1]}),'free');
+ locked=true;eq(api.karteMessungAktuell(),null,'session lock');locked=false;
+ ck(api.karteMessungStart('radius'),'restart');STATE.ui.modul='dossier';eq(api.karteMessungAktuell(),null,'module exit');
+}
 console.log('OK: K5d Messvertrag '+n+' assertions');

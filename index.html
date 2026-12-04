@@ -2958,8 +2958,8 @@ let K5_FREMDSTAND = false;
 window.addEventListener('storage',function(ev){
   if(ev.storageArea===window.localStorage&&(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion')){
     K5_FREMDSTAND=true;
-    if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&VIEW.karte?.formEditor){
-      karteEntwurfVerwerfen();
+    if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&(VIEW.karte?.formEditor||VIEW.karte?.messErweitert)){
+      karteEntwurfVerwerfen();karteMessungVerwerfen();karteMessungAnzeige();
       if(STATE.ui.modul==='karte'&&!document.body.classList.contains('locked'))karteEntwurfAktualisieren();
     }
     // Ordinary v1 changes still coexist as before; an exclusive owner,
@@ -3201,7 +3201,7 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
 }
 /* opt.kontrolliert: ohne eigene Speicherung (Schritt 3); der Aufrufer übernimmt den geprüften Commit (dossierNotizDauerhaft) */
 function dispatch(action, opt) {
-  if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN'].includes(action.type)&&typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
+  if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN','KARTE_BEREINIGEN'].includes(action.type)&&typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
   // Route both directions at the central boundary, including callers
   // other than the file picker. A controlled legacy dispatch cannot
   // bypass the v2 journal; its asynchronous result is explicit.
@@ -4205,7 +4205,7 @@ const RENDER = {
 };
 
 function renderModule() {
-  if (STATE.ui.modul !== 'karte' && VIEW.karte) { if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen(); if (VIEW.karte.pick && VIEW.karte.pick.startsWith('X:')) VIEW.karte.pick = null; VIEW.karte.messen = false; VIEW.karte.pinSetzen = false; VIEW.karte.zoneSetzen = false; VIEW.karte.zugriffSetzen = false; VIEW.karte.mehr = []; VIEW.karte.mehrModus = false; VIEW.karte.messPts = []; if (VIEW.karte.spiel) { clearInterval(VIEW.karte.spiel); VIEW.karte.spiel = null; } }
+  if (STATE.ui.modul !== 'karte' && VIEW.karte) { if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen(); if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen(); if (VIEW.karte.pick && VIEW.karte.pick.startsWith('X:')) VIEW.karte.pick = null; VIEW.karte.messen = false; VIEW.karte.pinSetzen = false; VIEW.karte.zoneSetzen = false; VIEW.karte.zugriffSetzen = false; VIEW.karte.mehr = []; VIEW.karte.mehrModus = false; VIEW.karte.messPts = []; if (VIEW.karte.spiel) { clearInterval(VIEW.karte.spiel); VIEW.karte.spiel = null; } }
   const m = ARBEITSMODULE.find(function (x) { return x.id === STATE.ui.modul; }) || ARBEITSMODULE[0];   /* Phase 5b8: nur Arbeitsmodule haben Renderer */
   const main = $('main'), act = document.activeElement;
   let halten = null;
@@ -4288,6 +4288,7 @@ function meldung(text) {
 
 /* leicht = true: Modulbereich bleibt stehen, nur die Änderungszeitstempel der Freitextfelder werden nachgeführt */
 function render(leicht) {
+  if(VIEW.karte?.messErweitert&&typeof karteMessungAktuell==='function'&&!karteMessungAktuell()&&STATE.ui.modul==='karte'&&!document.body.classList.contains('locked'))karteMessungAktualisieren();
   if(VIEW.karte?.formEditor&&typeof karteEntwurfAktuell==='function'&&!karteEntwurfAktuell()&&STATE.ui.modul==='karte'&&!document.body.classList.contains('locked'))karteEntwurfAktualisieren();
   renderBanner(); renderHeader(); renderNav();
   if (leicht) {
@@ -4705,6 +4706,7 @@ const Zugang = (function () {
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
     document.body.classList.add('locked');
     if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
+    if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen();
     if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.unmount();
     Leiste.relais(0);
     wieder = true;
