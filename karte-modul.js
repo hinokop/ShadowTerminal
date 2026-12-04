@@ -1714,6 +1714,7 @@ function eigeneZonePopup(zn, fertig) {
   const unterlageText = function (id) {
     const z = typeof rchZuBeobachtung === 'function' ? rchZuBeobachtung(id) : null;
     if (!z) return id + ' (nicht mehr vorhanden)';
+    if((z.b.dossiers||[]).some(id=>dossierGesperrt(entitaet(id))))return 'Unterlage nicht verfügbar';
     const titel = (z.f && z.f.dateiname) || kuerzen(String(z.b.zitat || '').replace(/\s+/g, ' '), 40) || (z.q && z.q.herkunft) || id, ft = z.b.fundstelle && z.b.fundstelle.typ && typeof rchFundstelleText === 'function' ? ', ' + rchFundstelleText(z.b.fundstelle) : '';
     return titel + (z.fall ? ' (' + kuerzen(z.fall.titel || z.fall.id, 30) + ft + ')' : '');
   };
@@ -1736,6 +1737,8 @@ function eigeneZonePopup(zn, fertig) {
     h('p', { class: 'k-pop-meta', id: 'oz-stand-text' }, 'Stand: ' + fmtZ(zn.stand || zn.t) + (zn.standBemerkung ? ' · ' + zn.standBemerkung : '') + '. Der Stand hält fest, wann Sie die Zone zuletzt selbst geprüft haben; er löst keine Meldung aus.'),
     h('div', { class: 'k-pop-form' }, h('label', { for: 'oz-bem' }, 'Bemerkung zur Prüfung'), h('input', { type: 'text', id: 'oz-bem', maxlength: '300', placeholder: 'optional', value: VIEW.draft['oz-bem-' + zn.id] || '', oninput: function (ev) { VIEW.draft['oz-bem-' + zn.id] = ev.target.value; } })),
     (zn.unterlagen || []).length ? h('ul', { class: 'k-pop-meta', id: 'oz-unterlagen' }, zn.unterlagen.map(function (u) {
+      const z=typeof rchZuBeobachtung==='function'?rchZuBeobachtung(u):null;
+      if(z&&(z.b.dossiers||[]).some(id=>dossierGesperrt(entitaet(id))))return h('li',null,'Unterlage nicht verfügbar');
       return h('li', null, unterlageText(u) + ' ', h('button', { type: 'button', class: 'link', 'data-oz-los': u, onclick: function () { dispatch({ type: 'OZONE_UNTERLAGE', id: zn.id, unterlage: u, op: 'loesen' }); } }, 'lösen'));
     })) : h('p', { class: 'k-pop-meta' }, 'Keine Unterlage verknüpft.'),
     frei.length ? h('details', { id: 'oz-unt-details' },
@@ -2618,8 +2621,10 @@ function kartenProtokollAnsicht() {
   const P = PROFIL.kartenProtokoll, K = VIEW.karte, filter = KP_ARTEN.indexOf(K.kpFilter) >= 0 ? K.kpFilter : '';
   kpAufraeumen();
   /* Anzeigename: aktueller Name des Objekts, solange es besteht, sonst der beim Eintrag festgehaltene */
-  const objName = function (x) { const z = (PROFIL.zonen || []).find(function (y) { return y.id === x.objekt; }), pn = (PROFIL.pins || []).find(function (y) { return y.id === x.objekt; }); return pinGesperrt(pn) ? x.objekt : (z || pn || {}).name || x.objektName || x.objekt; };
-  const gesperrt = function (x) { return pinGesperrt((PROFIL.pins || []).find(function (y) { return y.id === x.objekt; })); };   /* Pin eines gesperrten Dossiers: nur Kennung, keine Einzelheiten (Name, Position) */
+  const gesperrt = function (x) {
+    return pinGesperrt((PROFIL.pins||[]).find(y=>y.id===x.objekt))||zoneGesperrt((PROFIL.zonen||[]).find(y=>y.id===x.objekt));
+  };
+  const objName = function (x) { const z = (PROFIL.zonen || []).find(function (y) { return y.id === x.objekt; }), pn = (PROFIL.pins || []).find(function (y) { return y.id === x.objekt; }); return gesperrt(x) ? x.objekt : (z || pn || {}).name || x.objektName || x.objekt; };
   const objekte = {}; P.eintraege.forEach(function (x) { if (x.objekt) objekte[x.objekt] = objName(x); });
   const objFilter = K.kpObjekt && objekte[K.kpObjekt] ? K.kpObjekt : '';
   const liste = P.eintraege.filter(function (x) { return (!filter || x.art === filter) && (!objFilter || x.objekt === objFilter); }).slice().sort(function (a, b) { return Date.parse(b.t) - Date.parse(a.t); });

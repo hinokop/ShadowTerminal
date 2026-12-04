@@ -250,6 +250,21 @@ function rchUnterlageZeigen(id) {
   ziel.focus({ preventScroll: true });
   ziel.scrollIntoView({ block: 'center', inline: 'nearest' });
 }
+/* Shared, live map backlinks for a research observation. A link is
+   derived from the profile, never a new relationship in the case file.
+   Do not disclose a locked zone via an otherwise readable observation. */
+function rchZonenZuUnterlage(id) {
+  if(!(PROFIL.recherche?.beobachtungen||[]).some(b=>b.id===id))return [];
+  return (PROFIL.zonen||[]).filter(z=>z&&!zoneGesperrt(z)&&/^ZO-\d{3,15}$/.test(z.id)&&Array.isArray(z.unterlagen)&&z.unterlagen.includes(id));
+}
+function rchZonenVerweise(id,prefix) {
+  const zonen=rchZonenZuUnterlage(id);
+  if(!zonen.length)return null;
+  return h('div',{class:'note',id:prefix+id},'Auf der Karte: ',zonen.map(z=>[
+    h('button',{type:'button',class:'link','data-zone':z.id,onclick:()=>{
+      if(rchZonenZuUnterlage(id).some(x=>x.id===z.id)&&typeof kartenObjektZeigen==='function')kartenObjektZeigen(z.id);
+    }},'Zone '+z.name+' · '+zoneFormText(z)),' ']));
+}
 function rchUnterlageZeile(e, z) {
   const b = z.b, p = b.pruefung || null, ok = !!(p && p.nuetzlich), nk = 'rch-n-' + b.id;
   const titel = z.f.dateiname || kuerzen(String(b.zitat || '').replace(/\s+/g, ' '), 90) || z.q.id;
@@ -260,7 +275,7 @@ function rchUnterlageZeile(e, z) {
   const sprung = VIEW.recherche.sprungziel.get(e.id) === b.id;
   return h('div', { class: 'pad' + (sprung ? ' rch-sprungziel' : ''), id: 'rch-u-' + b.id, tabindex: '-1', style: 'border-top:1px dashed #33425a;min-width:0;overflow-wrap:anywhere' },
     h('div', null, h('strong', null, titel), sprung ? h('span', { class: 'rch-sprungmarke' }, 'Verweis aus Kurzlage') : null, ' ', ok ? h('span', { class: 'label s-accent' }, 'geprüft und nützlich') : null, fremd ? h('span', { class: 'label s-dim' }, ' anderes Dossier: ' + (b.dossiers || []).join(', ')) : null),
-    (function () { const zs = (PROFIL.zonen || []).filter(function (y) { return (y.unterlagen || []).indexOf(b.id) >= 0; }); return zs.length ? h('div', { class: 'note', id: 'rch-karte-' + b.id }, 'Auf der Karte: ', zs.map(function (y) { return [h('button', { type: 'button', class: 'link', 'data-zone': y.id, onclick: function () { if (typeof kartenObjektZeigen === 'function') kartenObjektZeigen(y.id); } }, 'Zone ' + y.name), ' ']; })) : null; })(),
+    rchZonenVerweise(b.id,'rch-karte-'),
     h('div', { class: 'note' }, 'Quelle: ' + (z.q.herkunft || 'nicht angegeben') + (b.fundstelle && b.fundstelle.typ ? ' · Fundstelle: ' + rchFundstelleText(b.fundstelle) : '')),
     z.b.zitat && z.f.dateiname ? h('details', { id: 'rch-z-' + b.id }, h('summary', null, 'Textauszug'), h('div', { class: 'note', style: 'white-space:pre-wrap', 'data-vollstaendig': '1' }, b.zitat))
       : (b.zitat ? h('details', { id: 'rch-z-' + b.id }, h('summary', null, 'Vollständigen Textauszug anzeigen'), h('div', { class: 'note', style: 'white-space:pre-wrap', 'data-vollstaendig': '1' }, b.zitat)) : null),
@@ -332,7 +347,8 @@ function rechercheBelege(e) {
 
 /* Orte zum Dossier: Zonen und Pins, die auf dieses Dossier verweisen (Rückbezug der Verknüpfung auf der Karte) */
 function rechercheOrte(e) {
-  const liste = (PROFIL.zonen || []).filter(function (z) { return z.dossier === e.id; }).map(function (z) { return { id: z.id, art: 'Zone', name: z.name, zusatz: zoneFormText(z) }; })
+  if(!e||dossierGesperrt(e))return null;
+  const liste = (PROFIL.zonen || []).filter(function (z) { return z.dossier === e.id&&!zoneGesperrt(z); }).map(function (z) { return { id: z.id, art: 'Zone', name: z.name, zusatz: zoneFormText(z) }; })
     .concat((PROFIL.pins || []).filter(function (x) { return x.dossier === e.id; }).map(function (x) { return { id: x.id, art: 'Pin', name: x.name, zusatz: '' }; }));
   if (!liste.length) return null;
   return panel('Orte zu diesem Dossier', [h('span', { class: 'badge' }, String(liste.length))],

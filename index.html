@@ -2510,13 +2510,15 @@ const ACTIONS = {
   },
   OZONE_UNTERLAGE: function (a) {
     const x = (PROFIL.zonen || []).find(function (y) { return y.id === a.id; });
-    if (!x) return null;
-    x.unterlagen = Array.isArray(x.unterlagen) ? x.unterlagen : [];
-    const hat = x.unterlagen.indexOf(a.unterlage) >= 0;
+    if (!x||zoneGesperrt(x)) return null;
+    const unterlagen=Array.isArray(x.unterlagen)?x.unterlagen:[];
+    const hat = unterlagen.indexOf(a.unterlage) >= 0;
     if (a.op === 'loesen') { if (!hat) return null; x.unterlagen = x.unterlagen.filter(function (u) { return u !== a.unterlage; }); return { modul: 'Karte', aktion: 'Unterlage gelöst', leicht: true, objekt: x.id, objektName: x.name, detail: x.name + ': ' + a.unterlage }; }
-    const ok = ((PROFIL.recherche && PROFIL.recherche.beobachtungen) || []).some(function (b) { return b.id === a.unterlage; });
+    const ok = ((PROFIL.recherche && PROFIL.recherche.beobachtungen) || []).some(function (b) {
+      return b.id===a.unterlage&&!(b.dossiers||[]).some(id=>dossierGesperrt(entitaet(id)));
+    });
     if (!ok || hat) return null;
-    x.unterlagen.push(a.unterlage);
+    x.unterlagen=unterlagen.concat([a.unterlage]);
     return { modul: 'Karte', aktion: 'Unterlage verknüpft', leicht: true, objekt: x.id, objektName: x.name, detail: x.name + ': ' + a.unterlage };
   },
   OZONE_ENTFERNT: function (a) {
