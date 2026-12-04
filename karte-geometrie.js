@@ -218,6 +218,37 @@
   if(!Array.isArray(p)||p.length<2||p.length>MAXPTS||!p.every(valid))return null;
   let m=0;for(let i=1;i<p.length;i++)m+=dist(p[i-1],p[i]);return m;
  }
+ // Advanced measurement paths: exact spherical lengths, continuous
+ // longitude for the sampled minor arcs. A bounded render budget keeps
+ // the cost independent of repeated near-global legs. Legacy laenge
+ // and the old two-point measurement remain unchanged.
+ function messPfad(p){
+  const fail=grund=>({ok:false,grund});
+  if(!Array.isArray(p)||p.length<2||p.length>MAXPTS||!p.every(valid))return fail('2–256 gültige Messpunkte erforderlich');
+  const v=p.map(vec),abschnitte=[],boegen=[];
+  let gesamt=0,stufen=0;
+  for(let i=1;i<v.length;i++){
+   const a=v[i-1],b=v[i],d=angle(a,b),m=d*R;
+   if(m<MINEDGE)return fail('Messpunkte zu nah oder doppelt');
+   if(Math.PI-d<1e-10)return fail('Antipodale Messpunkte: Großkreis nicht eindeutig');
+   if(!arcInMercator(a,b))return fail('Messbogen außerhalb Mercator');
+   const n=Math.max(1,Math.ceil(m/STEP));
+   gesamt+=m;stufen+=n;
+   if(stufen>4096)return fail('Messstrecke zu ausgedehnt (max. 4096 Renderabschnitte)');
+   abschnitte.push(m);boegen.push({a,b,d,n});
+  }
+  const coordinates=[[p[0][1],p[0][0]]];
+  for(let i=0;i<boegen.length;i++){
+   const {a,b,d,n}=boegen[i];
+   for(let j=1;j<=n;j++){
+    const t=j/n,ll=j===n?p[i+1]:llOf(unit(add(scale(a,Math.sin((1-t)*d)),scale(b,Math.sin(t*d)))));
+    let lon=ll[1],prev=coordinates.at(-1)[0];
+    while(lon-prev>180)lon-=360;while(lon-prev< -180)lon+=360;
+    coordinates.push([lon,ll[0]]);
+   }
+  }
+  return {ok:true,abschnitte,gesamt,linie:{type:'LineString',coordinates}};
+ }
  function peilung(a,b){
   if(!valid(a)||!valid(b))return null;
   const d=angle(vec(a),vec(b));if(d<1e-12||Math.PI-d<1e-12)return null;
@@ -227,5 +258,5 @@
  function winkel(a,b,c){
   const p=peilung(b,a),q=peilung(b,c);return p===null||q===null?null:Math.abs(wrap(p-q));
  }
- return Object.freeze({normalisieren,masse,referenz,enthaelt,abstand,ring,bounds,laenge,peilung,winkel,grenzen:Object.freeze({R,MAXLAT,MAXR,MAXSPAN,MAXPTS,MINEDGE,MINAREA,MINANGLE:MINANGLE/D,EPS,STEP})});
+ return Object.freeze({normalisieren,masse,referenz,enthaelt,abstand,ring,bounds,laenge,messPfad,peilung,winkel,grenzen:Object.freeze({R,MAXLAT,MAXR,MAXSPAN,MAXPTS,MINEDGE,MINAREA,MINANGLE:MINANGLE/D,EPS,STEP})});
 });

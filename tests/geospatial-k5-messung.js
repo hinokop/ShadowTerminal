@@ -1,0 +1,59 @@
+'use strict';
+const G=require('../karte-geometrie'),M=require('../karte-messung'),R=require('../karte-v2-renderer');
+let n=0;const ck=(x,msg)=>{n++;if(!x)throw Error('assert '+n+' '+msg);};
+const eq=(a,b,msg)=>ck(JSON.stringify(a)===JSON.stringify(b),msg);
+const near=(a,b,t,msg)=>ck(Number.isFinite(a)&&Math.abs(a-b)<=t,msg+' '+a+' vs '+b);
+const make=(mod,p)=>{let s=M.start(mod).messung;for(const ll of p){const r=M.punkt(s,ll);ck(r.ok,'point '+mod);s=r.messung;}return s;};
+const R0=G.grenzen.R,D=Math.PI/180,one=R0*D;
+let s=make('strecke',[[0,0],[0,1],[1,1]]),a=M.auswerten(s);
+ck(a.ok,'path valid');near(a.werte.gesamt,2*one,1e-6,'sum');near(a.werte.abschnitte[0],one,1e-6,'leg A');near(a.werte.abschnitte[1],one,1e-6,'leg B');
+ck(M.text(s).includes('222 km')&&!/Straße|Fahrzeit/.test(M.text(s)),'measurement only');
+const done=M.abschliessen(s).messung;ck(done.fertig&&Object.isFrozen(done)&&Object.isFrozen(done.punkte[0]),'immutable finished');
+ck(!M.punkt(done,[2,1]).ok,'no accidental append');eq(M.zurueck(done).messung.punkte,[[0,0],[0,1]],'undo completed');ck(!M.zurueck(done).messung.fertig,'undo reopens');
+eq(s.punkte,[[0,0],[0,1],[1,1]],'original immutable');
+s=make('strecke',[[0,179],[0,-179]]);a=M.auswerten(s);near(a.werte.gesamt,2*one,1e-6,'antimeridian exact');const line=a.geometrien.at(-1).coordinates;near(line.at(-1)[0],181,1e-9,'unwrapped endpoint');ck(line.every((p,i)=>!i||Math.abs(p[0]-line[i-1][0])<1),'continuous minor arc');
+const samples=G.messPfad([[60,10],[60,14]]);ck(samples.ok&&samples.linie.coordinates.length>4,'long arc sampled');ck(samples.linie.coordinates.some(p=>p[1]>60),'great circle bulge');
+for(let i=1;i<samples.linie.coordinates.length;i++){const ll=samples.linie.coordinates.slice(i-1,i+1).map(p=>[p[1],p[0]]);ck(G.laenge(ll)<=G.grenzen.STEP+1e-6,'sample spacing');}
+for(const p of [[[0,0],[0,0]],[[0,0],[0,180]],[[85,0],[85,180]],[[0,0],[0,179],[0,0],[0,179]],[[0,0],[0,179],[0,0],[0,179],[0,0]]]){
+ a=M.auswerten(make('strecke',p));ck(!a.ok,'reject ambiguous/polar/oversize');ck(a.geometrien.every(g=>g.type==='Point'),'no invented path');
+}
+s=make('flaeche',[[0,0],[0,1],[1,0]]);a=M.auswerten(s);ck(a.ok,'area valid');
+near(a.werte.flaeche,2*R0*R0*Math.atan(Math.tan(D/2)**2),.01,'spherical triangle area');
+near(a.werte.umfang,R0*(2*D+Math.acos(Math.cos(D)**2)),.00001,'spherical perimeter');
+eq(a.geometrien.at(-1),G.ring(G.normalisieren({geometrie:{v:1,typ:'polygon',punkte:s.punkte}}).geometrie),'same canonical ring');
+for(const p of [[[0,0],[0,1]],[[0,0],[1,1],[0,1],[1,0]],[[0,179],[1,-179],[0,-179]],[[0,0],[0,5],[1,0]]]){
+ const v=make('flaeche',p),a=M.auswerten(v);ck(!a.ok&&!M.abschliessen(v).ok,'invalid area cannot finish');ck(!a.geometrien.some(g=>g.type==='Polygon'),'no bogus fill');
+}
+s=make('radius',[[0,0],[0,1]]);a=M.auswerten(s);ck(a.ok,'radius valid');near(a.werte.radius,one,1e-6,'radius distance');near(a.werte.flaeche,4*Math.PI*R0*R0*Math.sin(D/2)**2,.01,'circle area');near(a.werte.umfang,2*Math.PI*R0*Math.sin(D),.000001,'circle circumference');
+ck(!M.punkt(s,[0,2]).ok,'radius point limit');ck(!M.auswerten(make('radius',[[0,0],[0,10]])).ok,'radius too large');ck(!M.auswerten(make('radius',[[85,0],[84.9,0]])).ok,'circle polar bound');
+s=make('winkel',[[1,0],[0,0]]);a=M.auswerten(s);near(a.werte.peilung,180,1e-9,'south');ck(a.werte.winkel===undefined&&M.abschliessen(s).ok,'bearing only');
+s=M.punkt(s,[0,1]).messung;a=M.auswerten(s);near(a.werte.winkel,90,1e-9,'angle at B');near(a.werte.peilung,180,1e-9,'bearing distinct');ck(M.text(s).includes('Winkel bei B: 90°'),'angle text');
+s=make('koordinaten',[[52.123456789,-13.987654321]]);a=M.auswerten(s);eq(a.werte.koordinaten,[52.123456789,-13.987654321],'raw coordinates');ck(M.text(s).includes('52,1234568')&&!M.punkt(s,[0,0]).ok,'coordinate formatting/limit');
+ck(!M.start('toString').ok&&!M.start('unknown').ok,'mode whitelist');
+for(const p of [[null,0],['0',0],[86,0],[0,181],[0,0,0],[]])ck(!M.punkt(M.start('strecke').messung,p).ok,'strict point');
+ck(!M.auswerten({modus:'strecke',punkte:[[0,0]],fertig:'no'}).ok,'malformed state');
+ck(!M.abschliessen(M.start('strecke').messung).ok,'empty');
+eq(M.dist(1234.567),'1,23 km','length formatting');eq(M.area(12345),'1,23 ha','ha formatting');eq(M.area(1234567),'1,23 km²','km² formatting');
+let max=M.start('strecke').messung;for(let i=0;i<256;i++)max=M.punkt(max,[0,i*.001]).messung;ck(max.punkte.length===256&&!M.punkt(max,[0,.3]).ok,'bounded input');
+ck(M.auswerten(max).ok,'max local path');
+const model={marker:[],zonen:[],kanten:[]},before=JSON.stringify(model),poly=make('flaeche',[[0,0],[0,.01],[.01,0]]);
+const v=R.daten(model,{messung:poly}),geo=M.auswerten(poly).geometrien;
+eq(v.quellen.mess.features.map(x=>x.geometry),geo,'V2 same geometries');ck(v.treffer.size===0&&v.quellen.mess.features.every(f=>Object.keys(f.properties).length===0),'no hit/metadata');eq(JSON.stringify(model),before,'model unchanged');
+eq(R.daten(model,{mess:[[0,0],[0,1]]}).quellen.mess.features.length,3,'legacy two points unchanged');
+eq(R.daten(model,{}).quellen.mess.features,[],'clear');
+const invalid=make('flaeche',[[0,0],[1,1],[0,1],[1,0]]);
+ck(R.daten(model,{messung:invalid}).quellen.mess.features.every(f=>f.geometry.type!=='Polygon'),'V2 no invalid area');
+{
+ const fs=require('node:fs'),path=require('node:path');
+ const src=fs.readFileSync(path.join(__dirname,'..','karte-modul.js'),'utf8'),start=src.indexOf('function karteMessungSVG('),end=src.indexOf('function zeichneKarte(',start);
+ ck(start>=0&&end>start,'SVG helper found');
+ const draw=new Function('KARTE_MESSUNG','KW','s',src.slice(start,end)+';return karteMessungSVG;')(M,1000,(tag,attrs,...children)=>({tag,attrs,children}));
+ const P={px:x=>x*10,py:y=>-y*10,lon:()=>0};
+ const svg=draw(poly,P);
+ ck(svg.attrs.style==='pointer-events:none','SVG noninteractive');
+ eq(svg.children.length,geo.length,'SVG same geometry count');
+ ck(svg.children.at(-1).tag==='path'&&svg.children.at(-1).attrs.d.endsWith(' Z'),'SVG closed polygon');
+ ck(!draw(invalid,P).children.some(n=>n.attrs.d?.endsWith(' Z')),'SVG no invalid fill');
+ eq(draw(null,P),null,'SVG clear');
+}
+console.log('OK: K5d Messvertrag '+n+' assertions');

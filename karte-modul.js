@@ -689,6 +689,20 @@ function karteEntwurfSVG(v,P) {
   }
   return s('g',{class:'k-entwurf',style:'pointer-events:none'},...kinder);
 }
+/* Advanced measurement projection. Same detached geometries as V2;
+   no zone IDs, hit classes or interaction handlers. */
+function karteMessungSVG(messung,P){
+  if(!messung)return null;
+  const a=KARTE_MESSUNG.auswerten(messung),kids=[];
+  for(const geo of a.geometrien){
+    const q=geo.type==='Point'?[geo.coordinates]:geo.type==='Polygon'?geo.coordinates[0]:geo.coordinates;
+    if(!q.length)continue;
+    const shift=360*Math.round((P.lon(KW/2)-q[0][0])/360),xy=q.map(p=>[P.px(p[0]+shift),P.py(p[1])]);
+    if(geo.type==='Point')kids.push(s('circle',{cx:xy[0][0],cy:xy[0][1],r:4,class:'k-mess-p'}));
+    else kids.push(s('path',{d:xy.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' ')+(geo.type==='Polygon'?' Z':''),fill:geo.type==='Polygon'?'rgba(255,255,255,.10)':'none',stroke:'#fff','stroke-width':2,'stroke-dasharray':geo.type==='Polygon'?'4 4':'none'}));
+  }
+  return s('g',{class:'k-messung-erweitert',style:'pointer-events:none'},...kids);
+}
 function zeichneKarte(svg, renderModell) {
   const K = VIEW.karte, P = karteProj(), Z = K.ebenen, zm = K.zoom;
   const vb = { lonMin: P.lon(0), lonMax: P.lon(KW), latMin: P.lat(KH), latMax: P.lat(0) };
@@ -873,7 +887,8 @@ function zeichneKarte(svg, renderModell) {
   });
   marker.forEach(function (m) { if (gez[m.renderKey]) kids.push(gez[m.renderKey]); });
   /* Messung */
-  if (K.messPts && K.messPts.length) {
+  const messung=karteMessungSVG(renderModell?.messung,P);if(messung)kids.push(messung);
+  if (!messung && K.messPts && K.messPts.length) {
     const q = K.messPts.map(function (ll) { return [P.px(ll[1]), P.py(ll[0])]; });
     if (q.length === 2) {
       kids.push(s('line', { x1: q[0][0], y1: q[0][1], x2: q[1][0], y2: q[1][1], class: 'k-mess' }));
