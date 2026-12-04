@@ -106,4 +106,26 @@ ck(R.daten(model,{messung:invalid}).quellen.mess.features.every(f=>f.geometry.ty
  const old=handlers.get('style.load');a.unmount();old();
  ck(!a.ready()&&!handlers.has('style.load'),'unmounted cannot install');eq(events,[true,false,true],'no detached event');
 }
+// Same generated state can share a frozen analytical result safely.
+{
+ const s=M.punkt(M.punkt(M.punkt(M.start('flaeche').messung,[52,13]).messung,[52,13.01]).messung,[52.01,13]).messung;
+ const a=M.auswerten(s);
+ ck(a.ok&&a===M.auswerten(s),'immutable state result reused');
+ ck(Object.isFrozen(a)&&Object.isFrozen(a.werte)&&Object.isFrozen(a.geometrien[0].coordinates),'deep frozen result');
+ const before=JSON.stringify(a);
+ try{a.werte.flaeche=0;}catch(e){}
+ try{a.geometrien[0].coordinates[0]=0;}catch(e){}
+ eq(JSON.stringify(M.auswerten(s)),before,'cache cannot be poisoned');
+ const undo=M.zurueck(s).messung;ck(M.auswerten(undo)!==a&&!M.auswerten(undo).ok,'new state independent');
+ const copy={modus:'koordinaten',punkte:[[52,13]],fertig:false};
+ const old=M.auswerten(copy);copy.punkte[0][0]=53;
+ eq(M.auswerten(copy).werte.koordinaten,[53,13],'foreign mutable inputs not cached');
+ eq(old.werte.koordinaten,[52,13],'old external result detached');
+ const shallow=Object.freeze({modus:'koordinaten',punkte:[[52,13]],fertig:false});
+ M.auswerten(shallow);shallow.punkte[0][0]=54;
+ eq(M.auswerten(shallow).werte.koordinaten,[54,13],'shallow frozen foreign state not cached');
+ ck(!M.auswerten(null).ok&&!M.auswerten(1).ok,'invalid inputs remain safe');
+ const Rv=R.daten({marker:[],zonen:[],kanten:[]},{messung:s});
+ eq(Rv.quellen.mess.features.map(f=>f.geometry),a.geometrien,'frozen result accepted by renderer');
+}
 console.log('OK: K5d Messvertrag '+n+' assertions');

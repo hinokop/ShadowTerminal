@@ -759,6 +759,9 @@ function karteMessungAnzeige(){
     if(!e){slot.replaceChildren();slot._messStand=null;continue;}
     const stand=[e,e.messung,e.fehler];
     if(slot._messStand?.every((v,i)=>v===stand[i]))continue;
+    // Keep an expanded list expanded while the same measurement grows,
+    // is finished or undone. A different measurement starts collapsed.
+    const abschnitteOffen=slot._messStand?.[0]===e&&!!slot.querySelector('details')?.open;
     slot._messStand=stand;
     const s=e.messung,a=KARTE_MESSUNG.auswerten(s),id=x=>prefix+'-mess-'+x;
     const titel={strecke:'Mehrpunktstrecke',flaeche:'Fläche',radius:'Radius',winkel:'Peilung / Winkel',koordinaten:'Koordinaten'};
@@ -768,7 +771,7 @@ function karteMessungAnzeige(){
       h('strong',null,titel[s.modus]+(s.fertig?' · abgeschlossen':' · '+s.punkte.length+' Punkte')),
       h('output',{id:id('ergebnis'),role:'status',style:'display:block;font-variant-numeric:tabular-nums;'},e.fehler||KARTE_MESSUNG.text(s)),
       h('small',{hidden:s.fertig},hilfe[s.modus]),
-      a.ok&&s.modus==='strecke'?h('details',{id:id('abschnitte')},h('summary',null,'Abschnitte ('+a.werte.abschnitte.length+')'),h('ol',{style:'max-height:160px;overflow:auto;'},a.werte.abschnitte.map((v,i)=>h('li',null,(i+1)+' → '+(i+2)+': '+KARTE_MESSUNG.dist(v))))):h('span',{hidden:true}),
+      a.ok&&s.modus==='strecke'?h('details',{id:id('abschnitte'),open:abschnitteOffen},h('summary',null,'Abschnitte ('+a.werte.abschnitte.length+')'),h('ol',{style:'max-height:160px;overflow:auto;'},a.werte.abschnitte.map((v,i)=>h('li',null,(i+1)+' → '+(i+2)+': '+KARTE_MESSUNG.dist(v))))):h('span',{hidden:true}),
       h('div',{class:'row',style:'flex-wrap:wrap;gap:6px;'},
         button('undo','Letzten Punkt zurück','zurueck',!s.punkte.length),
         button('fertig','Fertigstellen','fertig',s.fertig||!a.ok),

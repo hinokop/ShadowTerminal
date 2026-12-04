@@ -12,7 +12,11 @@
  const llOk=x=>Array.isArray(x)&&x.length===2&&x.every(Number.isFinite)&&Math.abs(x[0])<=MAXLAT&&Math.abs(x[1])<=180;
  const freeze=x=>{if(x&&typeof x==='object'){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
  const fail=grund=>({ok:false,grund});
- const state=(modus,punkte=[],fertig=false)=>freeze({modus,punkte:punkte.map(p=>p.slice()),fertig});
+ const eigen=new WeakSet(),cache=new WeakMap();
+ const state=(modus,punkte=[],fertig=false)=>{
+  const s=freeze({modus,punkte:punkte.map(p=>p.slice()),fertig});
+  eigen.add(s);return s;
+ };
  function gueltig(s){return !!s&&hat(s.modus)&&Array.isArray(s.punkte)&&s.punkte.length<=modi[s.modus]&&s.punkte.every(llOk)&&typeof s.fertig==='boolean';}
  function start(modus){return hat(modus)?{ok:true,messung:state(modus)}:fail('Messmodus unbekannt');}
  function punkt(s,ll){
@@ -29,6 +33,13 @@
  // partial points/paths, but never a filled invalid area or radius.
  // No metadata or persistent feature key enters these geometries.
  function auswerten(s){
+  if(eigen.has(s)){
+   if(cache.has(s))return cache.get(s);
+   const a=freeze(berechnen(s));cache.set(s,a);return a;
+  }
+  return berechnen(s);
+ }
+ function berechnen(s){
   if(!gueltig(s))return {...fail('Messung ungültig'),werte:{},geometrien:[]};
   const p=s.punkte,mod=s.modus,werte={},geometrien=p.map(ll=>({type:'Point',coordinates:[ll[1],ll[0]]}));
   const bad=grund=>({ok:false,grund,werte,geometrien});

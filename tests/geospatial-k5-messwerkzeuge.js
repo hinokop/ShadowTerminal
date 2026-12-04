@@ -15,7 +15,20 @@ run('K5d Messwerkzeuge',async({p,f,ka,click,ready,hit,anfragen,bildAnfragen,wett
  assert.deepEqual((await pts())[0],[52.5,13.4]);assert.equal((await pts()).length,3);
  assert.match(await result(),/Gesamt: .*2 Abschnitte/);
  await p.locator('#k-v2-mess-abschnitte summary').click();assert.equal(await p.locator('#k-v2-mess-abschnitte li').count(),2);
+ await click([52.503,13.407]);assert.equal((await pts()).length,4);
+ assert.equal(await p.locator('#k-v2-mess-abschnitte').evaluate(e=>e.open),true,'expanded list stays open');
+ assert.equal(await p.locator('#k-v2-mess-abschnitte li').count(),3);
+ await p.click('#k-v2-mess-undo');assert.equal((await pts()).length,3);
+ assert.equal(await p.locator('#k-v2-mess-abschnitte').evaluate(e=>e.open),true);
  const text=await result();await p.click('#k-v2-mess-fertig');assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert.messung.fertig),true);
+ assert.equal(await p.locator('#k-v2-mess-abschnitte').evaluate(e=>e.open),true);
+ // Neigung uses the real map camera; measurement values and geographic
+ // inputs remain exact, including the completed measurement's provenance.
+ const geo=await p.evaluate(()=>JSON.stringify(VIEW.karte.messErweitert));
+ await p.click('#k-v2-geneigt');await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.camera()?.pitch>=59);
+ assert.equal(await result(),text);assert.equal(await p.evaluate(()=>JSON.stringify(VIEW.karte.messErweitert)),geo);
+ await p.click('#k-v2-flach');await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.camera()?.pitch===0&&KARTE_V2_DEV.adapter()?.camera()?.bearing===0);
+ assert.equal(await result(),text);assert.equal(await p.evaluate(()=>JSON.stringify(VIEW.karte.messErweitert)),geo);
  await click([52.503,13.407]);assert.equal(await result(),text);assert.equal((await pts()).length,3);
  await p.click('#k-v2-mess-undo');assert.equal((await pts()).length,2);assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert.messung.fertig),false);
  await p.click('#k-v2-mess-clear');assert.equal(await p.locator('#k-v2-mess-editor').isVisible(),false);
@@ -30,6 +43,16 @@ run('K5d Messwerkzeuge',async({p,f,ka,click,ready,hit,anfragen,bildAnfragen,wett
  await p.locator('#k-v2-mess-clear').focus();await p.keyboard.press('Escape');
  assert.equal(await p.locator('#k-v2-mess-editor').isVisible(),false);
  assert.deepEqual(await snapshot(),before,'no primary writes/log for measurement');
+ // A real legend filter must revoke both coordinates and result; enabling
+ // it again never revives the previous measurement. Settings storage may
+ // legitimately change, the primary pair/log must not.
+ await choose('koordinaten');await click([52.5,13.4],ka);await p.click('#k-v2-mess-fertig');
+ await p.locator('#k-v2-legende summary').click();await p.uncheck('#k-v2-eb-sichtungen');
+ assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert),null);
+ assert.equal(await p.locator('#k-v2-mess-editor').isVisible(),false);
+ await p.check('#k-v2-eb-sichtungen');await p.locator('#k-v2-legende summary').click();
+ assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert),null);
+ assert.deepEqual(await snapshot(),before,'layer setting does not persist measurement');
  // Real snap identity, including completed result, is revoked on dossier lock.
  await choose('koordinaten');await click([52.5,13.4],ka);await p.click('#k-v2-mess-fertig');await sperren();
  assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert),null);
@@ -51,6 +74,26 @@ run('K5d Messwerkzeuge',async({p,f,ka,click,ready,hit,anfragen,bildAnfragen,wett
  const pt=await p.evaluate(()=>{const svg=$('k-svg'),P=karteProj(),q=new DOMPoint(P.px(13.407),P.py(52.507)).matrixTransform(svg.getScreenCTM());return [q.x,q.y];});
  await p.mouse.click(...pt);assert.equal(await p.locator('#k-mess-fertig').isEnabled(),true);
  await p.click('#k-mess-fertig');assert.deepEqual(await snapshot(),raw);
+ // A rejected direct import must clear even the completed SVG result,
+ // despite its lack of a normal render path.
+ await p.evaluate(()=>dispatch({type:'PROFIL_IMPORT',profil:{v:99},datei:'invalid.json'}));
+ assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert),null);
+ assert.equal(await p.locator('#k-mess-editor').isVisible(),false);
+ assert.equal(await p.locator('#k-svg .k-messung-erweitert').count(),0);
+ assert.deepEqual(await snapshot(),raw);
+ await p.selectOption('#k-mess-wahl','koordinaten');
+ await p.locator('#k-svg').scrollIntoViewIfNeeded();
+ const point=await p.evaluate(()=>{const svg=$('k-svg'),P=karteProj(),q=new DOMPoint(P.px(13.403),P.py(52.503)).matrixTransform(svg.getScreenCTM());return [q.x,q.y];});
+ await p.mouse.click(...point);assert.equal(await p.locator('#k-mess-fertig').isEnabled(),true);
+ await p.evaluate(()=>Zugang.sperren('K5 Messprobe'));
+ assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert),null);
+ await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
+ await p.waitForFunction(()=>!document.body.classList.contains('locked'));
+ assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert),null);
+ // Module departure with a newly started actual measurement.
+ const prefix=await p.locator('#k-mess-wahl').isVisible()?'k':'k-v2';
+ await p.locator('#'+prefix+'-mess-wahl').selectOption('koordinaten');
+ assert.ok(await p.evaluate(()=>VIEW.karte.messErweitert));
  await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'dossier'}));assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert),null);
  assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],[0,0,0]);
 }).catch(e=>{console.error(e);process.exitCode=1;});
