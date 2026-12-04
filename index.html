@@ -2488,25 +2488,25 @@ const ACTIONS = {
     const eigen = typeof a.name === 'string' && a.name.trim() ? a.name.trim().slice(0, 60) : '';
     PROFIL.zonen.push({ id: id, name: eigen || 'Zone ' + nr, ll: [Number(a.ll[0]), Number(a.ll[1])], r: 200, notiz: '', unterlagen: [], t: t, stand: t });
     VIEW.karte.auswahl = id;
-    return { modul: 'Karte', aktion: 'Zone angelegt', objekt: id, objektName: eigen || 'Zone ' + nr, detail: (eigen || 'Zone ' + nr) + ' bei ' + Number(a.ll[0]).toFixed(4) + ', ' + Number(a.ll[1]).toFixed(4) + ', Radius 200 m' };
+    return { modul: 'Karte', aktion: 'Zone angelegt', objekt: id, objektName: eigen || 'Zone ' + nr, zonenSchutz:{id,dossiers:[]}, detail: (eigen || 'Zone ' + nr) + ' bei ' + Number(a.ll[0]).toFixed(4) + ', ' + Number(a.ll[1]).toFixed(4) + ', Radius 200 m' };
   },
   OZONE_GEAENDERT: function (a) {
     const x = (PROFIL.zonen || []).find(function (y) { return y.id === a.id; });
     if (!x||zoneGesperrt(x)) return null;
-    const vor = JSON.stringify([x.name, x.r, x.notiz, x.dossier || null]), teile = [];
+    const altDossier=x.dossier||null, vor = JSON.stringify([x.name, x.r, x.notiz, x.dossier || null]), teile = [];
     if (typeof a.name === 'string' && a.name.trim()) x.name = a.name.trim().slice(0, 60);
     if (!Object.prototype.hasOwnProperty.call(x,'geometrie') && OZONE_RADIEN.indexOf(Number(a.r)) >= 0) x.r = Number(a.r);
     if (typeof a.notiz === 'string') x.notiz = a.notiz.slice(0, 1500);
     if ('dossier' in a) { const de = a.dossier ? entitaet(a.dossier) : null; if (de) x.dossier = de.id; else delete x.dossier; }
     if (JSON.stringify([x.name, x.r, x.notiz, x.dossier || null]) === vor) return null;
-    return { modul: 'Karte', aktion: 'Zone geändert', leicht: true, objekt: x.id, objektName: x.name, detail: x.name + ', ' + zoneFormText(x) + (x.dossier ? ', Dossier ' + x.dossier : '') };
+    return { modul: 'Karte', aktion: 'Zone geändert', leicht: true, objekt: x.id, objektName: x.name, zonenSchutz:{id:x.id,dossiers:[...new Set([altDossier,x.dossier].filter(Boolean))]}, detail: x.name + ', ' + zoneFormText(x) + (x.dossier ? ', Dossier ' + x.dossier : '') };
   },
   OZONE_STAND: function (a) {
     const x = (PROFIL.zonen || []).find(function (y) { return y.id === a.id; });
     if (!x||zoneGesperrt(x)) return null;
     const bem = typeof a.bemerkung === 'string' ? a.bemerkung.trim().slice(0, 300) : '';
     x.stand = nowIso(); x.standBemerkung = bem;
-    return { modul: 'Karte', aktion: 'Stand der Zone aktualisiert', objekt: x.id, objektName: x.name, detail: x.name + ': eigene Prüfung' + (bem ? ' (' + bem + ')' : '') };
+    return { modul: 'Karte', aktion: 'Stand der Zone aktualisiert', objekt: x.id, objektName: x.name, zonenSchutz:{id:x.id,dossiers:[x.dossier].filter(Boolean)}, detail: x.name + ': eigene Prüfung' + (bem ? ' (' + bem + ')' : '') };
   },
   OZONE_UNTERLAGE: function (a) {
     const x = (PROFIL.zonen || []).find(function (y) { return y.id === a.id; });
@@ -2518,20 +2518,20 @@ const ACTIONS = {
       // protected observation cannot be changed through a stale control.
       const b=((PROFIL.recherche&&PROFIL.recherche.beobachtungen)||[]).find(y=>y.id===a.unterlage);
       if(!hat||(b&&(b.dossiers||[]).some(id=>dossierGesperrt(entitaet(id)))))return null;
-      x.unterlagen = x.unterlagen.filter(function (u) { return u !== a.unterlage; }); return { modul: 'Karte', aktion: 'Unterlage gelöst', leicht: true, objekt: x.id, objektName: x.name, detail: x.name + ': ' + a.unterlage }; }
-    const ok = ((PROFIL.recherche && PROFIL.recherche.beobachtungen) || []).some(function (b) {
+      x.unterlagen = x.unterlagen.filter(function (u) { return u !== a.unterlage; }); return { modul: 'Karte', aktion: 'Unterlage gelöst', leicht: true, objekt: x.id, objektName: x.name, zonenSchutz:{id:x.id,dossiers:[...new Set([x.dossier,...(b?.dossiers||[])].filter(Boolean))]}, detail: x.name + ': ' + a.unterlage }; }
+    const ok = ((PROFIL.recherche && PROFIL.recherche.beobachtungen) || []).find(function (b) {
       return b.id===a.unterlage&&!(b.dossiers||[]).some(id=>dossierGesperrt(entitaet(id)));
     });
     if (!ok || hat) return null;
     x.unterlagen=unterlagen.concat([a.unterlage]);
-    return { modul: 'Karte', aktion: 'Unterlage verknüpft', leicht: true, objekt: x.id, objektName: x.name, detail: x.name + ': ' + a.unterlage };
+    return { modul: 'Karte', aktion: 'Unterlage verknüpft', leicht: true, objekt: x.id, objektName: x.name, zonenSchutz:{id:x.id,dossiers:[...new Set([x.dossier,...(ok.dossiers||[])].filter(Boolean))]}, detail: x.name + ': ' + a.unterlage };
   },
   OZONE_ENTFERNT: function (a) {
     const i = (PROFIL.zonen || []).findIndex(function (y) { return y.id === a.id; });
     if (i < 0||zoneGesperrt(PROFIL.zonen[i])) return null;
     const x = PROFIL.zonen.splice(i, 1)[0];
     if (VIEW.karte.auswahl === x.id) VIEW.karte.auswahl = null;
-    return { modul: 'Karte', aktion: 'Zone entfernt', objekt: x.id, objektName: x.name, detail: x.name };
+    return { modul: 'Karte', aktion: 'Zone entfernt', objekt: x.id, objektName: x.name, zonenSchutz:{id:x.id,dossiers:[x.dossier].filter(Boolean)}, detail: x.name };
   },
   AUSGANG_ANGELEGT: function (a) {
     const name = String(a.name || '').trim().slice(0, 80);
@@ -3209,6 +3209,7 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
 /* opt.kontrolliert: ohne eigene Speicherung (Schritt 3); der Aufrufer übernimmt den geprüften Commit (dossierNotizDauerhaft) */
 function dispatch(action, opt) {
   if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN','KARTE_BEREINIGEN'].includes(action.type)&&typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
+  if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN','KARTE_BEREINIGEN','DOSSIER_SPERREN'].includes(action.type)&&typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
   // Route both directions at the central boundary, including callers
   // other than the file picker. A controlled legacy dispatch cannot
   // bypass the v2 journal; its asynchronous result is explicit.
@@ -3229,6 +3230,7 @@ function dispatch(action, opt) {
     STATE.seq.log += 1;
     const eintrag = { id: STATE.seq.log, t: e.t || t, modul: e.modul, aktion: e.aktion, detail: e.detail || '' };
     if (e.krit) eintrag.krit = true;
+    if(e.zonenSchutz)eintrag.zonenSchutz=e.zonenSchutz;
     STATE.log.push(eintrag);
     try { if (typeof kartenProtokollErfassen === 'function' && kartenProtokollErfassen(eintrag, e, action.type)) kpNeu = true; } catch (ex) { /* das Kartenprotokoll darf den Ablauf nicht stoppen */ }
   });
@@ -3722,7 +3724,7 @@ function chronikBlock(e) {
   const d = STATE.dossiers.entitaeten[e.id], jung = d && d.aktualisiert ? Date.now() - Date.parse(d.aktualisiert) : null;
   return [
     h('p', { class: 'note pad' }, 'Alle Vorgänge im Protokoll, die ' + e.id + ' betreffen: Meldungen, Anfragen, Freigaben, Sichtungen, Notizen. ' + (jung !== null ? 'Letzte Aktualisierung des Dossiers vor ' + fmtRest(jung) + '.' : '')),
-    tabelle(['Zeit (UTC)', 'Modul', 'Aktion', 'Detail'], L.map(function (x) { return [td('nw', fmtZ(x.t)), td('nw', x.modul), td('nw', x.aktion), td('txt', x.detail)]; }), 'Keine Einträge zu diesem Dossier.')
+    tabelle(['Zeit (UTC)', 'Modul', 'Aktion', 'Detail'], L.map(function (x) { return [td('nw', fmtZ(x.t)), td('nw', x.modul), td('nw', x.aktion), td('txt', zonenProtokollGesperrt(x)?'–':x.detail)]; }), 'Keine Einträge zu diesem Dossier.')
   ];
 }
 function sichtungDialog(e) {
@@ -4275,7 +4277,7 @@ function renderLog() {
     const e = rows[i];
     body.appendChild(h('tr', null,
       h('td', { class: 'c-t' }, fmtZ(e.t)), h('td', { class: 'c-m' }, e.modul),
-      h('td', { class: 'c-a' }, e.aktion, e.krit ? [' ', h('span', { class: 'badge' }, 'kritisch')] : null), h('td', { class: 'c-d' }, e.detail)));
+      h('td', { class: 'c-a' }, e.aktion, e.krit ? [' ', h('span', { class: 'badge' }, 'kritisch')] : null), h('td', { class: 'c-d' }, zonenProtokollGesperrt(e)?'–':e.detail)));
   }
 }
 
@@ -4712,6 +4714,7 @@ const Zugang = (function () {
     if (!APP_BEREIT || document.body.classList.contains('locked')) return;
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
     document.body.classList.add('locked');
+    if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
     if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
     if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen();
     if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.unmount();

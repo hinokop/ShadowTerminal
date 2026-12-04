@@ -227,7 +227,7 @@
   const fertig=vorbereiten(q,{v2});if(!fertig.ok)return fertig;
   const aktion=alt?'Zone geändert':'Zone angelegt';
   const formName=typ==='kreis'?'Radius '+z.r+' m':typ==='rechteck'?'Rechteck':'Polygon';
-  return {ok:true,status:'vorbereitet',id:z.id,profil:fertig.profil,ereignis:{modul:'Karte',aktion,objekt:z.id,objektName:z.name,detail:z.name+', '+formName}};
+  return {ok:true,status:'vorbereitet',id:z.id,profil:fertig.profil,ereignis:{modul:'Karte',aktion,objekt:z.id,objektName:z.name,zonenSchutz:{id:z.id,dossiers:[z.dossier].filter(Boolean)},detail:z.name+', '+formName}};
  }
  // Commit only from an explicitly supplied, current raw pair. No live
  // application mutation/rendering; caller must own single-writer lifecycle,
@@ -247,9 +247,9 @@
    const P=plan.profil.kartenProtokoll;
    if(!object(P)||!Number.isSafeInteger(P.seq)||P.seq<0||P.seq>=Number.MAX_SAFE_INTEGER||!Array.isArray(P.eintraege)||![0,24,48,72].includes(P.frist))return fail('Kartenprotokoll ungültig');
    const e=plan.ereignis;
-   st.log.push({id:++st.seq.log,t:zeit,modul:e.modul,aktion:e.aktion,detail:e.detail});
+   st.log.push({id:++st.seq.log,t:zeit,modul:e.modul,aktion:e.aktion,detail:e.detail,zonenSchutz:e.zonenSchutz});
    if(st.log.length>logLimit)st.log.splice(0,st.log.length-logLimit);
-   P.eintraege.push({id:'KP-'+String(++P.seq).padStart(3,'0'),t:zeit,art:'Zone',aktion:e.aktion,text:e.detail,objekt:e.objekt,objektName:String(e.objektName||e.objekt).slice(0,60)});
+   P.eintraege.push({id:'KP-'+String(++P.seq).padStart(3,'0'),t:zeit,art:'Zone',aktion:e.aktion,text:e.detail,objekt:e.objekt,objektName:String(e.objektName||e.objekt).slice(0,60),zonenSchutz:e.zonenSchutz});
    if(P.frist){const grenze=Date.parse(zeit)-P.frist*3600000;P.eintraege=P.eintraege.filter(x=>Date.parse(x.t)>=grenze);}
    if(!zustandGueltig(st))return fail('Zielzustand ungültig');
    const nach={zustand:JSON.stringify(st),profil:JSON.stringify(plan.profil)};

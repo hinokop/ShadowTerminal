@@ -1096,6 +1096,16 @@ function sichtungText(e, si) {
 }
 /* Paket 4 M4 (§9.6, §9.7): Ziel "Exportspeicher /exports" ist bevorzugt; Archivordner (mit Brücke) und Browserdownload bleiben ausdrückliche
    Alternativen. zielVorgabe 'download' startet den Download ohne Dialog (bisheriges Verhalten ohne Brücke, für Aufrufe aus dem Code). */
+let karteArchivGeneration=0;
+function karteArchivWiderrufen(){karteArchivGeneration++;}
+function karteArchivZoneMoment(z){
+  return z?{id:z.id,ref:z,text:JSON.stringify(z),generation:karteArchivGeneration}:null;
+}
+function karteArchivZoneAktuell(moment){
+  if(!moment||moment.generation!==karteArchivGeneration||document.body.classList.contains('locked')||K5_FREMDSTAND||Store.sperrgrund)return false;
+  const z=(PROFIL.zonen||[]).find(x=>x.id===moment.id);
+  return !!z&&z===moment.ref&&!zoneGesperrt(z)&&JSON.stringify(z)===moment.text;
+}
 function kartenTxtExport(art, id, entId, zielVorgabe) {
   const objekt = function () {
     if (art === 'sichtung') {
@@ -1120,6 +1130,7 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
   };
   const x = pruefen();
   if (!x) return;
+  const generation=karteArchivGeneration;
   const dateiname = (art === 'pin' ? 'lageblatt-' : art === 'sichtung' ? 'sichtung-' + entId + '-' : 'zone-') + id + '.txt';   /* Sichtungsnummern gelten je Dossier, der Dateiname trägt deshalb das Dossier */
   const textVon = function (y) { return (art === 'pin' ? pinText(y) : art === 'sichtung' ? sichtungText(entitaet(entId), y) : eigeneZoneText(y)) + '\n'; };
   const herunterladen = function (y) {
@@ -1140,12 +1151,17 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
     bereinigen],
     'TXT speichern', async function () {
       if (art === 'sichtung') dispatch({ type: 'SICHTUNG_KENNUNG', id: entId, sid: id });          /* Altbestand: Kennung einmalig vergeben; ein vorhandener Vermerk ohne Kennung kann nie passen */
+      if(art==='zone'&&(generation!==karteArchivGeneration||document.body.classList.contains('locked')||K5_FREMDSTAND||Store.sperrgrund)){meldung('TXT-Export abgebrochen. Sitzung oder Speicherstand geändert.');return;}
       const aktuell = pruefen();
       if (!aktuell) return;
       if (ordner.value === 'download') { herunterladen(aktuell); return; }
       if (ordner.value === 'exporte') { await kartenExportSpeichern(art, id, entId, textVon(aktuell)); return; }
       const si = art === 'sichtung' ? aktuell : null, schluessel = art === 'sichtung' ? 'sichtung:' + (si.uid || '') + ':' + ordner.value : art + ':' + id + ':' + ordner.value, gemerkt = si && !si.uid ? null : (PROFIL.exporte || {})[schluessel];   /* Sichtung: Ersetzen nur über die dauerhafte Kennung; ohne Kennung stets neue Version */
+      const moment=art==='zone'?karteArchivZoneMoment(aktuell):null;
       const antwort = await terminalBruecke('export-txt', null, false, { art: art, id: art === 'sichtung' ? entId + '-' + id : id, ordner: ordner.value, text: textVon(aktuell), last: gemerkt && gemerkt.name && gemerkt.sha ? { name: gemerkt.name, sha: gemerkt.sha } : null });
+      if(moment&&!karteArchivZoneAktuell(moment)){
+        meldung(antwort.error?'Archivexport nicht bestätigt. Sitzung oder Objekt geändert.':'Archivexport abgeschlossen, aber nicht bereitgestellt. Sitzung oder Objekt geändert.');return;
+      }
       if (antwort.error) { meldung('TXT-Export nicht gespeichert. ' + antwort.error); return; }
       if (antwort.sha256 && antwort.mode !== 'unveraendert' && (!si || si.uid)) dispatch({ type: 'EXPORT_VERMERKT', schluessel: schluessel, name: antwort.name, sha: antwort.sha256 });
       const ziel = '/' + TERMINAL_DB + '/' + antwort.folder + '/' + antwort.name;
@@ -2563,6 +2579,21 @@ function kpVerfall(frist, nur) {
   return weg;
 }
 /* wird von dispatch für jeden Protokolleintrag aufgerufen; true, wenn das Kartenprotokoll sich geändert hat */
+/* Historical zone log display policy. New entries carry the event-time
+   dossier(s); legacy entries cannot prove that origin. With any locked
+   dossier, unknown-origin zone details are conservatively withheld.
+   Raw audit entries remain intact. This is UI access control, not crypto. */
+function zonenProtokollGesperrt(x){
+  const b=x?.zonenSchutz, id=typeof b?.id==='string'?b.id:x?.objekt;
+  const zone=typeof id==='string'&&/^ZO-\d{3,15}$/.test(id);
+  const legacy=x?.modul==='Karte'&&/^(Zone (angelegt|geändert|entfernt)|Stand der Zone aktualisiert|Unterlage (gelöst|verknüpft))$/.test(x.aktion);
+  if(!zone&&!legacy&&!b)return false;
+  const gesperrt=PROFIL.gesperrt||[];
+  if(!gesperrt.length)return false;
+  if(zone&&zoneGesperrt((PROFIL.zonen||[]).find(z=>z.id===id)))return true;
+  if(!zone||!b||b.id!==id||!Array.isArray(b.dossiers)||!b.dossiers.every(v=>typeof v==='string'&&/^[POL]-\d{4,15}$/.test(v)))return true;
+  return b.dossiers.some(v=>gesperrt.includes(v));
+}
 function kartenProtokollErfassen(eintrag, ereignis, typ) {
   if (eintrag.modul === 'Mission') return false;
   const art = kpArt(typ, eintrag.aktion);
@@ -2570,6 +2601,7 @@ function kartenProtokollErfassen(eintrag, ereignis, typ) {
   const P = PROFIL.kartenProtokoll; P.seq += 1;
   const ein = { id: 'KP-' + p3(P.seq), t: eintrag.t, art: art, aktion: eintrag.aktion, text: eintrag.detail || '' };
   if (ereignis && typeof ereignis.objekt === 'string' && ereignis.objekt) { ein.objekt = ereignis.objekt; ein.objektName = String(ereignis.objektName || ereignis.objekt).slice(0, 60); }   /* Bezug zum Objekt (Zone, Pin) für den Filter */
+  if(ereignis?.zonenSchutz)ein.zonenSchutz=ereignis.zonenSchutz;
   P.eintraege.push(ein);
   kpVerfall();
   return true;
@@ -2622,10 +2654,12 @@ function kartenProtokollAnsicht() {
   kpAufraeumen();
   /* Anzeigename: aktueller Name des Objekts, solange es besteht, sonst der beim Eintrag festgehaltene */
   const gesperrt = function (x) {
-    return pinGesperrt((PROFIL.pins||[]).find(y=>y.id===x.objekt))||zoneGesperrt((PROFIL.zonen||[]).find(y=>y.id===x.objekt));
+    return pinGesperrt((PROFIL.pins||[]).find(y=>y.id===x.objekt))||zonenProtokollGesperrt(x);
   };
   const objName = function (x) { const z = (PROFIL.zonen || []).find(function (y) { return y.id === x.objekt; }), pn = (PROFIL.pins || []).find(function (y) { return y.id === x.objekt; }); return gesperrt(x) ? x.objekt : (z || pn || {}).name || x.objektName || x.objekt; };
   const objekte = {}; P.eintraege.forEach(function (x) { if (x.objekt) objekte[x.objekt] = objName(x); });
+  // An old hidden event must not reintroduce its name via a later row.
+  P.eintraege.forEach(x=>{if(x.objekt&&gesperrt(x))objekte[x.objekt]=x.objekt;});
   const objFilter = K.kpObjekt && objekte[K.kpObjekt] ? K.kpObjekt : '';
   const liste = P.eintraege.filter(function (x) { return (!filter || x.art === filter) && (!objFilter || x.objekt === objFilter); }).slice().sort(function (a, b) { return Date.parse(b.t) - Date.parse(a.t); });
   return panel('Kartenprotokoll', [h('span', { class: 'badge' }, String(liste.length))],
