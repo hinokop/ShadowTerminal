@@ -132,7 +132,25 @@ const { APP } = require('./_pfad');
       assert.match(await out.textContent(), new RegExp('BEHALTEN_' + art), 'andere Ausgabe bleibt');
       const res = await cmd('cat ' + pfad(datei));
       assert.match(res, /Permission denied/, art + ' nach Verknüpfung gesperrt');
+      if (art === 'zone') {
+        // K5e-2: a locked zone cannot be detached from its protecting
+        // dossier through a direct or retained legacy metadata action.
+        const stand = () => p.evaluate(() => JSON.stringify([STATE, PROFIL, localStorage.getItem(STORAGE_KEY), localStorage.getItem(PROFIL_KEY)]));
+        const vorher = await stand();
+        await p.evaluate(id => dispatch({ type: 'OZONE_GEAENDERT', id, dossier: '' }), id);
+        assert.equal(await stand(), vorher, 'gesperrte Zone bleibt unverändert');
+        assert.equal(await p.evaluate(id => zielZugang(id).gesperrt, id), true);
+        assert.match(await cmd('cat ' + pfad(datei)), /Permission denied/, 'kein Archivzugriff durch Umgehung');
+        await weg(token, 'abgewiesenes Lösen');
+        await p.evaluate(d => dispatch({ type: 'DOSSIER_ENTSPERREN', id: d }), z.zu);
+        assert.equal(await p.evaluate(id => zielZugang(id).gesperrt, id), false, 'reguläre Freigabe');
+      }
       await p.evaluate(({ id, aktion }) => dispatch({ type: aktion, id, dossier: '' }), { id, aktion });
+      if (art === 'zone') {
+        assert.equal(await p.evaluate(id => zielZugang(id).dossier, id), null, 'Zone nach Freigabe tatsächlich gelöst');
+        await p.evaluate(d => dispatch({ type: 'DOSSIER_SPERREN', id: d }), z.zu);
+        assert.equal(await p.evaluate(id => zielZugang(id).gesperrt, id), false, 'freie Zone bleibt nach erneuter Dossiersperre frei');
+      }
       assert.match(await cmd('cat ' + pfad(datei)), new RegExp(token), art + ' nach Lösen der Verknüpfung wieder lesbar');
     }
 
