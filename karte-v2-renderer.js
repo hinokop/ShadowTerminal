@@ -115,7 +115,7 @@
       treffer.set(v.renderKey,{id:v.id,renderKey:v.renderKey,art:'verbindung'});
     }
     if(o.messung&&M){
-      for(const geometry of M.auswerten(o.messung).geometrien)mess.push({type:'Feature',properties:{},geometry});
+      for(const geometry of M.renderGeometrien(o.messung))mess.push({type:'Feature',properties:{},geometry});
     }else{
       const mp=arr(o.mess).slice(0,2).filter(gueltig);
       mp.forEach(ll=>mess.push({type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(ll)}}));

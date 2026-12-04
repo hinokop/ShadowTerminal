@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {run}=require('./_geospatial-k2-anbindung');
-run('K5d Messwerkzeuge',async({p,f,ka,click,ready,hit,anfragen,bildAnfragen,wetterAnfragen,sperren})=>{
+run('K5d Messwerkzeuge',async({p,f,ka,click,ready,hit,anfragen,bildAnfragen,wetterAnfragen,sperren,testKey,status,providerDrain})=>{
  const snapshot=()=>p.evaluate(()=>({s:localStorage.getItem(STORAGE_KEY),p:localStorage.getItem(PROFIL_KEY),n:STATE.seq.log}));
  const before=await snapshot(),choose=mod=>p.selectOption('#k-v2-mess-wahl',mod);
  const pts=()=>p.evaluate(()=>VIEW.karte.messErweitert?.messung.punkte);
@@ -53,6 +53,25 @@ run('K5d Messwerkzeuge',async({p,f,ka,click,ready,hit,anfragen,bildAnfragen,wett
  await p.check('#k-v2-eb-sichtungen');await p.locator('#k-v2-legende summary').click();
  assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert),null);
  assert.deepEqual(await snapshot(),before,'layer setting does not persist measurement');
+ // Explicit provider-fixture style transitions while a completed
+ // measurement is visible. No application-level sync forced by the test.
+ assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],[0,0,0]);
+ await testKey();await ready();
+ const styleBefore=await snapshot();
+ await choose('strecke');await click([52.503,13.403]);await click([52.507,13.407]);await p.click('#k-v2-mess-fertig');
+ const styleGeo=await p.evaluate(()=>JSON.stringify(VIEW.karte.messErweitert)),styleText=await result();
+ for(const [modus,erwartet] of [['shadow','Shadow bereit'],['voyager','Voyager bereit'],['leer','Ohne Basiskarte']]){
+  await p.click('#k-v2-'+modus);await status(erwartet);
+  await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&!$('k-v2-mess-wahl').disabled);
+  assert.equal(await result(),styleText);
+  assert.equal(await p.evaluate(()=>JSON.stringify(VIEW.karte.messErweitert)),styleGeo);
+ }
+ await ready();await providerDrain();
+ assert.ok(anfragen.some(q=>q.art==='tile'),'positive explicit provider control');
+ assert.equal(wetterAnfragen.length,0,'measurement does not enable weather');
+ assert.deepEqual(await snapshot(),styleBefore,'style change does not persist measurement');
+ const netAfterStyle=[anfragen.length,bildAnfragen.length,wetterAnfragen.length];
+ await p.click('#k-v2-mess-clear');
  // Real snap identity, including completed result, is revoked on dossier lock.
  await choose('koordinaten');await click([52.5,13.4],ka);await p.click('#k-v2-mess-fertig');await sperren();
  assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert),null);
@@ -95,5 +114,5 @@ run('K5d Messwerkzeuge',async({p,f,ka,click,ready,hit,anfragen,bildAnfragen,wett
  await p.locator('#'+prefix+'-mess-wahl').selectOption('koordinaten');
  assert.ok(await p.evaluate(()=>VIEW.karte.messErweitert));
  await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'dossier'}));assert.equal(await p.evaluate(()=>VIEW.karte.messErweitert),null);
- assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],[0,0,0]);
+ await providerDrain();assert.deepEqual([anfragen.length,bildAnfragen.length,wetterAnfragen.length],netAfterStyle,'offline remainder performs no new provider requests');
 }).catch(e=>{console.error(e);process.exitCode=1;});

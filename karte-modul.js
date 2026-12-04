@@ -780,8 +780,8 @@ function karteMessungAnzeige(){
 }
 function karteMessungSVG(messung,P){
   if(!messung)return null;
-  const a=KARTE_MESSUNG.auswerten(messung),kids=[];
-  for(const geo of a.geometrien){
+  const kids=[];
+  for(const geo of KARTE_MESSUNG.renderGeometrien(messung)){
     const q=geo.type==='Point'?[geo.coordinates]:geo.type==='Polygon'?geo.coordinates[0]:geo.coordinates;
     if(!q.length)continue;
     const shift=360*Math.round((P.lon(KW/2)-q[0][0])/360),xy=q.map(p=>[P.px(p[0]+shift),P.py(p[1])]);

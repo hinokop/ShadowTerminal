@@ -128,4 +128,33 @@ ck(R.daten(model,{messung:invalid}).quellen.mess.features.every(f=>f.geometry.ty
  const Rv=R.daten({marker:[],zonen:[],kanten:[]},{messung:s});
  eq(Rv.quellen.mess.features.map(f=>f.geometry),a.geometrien,'frozen result accepted by renderer');
 }
+{
+ const cases=[[[0,179],[0,-179]],[[0,-179],[0,179]],[[10,179],[10,-180],[10,-179]],[[10,-179],[10,180],[10,179]],[[10,179],[10,-179],[11,179]]];
+ for(const p of cases){
+  const s=make('strecke',p),a=M.auswerten(s),raw=JSON.stringify(a),geo=M.renderGeometrien(s);
+  ck(a.ok,'valid seam measurement');
+  const legs=geo.filter(g=>g.type==='LineString');
+  ck(legs.length>=2,'seam split into fragments');
+  ck(legs.every(l=>l.coordinates.length>=2&&l.coordinates.every((v,i)=>v[0]>=-180&&v[0]<=180&&(!i||Math.abs(v[0]-l.coordinates[i-1][0])<180))),'canonical local fragments');
+  for(let i=1;i<legs.length;i++){
+   const x=legs[i-1].coordinates.at(-1),y=legs[i].coordinates[0];
+   near(Math.abs(x[0]-y[0]),360,1e-8,'opposite seam edges');near(x[1],y[1],1e-9,'same seam latitude');
+  }
+  eq(JSON.stringify(M.auswerten(s)),raw,'render split never changes measurement');
+  ck(M.renderGeometrien(s)===geo&&Object.isFrozen(geo),'bounded cached presentation');
+  eq(R.daten({marker:[],zonen:[],kanten:[]},{messung:s}).quellen.mess.features.map(f=>f.geometry),geo,'V2 uses fragments');
+ }
+ const fs=require('node:fs'),path=require('node:path');
+ const src=fs.readFileSync(path.join(__dirname,'..','karte-modul.js'),'utf8'),start=src.indexOf('function karteMessungSVG('),end=src.indexOf('function zeichneKarte(',start);
+ const draw=new Function('KARTE_MESSUNG','KW','s',src.slice(start,end)+';return karteMessungSVG;')(M,1000,(tag,attrs,...children)=>({tag,attrs,children}));
+ const s=make('strecke',[[0,179],[0,-179]]);
+ const svg=draw(s,{px:x=>x,py:y=>-y,lon:()=>0}),paths=svg.children.filter(x=>x.tag==='path');
+ ck(paths.length===2,'SVG no world-spanning path');
+ for(const p of paths){
+  const xx=Array.from(p.attrs.d.matchAll(/[ML](-?[\d.]+) /g),m=>Number(m[1]));
+  ck(xx.length>=2&&Math.max(...xx)-Math.min(...xx)<=1.0000001,'SVG each fragment local');
+ }
+ const same=draw(s,{px:x=>x,py:y=>-y,lon:()=>180}).children.filter(x=>x.tag==='path');
+ ck(same.every(p=>Array.from(p.attrs.d.matchAll(/[ML](-?[\d.]+) /g),m=>Number(m[1])).every(x=>x>=179&&x<=181)),'SVG adjacent at centered seam');
+}
 console.log('OK: K5d Messvertrag '+n+' assertions');

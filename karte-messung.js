@@ -83,6 +83,42 @@
   }
   Object.assign(werte,G.masse(n.geometrie));geometrien.push(G.ring(n.geometrie));return good();
  }
+ // GeoJSON presentation only. The analytical path remains continuous
+ // and unwrapped. Split sampled projected segments at the world seam,
+ // using Mercator Y interpolation (the renderer draws straight segments
+ // between samples). Each fragment is within a single canonical world.
+ function linienFragmente(geo){
+  const q=geo.coordinates;
+  if(q.every(p=>p[0]>=-180&&p[0]<=180)&&q.every((p,i)=>!i||Math.abs(p[0]-q[i-1][0])<=180))return [geo];
+  const teile=[];let last=null;
+  const merc=lat=>Math.log(Math.tan(Math.PI/4+lat*Math.PI/360));
+  const inv=y=>(2*Math.atan(Math.exp(y))-Math.PI/2)*180/Math.PI;
+  const gleich=(a,b)=>a[0]===b[0]&&a[1]===b[1];
+  function teil(a,b){
+   const welt=Math.floor(((a[0]+b[0])/2+180)/360);
+   const p=[a[0]-360*welt,a[1]],z=[b[0]-360*welt,b[1]];
+   if(gleich(p,z))return;
+   if(last&&last.welt===welt&&gleich(last.coordinates.at(-1),p))last.coordinates.push(z);
+   else{last={welt,coordinates:[p,z]};teile.push(last);}
+  }
+  for(let i=1;i<q.length;i++){
+   const a=q[i-1],b=q[i],lo=Math.min(a[0],b[0]),hi=Math.max(a[0],b[0]);
+   // Minor-arc samples cannot span more than a single seam.
+   const grenze=180+360*Math.floor((lo+180)/360);
+   if(grenze>lo&&grenze<hi){
+    const t=(grenze-a[0])/(b[0]-a[0]),c=[grenze,inv(merc(a[1])+(merc(b[1])-merc(a[1]))*t)];
+    teil(a,c);teil(c,b);
+   }else teil(a,b);
+  }
+  return teile.map(x=>({type:'LineString',coordinates:x.coordinates}));
+ }
+ const renderCache=new WeakMap();
+ function renderGeometrien(s){
+  if(eigen.has(s)&&renderCache.has(s))return renderCache.get(s);
+  const geos=auswerten(s).geometrien.flatMap(g=>g.type==='LineString'?linienFragmente(g):[g]);
+  if(eigen.has(s)){freeze(geos);renderCache.set(s,geos);}
+  return geos;
+ }
  function abschliessen(s){
   if(!gueltig(s))return fail('Keine Messung');
   const a=auswerten(s);
@@ -103,5 +139,5 @@
   if(s.modus==='winkel')return 'Peilung A→B: '+bearing(w.peilung)+(w.winkel===undefined?'':' · Winkel bei B: '+zahl(w.winkel)+'°');
   return 'Breite: '+w.koordinaten[0].toFixed(7).replace('.',',')+'° · Länge: '+w.koordinaten[1].toFixed(7).replace('.',',')+'°';
  }
- return Object.freeze({start,punkt,zurueck,abschliessen,auswerten,text,dist,area,modi});
+ return Object.freeze({start,punkt,zurueck,abschliessen,auswerten,renderGeometrien,text,dist,area,modi});
 });
