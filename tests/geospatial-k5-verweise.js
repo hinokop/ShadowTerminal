@@ -21,12 +21,27 @@ run('K5e Zonen-Rückverweise',async({p,f,ready,anfragen,bildAnfragen,wetterAnfra
  await x.locator('button').click();await ready();
  assert.equal(await p.evaluate(()=>VIEW.karte.auswahl),z.id);
  assert.match(await p.locator('#oz-koordinaten').innerText(),/Polygon/);
- // Keep a stale DOM callback, then verify it cannot navigate after lock.
+ // Positive control for the actual dossier button, then retain the
+ // detached button with its real addEventListener callback (not .onclick).
+ await dossier();await rch.locator('button').click();await ready();
+ assert.equal(await p.evaluate(()=>VIEW.karte.auswahl),z.id);
  await dossier();
- await p.evaluate(({beob,a})=>{window.__k5eAlt=$('rch-karte-'+beob).querySelector('button').onclick;dispatch({type:'DOSSIER_SPERREN',id:a});},{beob:z.beob,a:f.a});
+ await p.evaluate(({beob,a})=>{
+  const button=$('rch-karte-'+beob).querySelector('button');
+  window.__k5eAlt=button;window.__k5eClicks=0;
+  button.addEventListener('click',()=>{window.__k5eClicks++;});
+  dispatch({type:'DOSSIER_SPERREN',id:a});
+ },{beob:z.beob,a:f.a});
  assert.equal(await rch.count(),0);assert.doesNotMatch(await p.locator('#rch-u-'+z.beob).innerText(),/Schutzpolygon/);
- await p.evaluate(()=>window.__k5eAlt());
- assert.equal(await p.evaluate(()=>STATE.ui.modul),'dossier');
+ const stale=await p.evaluate(()=>{
+  const button=window.__k5eAlt,connected=button.isConnected,disabled=button.disabled;
+  const before=JSON.stringify([STATE,PROFIL,localStorage.getItem(STORAGE_KEY),localStorage.getItem(PROFIL_KEY)]);
+  button.click();
+  const result={connected,disabled,clicks:window.__k5eClicks,modul:STATE.ui.modul,
+    unveraendert:before===JSON.stringify([STATE,PROFIL,localStorage.getItem(STORAGE_KEY),localStorage.getItem(PROFIL_KEY)])};
+  delete window.__k5eAlt;delete window.__k5eClicks;return result;
+ });
+ assert.deepEqual(stale,{connected:false,disabled:false,clicks:1,modul:'dossier',unveraendert:true});
  await fall();assert.equal(await x.count(),0);assert.doesNotMatch(await p.locator('#x-eintrag-'+z.beob).innerText(),/Schutzpolygon/);
  // Locked zone mutation via stale unlink is denied without writes/log.
  const deny=await p.evaluate(({id,beob})=>{
