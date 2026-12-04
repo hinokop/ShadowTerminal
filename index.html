@@ -2975,7 +2975,7 @@ window.addEventListener('storage',function(ev){
    target v2 must use this path. Never fall back to the legacy dispatch
    after a denied or failed transaction. */
 async function profilImportExklusiv(quelle,datei){
-  if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
+  if(typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
   const fehler=grund=>({ok:false,grund});
   const sitzung=()=>APP_BEREIT&&STATE&&!document.body.classList.contains('locked')&&!Zugang.beendet();
   if(!sitzung())return fehler('Keine aktive Sitzung');
@@ -3200,7 +3200,7 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
 }
 /* opt.kontrolliert: ohne eigene Speicherung (Schritt 3); der Aufrufer übernimmt den geprüften Commit (dossierNotizDauerhaft) */
 function dispatch(action, opt) {
-  if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN'].includes(action.type)&&typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
+  if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN'].includes(action.type)&&typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
   // Route both directions at the central boundary, including callers
   // other than the file picker. A controlled legacy dispatch cannot
   // bypass the v2 journal; its asynchronous result is explicit.

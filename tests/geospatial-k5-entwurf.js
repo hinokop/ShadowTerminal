@@ -90,4 +90,20 @@ eq(R.daten(model,{}).quellen.entwurf.features,[],'clear preview');
  ck(ev('pointerdown',130120,520120),'dispose gesture');ctrl.dispose();
  ck(!e.drag&&cap===null&&handlers.size===0&&win.size===0,'dispose releases all handlers');
 }
+// Real coordinate conversion with a simulated affine screen matrix.
+// Includes letterboxing and nonuniform scaling, invalid and absent matrix.
+{
+ const fs=require('node:fs'),path=require('node:path');
+ const src=fs.readFileSync(path.join(__dirname,'..','karte-modul.js'),'utf8');
+ const start=src.indexOf('function karteEntwurfSVGKoordinaten('),end=src.indexOf('function karteEntwurfSVG(',start);
+ ck(start>=0&&end>start,'SVG conversion found');
+ class Point{constructor(x,y){this.x=x;this.y=y;}matrixTransform(m){return {x:this.x*m.a+this.y*m.c+m.e,y:this.x*m.b+this.y*m.d+m.f};}}
+ const mx={a:1.5,b:0,c:0,d:2,e:31,f:57,inverse:()=>({a:2/3,b:0,c:0,d:.5,e:-31*2/3,f:-57*.5})};
+ const conv=new Function('DOMPoint',src.slice(start,end)+';return karteEntwurfSVGKoordinaten;')(Point),svg={getScreenCTM:()=>mx};
+ eq(conv(svg,[20,30],false),[61,117],'screen matrix');
+ const back=conv(svg,[61,117],true);ck(Math.abs(back[0]-20)<1e-10&&Math.abs(back[1]-30)<1e-10,'inverse matrix');
+ eq(conv(svg,[NaN,30],true),null,'reject nonfinite');
+ eq(conv({getScreenCTM:()=>null},[0,0],true),null,'detached');
+ eq(conv({getScreenCTM:()=>({...mx,inverse(){throw Error('singular');}})},[0,0],true),null,'singular');
+}
 console.log('OK: K5c Entwurfsvertrag '+n+' assertions');

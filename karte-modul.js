@@ -668,6 +668,15 @@ function karteZonenPfad(zn, P) {
 }
 /* Detached preview contract; never insert draft geometry into the
    authorized object model or attach data-id / hit classes. */
+/* Screen <-> SVG viewBox for the geometry tool; preserve the real
+   aspect ratio and letterboxing, not merely the element's bounding box. */
+function karteEntwurfSVGKoordinaten(svg,xy,zurKarte){
+  try{
+    const matrix=svg.getScreenCTM();if(!matrix||!Array.isArray(xy)||xy.length!==2||!xy.every(Number.isFinite))return null;
+    const p=new DOMPoint(xy[0],xy[1]).matrixTransform(zurKarte?matrix.inverse():matrix);
+    return Number.isFinite(p.x)&&Number.isFinite(p.y)?[p.x,p.y]:null;
+  }catch(e){return null;}
+}
 function karteEntwurfSVG(v,P) {
   if(!v)return null;
   const kinder=[],pfad=v.form&&karteZonenPfad(v.form,P);
@@ -1941,13 +1950,20 @@ function karte3dEingang(d, fr) {
 /* V2: reine Werkzeugzustände ohne Modul-/MapLibre-Neuaufbau aktualisieren. */
 /* Shared, transient geometry editor; never part of STATE or PROFIL. */
 function karteEntwurfVerwerfen(){if(VIEW.karte){const e=VIEW.karte.formEditor;VIEW.karte.formEditor=null;e?.drag?.cancel();}}
+/* Clear the rendered preview even when the subsequent import is denied
+   before its normal render path. */
+function karteEntwurfVorDatenwechsel(){
+  if(!VIEW.karte?.formEditor)return;
+  karteEntwurfVerwerfen();
+  if(STATE.ui.modul==='karte'&&!document.body.classList.contains('locked'))karteEntwurfAktualisieren();
+}
 /* One gesture = at most one undo record. The transient candidate is
    rendered during the drag, while the actual draft remains unchanged
    until pointerup. Pointer capture belongs to the surface, never a
    persistent object or a worker-rendered feature. */
 function karteEntwurfDragFabrik(surface,{aktiv,akzeptiert,project,unproject}){
   let g=null,frame=null,clickBlock=false;
-  const on=(typ,fn)=>surface.addEventListener(typ,fn,true);
+  const on=(typ,fn)=>surface.addEventListener(typ,fn,{capture:true,passive:false});
   const off=(typ,fn)=>surface.removeEventListener(typ,fn,true);
   const stop=ev=>{ev.preventDefault();ev.stopImmediatePropagation();};
   function position(ev){return [ev.clientX,ev.clientY];}
@@ -1978,7 +1994,7 @@ function karteEntwurfDragFabrik(surface,{aktiv,akzeptiert,project,unproject}){
     if(g){stop(ev);return;}
     clickBlock=false;
     if(!aktiv()||!akzeptiert(ev)||ev.button!==0||ev.isPrimary===false||ev.pointerType!=='mouse')return;
-    const e=karteEntwurfAktuell();if(!e||e.busy||!e.draft.punkte.length)return;
+    const e=karteEntwurfAktuell();if(!e||e.busy||e.drag||!e.draft.punkte.length)return;
     const start=position(ev);
     let index=-1,origin=null,dist=10;
     for(let i=0;i<e.draft.punkte.length;i++){
@@ -2012,7 +2028,8 @@ function karteEntwurfDragFabrik(surface,{aktiv,akzeptiert,project,unproject}){
   function lost(ev){if(g&&ev.pointerId===g.pointer)cancel(true);}
   function click(ev){if(clickBlock){clickBlock=false;stop(ev);}}
   function blur(){cancel(true);}
-  const handlers=[['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',lost],['lostpointercapture',lost],['click',click]];
+  const wheel=ev=>{if(g)stop(ev);};
+  const handlers=[['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',lost],['lostpointercapture',lost],['click',click],['wheel',wheel]];
   handlers.forEach(([typ,fn])=>on(typ,fn));window.addEventListener('blur',blur);
   return {cancel,dispose(){cancel();handlers.forEach(([typ,fn])=>off(typ,fn));window.removeEventListener('blur',blur);}};
 }
@@ -2082,6 +2099,13 @@ async function karteEntwurfSpeichern(e){
 function karteEntwurfAbbrechen(){
   karteEntwurfVerwerfen();if(!karteWerkzeugAktualisieren())renderModule();
 }
+/* The editor itself may hold keyboard focus rather than the canvas.
+   Scope Escape to the active card, before fullscreen/legacy shortcuts. */
+document.addEventListener('keydown',function(ev){
+  if(ev.key!=='Escape'||ev.defaultPrevented||!VIEW.karte?.formEditor||STATE.ui.modul!=='karte'||document.body.classList.contains('locked')||$('dlg')?.open||$('regie')?.open)return;
+  if(!$('main')?.contains(ev.target)&&ev.target!==document.body)return;
+  ev.preventDefault();ev.stopImmediatePropagation();karteEntwurfAbbrechen();
+},true);
 function karteEntwurfWahl(prefix){
   return h('select',{id:prefix+'-form-wahl','aria-label':'Neue Zone als Form entwerfen',disabled:!!(VIEW.karte.pick||VIEW.karte.ansicht3d||VIEW.karte.formEditor?.busy),onchange:ev=>{
     const typ=ev.target.value;ev.target.value='';
@@ -2092,7 +2116,7 @@ function karteEntwurfAnzeige(){
   const e=karteEntwurfAktuell(),K=VIEW.karte;
   for(const prefix of ['k','k-v2']){
     const slot=$(prefix+'-form-editor'),wahl=$(prefix+'-form-wahl');
-    if(wahl)wahl.disabled=!!(K.pick||K.ansicht3d||e?.busy);
+    if(wahl)wahl.disabled=!!(K.pick||K.ansicht3d||e?.busy||e?.drag||Store.sperrgrund||K5_FREMDSTAND||!['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus));
     if(!slot)continue;
     slot.hidden=!e;
     if(!e){slot.replaceChildren();slot._formStand=null;continue;}
@@ -2309,8 +2333,8 @@ function karteSteuerung(svg) {
   // viewBox and nearest world copy. Ordinary pan/click listeners stay intact.
   const formDrag=typeof karteEntwurfDragFabrik==='function'?karteEntwurfDragFabrik(svg,{
     aktiv,akzeptiert:()=>true,
-    project:ll=>{const P=karteProj(),r=svg.getBoundingClientRect(),lon=ll[1]+360*Math.round((P.lon(KW/2)-ll[1])/360);return [r.left+P.px(lon)*r.width/KW,r.top+P.py(ll[0])*r.height/KH];},
-    unproject:xy=>{const P=karteProj(),r=svg.getBoundingClientRect(),lon=P.lon((xy[0]-r.left)*KW/r.width);return [P.lat((xy[1]-r.top)*KH/r.height),((lon+180)%360+360)%360-180];}
+    project:ll=>{const P=karteProj(),lon=ll[1]+360*Math.round((P.lon(KW/2)-ll[1])/360);return karteEntwurfSVGKoordinaten(svg,[P.px(lon),P.py(ll[0])],false);},
+    unproject:xy=>{const P=karteProj(),v=karteEntwurfSVGKoordinaten(svg,xy,true);if(!v||v[0]<0||v[0]>KW||v[1]<0||v[1]>KH)return null;const lon=P.lon(v[0]);return [P.lat(v[1]),lon>=-180&&lon<=180?lon:((lon+180)%360+360)%360-180];}
   }):null;
   on('wheel', function (ev) { ev.preventDefault(); const c = koordUm(ev); zoomUm(ev.deltaY < 0 ? 0.5 : -0.5, c[0], c[1]); }, { passive: false });
   on('pointerdown', function (ev) {
@@ -2332,11 +2356,13 @@ function karteSteuerung(svg) {
   const klickGeo = function (eingabe, redraw) { if (aktiv()) karteKlickVerarbeiten(eingabe, redraw || neu); };
   const klick = function (ev) {
     if (!aktiv()) return;
-    const c = koordUm(ev), P = karteProj();
+    const c=K.formEditor?karteEntwurfSVGKoordinaten(svg,[ev.clientX,ev.clientY],true):koordUm(ev),P=karteProj();
+    if(!c||(K.formEditor&&(c[0]<0||c[0]>KW||c[1]<0||c[1]>KH)))return;
+    const lon=P.lon(c[0]),ll=[P.lat(c[1]),K.formEditor&&(lon<-180||lon>180)?((lon+180)%360+360)%360-180:lon];
     const t = ev.target && ev.target.closest ? ev.target.closest('.k-marker') : null;
     const vt = !t && ev.target && ev.target.closest ? ev.target.closest('.k-verbg') : null;
     const zt = !t && !vt && ev.target && ev.target.closest ? ev.target.closest('.k-zone') : null;
-    klickGeo({ ll: [P.lat(c[1]), P.lon(c[0])], markerId: t ? t.getAttribute('data-id') : null, markerKey: t ? t.getAttribute('data-render-key') : null,
+    klickGeo({ ll, markerId: t ? t.getAttribute('data-id') : null, markerKey: t ? t.getAttribute('data-render-key') : null,
       kanteId: vt ? vt.getAttribute('data-vid') : null, zoneId: zt ? zt.getAttribute('data-id') : null,
       mehr: !!(ev.shiftKey || ev.ctrlKey || ev.metaKey) });
   };
@@ -2371,7 +2397,7 @@ function karteSteuerung(svg) {
     const z=zug;zug=null;
     if(z?.bewegt && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.kameraSetzen(K.lat,K.lon,K.zoom);
   });
-  on('dblclick', function (ev) { if (K.pick) return; const c = koordUm(ev); zoomUm(1, c[0], c[1]); });
+  on('dblclick', function (ev) { if (K.pick||K.formEditor) return; const c = koordUm(ev); zoomUm(1, c[0], c[1]); });
   on('keydown', function (ev) {
     if(ev.key==='Escape'&&K.formEditor){ev.preventDefault?.();karteEntwurfAbbrechen();return;}
     if (ev.key === 'Escape' && (K.messen || K.pick || K.pinSetzen || K.zoneSetzen || K.zugriffSetzen || (K.mehr && K.mehr.length) || K.mehrModus)) { K.pinSetzen = false; K.messen = false; K.messPts = []; K.pick = null; K.zoneSetzen = false; K.zugriffSetzen = false; K.mehr = []; K.mehrModus = false; K.auswahl = null; renderModule(); return; }

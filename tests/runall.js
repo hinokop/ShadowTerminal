@@ -9,7 +9,7 @@
    werden getrennt ausgewiesen. Exit-Code 1 bei jedem anderen roten oder ungeprüften Skript und bei einem ausdrücklich angeforderten, fehlenden Skript. */
 const { spawn } = require('child_process'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const GRUPPEN = [
-  ['geospatial-k5-geometrie', 'geospatial-k5-profilvertrag', 'geospatial-k5-entwurf'], ['geospatial-k5-profilschutz'], ['geospatial-k5-editor'],
+  ['geospatial-k5-geometrie', 'geospatial-k5-profilvertrag', 'geospatial-k5-entwurf'], ['geospatial-k5-profilschutz'], ['geospatial-k5-editor'], ['geospatial-k5-svg-editor'],
   ['geospatial-k4-suche', 'geospatial-k1-klickvertrag', 'geospatial-k1-zonen', 'geospatial-k1-modell', 'geospatial-k1-lebenszyklus', 'zonen-vorschau', 'geospatial-k2-quellen'],
   ['geospatial-k2-browser'], ['geospatial-k2-objekte'], ['geospatial-k2-anbindung'], ['geospatial-k2-basiskarten'], ['geospatial-k2-lebenszyklus'], ['geospatial-k2-werkzeuge'], ['geospatial-k2-kamera-suche'], ['geospatial-k2-startprofil'], ['geospatial-k2-gebaeude'], ['geospatial-k4-rueckfall'], ['geospatial-k4-stilfehler'], ['geospatial-k4-schluessel'], ['geospatial-k4-solo'], ['geospatial-k4-parken'], ['geospatial-k4-parken-online'], ['geospatial-k4-parkgrenzen'], ['geospatial-k4-sammelmarker'], ['geospatial-k4-svg-modell'], ['geospatial-k4-last'],
   ['kt', 'kv3', 'alterung', 'pin-nummern-tasten', 'speicher-voll'], ['rs'],
