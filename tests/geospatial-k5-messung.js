@@ -85,4 +85,25 @@ ck(R.daten(model,{messung:invalid}).quellen.mess.features.every(f=>f.geometry.ty
  locked=true;eq(api.karteMessungAktuell(),null,'session lock');locked=false;
  ck(api.karteMessungStart('radius'),'restart');STATE.ui.modul='dossier';eq(api.karteMessungAktuell(),null,'module exit');
 }
+// Delayed style.load reproduces the real initial toolbar race. The
+// readiness signal is a renderer contract, not a periodic polling timer.
+{
+ const handlers=new Map(),sources=new Map(),layers=new Map(),images=new Set(),events=[];
+ let loaded=false;
+ const map={on:(e,f)=>handlers.set(e,f),off:e=>handlers.delete(e),
+  isStyleLoaded:()=>loaded,getSource:k=>sources.get(k),getLayer:k=>layers.get(k),hasImage:k=>images.has(k),
+  addSource:(k,v)=>sources.set(k,{data:v.data,setData(data){this.data=data;}}),addLayer:l=>layers.set(l.id,l),addImage:k=>images.add(k),
+  removeSource:k=>sources.delete(k),removeLayer:k=>layers.delete(k),removeImage:k=>images.delete(k),setFilter:()=>{},
+  setStyle:()=>{loaded=false;sources.clear();layers.clear();images.clear();}};
+ const a=R.adapter(map,{onReadinessChange:ready=>events.push(ready)});
+ ck(!a.ready(),'initial style pending');eq(events,[],'no premature readiness');
+ a.setData({marker:[],zonen:[],kanten:[]},{messung:M.punkt(M.start('koordinaten').messung,[52,13]).messung});
+ loaded=true;handlers.get('style.load')();
+ ck(a.ready(),'style load installs layers');eq(events,[true],'positive readiness edge');
+ eq(sources.get('shadow-v2-mess').data.features[0].geometry.coordinates,[13,52],'pending snapshot retained');
+ a.setStyle({version:8,sources:{},layers:[]});ck(!a.ready(),'style switch not ready');eq(events,[true,false],'negative readiness edge');
+ loaded=true;handlers.get('style.load')();ck(a.ready(),'new style ready');eq(events,[true,false,true],'repeated positive edge');
+ const old=handlers.get('style.load');a.unmount();old();
+ ck(!a.ready()&&!handlers.has('style.load'),'unmounted cannot install');eq(events,[true,false,true],'no detached event');
+}
 console.log('OK: K5d Messvertrag '+n+' assertions');

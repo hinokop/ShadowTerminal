@@ -415,6 +415,7 @@
         for(const [k,id] of Object.entries(ids))map.addSource(id,{type:'geojson',data:anzeige[k]});
         for(const l of layer)map.addLayer(JSON.parse(JSON.stringify(l)));
         installiert=true;markieren();
+        if(aktiv&&!fehlerhaft&&installiert&&typeof o.onReadinessChange==='function')o.onReadinessChange(true);
       }catch(e){fehler('layer',e);}
     }
     function setData(modell,opts){
@@ -482,7 +483,11 @@
       if(t.blockiert)return;
       o.onClick({ll:[e.lngLat.lat,e.lngLat.lng],treffer:t.treffer,mehr:!!(ev&&(ev.shiftKey||ev.ctrlKey||ev.metaKey))});
     }
-    function stilwechsel(stil){if(!aktiv||fehlerhaft)return;installiert=false;map.setStyle(stil,{diff:false});}
+    function stilwechsel(stil){
+      if(!aktiv||fehlerhaft)return;installiert=false;
+      if(typeof o.onReadinessChange==='function')o.onReadinessChange(false);
+      map.setStyle(stil,{diff:false});
+    }
     map.on('style.load',installieren);map.on('error',quellFehler);map.on('click',click);map.on('move',bewegung);map.on('moveend',bewegungEnde);map.on('resize',bewegungEnde);
     // Only the controller's verified, unchanged parked local style may
     // install immediately despite dirty source-removal bookkeeping.

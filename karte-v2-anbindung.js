@@ -482,7 +482,15 @@
       project:ll=>{const q=c.a.project(ll),r=c.map.getCanvas().getBoundingClientRect();return q?[r.left+q.x,r.top+q.y]:null;},
       unproject:xy=>{const r=c.map.getCanvas().getBoundingClientRect();return c.a.unproject([xy[0]-r.left,xy[1]-r.top]);}
     });
-    return KARTE_V2_RENDERER.adapter(c.map,{installNow,onClick:e=>klick(c,e),onError:(_text,phase,e)=>objektFehler(c,phase,e)});
+    // style.load installs the object sources asynchronously, after the
+    // initial sync. Re-evaluate the tools on both readiness edges, without
+    // rebuilding sources or publishing state. The microtask also covers
+    // synchronous installNow during construction; detached adapters cannot
+    // update a replacement or a parked/locked map.
+    const adapter=KARTE_V2_RENDERER.adapter(c.map,{installNow,onClick:e=>klick(c,e),
+      onError:(_text,phase,e)=>objektFehler(c,phase,e),
+      onReadinessChange:()=>queueMicrotask(()=>{if(aktiv(c)&&c.a===adapter)werkzeugAnzeige();})});
+    return adapter;
   }
   function parkWieder(c,el,status){
     const K=VIEW.karte,z=zielKamera(K.lat,K.lon,K.zoom),p=c.parkKamera;

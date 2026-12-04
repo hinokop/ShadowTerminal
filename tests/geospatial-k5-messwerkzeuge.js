@@ -6,6 +6,11 @@ run('K5d Messwerkzeuge',async({p,f,ka,click,ready,hit,anfragen,bildAnfragen,wett
  const before=await snapshot(),choose=mod=>p.selectOption('#k-v2-mess-wahl',mod);
  const pts=()=>p.evaluate(()=>VIEW.karte.messErweitert?.messung.punkte);
  const result=()=>p.locator('#k-v2-mess-ergebnis').innerText();
+ // Positive readiness contract, not an extra sync/render to enable the
+ // control. The real browser must deliver its own style-load transition.
+ await ready();
+ await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-mess-wahl')&&!$('k-v2-mess-wahl').disabled);
+ assert.equal(await p.locator('#k-v2-mess-wahl').isEnabled(),true,'measurement enabled after asynchronous layer installation');
  await choose('strecke');await click([52.5,13.4],ka);await click([52.503,13.403]);await click([52.507,13.407]);
  assert.deepEqual((await pts())[0],[52.5,13.4]);assert.equal((await pts()).length,3);
  assert.match(await result(),/Gesamt: .*2 Abschnitte/);
@@ -42,6 +47,7 @@ run('K5d Messwerkzeuge',async({p,f,ka,click,ready,hit,anfragen,bildAnfragen,wett
  await p.waitForSelector('#k-v2-rueckfall');await p.waitForSelector('#k-svg .k-messung-erweitert path',{state:'attached'});
  assert.equal(await p.locator('#k-mess-ergebnis').innerText(),measure);
  await p.click('#k-mess-undo');assert.equal(await p.locator('#k-mess-fertig').isEnabled(),false);
+ await p.locator('#k-svg').scrollIntoViewIfNeeded();
  const pt=await p.evaluate(()=>{const svg=$('k-svg'),P=karteProj(),q=new DOMPoint(P.px(13.407),P.py(52.507)).matrixTransform(svg.getScreenCTM());return [q.x,q.y];});
  await p.mouse.click(...pt);assert.equal(await p.locator('#k-mess-fertig').isEnabled(),true);
  await p.click('#k-mess-fertig');assert.deepEqual(await snapshot(),raw);
