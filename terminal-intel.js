@@ -58,7 +58,17 @@ const INTEL = (function () {
     if (dep.art === 'dossier') return dossierGesperrtId(dep.id);
     if (dep.art === 'sichtung') return dossierGesperrtId(dep.dossier);
     if (dep.art === 'pin') { const p = (PROFIL.pins || []).find(function (x) { return x.id === dep.id; }); return !!p && pinGesperrt(p); }
-    if (dep.art === 'zone') { const z = (PROFIL.zonen || []).find(function (x) { return x.id === dep.id; }); return !!z && zoneGesperrt(z); }
+    if (dep.art === 'zone') {
+      const z=(PROFIL.zonen||[]).find(x=>x.id===dep.id);
+      // Live /intel and map-list snapshots retain the original protection
+      // as well as today's. Plain export dependencies keep the established
+      // orphan/lock distinction (EXPORTE.zustand owns their binding).
+      if(dep.moment===true){
+        return !z||(dep.t!==null&&kennzeit(z.t)!==dep.t)||
+          !!(dep.dossier&&dossierGesperrtId(dep.dossier))||zoneGesperrt(z);
+      }
+      return !!z&&zoneGesperrt(z);
+    }
     /* Herkunft eines verwalteten Exports (Paket 4, M4): ursprüngliche Abhängigkeiten UND Bindung; fehlende oder ungültige Herkunft gilt als gesperrt
        (fail closed), damit auch ein früher ausgegebener Name nach Sperre, Identitätswechsel oder Löschung aus dem Scrollback verschwindet */
     /* Name aus einer Archivlistung in einer Pipeline (Paket 5): gesperrt, solange der Name nach der Archivregel nicht sichtbar ist */
@@ -74,8 +84,12 @@ const INTEL = (function () {
     if (dep.art === 'herkunft') return !Array.isArray(dep.deps) || !dep.deps.length || !Array.isArray(dep.bindung) || !dep.bindung.length || dep.deps.some(gesperrt) || !dep.bindung.every(bindungGueltig);
     return false;
   }
+  function zoneAbhaengigkeit(id){
+    const z=zonen().find(x=>x.id===id);
+    return {art:'zone',id,moment:true,t:z?kennzeit(z.t):null,dossier:z?z.dossier||null:null};
+  }
   const dep = { dossier: function (id) { return { art: 'dossier', id: id }; }, pin: function (id) { return { art: 'pin', id: id }; },
-    zone: function (id) { return { art: 'zone', id: id }; }, sichtung: function (d, id) { return { art: 'sichtung', dossier: d, id: id }; } };
+    zone: zoneAbhaengigkeit, sichtung: function (d, id) { return { art: 'sichtung', dossier: d, id: id }; } };
 
   /* ---- Einträge ---- */
   function D(name, mtime, deps) { return { name: name, art: 'dir', deps: deps || [], mtime: mtime || INTEL_START }; }
@@ -347,6 +361,7 @@ const INTEL = (function () {
   }
   return {
     gesperrt: gesperrt,
+    zoneAbhaengigkeit:zoneAbhaengigkeit,
     /* Schnittstelle des Anbieters (seg ohne führendes "intel") */
     stat: function (rel) {
       const pfad = [], r = aufloesen(rel, true, 0, pfad);

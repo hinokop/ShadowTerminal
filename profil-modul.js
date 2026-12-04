@@ -3363,9 +3363,12 @@ function terminalZoneListe(args) {
     terminalAusgabe(suche ? 'map: zones: No matches for ' + suche : 'map: zones: No zones found');
     return suche ? 1 : 0;
   }
+  // A locked ID-only line contains no private content. Every readable
+  // row retains its own original/current protection for later scrollback
+  // invalidation, including a zone reassigned after this list was printed.
   terminalAusgabe(treffer.map(function (z) {
     return z.id + '  ' + (zoneGesperrt(z) ? '[LOCKED]' : (z.name || z.id)+(z.geometrie||!KARTE_GEOMETRIE.normalisieren(z).ok?' · '+zoneFormText(z,true):''));
-  }));
+  }),{jeEintrag:treffer.map(z=>zoneGesperrt(z)?null:{intel:[INTEL.zoneAbhaengigkeit(z.id)]})});
   return 0;
 }
 /* Einmalige Tab-Quelle für map/open und deren sudo-Varianten. Namensvorschläge setzen beim Übernehmen
