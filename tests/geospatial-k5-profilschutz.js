@@ -293,7 +293,7 @@ const {APP_STANDARD}=require('./_pfad');
   assert.ok(await q.evaluate(()=>PROFIL.zonen.some(z=>z.id==='ZO-950'&&z.r===400)));
   assert.equal(await q.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt');
   // First durable noncircle geometry: no eager migration on prepare,
-  // verified raw backup BEFORE the journal, rollback of both primaries.
+  // verified raw backup BEFORE primary writes, rollback of both primaries.
   const migration=await q.evaluate(async()=>{
     dispatch({type:'NAVIGATION',modul:'karte'});Store.save(STATE);profilSpeichern();
     const before=[__roh(STORAGE_KEY),__roh(PROFIL_KEY)],bk=PROFIL_KEY+'.v1-sicherung',jk=STORAGE_KEY+'.geometrie-transaktion';
@@ -312,7 +312,7 @@ const {APP_STANDARD}=require('./_pfad');
       Storage.prototype.setItem=function(k,v){if(this===localStorage&&k===PROFIL_KEY)throw Error('profile quota');return set.call(this,k,v);};
       profileFault=await zoneGeometrieExklusiv(action);
     }finally{Storage.prototype.setItem=set;}
-    const rollback=!profileFault.ok&&profileFault.zurueckgenommen&&PROFIL.v===1&&JSON.stringify(PROFIL.zonen)===old&&__roh(STORAGE_KEY)===before[0]&&__roh(PROFIL_KEY)===before[1]&&__roh(bk)===before[1]&&__roh(jk)===null;
+    const rollback=!profileFault.ok&&profileFault.zurueckgenommen&&PROFIL.v===1&&JSON.stringify(PROFIL.zonen)===old&&__roh(STORAGE_KEY)===before[0]&&__roh(PROFIL_KEY)===before[1]&&__roh(bk)===null&&__roh(jk)===null;
     const r=await zoneGeometrieExklusiv(action),z=PROFIL.zonen.find(z=>z.id===r.id);
     const exact=__roh(STORAGE_KEY)===JSON.stringify(STATE)&&__roh(PROFIL_KEY)===dossierProfilText();
     const commit=r.ok&&PROFIL.v===2&&z?.geometrie.typ==='rechteck'&&!('r'in z)&&JSON.stringify(PROFIL.zonen.slice(0,-1))===old&&STATE.seq.log===log+1&&PROFIL.kartenProtokoll.seq===kp+1;

@@ -96,15 +96,120 @@
    return true;
   }catch(e){return false;}
  }
- // Undo is conservative: refuse to overwrite unrelated values; never discard
- // a journal until both old values are confirmed. A remaining journal means
- // the action was not acknowledged, even when both new values reached disk.
+ // Journal v2, SHA-256 over exact UTF-16LE raw text.
+ const SHA_K=[
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+ function rohHash(s){
+  if(s===null)return null;
+  const len=s.length*2,bits=len*8,padded=Math.ceil((len+9)/64)*64;
+  const h=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]),w=new Uint32Array(64);
+  const rot=(x,n)=>(x>>>n)|(x<<(32-n));
+  function byte(i){
+   if(i<len)return (s.charCodeAt(Math.floor(i/2))>>>((i&1)*8))&255;
+   if(i===len)return 128;
+   if(i>=padded-8)return Math.floor(bits/2**((padded-1-i)*8))&255;
+   return 0;
+  }
+  for(let off=0;off<padded;off+=64){
+   for(let i=0;i<16;i++){const j=off+4*i;w[i]=(byte(j)<<24)|(byte(j+1)<<16)|(byte(j+2)<<8)|byte(j+3);}
+   for(let i=16;i<64;i++){const x=w[i-15],y=w[i-2];w[i]=w[i-16]+(rot(x,7)^rot(x,18)^(x>>>3))+w[i-7]+(rot(y,17)^rot(y,19)^(y>>>10));}
+   let [a,b,c,d,e,f,g,z]=h;
+   for(let i=0;i<64;i++){
+    const t1=(z+(rot(e,6)^rot(e,11)^rot(e,25))+((e&f)^(~e&g))+SHA_K[i]+w[i])>>>0;
+    const t2=((rot(a,2)^rot(a,13)^rot(a,22))+((a&b)^(a&c)^(b&c)))>>>0;
+    z=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;
+   }
+   [a,b,c,d,e,f,g,z].forEach((x,i)=>h[i]+=x);
+  }
+  return Array.from(h,x=>x.toString(16).padStart(8,'0')).join('');
+ }
+ const fingerprint=s=>s===null?null:[s.length,rohHash(s)];
+ const fpOk=x=>x===null||(Array.isArray(x)&&x.length===2&&Number.isSafeInteger(x[0])&&x[0]>=0&&typeof x[1]==='string'&&/^[a-f0-9]{64}$/.test(x[1]));
+ function fpGleich(s,f){return f===null?s===null:typeof s==='string'&&s.length===f[0]&&rohHash(s)===f[1];}
+ // Ordered field lists preserve original raw key ordering; an unchanged
+ // field is a reference into the current primary, never a stored copy.
+ function pack(a,b){
+  const fp=[fingerprint(a),fingerprint(b)];
+  if(a===b)return {art:'gleich',fp};
+  if(a===null||b===null)return {art:'roh',fp,werte:[a,b]};
+  const A=JSON.parse(a),B=JSON.parse(b);
+  if(JSON.stringify(A)!==a||JSON.stringify(B)!==b)return {art:'roh',fp,werte:[a,b]};
+  const common=new Set(Object.keys(A).filter(k=>own(B,k)&&JSON.stringify(A[k])===JSON.stringify(B[k])));
+  const fields=o=>Object.keys(o).map(k=>common.has(k)?[k]:[k,o[k]]);
+  return {art:'felder',fp,werte:[fields(A),fields(B)]};
+ }
+ function unpack(p,aktuell){
+  if(!object(p)||!Array.isArray(p.fp)||p.fp.length!==2||!p.fp.every(fpOk))throw Error('Journalfingerprint');
+  if(!fpGleich(aktuell,p.fp[0])&&!fpGleich(aktuell,p.fp[1]))throw Error('Fremdstand');
+  let v;
+  if(p.art==='gleich')v=[aktuell,aktuell];
+  else if(p.art==='roh'&&Array.isArray(p.werte)&&p.werte.length===2&&p.werte.every(rohOk))v=p.werte;
+  else if(p.art==='felder'&&Array.isArray(p.werte)&&p.werte.length===2){
+   const o=JSON.parse(aktuell);
+   v=p.werte.map(fields=>{
+    if(!Array.isArray(fields))throw Error('Journalfelder');
+    const seen=new Set(),out=Object.create(null);
+    for(const f of fields){
+     if(!Array.isArray(f)||![1,2].includes(f.length)||typeof f[0]!=='string'||seen.has(f[0]))throw Error('Journalfeld');
+     seen.add(f[0]);
+     if(f.length===1){if(!object(o)||!own(o,f[0]))throw Error('Journalreferenz');out[f[0]]=o[f[0]];}
+     else out[f[0]]=f[1];
+    }
+    return JSON.stringify(out);
+   });
+  }else throw Error('Journalformat');
+  if(!v.every((x,i)=>fpGleich(x,p.fp[i]))||!v.includes(aktuell))throw Error('Journalrekonstruktion');
+  return v;
+ }
+ function sichernPlan(s,k,vor,nach){
+  if(vor.profil===null||JSON.parse(vor.profil).v!==1||JSON.parse(nach.profil).v!==2)return null;
+  const basis=k.profil+'.v1-sicherung';
+  for(let i=0;i<100;i++){
+   const key=basis+(i?'.'+i:''),raw=s.getItem(key);
+   if(raw===vor.profil)return {key,neu:false};
+   if(raw===null)return {key,neu:true};
+  }
+  throw Error('Kein freier Sicherungsschlüssel');
+ }
+ function sicherungOk(b,k,vor,nach){
+  if(b===null)return vor.profil===null||JSON.parse(vor.profil).v!==1||JSON.parse(nach.profil).v!==2;
+  if(!object(b)||typeof b.key!=='string'||typeof b.neu!=='boolean'||vor.profil===null||JSON.parse(vor.profil).v!==1||JSON.parse(nach.profil).v!==2)return false;
+  const basis=k.profil+'.v1-sicherung';
+  return Array.from({length:100},(_,i)=>basis+(i?'.'+i:'')).includes(b.key);
+ }
+ function sicherungRuecknahme(s,b,vor){
+  if(!b||!b.neu)return;
+  const ist=s.getItem(b.key);
+  if(ist===null)return;
+  if(ist!==vor.profil)throw Error('Fremde Sicherung');
+  schreiben(s,b.key,null);
+ }
+ function belegung(s){
+  try{let n=0;if(!Number.isSafeInteger(s.length)||typeof s.key!=='function')return null;
+   for(let i=0;i<s.length;i++){const k=s.key(i),v=s.getItem(k);if(k!==null&&v!==null)n+=k.length+v.length;}return n;
+  }catch(e){return null;}
+ }
+ function bedarf(k,vor,nach,raw,b){
+  const len=v=>v===null?0:v.length;
+  const delta=f=>len(nach[f])-len(vor[f])+(vor[f]===null?k[f].length:0);
+  return k.journal.length+raw.length+(b?.neu?b.key.length+len(vor.profil):0)+Math.max(0,delta('zustand'),delta('zustand')+delta('profil'));
+ }
+ // Undo never discards the journal until both old primaries and the
+ // attempt-owned backup cleanup are confirmed.
  function ruecknahme(s,k,raw,j){
   try{
    if(s.getItem(k.journal)!==raw)return sperre('Transaktionsjournal verändert');
    const ist=lesen(s,k);
    for(const f of ['zustand','profil'])if(ist[f]!==j.vor[f]&&ist[f]!==j.nach[f])return sperre('Fremder Speicherstand neben Transaktionsjournal');
-   for(const f of ['zustand','profil']){
+   const len=v=>v===null?0:v.length;
+   for(const f of ['zustand','profil'].sort((a,b)=>(len(j.vor[a])-len(ist[a]))-(len(j.vor[b])-len(ist[b])))){
     if(s.getItem(k.journal)!==raw)return sperre('Transaktionsjournal verändert');
     const v=s.getItem(k[f]);
     if(v===j.vor[f])continue;
@@ -112,39 +217,53 @@
     schreiben(s,k[f],j.vor[f]);
    }
    if(!paarGleich(lesen(s,k),j.vor)||s.getItem(k.journal)!==raw)return sperre('Rücknahme nicht bestätigt');
+   sicherungRuecknahme(s,j.sicherung,j.vor);
    schreiben(s,k.journal,null);
    return {ok:true,status:'zurueckgenommen'};
   }catch(e){return sperre('Rücknahme nicht bestätigt; Transaktionsjournal prüfen');}
  }
- // Call before either production loader, never after automatic state writes.
  function wiederanlauf(s,k,{zustandGueltig}={}){
   const keys=schluessel(k);
   try{
    const raw=s.getItem(keys.journal);
    if(raw===null)return {ok:true,status:'kein-journal'};
-   const j=JSON.parse(raw);
-   if(!object(j)||j.v!==1||!pruefePaar(j.vor,j.nach))return sperre('Ungültiges Transaktionsjournal');
+   let j=JSON.parse(raw);
+   if(!object(j))return sperre('Ungültiges Transaktionsjournal');
+   if(j.v===2){
+    const ist=lesen(s,keys),[a,b]=unpack(j.zustand,ist.zustand),[c,d]=unpack(j.profil,ist.profil);
+    j={v:2,vor:{zustand:a,profil:c},nach:{zustand:b,profil:d},sicherung:j.sicherung};
+    if(!sicherungOk(j.sicherung,keys,j.vor,j.nach))return sperre('Ungültige Journalsicherung');
+   }else if(j.v===1)j={v:1,vor:j.vor,nach:j.nach};
+   else return sperre('Ungültiges Transaktionsjournal');
+   if(!pruefePaar(j.vor,j.nach))return sperre('Ungültiges Transaktionsjournal');
    if(zustandGueltig&&[j.vor.zustand,j.nach.zustand].some(v=>v!==null&&!zustandGueltig(JSON.parse(v))))return sperre('Zustandsformat im Transaktionsjournal ungültig');
    return ruecknahme(s,keys,raw,j);
-  }catch(e){return sperre('Transaktionsjournal nicht lesbar');}
+  }catch(e){return sperre('Transaktionsjournal nicht lesbar oder Fremdstand');}
  }
  function transaktion(s,k,vor,nach){
   const keys=schluessel(k);
   if(!pruefePaar(vor,nach))return fail('Ungültiger Transaktionsstand');
-  const j={v:1,vor:{...vor},nach:{...nach}},raw=JSON.stringify(j);
-  let journalVersucht=false;
+  let j,raw,journalVersucht=false,mehr=0,belegt=null;
+  const speicherFehler=()=>({ok:false,grund:'Transaktion nicht gespeichert. Zusätzlicher Spitzenbedarf: '+mehr.toLocaleString('de-DE')+' UTF-16-Zeichen'+(belegt===null?'':'; belegt zuvor: '+belegt.toLocaleString('de-DE'))+'. Freie Browserquote nicht zuverlässig ermittelbar. Bei Speicherknappheit große Dossierbilder nach externer Sicherung verkleinern oder entfernen.',mehr,belegt});
   try{
    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
    if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
    if(paarGleich(vor,nach))return {ok:true,status:'unveraendert'};
-   if(JSON.parse(nach.profil).v===2&&vor.profil!==null&&JSON.parse(vor.profil).v===1){
-    const b=v1Sichern(s,keys.profil,vor.profil);
-    if(!b.ok)return b;
-   }
+   const b=sichernPlan(s,keys,vor,nach);
+   j={v:2,vor:{...vor},nach:{...nach},sicherung:b};
+   raw=JSON.stringify({v:2,zustand:pack(vor.zustand,nach.zustand),profil:pack(vor.profil,nach.profil),sicherung:b});
+   mehr=bedarf(keys,vor,nach,raw,b);belegt=belegung(s);
    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
    if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
+   // The actual journal reservation precedes the backup, which precedes
+   // every primary mutation. Ownership survives a crash before commit.
    journalVersucht=true;
    schreiben(s,keys.journal,raw);
+   if(b){
+    if(s.getItem(b.key)!==(b.neu?null:vor.profil))throw Error('Sicherung verändert');
+    if(b.neu)schreiben(s,b.key,vor.profil);
+    if(s.getItem(b.key)!==vor.profil)throw Error('Sicherung nicht bestätigt');
+   }
    for(const f of ['zustand','profil']){
     if(s.getItem(keys.journal)!==raw||s.getItem(keys[f])!==vor[f])throw Error('Stale');
     if(vor[f]!==nach[f])schreiben(s,keys[f],nach[f]);
@@ -153,17 +272,13 @@
    schreiben(s,keys.journal,null);
    return {ok:true,status:'gespeichert'};
   }catch(e){
-   if(!journalVersucht)return fail('Speicherprüfung fehlgeschlagen');
+   if(!journalVersucht)return fail('Speicherprüfung fehlgeschlagen: '+(e.message||''));
    try{
     const aktuell=s.getItem(keys.journal);
-    if(aktuell===null){
-     // A failed journal write with untouched primaries is harmless. If
-     // removal or readback failed after writes, do not claim a rollback.
-     return paarGleich(lesen(s,keys),vor)?fail('Transaktion nicht gespeichert'):sperre('Transaktionsausgang nicht bestätigt');
-    }
+    if(aktuell===null)return paarGleich(lesen(s,keys),vor)?speicherFehler():sperre('Transaktionsausgang nicht bestätigt');
     if(aktuell!==raw)return sperre('Transaktionsjournal verändert');
     const r=ruecknahme(s,keys,raw,j);
-    return r.ok?{ok:false,grund:'Transaktion zurückgenommen',zurueckgenommen:true}:r;
+    return r.ok?{...speicherFehler(),zurueckgenommen:true}:r;
    }catch(ex){return sperre('Transaktionsausgang nicht bestätigt');}
   }
  }
@@ -352,5 +467,5 @@
    return {ok:true,profil:fertig.profil,neu:neuAnzahl,konflikte,doppelt,verworfen,abbildung};
   }catch(e){return fail('Zonenimport konnte nicht vorbereitet werden');}
  }
- return Object.freeze({vorbereiten,laden,v1Sichern,transaktion,transaktionGeteilt,wiederanlauf,zoneRevision,zoneVorbereiten,zoneTransaktion,zonenImportPlan});
+ return Object.freeze({vorbereiten,laden,v1Sichern,rohHash,transaktion,transaktionGeteilt,wiederanlauf,zoneRevision,zoneVorbereiten,zoneTransaktion,zonenImportPlan});
 });

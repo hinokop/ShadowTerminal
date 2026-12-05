@@ -192,4 +192,54 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  const w=make();w.s.setItem=(key,val)=>{if(key===k+'.profil')throw Error('quota');if(val===before.zustand)throw Error('rollback');w.raw.set(key,val);};
  check(P.transaktionGeteilt(w.s,k,before,after).sperren,'unconfirmed rollback locks');
 }
+
+// K5f-3 P1-1/P2-1: actual aggregate quota model, no compression assumptions.
+{
+ const quota=5234375;
+ const pic=i=>Array.from({length:440000},(_,j)=>'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[(Math.imul(j+1,2654435761)>>>((j+i)%23))&63]).join('');
+ const large={...alt,bilder:{a:pic(1),b:pic(2),c:pic(3)}};
+ const va={zustand:before.zustand,profil:JSON.stringify(large)};
+ const vb={zustand:after.zustand,profil:JSON.stringify(P.vorbereiten({...large,v:2,zonen:v2.zonen},{v2:true}).profil)};
+ function capped(entries,limit=quota,hook=()=>{}){
+  const s=txStore(entries,hook),set=s.setItem;
+  Object.defineProperty(s,'length',{get:()=>s.data.size});s.key=i=>[...s.data.keys()][i]??null;
+  s.setItem=(k,v)=>{const a=new Map(s.data);a.set(k,String(v));if([...a].reduce((n,[k,v])=>n+k.length+v.length,0)>limit)throw Error('quota');set(k,v);};
+  return s;
+ }
+ const initial={[stateKey]:va.zustand,[key]:va.profil};
+ let maxJournal=0;
+ let s=capped(initial,quota,(op,k,data)=>{if(op==='set'&&k===key&&data.has(journal))maxJournal=Math.max(maxJournal,data.get(journal).length);});
+ check(P.transaktion(s,stateKey,va,vb).ok,'three photographs migrate under aggregate quota');pair(s,vb,'large migration');
+ equal(s.getItem(backup),va.profil,'large backup exact');check(maxJournal>0&&maxJournal<20000,'journal excludes unchanged images');clean(s,'large migration');
+ const four={zustand:vb.zustand,profil:JSON.stringify({...JSON.parse(vb.profil),bilder:{...large.bilder,d:pic(4)}})};
+ s.setItem(key,four.profil);
+ const del={...four,profil:JSON.stringify({...JSON.parse(four.profil),zonen:[]})};
+ check(P.transaktion(s,stateKey,four,del).ok,'four photographs permit zone deletion');pair(s,del,'large deletion');
+ const edit={...del,profil:JSON.stringify({...JSON.parse(del.profil),zonen:JSON.parse(vb.profil).zonen})};
+ check(P.transaktion(s,stateKey,del,edit).ok,'four photographs permit zone edit');pair(s,edit,'large edit');
+ const older='existing independent backup';
+ s=capped({...initial,[backup]:older},quota,(op,k)=>{if(op==='set'&&k===key)throw Error('fixture primary quota');});
+ for(let i=0;i<3;i++){
+  const a={...va,profil:JSON.stringify({...large,notiz:'iteration '+i})};
+  const b={...vb,profil:JSON.stringify({...JSON.parse(vb.profil),notiz:'iteration '+i})};
+  s.data.set(key,a.profil);
+  const r=P.transaktion(s,stateKey,a,b);check(!r.ok&&r.zurueckgenommen,'failed large attempt rollback');pair(s,a,'failed attempt exact');
+  equal(s.getItem(backup),older,'old backup kept');equal(s.getItem(backup+'.1'),null,'new backup removed');clean(s,'failed attempt');
+ }
+ const used=Object.entries(initial).reduce((n,[k,v])=>n+k.length+v.length,0);
+ s=capped(initial,used+300);
+ const deny=P.transaktion(s,stateKey,va,vb);check(!deny.ok&&deny.mehr>va.profil.length,'capacity diagnostic');check(deny.grund.includes('Spitzenbedarf'),'capacity message');pair(s,va,'capacity denial');clean(s,'capacity');equal(s.getItem(backup),null,'no leaked backup');
+ let saved;
+ s=capped(initial,quota,(op,k,data)=>{if(op==='set'&&k===stateKey)saved=data.get(journal);});
+ check(P.transaktion(s,stateKey,va,vb).ok,'capture journal');check(JSON.parse(saved).v===2,'new journal version');
+ for(const st of [va.zustand,vb.zustand])for(const pr of [va.profil,vb.profil]){
+  const q=capped({[stateKey]:st,[key]:pr,[journal]:saved,[backup]:va.profil});
+  check(P.wiederanlauf(q,stateKey).ok,'compact journal interruption');pair(q,va,'compact recovery');clean(q,'compact recovery');equal(q.getItem(backup),null,'owned backup removed');
+ }
+ const q=capped({...initial,[journal]:saved,[key]:JSON.stringify({...large,bilder:{...large.bilder,a:'foreign'}})});
+ check(P.wiederanlauf(q,stateKey).sperren,'foreign unchanged field denied');equal(q.writes,[],'foreign preserved');
+ const bad=JSON.parse(saved);bad.profil.fp[1][1]='0'.repeat(64);
+ const x=capped({...initial,[journal]:JSON.stringify(bad)});check(P.wiederanlauf(x,stateKey).sperren,'tampered fingerprint denied');equal(x.writes,[],'tampered journal preserved');
+ const missing=capped({...initial,[journal]:saved});check(P.wiederanlauf(missing,stateKey).ok,'interruption before backup');pair(missing,va,'before backup');
+}
  console.log('OK: K5 Profilvertrag '+n+' assertions');
