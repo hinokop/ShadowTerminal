@@ -15,7 +15,13 @@
  const fail=grund=>({ok:false,grund});
  const limit=t=>t==='kreis'?1:t==='rechteck'?2:MAXPTS;
  const radiusOk=r=>Number.isFinite(r)&&r>=1&&r<=MAXR;
- const neu=(typ,meta,punkte=[],radius=null)=>freeze({typ,...meta,punkte:kopie(punkte),radius,verlauf:[]});
+ // Only module-owned, deeply immutable drafts can reuse an evaluation.
+ // Never infer trust from Object.isFrozen on an external object. Cache
+ // lifetime follows the draft; the caller must still check live access.
+ const eigen=new WeakSet(),cache=new WeakMap();
+ function intern(d){freeze(d);eigen.add(d);return d;}
+ const neu=(typ,meta,punkte=[],radius=null)=>intern({typ,...meta,punkte:kopie(punkte),radius,verlauf:[]});
+ const nachfolger=(d,q)=>eigen.has(d)?intern(q):freeze(q);
  function anlegen(typ){
   return typen.includes(typ)?{ok:true,entwurf:neu(typ,{art:'anlegen'})}:fail('Form unbekannt');
  }
@@ -28,7 +34,7 @@
  function aendern(d,punkte,radius){
   if(JSON.stringify([punkte,radius])===JSON.stringify([d.punkte,d.radius]))return {ok:true,entwurf:d};
   const verlauf=d.verlauf.slice(-31).concat([{punkte:d.punkte,radius:d.radius}]);
-  return {ok:true,entwurf:freeze({...d,punkte:kopie(punkte),radius,verlauf})};
+  return {ok:true,entwurf:nachfolger(d,{...d,punkte:kopie(punkte),radius,verlauf})};
  }
  function schritt(d,a){
   if(!d||!typen.includes(d.typ)||!a)return fail('Kein Entwurf');
@@ -56,12 +62,12 @@
     return aendern(d,p,a.radius);
    case 'zurueck':{
     const v=d.verlauf.at(-1);
-    return {ok:true,entwurf:v?freeze({...d,punkte:v.punkte,radius:v.radius,verlauf:d.verlauf.slice(0,-1)}):d};
+    return {ok:true,entwurf:v?nachfolger(d,{...d,punkte:v.punkte,radius:v.radius,verlauf:d.verlauf.slice(0,-1)}):d};
    }
    default:return fail('Entwurfsaktion unbekannt');
   }
  }
- function pruefen(d){
+ function berechnen(d){
   if(!d||!typen.includes(d.typ))return fail('Kein Entwurf');
   if(d.typ==='kreis'&&(d.punkte.length!==1||!radiusOk(d.radius)))return fail('Mittelpunkt und Radius erforderlich');
   if(d.typ==='rechteck'&&d.punkte.length!==2)return fail('Zwei Rechteckecken erforderlich');
@@ -71,17 +77,25 @@
   const g=n.geometrie;
   return {ok:true,form:g.typ==='kreis'?{ll:g.ll.slice(),r:g.r}:{geometrie:kopie(g)},masse:G.masse(g),ring:G.ring(g)};
  }
+ function bewertung(d){
+  if(!eigen.has(d))return berechnen(d);
+  if(!cache.has(d))cache.set(d,freeze(berechnen(d)));
+  return cache.get(d);
+ }
+ // Preserve the public detached, mutable result contract. Cached data
+ // and nested coordinates never escape; no public consumer can poison it.
+ function pruefen(d){return kopie(bewertung(d));}
  // Only geometry and editable point positions leave the draft. No identity,
  // revision, names or metadata in the preview. Invalid/unfinished shapes
  // show handles only (no invented or self-crossing filled area).
  function vorschau(d){
   if(!d)return null;
-  const n=pruefen(d);
-  return {punkte:kopie(d.punkte),form:n.ok?n.form:null};
+  const n=bewertung(d);
+  return {punkte:kopie(d.punkte),form:n.ok?kopie(n.form):null};
  }
  function auftrag(d){
-  const n=pruefen(d);if(!n.ok)return n;
-  return {ok:true,aktion:{art:d.art,...(d.art==='bearbeiten'?{id:d.id,revision:d.revision}:{}),form:n.form}};
+  const n=bewertung(d);if(!n.ok)return kopie(n);
+  return {ok:true,aktion:{art:d.art,...(d.art==='bearbeiten'?{id:d.id,revision:d.revision}:{}),form:kopie(n.form)}};
  }
  return Object.freeze({anlegen,bearbeiten,schritt,pruefen,vorschau,auftrag});
 });

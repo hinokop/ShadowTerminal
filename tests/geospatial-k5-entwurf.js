@@ -106,4 +106,53 @@ eq(R.daten(model,{}).quellen.entwurf.features,[],'clear preview');
  eq(conv({getScreenCTM:()=>null},[0,0],true),null,'detached');
  eq(conv({getScreenCTM:()=>({...mx,inverse(){throw Error('singular');}})},[0,0],true),null,'singular');
 }
+// K5f: repeated calculations may reuse immutable internal drafts only.
+// Load the actual module factory against a counting geometry boundary,
+// not a mocked validation result. No wall-clock threshold in CI.
+{
+ const fs=require('node:fs'),path=require('node:path');
+ const src=fs.readFileSync(path.join(__dirname,'..','karte-geometrie-entwurf.js'),'utf8');
+ let calls=0;
+ const geom={...G,normalisieren(z){calls++;return G.normalisieren(z);}};
+ const mod={exports:{}};
+ new Function('module','exports','require',src)(mod,mod.exports,k=>k.endsWith('profil')?P:geom);
+ const C=mod.exports;
+ let d=C.anlegen('polygon').entwurf;
+ for(let i=0;i<256;i++){
+  const phi=2*Math.PI*i/256;
+  d=C.schritt(d,{art:'klick',ll:[52.5+.05*Math.sin(phi),13.4+.08*Math.cos(phi)]}).entwurf;
+ }
+ const initial=C.pruefen(d);ck(initial.ok,'valid max-size polygon');
+ const baseline=JSON.stringify(initial);
+ const startCalls=calls;
+ for(let i=0;i<12;i++){
+  eq(C.pruefen(d),initial,'cached evaluation matches original');
+  eq(C.vorschau(d).form,initial.form,'cached preview');
+  eq(C.auftrag(d).aktion.form,initial.form,'cached commit form');
+ }
+ eq(calls,startCalls,'no duplicate validation of same immutable draft');
+ const leaked=C.pruefen(d);leaked.form.geometrie.punkte[0][0]=0;
+ leaked.ring.coordinates[0][0][0]=0;leaked.masse.flaeche=0;
+ const preview=C.vorschau(d);preview.form.geometrie.punkte[0][0]=0;preview.punkte[0][0]=0;
+ const action=C.auftrag(d);action.aktion.form.geometrie.punkte[0][0]=0;
+ eq(JSON.stringify(C.pruefen(d)),baseline,'mutating detached results cannot poison cache');
+ const invalid=C.schritt(d,{art:'punkt',index:0,ll:d.punkte[1]}).entwurf;
+ const prev=calls;ck(!C.pruefen(invalid).ok,'new invalid successor checked');
+ eq(C.vorschau(invalid).form,null,'invalid successor no fill');
+ ck(!C.auftrag(invalid).ok,'invalid successor cannot save');eq(calls,prev+1,'invalid result cached');
+ const undo=C.schritt(invalid,{art:'zurueck'}).entwurf;
+ const prevUndo=calls;eq(C.pruefen(undo),initial,'undo restores geometry');eq(calls,prevUndo+1,'new undo state validated');
+ ck(C.auftrag(undo).ok,'undo save');eq(calls,prevUndo+1,'undo result cached');
+ const ext=JSON.parse(JSON.stringify(d));
+ const externalBefore=calls;ck(C.pruefen(ext).ok,'foreign draft accepted for evaluation');
+ ext.punkte[0]=ext.punkte[1].slice();
+ ck(!C.pruefen(ext).ok,'foreign mutation not cached');eq(calls,externalBefore+2,'foreign draft always revalidated');
+ const shallow=Object.freeze({...JSON.parse(JSON.stringify(d))});
+ ck(C.pruefen(shallow).ok,'shallow-frozen external draft');
+ shallow.punkte[0]=shallow.punkte[1].slice();
+ ck(!C.auftrag(shallow).ok,'shallow freeze cannot confer cache trust');
+ const outsider=C.schritt(JSON.parse(JSON.stringify(d)),{art:'punkt',index:0,ll:d.punkte[0]}).entwurf;
+ const beforeOut=calls;ck(C.pruefen(outsider).ok&&C.pruefen(outsider).ok,'foreign no-op');
+ eq(calls,beforeOut+2,'foreign no-op not promoted');
+}
 console.log('OK: K5c Entwurfsvertrag '+n+' assertions');
