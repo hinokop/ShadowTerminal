@@ -80,4 +80,36 @@ const bulge=valid(poly([[60,10],[60,14],[59,12]])).geometrie;
 check(G.bounds(bulge)[3]>60,'great-circle latitude extremum included');
 const meridian=valid(poly([[0,-180],[1,-180],[0,-179]])).geometrie;
 const rr=G.ring(meridian).coordinates[0];check(rr.every((p,i)=>!i||Math.abs(p[0]-rr[i-1][0])<180),'meridian continuity');
+// K5f F4: closed decimal rectangle boundaries must not acquire an
+// artificial displacement from longitude normalization. No extra epsilon
+// for the rectangle: distinguish its exact boundary from a point outside.
+function randprobe(ecken){
+ const x=valid(rect(ecken)),g=x.geometrie,[a,b]=g.ecken;
+ const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+ for(const p of [a,b,[a[0],b[1]],[b[0],a[1]],[a[0],mid[1]],[b[0],mid[1]],[mid[0],a[1]],[mid[0],b[1]],mid]){
+  check(G.enthaelt(g,p),'exact closed rectangle boundary '+JSON.stringify(p));
+  equal(G.abstand(g,p),0,'exact zero boundary distance');
+ }
+ const step=1e-8;
+ for(const p of [[a[0]-step,mid[1]],[b[0]+step,mid[1]],[mid[0],b[1]+step],...(a[1]>-180?[[mid[0],a[1]-step]]:[])]){
+  check(!G.enthaelt(g,p),'point just outside rectangle '+JSON.stringify(p));
+  check(G.abstand(g,p)>0,'positive exterior distance');
+ }
+ // The ring, stored geometry and containment agree at exact corners.
+ for(const p of G.ring(g).coordinates[0]){
+  check(G.enthaelt(g,[p[1],p[0]])||G.abstand(g,[p[1],p[0]])<=1e-7,'sampled ring boundary, numerical noise only');
+ }
+ equal(valid({geometrie:g}).geometrie,g,'stable canonical round trip');
+ return g;
+}
+for(let i=0;i<100;i++){
+ const a=52.4+i*.0017,b=13.4+i*.00013;
+ randprobe([[a,b],[a+.002,b+.003]]);
+}
+randprobe([[-33.9012345,-70.6123456],[-33.8912345,-70.6012345]]);
+const seam=randprobe([[.1,180],[.2,-179.9]]);
+check(G.enthaelt(seam,[.15,180]),'positive seam equals negative seam');
+equal(G.abstand(seam,[.15,180]),0,'seam distance');
+check(!G.enthaelt(seam,[.15,179.99999999]),'other side of seam remains outside');
+check(G.abstand(seam,[.15,179.99999999])>0,'seam exterior distance');
 console.log('OK: K5a Geometriekern '+n+' assertions');

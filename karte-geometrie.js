@@ -9,7 +9,11 @@
  'use strict';
  const R=6371000,D=Math.PI/180,MAXLAT=85.051129,MAXR=1000000,MAXSPAN=500000,MAXPTS=256;
  const MINEDGE=.1,MINAREA=.1,MINANGLE=.1*D,EPS=.0001,STEP=10000;
- const clamp=x=>Math.max(-1,Math.min(1,x)), wrap=x=>((x+180)%360+360)%360-180;
+ const clamp=x=>Math.max(-1,Math.min(1,x));
+ // Preserve in-range doubles exactly. Modulo arithmetic on an already
+ // valid longitude can move an exact rectangle boundary by several ULP.
+ // The half-open canonical interval still identifies +180 with -180.
+ const wrap=x=>x>=-180&&x<180?x||0:((x+180)%360+360)%360-180;
  const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0), cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
  const norm=a=>Math.hypot(...a), scale=(a,k)=>a.map(x=>x*k), add=(a,b)=>a.map((x,i)=>x+b[i]), sub=(a,b)=>a.map((x,i)=>x-b[i]);
  const unit=a=>scale(a,1/norm(a)), angle=(a,b)=>Math.atan2(norm(cross(a,b)),dot(a,b));
