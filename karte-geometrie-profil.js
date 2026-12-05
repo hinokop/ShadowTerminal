@@ -141,9 +141,17 @@
   if(a===null||b===null)return {art:'roh',fp,werte:[a,b]};
   const A=JSON.parse(a),B=JSON.parse(b);
   if(JSON.stringify(A)!==a||JSON.stringify(B)!==b)return {art:'roh',fp,werte:[a,b]};
-  const common=new Set(Object.keys(A).filter(k=>own(B,k)&&JSON.stringify(A[k])===JSON.stringify(B[k])));
-  const fields=o=>Object.keys(o).map(k=>common.has(k)?[k]:[k,o[k]]);
-  return {art:'felder',fp,werte:[fields(A),fields(B)]};
+  // Recurse into changed object dictionaries (e.g. images during an
+  // import). Arrays remain literal; avoid inventing array identities.
+  function fields(o,other){
+   return Object.keys(o).map(k=>{
+    if(!own(other,k))return [k,o[k]];
+    if(JSON.stringify(o[k])===JSON.stringify(other[k]))return [k];
+    if(object(o[k])&&object(other[k]))return [k,'objekt',fields(o[k],other[k])];
+    return [k,o[k]];
+   });
+  }
+  return {art:'felder',fp,werte:[fields(A,B),fields(B,A)]};
  }
  function unpack(p,aktuell){
   if(!object(p)||!Array.isArray(p.fp)||p.fp.length!==2||!p.fp.every(fpOk))throw Error('Journalfingerprint');
@@ -153,17 +161,22 @@
   else if(p.art==='roh'&&Array.isArray(p.werte)&&p.werte.length===2&&p.werte.every(rohOk))v=p.werte;
   else if(p.art==='felder'&&Array.isArray(p.werte)&&p.werte.length===2){
    const o=JSON.parse(aktuell);
-   v=p.werte.map(fields=>{
-    if(!Array.isArray(fields))throw Error('Journalfelder');
+   function restore(fields,source){
+    if(!Array.isArray(fields)||!object(source))throw Error('Journalfelder');
     const seen=new Set(),out=Object.create(null);
     for(const f of fields){
-     if(!Array.isArray(f)||![1,2].includes(f.length)||typeof f[0]!=='string'||seen.has(f[0]))throw Error('Journalfeld');
+     if(!Array.isArray(f)||![1,2,3].includes(f.length)||typeof f[0]!=='string'||seen.has(f[0]))throw Error('Journalfeld');
      seen.add(f[0]);
-     if(f.length===1){if(!object(o)||!own(o,f[0]))throw Error('Journalreferenz');out[f[0]]=o[f[0]];}
-     else out[f[0]]=f[1];
+     if(f.length===1){if(!own(source,f[0]))throw Error('Journalreferenz');out[f[0]]=source[f[0]];}
+     else if(f.length===2)out[f[0]]=f[1];
+     else{
+      if(f[1]!=='objekt'||!own(source,f[0])||!object(source[f[0]]))throw Error('Journalobjekt');
+      out[f[0]]=restore(f[2],source[f[0]]);
+     }
     }
-    return JSON.stringify(out);
-   });
+    return out;
+   }
+   v=p.werte.map(fields=>JSON.stringify(restore(fields,o)));
   }else throw Error('Journalformat');
   if(!v.every((x,i)=>fpGleich(x,p.fp[i]))||!v.includes(aktuell))throw Error('Journalrekonstruktion');
   return v;
@@ -243,7 +256,7 @@
  function transaktion(s,k,vor,nach){
   const keys=schluessel(k);
   if(!pruefePaar(vor,nach))return fail('Ungültiger Transaktionsstand');
-  let j,raw,journalVersucht=false,mehr=0,belegt=null;
+  let j,raw,reserviert,journalVersucht=false,mehr=0,belegt=null;
   const speicherFehler=()=>({ok:false,grund:'Transaktion nicht gespeichert. Zusätzlicher Spitzenbedarf: '+mehr.toLocaleString('de-DE')+' UTF-16-Zeichen'+(belegt===null?'':'; belegt zuvor: '+belegt.toLocaleString('de-DE'))+'. Freie Browserquote nicht zuverlässig ermittelbar. Bei Speicherknappheit große Dossierbilder nach externer Sicherung verkleinern oder entfernen.',mehr,belegt});
   try{
    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
@@ -255,10 +268,16 @@
    mehr=bedarf(keys,vor,nach,raw,b);belegt=belegung(s);
    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
    if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
-   // The actual journal reservation precedes the backup, which precedes
-   // every primary mutation. Ownership survives a crash before commit.
+   // Reserve the computed peak in the journal itself BEFORE any backup
+   // or primary mutation. Trailing JSON whitespace is valid recovery
+   // data, so interruption even before shrinking is recoverable. This is
+   // a real browser quota probe, not an estimate of free quota. UTF-16
+   // accounting is diagnostic; subsequent writes still need readback.
+   reserviert=raw+' '.repeat(Math.max(0,mehr-keys.journal.length-raw.length));
    journalVersucht=true;
-   schreiben(s,keys.journal,raw);
+   schreiben(s,keys.journal,reserviert);
+   if(reserviert!==raw)schreiben(s,keys.journal,raw);
+   if(!paarGleich(lesen(s,keys),vor)||s.getItem(keys.journal)!==raw)throw Error('Fremdstand');
    if(b){
     if(s.getItem(b.key)!==(b.neu?null:vor.profil))throw Error('Sicherung verändert');
     if(b.neu)schreiben(s,b.key,vor.profil);
@@ -276,8 +295,8 @@
    try{
     const aktuell=s.getItem(keys.journal);
     if(aktuell===null)return paarGleich(lesen(s,keys),vor)?speicherFehler():sperre('Transaktionsausgang nicht bestätigt');
-    if(aktuell!==raw)return sperre('Transaktionsjournal verändert');
-    const r=ruecknahme(s,keys,raw,j);
+    if(aktuell!==raw&&aktuell!==reserviert)return sperre('Transaktionsjournal verändert');
+    const r=ruecknahme(s,keys,aktuell,j);
     return r.ok?{...speicherFehler(),zurueckgenommen:true}:r;
    }catch(ex){return sperre('Transaktionsausgang nicht bestätigt');}
   }

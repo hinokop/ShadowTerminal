@@ -5,8 +5,9 @@
 (function(root){
   'use strict';
   let modus='wartet',freigeben=null,geteiltFertig=null,exklusivFertig=null;
-  const NAME='shadow-terminal.fieldterminal.v1';
+  const BASIS='fieldterminal.v1',NAME='shadow-terminal.'+BASIS;
   root.K5_SCHREIBZUGRIFF=Object.freeze({
+    speicherBasis:BASIS,
     get modus(){return modus;},
     get exklusiv(){return modus==='exklusiv';},
     get schreibbar(){return ['geteilt','exklusiv','altbrowser'].includes(modus);},
@@ -42,8 +43,8 @@
   function brauchtExklusiv(){
     try{
       const s=root.localStorage;
-      if(s.getItem('fieldterminal.v1.geometrie-transaktion')!==null)return true;
-      const raw=s.getItem('fieldterminal.v1.profil');
+      if(s.getItem(BASIS+'.geometrie-transaktion')!==null)return true;
+      const raw=s.getItem(BASIS+'.profil');
       if(raw===null)return false;
       try{return JSON.parse(raw)?.v===2;}catch(e){return false;}
     }catch(e){return true;}

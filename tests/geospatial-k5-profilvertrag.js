@@ -212,7 +212,7 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  check(P.transaktion(s,stateKey,va,vb).ok,'three photographs migrate under aggregate quota');pair(s,vb,'large migration');
  equal(s.getItem(backup),va.profil,'large backup exact');check(maxJournal>0&&maxJournal<20000,'journal excludes unchanged images');clean(s,'large migration');
  const four={zustand:vb.zustand,profil:JSON.stringify({...JSON.parse(vb.profil),bilder:{...large.bilder,d:pic(4)}})};
- s.setItem(key,four.profil);
+ check(P.transaktion(s,stateKey,vb,four).ok,'v2 import of fourth photograph keeps other images out of journal');pair(s,four,'fourth photograph import');check(maxJournal<500000,'nested image delta bounded');
  const del={...four,profil:JSON.stringify({...JSON.parse(four.profil),zonen:[]})};
  check(P.transaktion(s,stateKey,four,del).ok,'four photographs permit zone deletion');pair(s,del,'large deletion');
  const edit={...del,profil:JSON.stringify({...JSON.parse(del.profil),zonen:JSON.parse(vb.profil).zonen})};
@@ -241,6 +241,18 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  const bad=JSON.parse(saved);bad.profil.fp[1][1]='0'.repeat(64);
  const x=capped({...initial,[journal]:JSON.stringify(bad)});check(P.wiederanlauf(x,stateKey).sperren,'tampered fingerprint denied');equal(x.writes,[],'tampered journal preserved');
  const missing=capped({...initial,[journal]:saved});check(P.wiederanlauf(missing,stateKey).ok,'interruption before backup');pair(missing,va,'before backup');
+ // Capture the real reserved journal at the shrink boundary. A browser
+ // interruption here has not created a backup or touched either primary.
+ let reservation;
+ s=capped(initial,quota,(op,k,data)=>{if(op==='set'&&k===journal&&data.has(journal))reservation=data.get(journal);});
+ check(P.transaktion(s,stateKey,va,vb).ok,'capture peak reservation');
+ check(reservation.length>saved.length+va.profil.length-1000,'actual peak reservation');
+ const reserveRecovery=capped({...initial,[journal]:reservation});
+ check(P.wiederanlauf(reserveRecovery,stateKey).ok,'reserved journal restart');pair(reserveRecovery,va,'reservation recovery');clean(reserveRecovery,'reservation recovery');
+ // A failure shrinking the reservation must also leave no residue.
+ let reserveWrites=0;
+ s=capped(initial,quota,(op,k)=>{if(op==='set'&&k===journal&&++reserveWrites===2)throw Error('shrink fault');});
+ const shr=P.transaktion(s,stateKey,va,vb);check(!shr.ok&&shr.zurueckgenommen,'reservation shrink rollback');pair(s,va,'shrink fault');clean(s,'shrink fault');equal(s.getItem(backup),null,'no backup on shrink fault');
 }
 
 // Cross-check the raw fingerprint against Node's independent SHA-256.

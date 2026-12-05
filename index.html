@@ -822,7 +822,7 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 /* =====================================================================
    GRUNDLAGEN
    ===================================================================== */
-const STORAGE_KEY = 'fieldterminal.v1';
+const STORAGE_KEY = K5_SCHREIBZUGRIFF.speicherBasis;
 const STATE_VERSION = 5;                        /* Phase 5c1b: aktiver Kern ohne Missionsfelder; Zustände der Versionen 2 bis 4 werden beim Laden überführt */
 /* Felder des aktiven Zustands im Format 5. Alle übrigen Felder eines Zustands im Format 4 (Missionen, Plan, Kanäle, Berichte usw.)
    gehen bei der Überführung unverändert nach STATE.altbestand und werden dort nur noch gelesen (ALT()). */
@@ -2988,10 +2988,12 @@ window.addEventListener('storage',function(ev){
     Store.sperren('Fremder Profil- oder Zustandszugriff','Gespeicherte Daten nicht fortschreiben. Andere Fenster schließen und Anwendung neu laden.');
   }
   if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT){
-    if(VIEW.karte?.formEditor)karteEntwurfVerwerfen();
-    if(hart&&VIEW.karte?.messErweitert)karteMessungVerwerfen();
+    const entwurf=!!VIEW.karte?.formEditor, messung=hart&&!!VIEW.karte?.messErweitert;
+    if(entwurf)karteEntwurfVerwerfen();
+    if(messung)karteMessungVerwerfen();
     if(STATE.ui.modul==='karte'&&!document.body.classList.contains('locked')){
-      karteMessungAnzeige();karteEntwurfAktualisieren();
+      karteMessungAnzeige();
+      if(entwurf||messung)karteEntwurfAktualisieren();else karteEntwurfAnzeige();
     }
     if(hart){renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}
   }
