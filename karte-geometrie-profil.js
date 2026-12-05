@@ -167,6 +167,42 @@
    }catch(ex){return sperre('Transaktionsausgang nicht bestätigt');}
   }
  }
+ // Legacy shared-v1 mode cannot use a recovery journal while other
+ // cooperating v1 documents hold shared leases. Preserve its synchronous
+ // last-writer contract, but check the raw pair, verify each write and
+ // roll back ONLY our own attempted values on an ordinary write failure.
+ // This is not a crash-atomic or cross-document transaction.
+ function transaktionGeteilt(s,k,vor,nach){
+  if(!pruefePaar(vor,nach))return fail('Ungültiger Transaktionsstand');
+  try{if(JSON.parse(nach.profil).v!==1||(vor.profil!==null&&JSON.parse(vor.profil).v!==1))return fail('Geteilter Zugriff nur für v1');}catch(e){return fail('Profilformat ungültig');}
+  const keys=schluessel(k),attempted=[];
+  let erwartet={...vor};
+  try{
+   if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
+   if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
+   for(const f of ['zustand','profil']){
+    if(vor[f]===nach[f])continue;
+    if(s.getItem(keys.journal)!==null||!paarGleich(lesen(s,keys),erwartet))throw Error('Fremdstand');
+    attempted.push(f);schreiben(s,keys[f],nach[f]);erwartet[f]=nach[f];
+   }
+   if(s.getItem(keys.journal)!==null||!paarGleich(lesen(s,keys),nach))throw Error('Readback');
+   return {ok:true,status:attempted.length?'gespeichert':'unveraendert'};
+  }catch(e){
+   try{
+    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
+    const ist=lesen(s,keys);
+    for(const f of ['zustand','profil'])if(ist[f]!==vor[f]&&(!attempted.includes(f)||ist[f]!==nach[f]))return sperre('Fremder Speicherstand; Rücknahme nicht bestätigt');
+    for(const f of attempted.reverse()){
+     if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
+     const v=s.getItem(keys[f]);if(v===vor[f])continue;
+     if(v!==nach[f])return sperre('Fremder Speicherstand; Rücknahme nicht bestätigt');
+     schreiben(s,keys[f],vor[f]);
+    }
+    if(!paarGleich(lesen(s,keys),vor)||s.getItem(keys.journal)!==null)return sperre('Rücknahme nicht bestätigt');
+    return {ok:false,grund:'Transaktion zurückgenommen',zurueckgenommen:true};
+   }catch(ex){return sperre('Rücknahme nicht bestätigt');}
+  }
+ }
  // K5b-3: detached, authorized action preparation. The revision is
  // runtime-only, canonical and conservative (all record fields, not just
  // coordinates); an intervening note/check/link change invalidates a draft.
@@ -316,5 +352,5 @@
    return {ok:true,profil:fertig.profil,neu:neuAnzahl,konflikte,doppelt,verworfen,abbildung};
   }catch(e){return fail('Zonenimport konnte nicht vorbereitet werden');}
  }
- return Object.freeze({vorbereiten,laden,v1Sichern,transaktion,wiederanlauf,zoneRevision,zoneVorbereiten,zoneTransaktion,zonenImportPlan});
+ return Object.freeze({vorbereiten,laden,v1Sichern,transaktion,transaktionGeteilt,wiederanlauf,zoneRevision,zoneVorbereiten,zoneTransaktion,zonenImportPlan});
 });

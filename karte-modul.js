@@ -2571,10 +2571,10 @@ function kpArt(typ, aktion) {
   return art === 'Zone' && /Zugriffspunkt/.test(String(aktion || '')) ? 'Zugriffspunkt' : art;   /* Unterart nur zur Anzeige */
 }
 /* entfernt abgelaufene Einträge; liefert die Zahl der entfernten */
-function kpVerfall(frist, nur) {
-  const P = PROFIL.kartenProtokoll, f = frist === undefined ? P.frist : frist;
+function kpVerfall(frist, nur, profil=PROFIL, zeit=Date.now()) {
+  const P = profil.kartenProtokoll, f = frist === undefined ? P.frist : frist;
   if (!f) return 0;
-  const grenze = Date.now() - f * 3600000, weg = P.eintraege.filter(function (x) { return Date.parse(x.t) < grenze; }).length;
+  const grenze = zeit - f * 3600000, weg = P.eintraege.filter(function (x) { return Date.parse(x.t) < grenze; }).length;
   if (!nur && weg) P.eintraege = P.eintraege.filter(function (x) { return Date.parse(x.t) >= grenze; });
   return weg;
 }
@@ -2594,16 +2594,16 @@ function zonenProtokollGesperrt(x){
   if(!zone||!b||b.id!==id||!Array.isArray(b.dossiers)||!b.dossiers.every(v=>typeof v==='string'&&/^[POL]-\d{4,15}$/.test(v)))return true;
   return b.dossiers.some(v=>gesperrt.includes(v));
 }
-function kartenProtokollErfassen(eintrag, ereignis, typ) {
+function kartenProtokollErfassen(eintrag, ereignis, typ, profil=PROFIL) {
   if (eintrag.modul === 'Mission') return false;
   const art = kpArt(typ, eintrag.aktion);
   if (!art) return false;
-  const P = PROFIL.kartenProtokoll; P.seq += 1;
+  const P = profil.kartenProtokoll; P.seq += 1;
   const ein = { id: 'KP-' + p3(P.seq), t: eintrag.t, art: art, aktion: eintrag.aktion, text: eintrag.detail || '' };
   if (ereignis && typeof ereignis.objekt === 'string' && ereignis.objekt) { ein.objekt = ereignis.objekt; ein.objektName = String(ereignis.objektName || ereignis.objekt).slice(0, 60); }   /* Bezug zum Objekt (Zone, Pin) für den Filter */
   if(ereignis?.zonenSchutz)ein.zonenSchutz=ereignis.zonenSchutz;
   P.eintraege.push(ein);
-  kpVerfall();
+  kpVerfall(undefined,false,profil);
   return true;
 }
 /* räumt abgelaufene Einträge auf und speichert, wenn tatsächlich etwas entfernt wurde */

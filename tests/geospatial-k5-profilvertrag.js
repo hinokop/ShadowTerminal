@@ -168,4 +168,28 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  }
  check(!P.zonenImportPlan(lp,src,{...map,dossierZuordnen:()=>{throw Error('mapping');}}).ok,'failed mapping atomic');
  equal(JSON.stringify(lp),lraw,'local input unchanged');equal(JSON.stringify(src),sraw,'source input unchanged');
+// K5f: synchronous shared-v1 write boundary (no exclusive journal).
+{
+ const k='s',before={zustand:JSON.stringify({log:[]}),profil:JSON.stringify({v:1,zonen:[]})};
+ const after={zustand:JSON.stringify({log:[1]}),profil:JSON.stringify({v:1,zonen:[{id:'ZO-001',ll:[0,0],r:200}]})};
+ const make=(bad,afterWrite=false)=>{
+  const raw=new Map([[k,before.zustand],[k+'.profil',before.profil]]),writes=[];let once=true;
+  const s={getItem:x=>raw.has(x)?raw.get(x):null,setItem(x,v){writes.push(x);if(x===bad&&once){once=false;if(afterWrite)raw.set(x,v);throw Error('quota');}raw.set(x,v);},removeItem:x=>raw.delete(x)};
+  return {raw,writes,s};
+ };
+ for(const key of [k,k+'.profil'])for(const afterWrite of [false,true]){
+  const x=make(key,afterWrite),r=P.transaktionGeteilt(x.s,k,before,after);
+  check(!r.ok&&r.zurueckgenommen,'shared v1 rollback');
+  equal(x.raw.get(k),before.zustand,'state rollback');equal(x.raw.get(k+'.profil'),before.profil,'profile rollback');
+  check(!x.writes.includes(k+'.geometrie-transaktion'),'no shared journal');
+ }
+ const x=make();check(P.transaktionGeteilt(x.s,k,before,after).ok,'shared success');
+ equal(x.raw.get(k),after.zustand,'state commit');equal(x.raw.get(k+'.profil'),after.profil,'profile commit');
+ check(!P.transaktionGeteilt(x.s,k,before,after).ok,'stale pair');
+ const y=make();y.raw.set(k+'.geometrie-transaktion','foreign');
+ check(P.transaktionGeteilt(y.s,k,before,after).sperren,'foreign journal');equal(y.writes,[],'no writes with journal');
+ const z=make();check(!P.transaktionGeteilt(z.s,k,before,{...after,profil:JSON.stringify({v:2,zonen:[]})}).ok,'shared v2 forbidden');
+ const w=make();w.s.setItem=(key,val)=>{if(key===k+'.profil')throw Error('quota');if(val===before.zustand)throw Error('rollback');w.raw.set(key,val);};
+ check(P.transaktionGeteilt(w.s,k,before,after).sperren,'unconfirmed rollback locks');
+}
  console.log('OK: K5 Profilvertrag '+n+' assertions');
