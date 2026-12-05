@@ -74,6 +74,24 @@ const {APP_STANDARD}=require('./_pfad');
   assert.equal(await p.evaluate(()=>Store.sperrgrund),null);
   assert.deepEqual(await zonen(),bestand,'confirmed zone records and counter survive restart');
   assert.equal(await p.evaluate(()=>IDB.get('k5f-sentinel')),undefined);
+  const punctuation=await p.evaluate(()=>{
+   const samples=['Ohne Punkt','Mit Punkt.','Frage?','Ausruf!'];
+   return samples.map(s=>{k5Schreibfehler(s,false,'Testdetail');return {s,msg:$('sys-msg').textContent,detail:$('sys-msg').title};});
+  });
+  for(const x of punctuation){assert.ok(x.msg.endsWith(/[.!?]$/.test(x.s)?x.s:x.s+'.'));assert.equal(x.detail,'Testdetail');}
+  const unconfirmed=await p.evaluate(id=>{
+   const set=Storage.prototype.setItem;let phase=0;
+   Storage.prototype.setItem=function(k,v){
+    if(this===localStorage&&k===PROFIL_KEY&&phase===0){phase=1;throw Error('fixture primary');}
+    if(this===localStorage&&k===STORAGE_KEY&&phase===1){phase=2;throw Error('fixture rollback');}
+    return set.call(this,k,v);
+   };
+   let r;try{r=dispatch({type:'OZONE_GEAENDERT',id,name:'K5f Sperrmeldung'});}finally{Storage.prototype.setItem=set;}
+   return {ok:r?.ok,phase,grund:Store.sperrgrund,zusatz:Store.sperrzusatz,msg:$('sys-msg').textContent,journal:localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')};
+  },created.id);
+  assert.equal(unconfirmed.ok,false);assert.equal(unconfirmed.phase,2);assert.ok(unconfirmed.journal);assert.ok(unconfirmed.grund&&unconfirmed.zusatz);
+  assert.ok(unconfirmed.msg.endsWith(unconfirmed.grund+'. '+unconfirmed.zusatz),'sentence boundary before lock instructions');
+  assert.doesNotMatch(unconfirmed.msg,/\.\./);
   assert.deepEqual(errors,[]);
   console.log('OK: K5f shared/exclusive zone transactions, invalid legacy circles, protected IDB/reset and confirmed reset');
  }finally{await b.close();}

@@ -37,7 +37,23 @@ const {APP_STANDARD}=require('./_pfad');
   }
   const quick=await p.evaluate(()=>dispatch({type:'OZONE_ANGELEGT',ll:[52.5,13.4],name:'K5f Alt-Kreis'}));
   assert.ok(quick.ok,'legacy quick circle remains possible under quota');
-  await p.evaluate(()=>localStorage.removeItem('k5f-quota-fixture'));
+  const sharedDenied=await p.evaluate(()=>{
+   const filler='k5f-quota-fixture';
+   let lo=localStorage.getItem(filler).length,hi=8000000;
+   while(hi-lo>1){const mid=Math.floor((lo+hi)/2);try{localStorage.setItem(filler,'x'.repeat(mid));lo=mid;}catch(e){if(e.name!=='QuotaExceededError')throw e;hi=mid;}}
+   if(hi===8000000||lo<20)throw Error('quota measurement inconclusive');
+   localStorage.setItem(filler,'x'.repeat(lo-20));
+   try{
+    const before=JSON.stringify([STATE,PROFIL,localStorage.getItem(STORAGE_KEY),localStorage.getItem(PROFIL_KEY)]);
+    const r=dispatch({type:'OZONE_ANGELEGT',ll:[52.51,13.41],name:'X'.repeat(200)});
+    return {r,msg:$('sys-msg').textContent,detail:$('sys-msg').title,unchanged:before===JSON.stringify([STATE,PROFIL,localStorage.getItem(STORAGE_KEY),localStorage.getItem(PROFIL_KEY)]),mode:K5_SCHREIBZUGRIFF.modus,lock:Store.sperrgrund,journal:localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')};
+   }finally{localStorage.removeItem(filler);}
+  });
+  assert.equal(sharedDenied.r.ok,false);
+  assert.match(sharedDenied.r.grund,/Browserspeicher reicht nicht aus/);assert.match(sharedDenied.r.grund,/extern sichern/);assert.doesNotMatch(sharedDenied.r.grund,/Profilumstellung/);
+  assert.ok(sharedDenied.msg.endsWith(sharedDenied.r.grund));assert.equal(sharedDenied.detail,sharedDenied.r.speicherDetail);assert.match(sharedDenied.detail,/Belegt nach Rücknahme/);assert.doesNotMatch(sharedDenied.detail,/Spitzenbedarf/);
+  assert.equal(sharedDenied.unchanged,true);assert.equal(sharedDenied.mode,'geteilt');assert.equal(sharedDenied.lock,null);assert.equal(sharedDenied.journal,null);
+  assert.ok(await p.evaluate(()=>dispatch({type:'OZONE_GEAENDERT',id:PROFIL.zonen[0].id,name:'K5f Alt-Kreis nach Quotenfehler'}).ok),'shared write after quota release');
   // Deterministic action during the lease gap: rejected before mutation,
   // not a permanently nonpersistent session.
   const migration=await p.evaluate(async rect=>{

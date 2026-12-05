@@ -3000,6 +3000,10 @@ window.addEventListener('storage',function(ev){
 });
 // Restore shared v1 only when this operation acquired the exclusive
 // lease and a confirmed noncommit left the exact original pair intact.
+function k5Meldesatz(text){
+  const s=String(text||'').trim();
+  return s&&!/[.!?]$/.test(s)?s+'.':s;
+}
 async function k5NachFehlversuch(vor,ergebnis){
   if(ergebnis.ok||ergebnis.sperren||ergebnis.gespeichert||PROFIL.v!==1||!K5_SCHREIBZUGRIFF.exklusiv)return ergebnis;
   const aktuell=()=>!Store.sperrgrund&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
@@ -3014,7 +3018,7 @@ async function k5NachFehlversuch(vor,ergebnis){
   }
   Store.sperren('Schreibzugriff nach fehlgeschlagenem Versuch nicht bestätigt','Gespeicherte Daten sichern, andere Fenster schließen und Anwendung neu laden.');
   renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);
-  return {...ergebnis,sperren:true,grund:ergebnis.grund+'; '+Store.sperrgrund};
+  return {...ergebnis,sperren:true,grund:[k5Meldesatz(ergebnis.grund),k5Meldesatz(Store.sperrgrund)].filter(Boolean).join(' ')};
 }
 /* K5b-4e: journalled full-profile import for v1/v2. Any source or
    target v2 must use this path. Never fall back to the legacy dispatch
@@ -3253,7 +3257,7 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
 const K5_ZONEN_AKTIONEN=new Set(['OZONE_ANGELEGT','OZONE_GEAENDERT','OZONE_STAND','OZONE_UNTERLAGE','OZONE_ENTFERNT']);
 function k5Schreibfehler(grund,sperren=false,detail=''){
   if(sperren)Store.sperren(grund,'Gespeicherte Daten nicht fortschreiben. Originalordner und ggf. Journal sichern; Anwendung neu laden.');
-  renderHeader();meldung(grund+(sperren?' '+Store.sperrzusatz:''),detail);
+  renderHeader();meldung(k5Meldesatz(grund)+(sperren?' '+Store.sperrzusatz:''),detail);
   return {ok:false,grund,...(detail?{speicherDetail:detail}:{})};
 }
 function k5DatenwechselErlaubt(){

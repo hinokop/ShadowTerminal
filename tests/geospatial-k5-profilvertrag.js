@@ -172,9 +172,10 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
 {
  const k='s',before={zustand:JSON.stringify({log:[]}),profil:JSON.stringify({v:1,zonen:[]})};
  const after={zustand:JSON.stringify({log:[1]}),profil:JSON.stringify({v:1,zonen:[{id:'ZO-001',ll:[0,0],r:200}]})};
- const make=(bad,afterWrite=false)=>{
+ const make=(bad,afterWrite=false,quota=false)=>{
   const raw=new Map([[k,before.zustand],[k+'.profil',before.profil]]),writes=[];let once=true;
-  const s={getItem:x=>raw.has(x)?raw.get(x):null,setItem(x,v){writes.push(x);if(x===bad&&once){once=false;if(afterWrite)raw.set(x,v);throw Error('quota');}raw.set(x,v);},removeItem:x=>raw.delete(x)};
+  const s={getItem:x=>raw.has(x)?raw.get(x):null,setItem(x,v){writes.push(x);if(x===bad&&once){once=false;if(afterWrite)raw.set(x,v);const e=Error('fixture');if(quota)e.name='QuotaExceededError';throw e;}raw.set(x,v);},removeItem:x=>raw.delete(x)};
+  Object.defineProperty(s,'length',{get:()=>raw.size});s.key=i=>[...raw.keys()][i]??null;
   return {raw,writes,s};
  };
  for(const key of [k,k+'.profil'])for(const afterWrite of [false,true]){
@@ -182,6 +183,14 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
   check(!r.ok&&r.zurueckgenommen,'shared v1 rollback');
   equal(x.raw.get(k),before.zustand,'state rollback');equal(x.raw.get(k+'.profil'),before.profil,'profile rollback');
   check(!x.writes.includes(k+'.geometrie-transaktion'),'no shared journal');
+  check(!r.speicherknapp&&r.grund.includes('Schreibzugriff')&&!r.speicherDetail.includes('Spitzenbedarf'),'shared non-quota diagnostic');
+  const q=make(key,afterWrite,true),v=P.transaktionGeteilt(q.s,k,before,after);
+  check(!v.ok&&v.zurueckgenommen&&v.speicherknapp,'shared quota confirmed');
+  check(v.grund.includes('Browserspeicher')&&v.grund.includes('extern sichern')&&!v.grund.includes('Profilumstellung'),'shared quota actionable message');
+  equal(v.belegt,[...q.raw].reduce((n,[x,y])=>n+x.length+y.length,0),'shared measured occupancy');
+  check(v.speicherDetail.includes('Belegt nach Rücknahme')&&!v.speicherDetail.includes('Spitzenbedarf'),'shared quota detail no invented reserve');
+  equal(q.raw.get(k),before.zustand,'quota state rollback');equal(q.raw.get(k+'.profil'),before.profil,'quota profile rollback');
+  check(!q.writes.includes(k+'.geometrie-transaktion'),'no shared quota journal');
  }
  const x=make();check(P.transaktionGeteilt(x.s,k,before,after).ok,'shared success');
  equal(x.raw.get(k),after.zustand,'state commit');equal(x.raw.get(k+'.profil'),after.profil,'profile commit');
@@ -255,7 +264,7 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  // A failure shrinking the reservation must also leave no residue.
  let reserveWrites=0;
  s=capped(initial,quota,(op,k)=>{if(op==='set'&&k===journal&&++reserveWrites===2)throw Error('shrink fault');});
- const shr=P.transaktion(s,stateKey,va,vb);check(!shr.ok&&shr.zurueckgenommen,'reservation shrink rollback');check(!shr.speicherknapp&&shr.grund.includes('Schreibzugriff')&&!shr.grund.includes('reicht nicht aus'),'non-quota error distinguished');pair(s,va,'shrink fault');clean(s,'shrink fault');equal(s.getItem(backup),null,'no backup on shrink fault');
+ const shr=P.transaktion(s,stateKey,va,vb);check(!shr.ok&&shr.zurueckgenommen,'reservation shrink rollback');check(!shr.speicherknapp&&shr.grund.includes('Schreibzugriff')&&!shr.grund.includes('reicht nicht aus'),'non-quota error distinguished');check(!shr.speicherDetail.includes('Spitzenbedarf')&&!shr.speicherDetail.includes('Freie Browserquote'),'non-quota detail distinguished');pair(s,va,'shrink fault');clean(s,'shrink fault');equal(s.getItem(backup),null,'no backup on shrink fault');
 }
 
 // V6: capture the durable image at every actual write boundary. A

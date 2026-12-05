@@ -222,6 +222,25 @@
    for(let i=0;i<s.length;i++){const k=s.key(i),v=s.getItem(k);if(k!==null&&v!==null)n+=k.length+v.length;}return n;
   }catch(e){return null;}
  }
+ // Diagnostics only after the unchanged pair has been confirmed.
+ // Shared v1 has no journal reservation; never invent a peak estimate.
+ function schreibFehler(s,e,mehr=null,sicherung=null){
+  const belegt=belegung(s),knapp=e?.name==='QuotaExceededError';
+  const mb=n=>(2*n/1000000).toLocaleString('de-DE',{maximumFractionDigits:2});
+  const belegtext=belegt===null?'':'Belegt nach Rücknahme: '+belegt.toLocaleString('de-DE')+' UTF-16-Zeichen (ca. '+mb(belegt)+' MB Text).';
+  let grund='Änderung nicht gespeichert. Gespeicherter Bestand unverändert.',detail;
+  if(knapp){
+   grund=sicherung!==null?'Änderung nicht gespeichert: Für die einmalige Profilumstellung wird eine vollständige Sicherung benötigt (ca. '+mb(sicherung)+' MB Text). Dafür reicht der Browserspeicher nicht aus.':'Änderung nicht gespeichert: Der Browserspeicher reicht nicht aus.';
+   grund+=' Große Dossierbilder extern sichern und anschließend verkleinern oder entfernen.';
+   detail=(mehr===null?'':'Zusätzlicher Spitzenbedarf: '+mehr.toLocaleString('de-DE')+' UTF-16-Zeichen (ca. '+mb(mehr)+' MB Text). ')+(belegtext?belegtext+' ':'')+'Freie Browserquote nicht zuverlässig ermittelbar.';
+  }else{
+   grund+=' Schreibzugriff fehlgeschlagen; Speicherstand prüfen.';
+   // Do not leak arbitrary exception payloads into a status or imply
+   // exhausted storage for a non-quota error.
+   detail='Schreibfehler; keine Quotenüberschreitung bestätigt.'+(belegtext?' '+belegtext:'');
+  }
+  return {ok:false,grund,speicherDetail:detail,speicherknapp:knapp,mehr,belegt};
+ }
  function bedarf(k,vor,nach,raw,b){
   const len=v=>v===null?0:v.length;
   const delta=f=>len(nach[f])-len(vor[f])+(vor[f]===null?k[f].length:0);
@@ -270,18 +289,7 @@
   const keys=schluessel(k);
   if(!pruefePaar(vor,nach))return fail('Ungültiger Transaktionsstand');
   let j,raw,reserviert,journalVersucht=false,mehr=0;
-  const speicherFehler=e=>{
-   const belegt=belegung(s),knapp=e?.name==='QuotaExceededError',sicherung=j?.sicherung?.neu;
-   // Approximate text payload size, not a claim about browser accounting.
-   const mb=n=>(2*n/1000000).toLocaleString('de-DE',{maximumFractionDigits:2});
-   const detail='Zusätzlicher Spitzenbedarf: '+mehr.toLocaleString('de-DE')+' UTF-16-Zeichen (ca. '+mb(mehr)+' MB Text)'+(belegt===null?'':'; belegt nach Rücknahme: '+belegt.toLocaleString('de-DE')+' Zeichen (ca. '+mb(belegt)+' MB Text)')+'. Freie Browserquote nicht zuverlässig ermittelbar.';
-   let grund='Änderung nicht gespeichert. Gespeicherter Bestand unverändert.';
-   if(knapp){
-    grund=sicherung?'Änderung nicht gespeichert: Für die einmalige Profilumstellung wird eine vollständige Sicherung benötigt (ca. '+mb(vor.profil.length)+' MB Text). Dafür reicht der Browserspeicher nicht aus.':'Änderung nicht gespeichert: Der Browserspeicher reicht nicht aus.';
-    grund+=' Große Dossierbilder extern sichern und anschließend verkleinern oder entfernen.';
-   }else grund+=' Schreibzugriff fehlgeschlagen; Speicherstand prüfen.';
-   return {ok:false,grund,speicherDetail:detail,speicherknapp:knapp,mehr,belegt};
-  };
+  const speicherFehler=e=>schreibFehler(s,e,mehr,j?.sicherung?.neu?vor.profil.length:null);
   try{
    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
    if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
@@ -363,7 +371,7 @@
      schreiben(s,keys[f],vor[f]);
     }
     if(!paarGleich(lesen(s,keys),vor)||s.getItem(keys.journal)!==null)return sperre('Rücknahme nicht bestätigt');
-    return {ok:false,grund:'Transaktion zurückgenommen',zurueckgenommen:true};
+    return {...schreibFehler(s,e),zurueckgenommen:true};
    }catch(ex){return sperre('Rücknahme nicht bestätigt');}
   }
  }
