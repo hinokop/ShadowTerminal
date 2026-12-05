@@ -242,4 +242,13 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  const x=capped({...initial,[journal]:JSON.stringify(bad)});check(P.wiederanlauf(x,stateKey).sperren,'tampered fingerprint denied');equal(x.writes,[],'tampered journal preserved');
  const missing=capped({...initial,[journal]:saved});check(P.wiederanlauf(missing,stateKey).ok,'interruption before backup');pair(missing,va,'before backup');
 }
+
+// Cross-check the raw fingerprint against Node's independent SHA-256.
+// UTF-16LE preserves lone surrogates, unlike a lossy UTF-8 conversion.
+{
+ const {createHash}=require('node:crypto');
+ for(const v of ['', 'abc', 'äΩ😀', '\ud800', '\udc00', 'a'.repeat(27), 'a'.repeat(28), 'a'.repeat(32), 'a'.repeat(1000), '{"x":"'+ 'a'.repeat(440000)+'"}']){
+  equal(P.rohHash(v),createHash('sha256').update(v,'utf16le').digest('hex'),'SHA-256 independent UTF-16LE vector');
+ }
+}
  console.log('OK: K5 Profilvertrag '+n+' assertions');

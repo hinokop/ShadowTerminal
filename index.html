@@ -2971,24 +2971,49 @@ function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(functio
    exact raw comparison also detects a change before its event arrives.
    Shared v1 documents keep the established legacy multiwindow contract.
    An exclusive recovery document is isolated from cooperating writers. */
-let K5_FREMDSTAND = false;
+let K5_FREMDSTAND = false, K5_FREMDSPERRE = false;
 window.addEventListener('storage',function(ev){
-  if(ev.storageArea===window.localStorage&&(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion')){
-    K5_FREMDSTAND=true;
-    if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&(VIEW.karte?.formEditor||VIEW.karte?.messErweitert)){
-      karteEntwurfVerwerfen();karteMessungVerwerfen();karteMessungAnzeige();
-      if(STATE.ui.modul==='karte'&&!document.body.classList.contains('locked'))karteEntwurfAktualisieren();
+  if(ev.storageArea!==window.localStorage||!(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion'))return;
+  K5_FREMDSTAND=true; // stale editor/commit baseline even in shared v1
+  let fremdProfil=false;
+  if(ev.key===PROFIL_KEY){
+    try{fremdProfil=ev.newValue===null||JSON.parse(ev.newValue)?.v!==1;}catch(e){fremdProfil=true;}
+  }
+  // Routine shared-v1 writes do not revoke the historical live-session
+  // read contract. Foreign journal/v2/deletion or exclusive drift does.
+  const hart=K5_SCHREIBZUGRIFF.exklusiv||fremdProfil||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===null;
+  if(hart){
+    K5_FREMDSPERRE=true;
+    if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
+    Store.sperren('Fremder Profil- oder Zustandszugriff','Gespeicherte Daten nicht fortschreiben. Andere Fenster schließen und Anwendung neu laden.');
+  }
+  if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT){
+    if(VIEW.karte?.formEditor)karteEntwurfVerwerfen();
+    if(hart&&VIEW.karte?.messErweitert)karteMessungVerwerfen();
+    if(STATE.ui.modul==='karte'&&!document.body.classList.contains('locked')){
+      karteMessungAnzeige();karteEntwurfAktualisieren();
     }
-    // Ordinary v1 changes still coexist as before; an exclusive owner,
-    // a foreign journal or a foreign v2 profile invalidates ALL writes.
-    let fremdV2=false;
-    if(ev.key===PROFIL_KEY&&ev.newValue!==null){try{fremdV2=JSON.parse(ev.newValue)?.v===2;}catch(e){}}
-    if(K5_SCHREIBZUGRIFF.exklusiv||fremdV2||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===null){
-      Store.sperren('Fremder Profil- oder Zustandszugriff','Gespeicherte Daten nicht fortschreiben. Andere Fenster schließen und Anwendung neu laden.');
-      if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT){renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}
-    }
+    if(hart){renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}
   }
 });
+// Restore shared v1 only when this operation acquired the exclusive
+// lease and a confirmed noncommit left the exact original pair intact.
+async function k5NachFehlversuch(vor,ergebnis){
+  if(ergebnis.ok||ergebnis.sperren||ergebnis.gespeichert||PROFIL.v!==1||!K5_SCHREIBZUGRIFF.exklusiv)return ergebnis;
+  const aktuell=()=>!Store.sperrgrund&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
+    window.localStorage.getItem(STORAGE_KEY)===vor.zustand&&window.localStorage.getItem(PROFIL_KEY)===vor.profil&&
+    window.localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null&&
+    JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
+  let sicher=false;
+  try{sicher=aktuell();}catch(e){}
+  if(sicher){
+    const r=await K5_SCHREIBZUGRIFF.geteiltWechseln(aktuell);
+    if(r.ok)return ergebnis;
+  }
+  Store.sperren('Schreibzugriff nach fehlgeschlagenem Versuch nicht bestätigt','Gespeicherte Daten sichern, andere Fenster schließen und Anwendung neu laden.');
+  renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);
+  return {...ergebnis,sperren:true,grund:ergebnis.grund+'; '+Store.sperrgrund};
+}
 /* K5b-4e: journalled full-profile import for v1/v2. Any source or
    target v2 must use this path. Never fall back to the legacy dispatch
    after a denied or failed transaction. */
@@ -3027,20 +3052,21 @@ async function profilImportExklusiv(quelle,datei){
   const aktuell=()=>!Store.sperrgrund&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
     s.getItem(STORAGE_KEY)===vor.zustand&&s.getItem(PROFIL_KEY)===vor.profil&&s.getItem(STORAGE_KEY+'.geometrie-transaktion')===null&&
     JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
-  if(!K5_SCHREIBZUGRIFF.exklusiv){
+  const neuExklusiv=!K5_SCHREIBZUGRIFF.exklusiv;
+  if(neuExklusiv){
     const r=await K5_SCHREIBZUGRIFF.exklusivWechseln(aktuell);
     if(!r.ok){
       if(K5_SCHREIBZUGRIFF.modus==='gesperrt')return sperren('Profilstand während Schreibsperrenwechsel nicht bestätigt');
       return fehler(r.status==='belegt'?'Andere Fenster geöffnet; vor Profilimport schließen':'Exklusiver Profilzugriff nicht bestätigt');
     }
   }
-  if(!sitzung())return fehler('Keine aktive Sitzung');
+  if(!sitzung())return neuExklusiv?k5NachFehlversuch(vor,fehler('Keine aktive Sitzung')):fehler('Keine aktive Sitzung');
   try{if(!aktuell())return sperren('Profilstand vor Importcommit nicht bestätigt');}
   catch(e){return sperren('Profilstand vor Importcommit nicht lesbar');}
   const r=KARTE_GEOMETRIE_PROFIL.transaktion(s,STORAGE_KEY,vor,plan.nach);
   if(!r.ok){
     if(r.sperren)sperren(r.grund);
-    return r;
+    return neuExklusiv?k5NachFehlversuch(vor,r):r;
   }
   // The committed pair is authoritative. Never restore an old pair
   // after confirmation merely because UI publication failed.
@@ -3108,8 +3134,8 @@ async function zoneGeometrieExklusiv(a,nochAktuell=()=>true){
       return fehler(Store.sperrgrund);
     }
   }catch(e){Store.sperren('Profilstand nach Schreibsperrenwechsel nicht lesbar');return fehler(Store.sperrgrund);}
-  if(!nochAktuell())return fehler('Entwurf verworfen');
-  return zoneGeometrieDauerhaft(auftrag);
+  if(!nochAktuell())return k5NachFehlversuch(vor,fehler('Entwurf verworfen'));
+  return k5NachFehlversuch(vor,zoneGeometrieDauerhaft(auftrag));
 }
 function zoneGeometrieDauerhaft(a) {
   const fehler=grund=>({ok:false,grund});
@@ -3327,6 +3353,9 @@ function k5Reset(){
   return {ok:true,status:r.status};
 }
 function dispatch(action, opt) {
+  // An ordinary action must not mutate live state while its writes are
+  // disabled in the asynchronous lease handover.
+  if(K5_SCHREIBZUGRIFF.modus==='wechsel'){const grund='Schreibzugriff wird gewechselt. Aktion bitte erneut ausführen';meldung(grund+'.');return {ok:false,grund};}
   if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','KARTE_BEREINIGEN'].includes(action.type)&&!k5DatenwechselErlaubt())return k5Schreibfehler('Datenwechsel verweigert; Schreibzugriff nicht bestätigt');
   if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN','KARTE_BEREINIGEN'].includes(action.type)&&typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
   if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN','KARTE_BEREINIGEN','DOSSIER_SPERREN'].includes(action.type)&&typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();

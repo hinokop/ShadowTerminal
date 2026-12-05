@@ -697,7 +697,7 @@ function karteMessungVerwerfen(){if(VIEW.karte)VIEW.karte.messErweitert=null;}
 function karteMessungAktuell(marker){
   const K=VIEW.karte,e=K.messErweitert;
   if(!e)return null;
-  if(!APP_BEREIT||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.ansicht3d||K.formEditor||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||document.body.classList.contains('locked')||Zugang.beendet()||K5_FREMDSTAND){
+  if(!APP_BEREIT||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.ansicht3d||K.formEditor||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||document.body.classList.contains('locked')||Zugang.beendet()||K5_FREMDSPERRE){
     karteMessungVerwerfen();return null;
   }
   if(e.refs.some(Boolean)){
@@ -713,7 +713,7 @@ function karteMessungAktuell(marker){
 function karteMessungAktiv(){const e=karteMessungAktuell();return !!e&&!e.messung.fertig;}
 function karteMessungStart(modus){
   const K=VIEW.karte;
-  if(!APP_BEREIT||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.ansicht3d||K.formEditor?.busy||K.formEditor?.drag||document.body.classList.contains('locked')||Zugang.beendet()||K5_FREMDSTAND)return false;
+  if(!APP_BEREIT||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.ansicht3d||K.formEditor?.busy||K.formEditor?.drag||document.body.classList.contains('locked')||Zugang.beendet()||K5_FREMDSPERRE)return false;
   const r=KARTE_MESSUNG.start(modus);if(!r.ok)return false;
   if(K.formEditor)karteEntwurfVerwerfen();
   Object.assign(K,{messErweitert:{messung:r.messung,refs:[],fehler:''},messen:false,messPts:[],pinSetzen:false,zoneSetzen:false,zugriffSetzen:false,mehr:[],mehrModus:false,auswahl:null,auswahlIdentitaet:null});
@@ -753,7 +753,7 @@ function karteMessungAnzeige(){
   const svg=$('k-svg');if(svg)svg.classList.toggle('messen',!!(K.messen||(e&&!e.messung.fertig)));
   for(const prefix of ['k','k-v2']){
     const slot=$(prefix+'-mess-editor'),wahl=$(prefix+'-mess-wahl');
-    if(wahl)wahl.disabled=!!(K.pick||K.ansicht3d||K.formEditor?.busy||K.formEditor?.drag||K5_FREMDSTAND||(prefix==='k-v2'&&!KARTE_V2_DEV.adapter()?.ready()));
+    if(wahl)wahl.disabled=!!(K.pick||K.ansicht3d||K.formEditor?.busy||K.formEditor?.drag||K5_FREMDSPERRE||(prefix==='k-v2'&&!KARTE_V2_DEV.adapter()?.ready()));
     if(!slot)continue;
     slot.hidden=!e;
     if(!e){slot.replaceChildren();slot._messStand=null;continue;}
@@ -1099,7 +1099,7 @@ function sichtungText(e, si) {
 let karteArchivGeneration=0;
 function karteArchivWiderrufen(){karteArchivGeneration++;}
 function karteArchivSitzungAktuell(generation=karteArchivGeneration){
-  return APP_BEREIT&&generation===karteArchivGeneration&&!document.body.classList.contains('locked')&&!Zugang.beendet()&&!K5_FREMDSTAND;
+  return APP_BEREIT&&generation===karteArchivGeneration&&!document.body.classList.contains('locked')&&!Zugang.beendet()&&!K5_FREMDSPERRE;
 }
 function karteArchivZoneMoment(z){
   return z?{id:z.id,ref:z,text:JSON.stringify(z),generation:karteArchivGeneration}:null;

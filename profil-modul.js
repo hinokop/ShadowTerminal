@@ -368,7 +368,7 @@ function terminalArchivZonenStart(op){
 function terminalArchivZonenAntwort(start,ziele){
   const ids=[...new Set(ziele.filter(z=>z.art==='zone').map(z=>z.id))];
   if(!start||!ids.length)return {ok:true,deps:[]};
-  if(start.generation!==karteArchivGeneration||document.body.classList.contains('locked')||K5_FREMDSTAND)return {ok:false};
+  if(start.generation!==karteArchivGeneration||document.body.classList.contains('locked')||K5_FREMDSPERRE)return {ok:false};
   const deps=[];
   for(const id of ids){
     const heute=(PROFIL.zonen||[]).filter(z=>z&&z.id===id);
@@ -383,7 +383,7 @@ function terminalArchivZonenAntwort(start,ziele){
 }
 function terminalArchivAntwortGueltig(a){
   const deps=a?.zonenMomente||[];
-  return !deps.length||(!document.body.classList.contains('locked')&&!K5_FREMDSTAND&&a.zonenGeneration===karteArchivGeneration&&deps.every(d=>{
+  return !deps.length||(!document.body.classList.contains('locked')&&!K5_FREMDSPERRE&&a.zonenGeneration===karteArchivGeneration&&deps.every(d=>{
     const z=(PROFIL.zonen||[]).filter(x=>x&&x.id===d.id);
     return z.length===1&&!INTEL.gesperrt(d)&&INTEL.zoneAbhaengigkeit(d.id).dossier===d.dossier;
   }));

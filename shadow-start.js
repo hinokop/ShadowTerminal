@@ -4,13 +4,13 @@
    A held lock lasts for the document lifetime; no heartbeat can steal it. */
 (function(root){
   'use strict';
-  let modus='wartet',freigeben=null,geteiltFertig=null;
+  let modus='wartet',freigeben=null,geteiltFertig=null,exklusivFertig=null;
   const NAME='shadow-terminal.fieldterminal.v1';
   root.K5_SCHREIBZUGRIFF=Object.freeze({
     get modus(){return modus;},
     get exklusiv(){return modus==='exklusiv';},
     get schreibbar(){return ['geteilt','exklusiv','altbrowser'].includes(modus);},
-    exklusivWechseln
+    exklusivWechseln,geteiltWechseln
   });
   const doc=root.document;
   const form=doc.getElementById('gate-form'),msg=doc.getElementById('gate-msg');
@@ -74,7 +74,7 @@
           await leben;freigeben=null;
         });
       }catch(e){antwort('fehler');return;}
-      if(m==='geteilt')geteiltFertig=fertig;
+      if(m==='geteilt')geteiltFertig=fertig;else exklusivFertig=fertig;
       fertig.catch(()=>antwort('fehler'));
     });
   }
@@ -96,6 +96,18 @@
     modus='gesperrt';
     return {ok:false,status:'gesperrt'};
   }
+  // Only for a newly upgraded, still unchanged v1 session. The caller
+  // validates the exact original pair and journal absence under the new
+  // shared lease. Never downgrade a durable v2 session.
+  async function geteiltWechseln(pruefen){
+    if(typeof pruefen!=='function'||modus!=='exklusiv'||!freigeben||!exklusivFertig||brauchtExklusiv())return {ok:false,status:'nicht-verfuegbar'};
+    modus='wechsel';
+    try{
+      const alt=exklusivFertig;freigeben();await alt;
+      if(await ersatzSperre('geteilt',pruefen)==='ok')return {ok:true,status:'geteilt'};
+    }catch(e){}
+    modus='gesperrt';return {ok:false,status:'gesperrt'};
+  }
   async function starten(){
     if(!root.navigator?.locks?.request){
       modus='altbrowser';await laden();return;
@@ -112,10 +124,11 @@
     // The shared lease was released without running any loader. Reacquire
     // exclusive ownership before looking at or changing the raw pair.
     // The real recovery/loader re-reads current data, not the earlier probe.
-    await root.navigator.locks.request(NAME,{mode:'exclusive',ifAvailable:true},async lock=>{
+    exklusivFertig=root.navigator.locks.request(NAME,{mode:'exclusive',ifAvailable:true},async lock=>{
       if(!lock){belegt();return;}
       await halten('exklusiv');
     });
+    await exklusivFertig;
   }
   starten().catch(()=>sperre('Exklusiver Profilzugriff nicht verfügbar. Browser und Profil prüfen; anschließend neu laden.'));
 })(window);
