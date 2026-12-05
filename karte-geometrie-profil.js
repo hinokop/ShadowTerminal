@@ -118,15 +118,23 @@
    return 0;
   }
   for(let off=0;off<padded;off+=64){
-   for(let i=0;i<16;i++){const j=off+4*i;w[i]=(byte(j)<<24)|(byte(j+1)<<16)|(byte(j+2)<<8)|byte(j+3);}
+   if(off+64<=len){
+    // Full blocks: two UTF-16LE code units per big-endian SHA word.
+    // The byte/padding path is only needed for the final 1–2 blocks.
+    let j=off/2;
+    for(let i=0;i<16;i++,j+=2){
+     const x=s.charCodeAt(j),y=s.charCodeAt(j+1);
+     w[i]=((x&255)<<24)|((x>>>8)<<16)|((y&255)<<8)|(y>>>8);
+    }
+   }else for(let i=0;i<16;i++){const j=off+4*i;w[i]=(byte(j)<<24)|(byte(j+1)<<16)|(byte(j+2)<<8)|byte(j+3);}
    for(let i=16;i<64;i++){const x=w[i-15],y=w[i-2];w[i]=w[i-16]+(rot(x,7)^rot(x,18)^(x>>>3))+w[i-7]+(rot(y,17)^rot(y,19)^(y>>>10));}
-   let [a,b,c,d,e,f,g,z]=h;
+   let a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],z=h[7];
    for(let i=0;i<64;i++){
     const t1=(z+(rot(e,6)^rot(e,11)^rot(e,25))+((e&f)^(~e&g))+SHA_K[i]+w[i])>>>0;
     const t2=((rot(a,2)^rot(a,13)^rot(a,22))+((a&b)^(a&c)^(b&c)))>>>0;
     z=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;
    }
-   [a,b,c,d,e,f,g,z].forEach((x,i)=>h[i]+=x);
+   h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;h[4]+=e;h[5]+=f;h[6]+=g;h[7]+=z;
   }
   return Array.from(h,x=>x.toString(16).padStart(8,'0')).join('');
  }
@@ -135,8 +143,13 @@
  function fpGleich(s,f){return f===null?s===null:typeof s==='string'&&s.length===f[0]&&rohHash(s)===f[1];}
  // Ordered field lists preserve original raw key ordering; an unchanged
  // field is a reference into the current primary, never a stored copy.
- function pack(a,b){
-  const fp=[fingerprint(a),fingerprint(b)];
+ // At most the last confirmed commit per storage object is retained.
+ // Exact raw string equality is mandatory. The cache is never consulted
+ // by recovery or used as a substitute for the storage readback gates.
+ const letzterCommit=new WeakMap();
+ function pack(a,b,alt){
+  const vorher=alt&&alt.roh===a?alt.fp:fingerprint(a);
+  const fp=[vorher,a===b?vorher:fingerprint(b)];
   if(a===b)return {art:'gleich',fp};
   if(a===null||b===null)return {art:'roh',fp,werte:[a,b]};
   const A=JSON.parse(a),B=JSON.parse(b);
@@ -256,16 +269,19 @@
  function transaktion(s,k,vor,nach){
   const keys=schluessel(k);
   if(!pruefePaar(vor,nach))return fail('Ungültiger Transaktionsstand');
-  let j,raw,reserviert,journalVersucht=false,mehr=0,belegt=null;
-  const speicherFehler=()=>({ok:false,grund:'Transaktion nicht gespeichert. Zusätzlicher Spitzenbedarf: '+mehr.toLocaleString('de-DE')+' UTF-16-Zeichen'+(belegt===null?'':'; belegt zuvor: '+belegt.toLocaleString('de-DE'))+'. Freie Browserquote nicht zuverlässig ermittelbar. Bei Speicherknappheit große Dossierbilder nach externer Sicherung verkleinern oder entfernen.',mehr,belegt});
+  let j,raw,reserviert,journalVersucht=false,mehr=0;
+  const speicherFehler=()=>{const belegt=belegung(s);return {ok:false,grund:'Transaktion nicht gespeichert. Zusätzlicher Spitzenbedarf: '+mehr.toLocaleString('de-DE')+' UTF-16-Zeichen'+(belegt===null?'':'; belegt nach Rücknahme: '+belegt.toLocaleString('de-DE'))+'. Freie Browserquote nicht zuverlässig ermittelbar. Bei Speicherknappheit große Dossierbilder nach externer Sicherung verkleinern oder entfernen.',mehr,belegt};};
   try{
    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
    if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
    if(paarGleich(vor,nach))return {ok:true,status:'unveraendert'};
    const b=sichernPlan(s,keys,vor,nach);
    j={v:2,vor:{...vor},nach:{...nach},sicherung:b};
-   raw=JSON.stringify({v:2,zustand:pack(vor.zustand,nach.zustand),profil:pack(vor.profil,nach.profil),sicherung:b});
-   mehr=bedarf(keys,vor,nach,raw,b);belegt=belegung(s);
+   const letzter=letzterCommit.get(s);
+   const alt=letzter?.basis===k?letzter:null;
+   const zs=pack(vor.zustand,nach.zustand,alt?.zustand),ps=pack(vor.profil,nach.profil,alt?.profil);
+   raw=JSON.stringify({v:2,zustand:zs,profil:ps,sicherung:b});
+   mehr=bedarf(keys,vor,nach,raw,b);
    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
    if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
    // Reserve the computed peak in the journal itself BEFORE any backup
@@ -289,8 +305,11 @@
    }
    if(!paarGleich(lesen(s,keys),nach)||s.getItem(keys.journal)!==raw)throw Error('Readback');
    schreiben(s,keys.journal,null);
+   // Only update after the journal removal has been confirmed.
+   letzterCommit.set(s,{basis:k,zustand:{roh:nach.zustand,fp:zs.fp[1]},profil:{roh:nach.profil,fp:ps.fp[1]}});
    return {ok:true,status:'gespeichert'};
   }catch(e){
+   letzterCommit.delete(s);
    if(!journalVersucht)return fail('Speicherprüfung fehlgeschlagen: '+(e.message||''));
    try{
     const aktuell=s.getItem(keys.journal);

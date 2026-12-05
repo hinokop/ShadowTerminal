@@ -320,11 +320,52 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  console.log('V6: '+count+' commit snapshots, '+restarts+' recovery snapshots recovered');
 }
 
+// V1: count actual calls at the hash boundary, not milliseconds on
+// variable CI hardware. Recovery always checks its own fingerprints.
+{
+ const fs=require('node:fs'),path=require('node:path');
+ const src=fs.readFileSync(path.join(__dirname,'..','karte-geometrie-profil.js'),'utf8');
+ check(src.split('function rohHash(s){').length===2,'hash probe anchor');
+ let hashes=0;
+ const mod={exports:{}};
+ new Function('module','exports','require','countHash',src.replace('function rohHash(s){','function rohHash(s){if(s!==null)countHash();'))(mod,mod.exports,()=>G,()=>hashes++);
+ const Q=mod.exports;
+ const a={zustand:before.zustand,profil:after.profil};
+ const next=(v,i)=>({zustand:JSON.stringify({v:5,test:i}),profil:JSON.stringify({...JSON.parse(v.profil),notiz:'V1 '+i})});
+ const b=next(a,10),c=next(b,11),d=next(c,12);
+ const entries={[stateKey]:a.zustand,[key]:a.profil};
+ let scans=0,lastJournal=null,deny=false;
+ const q=txStore(entries,(op,k,data)=>{if(op==='set'&&k===key){if(deny)throw Error('quota');lastJournal=data.get(journal);}});
+ Object.defineProperty(q,'length',{get(){scans++;return q.data.size;}});
+ q.key=i=>[...q.data.keys()][i]??null;
+ const verify=(r,n,label)=>{check(r.ok,label);equal(hashes,n,label+' hash count');hashes=0;};
+ verify(Q.transaktion(q,stateKey,a,b),4,'cold commit');
+ verify(Q.transaktion(q,stateKey,b,c),2,'warm commit');
+ const j=JSON.parse(lastJournal);
+ equal(j.profil.fp,[[b.profil.length,P.rohHash(b.profil)],[c.profil.length,P.rohHash(c.profil)]],'warm journal exact fingerprint');
+ const profileOnly={zustand:c.zustand,profil:d.profil};
+ verify(Q.transaktion(q,stateKey,c,profileOnly),1,'unchanged state hashed zero times');
+ equal(scans,0,'successful commits do not enumerate storage');
+ // A legitimate external write has a different raw string.
+ const fremd={...profileOnly,profil:JSON.stringify({...JSON.parse(profileOnly.profil),notiz:'external'})};
+ q.data.set(key,fremd.profil);
+ check(!Q.transaktion(q,stateKey,profileOnly,d).ok,'cached fingerprint cannot authorize stale write');equal(hashes,0,'stale denied before hashing');
+ const e=next(fremd,13);
+ verify(Q.transaktion(q,stateKey,fremd,e),3,'changed raw profile not cached');
+ const fresh=txStore({[stateKey]:e.zustand,[key]:e.profil});
+ verify(Q.transaktion(fresh,stateKey,e,next(e,14)),4,'separate storage instance not cached');
+ const f=next(e,15);deny=true;
+ check(Q.transaktion(q,stateKey,e,f).zurueckgenommen,'warm failure rolled back');equal(scans>0,true,'diagnostic enumeration only on failure');
+ deny=false;hashes=0;verify(Q.transaktion(q,stateKey,e,f),4,'failed commit cache discarded');
+ pair(q,f,'final exact pair');clean(q,'final');
+}
+
 // Cross-check the raw fingerprint against Node's independent SHA-256.
 // UTF-16LE preserves lone surrogates, unlike a lossy UTF-8 conversion.
 {
  const {createHash}=require('node:crypto');
- for(const v of ['', 'abc', 'äΩ😀', '\ud800', '\udc00', 'a'.repeat(27), 'a'.repeat(28), 'a'.repeat(32), 'a'.repeat(1000), '{"x":"'+ 'a'.repeat(440000)+'"}']){
+ const blockVectors=Array.from({length:131},(_,i)=>Array.from({length:i},(_,j)=>String.fromCharCode((j*1937+i*301)&65535)).join(''));
+ for(const v of ['', 'abc', 'äΩ😀', '\ud800', '\udc00', 'a'.repeat(27), 'a'.repeat(28), 'a'.repeat(32), 'a'.repeat(1000), '{"x":"'+ 'a'.repeat(440000)+'"}',...blockVectors]){
   equal(P.rohHash(v),createHash('sha256').update(v,'utf16le').digest('hex'),'SHA-256 independent UTF-16LE vector');
  }
 }
