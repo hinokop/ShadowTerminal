@@ -3099,7 +3099,7 @@ async function profilImportExklusiv(quelle,datei){
 async function zoneGeometrieExklusiv(a,nochAktuell=()=>true){
   const fehler=grund=>({ok:false,grund});
   if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
-  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v))return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
+  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v))return fehler(k5EditorFremdhinweis()||'Geometriespeicherung gesperrt; Speicherstand prüfen');
   if(!nochAktuell())return fehler('Entwurf verworfen');
   if(K5_SCHREIBZUGRIFF.exklusiv)return zoneGeometrieDauerhaft(a);
   if(K5_SCHREIBZUGRIFF.modus!=='geteilt')return fehler('Exklusiver Profilzugriff nicht verfügbar');
@@ -3139,10 +3139,11 @@ async function zoneGeometrieExklusiv(a,nochAktuell=()=>true){
   if(!nochAktuell())return k5NachFehlversuch(vor,fehler('Entwurf verworfen'));
   return k5NachFehlversuch(vor,zoneGeometrieDauerhaft(auftrag));
 }
+function k5EditorFremdhinweis(){return K5_FREMDSTAND&&!K5_FREMDSPERRE&&!Store.sperrgrund?'Form-Editor gesperrt: Ein anderes Fenster hat gespeichert. Andere Fenster schließen und Anwendung neu laden.':'';}
 function zoneGeometrieDauerhaft(a) {
   const fehler=grund=>({ok:false,grund});
   if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
-  if(!K5_SCHREIBZUGRIFF.exklusiv||Store.sperrgrund||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v))return fehler('Geometriespeicherung gesperrt; Speicherstand prüfen');
+  if(!K5_SCHREIBZUGRIFF.exklusiv||Store.sperrgrund||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v))return fehler(k5EditorFremdhinweis()||'Geometriespeicherung gesperrt; Speicherstand prüfen');
   if(!a||!['anlegen','bearbeiten'].includes(a.art))return fehler('Ungültige Zonenaktion');
   if(a.art==='bearbeiten'){
     const z=zielZugang(a.id);
@@ -3250,10 +3251,10 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
    shared-v1 document lease or forcing v2 migration. Detached candidate
    construction prevents ghost rows on either storage failure. */
 const K5_ZONEN_AKTIONEN=new Set(['OZONE_ANGELEGT','OZONE_GEAENDERT','OZONE_STAND','OZONE_UNTERLAGE','OZONE_ENTFERNT']);
-function k5Schreibfehler(grund,sperren=false){
+function k5Schreibfehler(grund,sperren=false,detail=''){
   if(sperren)Store.sperren(grund,'Gespeicherte Daten nicht fortschreiben. Originalordner und ggf. Journal sichern; Anwendung neu laden.');
-  renderHeader();meldung(grund+'.'+(sperren?' '+Store.sperrzusatz:''));
-  return {ok:false,grund};
+  renderHeader();meldung(grund+(sperren?' '+Store.sperrzusatz:''),detail);
+  return {ok:false,grund,...(detail?{speicherDetail:detail}:{})};
 }
 function k5DatenwechselErlaubt(){
   if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||(PROFIL.v===2&&!K5_SCHREIBZUGRIFF.exklusiv)||
@@ -3306,7 +3307,7 @@ function k5ZoneAktion(action,opt){
     profilSpiegeln(st,pr);
     ergebnis=k5PaarSpeichern(vor,st,pr);
   }catch(ex){return k5Schreibfehler('Zonenänderung konnte nicht vorbereitet werden');}
-  if(!ergebnis.ok)return k5Schreibfehler(ergebnis.grund||'Zonenänderung nicht gespeichert',!!ergebnis.sperren);
+  if(!ergebnis.ok)return k5Schreibfehler(ergebnis.grund||'Zonenänderung nicht gespeichert',!!ergebnis.sperren,ergebnis.speicherDetail);
   try{
     // Preserve unrelated live aliases and existing zone references for
     // metadata controls. Only publish after verified durable success.
@@ -3337,7 +3338,7 @@ function k5Reset(){
     k5ProtokollEintrag(st,pr,{modul:'System',aktion:'Zustand zurückgesetzt',detail:'Ausgangszustand hergestellt, Seed-Zeiten neu berechnet'},'RESET');
     r=k5PaarSpeichern(vor,st,pr);
   }catch(ex){return k5Schreibfehler('Zurücksetzen konnte nicht vorbereitet werden');}
-  if(!r.ok)return k5Schreibfehler(r.grund||'Zurücksetzen nicht gespeichert',!!r.sperren);
+  if(!r.ok)return k5Schreibfehler(r.grund||'Zurücksetzen nicht gespeichert',!!r.sperren,r.speicherDetail);
   try{
     STATE=st;
     for(const k of Object.keys(PROFIL))if(k!=='leer'&&!Object.hasOwn(pr,k))delete PROFIL[k];
@@ -4327,7 +4328,7 @@ function profilImportieren(file) {
       if(erg?.ok)meldung('Profil geladen: '+file.name);
       else if(erg?.gespeichert)meldung(erg.grund+'. Anwendung neu laden.');
       else if(Store.sperrgrund)meldung(Store.sperrgrund+'. '+(Store.sperrzusatz||'Gespeicherte Daten nicht fortschreiben; Anwendung neu laden.'));
-      else meldung('Profil abgelehnt: '+(erg?.grund||'Import nicht bestätigt')+'.');
+      else meldung('Profil abgelehnt: '+(erg?.grund||'Import nicht bestätigt'),erg?.speicherDetail);
     }catch(e){meldung('Profilimport nicht bestätigt. Speicherstand prüfen; nicht erneut importieren, bevor der Stand geklärt ist.');}
   };
   r.readAsText(file);
@@ -4445,10 +4446,10 @@ function renderSysbar() {
     ? 'Archiv pgcl-eu3.arch07 verbunden · ' + kb + ' KB · Gesichert ' + (x ? dtg(x) : '–') + ' · Protokoll ' + STATE.log.length + ' · Tasten 1–4 · P, L, X'
     : 'Archiv pgcl-eu3.arch07 nicht erreichbar, nicht gesichert · Protokoll ' + STATE.log.length + ' · Tasten 1–4 · P, L, X';
 }
-function meldung(text) {
+function meldung(text,detail='') {
   const msg=text ? dtg(new Date()) + ' · ' + text : '';
-  $('sys-msg').textContent=msg;
-  const spiegel=$('k-v2-systemmeldung');if(spiegel)spiegel.textContent=msg;
+  const zeigen=el=>{if(!el)return;el.textContent=msg;if(detail)el.title=detail;else el.removeAttribute('title');};
+  zeigen($('sys-msg'));zeigen($('k-v2-systemmeldung'));
 }
 
 /* leicht = true: Modulbereich bleibt stehen, nur die Änderungszeitstempel der Freitextfelder werden nachgeführt */

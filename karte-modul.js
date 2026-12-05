@@ -1778,7 +1778,7 @@ function eigeneZonePopup(zn, fertig) {
           if (id) dispatch({ type: 'OZONE_UNTERLAGE', id: zn.id, unterlage: id, op: 'verknuepfen' });
         } }, 'Verknüpfen'))) : null,
     h('div', { class: 'k-pop-akt' },
-      h('button',{type:'button',id:'oz-geometrie',disabled:!!K.ansicht3d,onclick:()=>{if(!karteEntwurfStart(null,zn.id))meldung('Geometriewerkzeug nicht verfügbar.');}},'Geometrie bearbeiten'),
+      h('button',{type:'button',id:'oz-geometrie',disabled:!!K.ansicht3d,onclick:()=>{if(!karteEntwurfStart(null,zn.id))meldung(k5EditorFremdhinweis()||'Geometriewerkzeug nicht verfügbar.');}},'Geometrie bearbeiten'),
       h('button', { type: 'button', id: 'oz-stand', onclick: function () { const t = VIEW.draft['oz-bem-' + zn.id] || ''; delete VIEW.draft['oz-bem-' + zn.id]; dispatch({ type: 'OZONE_STAND', id: zn.id, bemerkung: t }, {karteAnlage:true}); } }, 'Stand aktualisieren'),
       h('button', { type: 'button', class: 'link', id: 'oz-protokoll', onclick: function () { K.kpObjekt = zn.id; K.kpFilter = ''; K.reiter = 'protokoll'; renderModule(); } }, 'Protokoll öffnen'),
       h('button', { type: 'button', class: 'link', id: 'oz-zentrum', onclick: function () { karteZoneZentrieren(zn.id,karteAuswahlAnzeige); } }, 'Zentrieren'),
@@ -2138,7 +2138,7 @@ function karteEntwurfDragFabrik(surface,{aktiv,akzeptiert,project,unproject}){
     try{surface.setPointerCapture(ev.pointerId);}catch(ex){return;}
     stop(ev);clickBlock=true;
     g={e,base:e.draft,index,origin,start,pointer:ev.pointerId,moved:false,candidate:null,cancel};
-    e.drag=g;e.index=index;e.verschieben=false;e.fehler='';
+    e.drag=g;e.index=index;e.verschieben=false;e.fehler='';e.speicherDetail='';
     karteEntwurfAnzeige();
   }
   function move(ev){
@@ -2207,6 +2207,7 @@ function karteEntwurfStart(typ,id){
 function karteEntwurfSchritt(e,a){
   if(karteEntwurfAktuell()!==e||e.busy||e.drag)return false;
   const r=KARTE_GEOMETRIE_ENTWURF.schritt(e.draft,a);
+  e.speicherDetail='';
   if(r.ok){e.draft=r.entwurf;e.index=Math.min(e.index,Math.max(0,e.draft.punkte.length-1));e.fehler='';}
   else e.fehler=r.grund;
   karteEntwurfAktualisieren();return r.ok;
@@ -2215,7 +2216,7 @@ async function karteEntwurfSpeichern(e){
   if(karteEntwurfAktuell()!==e||e.busy||e.drag)return;
   const r=KARTE_GEOMETRIE_ENTWURF.auftrag(e.draft);
   if(!r.ok){e.fehler=r.grund;karteEntwurfAktualisieren();return;}
-  e.busy=true;e.fehler='';karteEntwurfAnzeige();
+  e.busy=true;e.fehler='';e.speicherDetail='';karteEntwurfAnzeige();
   let erg;
   try{erg=await zoneGeometrieExklusiv(r.aktion,()=>VIEW.karte.formEditor===e&&karteEntwurfGueltig(e));}
   catch(ex){erg={ok:false,grund:'Speicherung nicht bestätigt; Speicherstand prüfen'};}
@@ -2223,7 +2224,7 @@ async function karteEntwurfSpeichern(e){
   if(erg.ok||erg.gespeichert){
     if(VIEW.karte.formEditor===e)karteEntwurfVerwerfen();
     meldung(erg.gespeichert?erg.grund:erg.status==='unveraendert'?'Geometrie unverändert.':'Geometrie gespeichert.');
-  }else if(VIEW.karte.formEditor===e){e.busy=false;e.fehler=erg.grund||'Speicherung nicht bestätigt';}
+  }else if(VIEW.karte.formEditor===e){e.busy=false;e.fehler=erg.grund||'Speicherung nicht bestätigt';e.speicherDetail=erg.speicherDetail||'';}
   else return;
   if(STATE.ui.modul==='karte'&&!document.body.classList.contains('locked')){
     if(!karteWerkzeugAktualisieren())renderModule();
@@ -2243,18 +2244,18 @@ document.addEventListener('keydown',function(ev){
 function karteEntwurfWahl(prefix){
   return h('select',{id:prefix+'-form-wahl','aria-label':'Neue Zone als Form entwerfen',disabled:!!(VIEW.karte.pick||VIEW.karte.ansicht3d||VIEW.karte.formEditor?.busy),onchange:ev=>{
     const typ=ev.target.value;ev.target.value='';
-    if(typ&&!karteEntwurfStart(typ))meldung('Geometriewerkzeug nicht verfügbar.');
+    if(typ&&!karteEntwurfStart(typ))meldung(k5EditorFremdhinweis()||'Geometriewerkzeug nicht verfügbar.');
   }},[['','Form entwerfen …'],['kreis','Kreis'],['rechteck','Rechteck'],['polygon','Polygon']].map(([value,label])=>h('option',{value},label)));
 }
 function karteEntwurfAnzeige(){
   const e=karteEntwurfAktuell(),K=VIEW.karte;
   for(const prefix of ['k','k-v2']){
     const slot=$(prefix+'-form-editor'),wahl=$(prefix+'-form-wahl');
-    if(wahl)wahl.disabled=!!(K.pick||K.ansicht3d||e?.busy||e?.drag||Store.sperrgrund||K5_FREMDSTAND||!['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus));
+    if(wahl){wahl.disabled=!!(K.pick||K.ansicht3d||e?.busy||e?.drag||Store.sperrgrund||K5_FREMDSTAND||!['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus));const hinweis=k5EditorFremdhinweis();if(hinweis)wahl.title=hinweis;else wahl.removeAttribute('title');}
     if(!slot)continue;
     slot.hidden=!e;
     if(!e){slot.replaceChildren();slot._formStand=null;continue;}
-    const stand=[e,e.draft,e.index,e.verschieben,e.busy,e.fehler,!!e.drag];
+    const stand=[e,e.draft,e.index,e.verschieben,e.busy,e.fehler,!!e.drag,e.speicherDetail];
     if(slot._formStand?.every((v,i)=>v===stand[i]))continue;
     slot._formStand=stand;
     const d=e.draft,n=KARTE_GEOMETRIE_ENTWURF.pruefen(d),id=x=>prefix+'-form-'+x,gesperrt=e.busy||!!e.drag;
@@ -2265,7 +2266,7 @@ function karteEntwurfAnzeige(){
     const coords=()=>[lat.valueAsNumber,lon.valueAsNumber];
     slot.replaceChildren(
       h('strong',null,({kreis:'Kreis',rechteck:'Rechteck',polygon:'Polygon'})[d.typ]+' · '+(d.art==='bearbeiten'?'Geometrie bearbeiten':'Neue Zone')),
-      h('p',{class:'note',id:id('status'),role:'status'},e.busy?'Speicherung läuft …':e.drag?'Punkt wird verschoben …':e.fehler||(!n.ok?n.grund:'Fläche: '+zoneMassText(n.masse.flaeche,true)+' · Umfang: '+zoneMassText(n.masse.umfang,false))),
+      h('p',{class:'note',id:id('status'),role:'status',title:e.fehler?e.speicherDetail||'':''},e.busy?'Speicherung läuft …':e.drag?'Punkt wird verschoben …':e.fehler||(!n.ok?n.grund:'Fläche: '+zoneMassText(n.masse.flaeche,true)+' · Umfang: '+zoneMassText(n.masse.umfang,false))),
       h('small',null,e.verschieben?'Nächster Kartenklick verschiebt den gewählten Punkt.':d.typ==='kreis'?'Mittelpunkt per Maus ziehen; Radius per Kartenklick oder Eingabe.':'Eckpunkte setzen, direkt mit der Maus ziehen oder Koordinaten eingeben.'),
       h('div',{class:'row',style:'flex-wrap:wrap;gap:6px;'},
         h('select',{id:id('punkt'),'aria-label':'Bearbeitungspunkt',value:String(e.index),disabled:gesperrt,onchange:ev=>{e.index=Number(ev.target.value);e.verschieben=false;karteEntwurfAnzeige();}},(d.punkte.length?d.punkte:[null]).map((x,i)=>h('option',{value:String(i)},d.typ==='kreis'?'Mittelpunkt':'Punkt '+(i+1)))),

@@ -203,7 +203,7 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  function capped(entries,limit=quota,hook=()=>{}){
   const s=txStore(entries,hook),set=s.setItem;
   Object.defineProperty(s,'length',{get:()=>s.data.size});s.key=i=>[...s.data.keys()][i]??null;
-  s.setItem=(k,v)=>{const a=new Map(s.data);a.set(k,String(v));if([...a].reduce((n,[k,v])=>n+k.length+v.length,0)>limit)throw Error('quota');set(k,v);};
+  s.setItem=(k,v)=>{const a=new Map(s.data);a.set(k,String(v));if([...a].reduce((n,[k,v])=>n+k.length+v.length,0)>limit){const e=Error('quota');e.name='QuotaExceededError';throw e;}set(k,v);};
   return s;
  }
  const initial={[stateKey]:va.zustand,[key]:va.profil};
@@ -228,7 +228,7 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  }
  const used=Object.entries(initial).reduce((n,[k,v])=>n+k.length+v.length,0);
  s=capped(initial,used+300);
- const deny=P.transaktion(s,stateKey,va,vb);check(!deny.ok&&deny.mehr>va.profil.length,'capacity diagnostic');check(deny.grund.includes('Spitzenbedarf'),'capacity message');pair(s,va,'capacity denial');clean(s,'capacity');equal(s.getItem(backup),null,'no leaked backup');
+ const deny=P.transaktion(s,stateKey,va,vb);check(!deny.ok&&deny.mehr>va.profil.length,'capacity diagnostic');check(deny.speicherknapp&&deny.grund.includes('einmalige Profilumstellung')&&deny.grund.includes('extern sichern')&&!deny.grund.includes('UTF-16'),'migration capacity message');check(deny.speicherDetail.includes('Spitzenbedarf')&&deny.speicherDetail.includes('MB Text'),'capacity detail');pair(s,va,'capacity denial');clean(s,'capacity');equal(s.getItem(backup),null,'no leaked backup');
  let saved;
  s=capped(initial,quota,(op,k,data)=>{if(op==='set'&&k===stateKey)saved=data.get(journal);});
  check(P.transaktion(s,stateKey,va,vb).ok,'capture journal');check(JSON.parse(saved).v===2,'new journal version');
@@ -240,6 +240,9 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  check(P.wiederanlauf(q,stateKey).sperren,'foreign unchanged field denied');equal(q.writes,[],'foreign preserved');
  const bad=JSON.parse(saved);bad.profil.fp[1][1]='0'.repeat(64);
  const x=capped({...initial,[journal]:JSON.stringify(bad)});check(P.wiederanlauf(x,stateKey).sperren,'tampered fingerprint denied');equal(x.writes,[],'tampered journal preserved');
+ const v2Initial={[stateKey]:vb.zustand,[key]:vb.profil,[backup]:va.profil};
+ const full=capped(v2Initial,Object.entries(v2Initial).reduce((n,[k,v])=>n+k.length+v.length,0));
+ const lack=P.transaktion(full,stateKey,vb,four);check(!lack.ok&&lack.speicherknapp&&lack.grund.includes('Browserspeicher')&&!lack.grund.includes('Profilumstellung'),'v2 capacity message');check(lack.speicherDetail.includes('Spitzenbedarf'),'v2 detail');pair(full,vb,'v2 capacity deny');clean(full,'v2 capacity deny');equal(full.getItem(backup),va.profil,'v2 existing backup retained');
  const missing=capped({...initial,[journal]:saved});check(P.wiederanlauf(missing,stateKey).ok,'interruption before backup');pair(missing,va,'before backup');
  // Capture the real reserved journal at the shrink boundary. A browser
  // interruption here has not created a backup or touched either primary.
@@ -252,7 +255,7 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  // A failure shrinking the reservation must also leave no residue.
  let reserveWrites=0;
  s=capped(initial,quota,(op,k)=>{if(op==='set'&&k===journal&&++reserveWrites===2)throw Error('shrink fault');});
- const shr=P.transaktion(s,stateKey,va,vb);check(!shr.ok&&shr.zurueckgenommen,'reservation shrink rollback');pair(s,va,'shrink fault');clean(s,'shrink fault');equal(s.getItem(backup),null,'no backup on shrink fault');
+ const shr=P.transaktion(s,stateKey,va,vb);check(!shr.ok&&shr.zurueckgenommen,'reservation shrink rollback');check(!shr.speicherknapp&&shr.grund.includes('Schreibzugriff')&&!shr.grund.includes('reicht nicht aus'),'non-quota error distinguished');pair(s,va,'shrink fault');clean(s,'shrink fault');equal(s.getItem(backup),null,'no backup on shrink fault');
 }
 
 // V6: capture the durable image at every actual write boundary. A

@@ -33,7 +33,7 @@ const {APP_STANDARD}=require('./_pfad');
     const r=await zoneGeometrieExklusiv(rect);
     return {r,mode:K5_SCHREIBZUGRIFF.modus,lock:Store.sperrgrund,unchanged:before[0]===localStorage.getItem(STORAGE_KEY)&&before[1]===localStorage.getItem(PROFIL_KEY),journal:localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion'),backups:Object.keys(localStorage).filter(k=>k.startsWith(PROFIL_KEY+'.v1-sicherung')).sort(),key:PROFIL_KEY+'.v1-sicherung'};
    },{rect,id:photos.ids[0],i});
-   assert.equal(denied.r.ok,false);assert.match(denied.r.grund,/Spitzenbedarf/);assert.equal(denied.mode,'geteilt');assert.equal(denied.lock,null);assert.equal(denied.unchanged,true);assert.equal(denied.journal,null);assert.deepEqual(denied.backups,[denied.key]);
+   assert.equal(denied.r.ok,false);assert.match(denied.r.grund,/einmalige Profilumstellung/);assert.match(denied.r.grund,/extern sichern/);assert.equal(denied.r.speicherknapp,true);assert.match(denied.r.speicherDetail,/Spitzenbedarf/);assert.equal(denied.mode,'geteilt');assert.equal(denied.lock,null);assert.equal(denied.unchanged,true);assert.equal(denied.journal,null);assert.deepEqual(denied.backups,[denied.key]);
   }
   const quick=await p.evaluate(()=>dispatch({type:'OZONE_ANGELEGT',ll:[52.5,13.4],name:'K5f Alt-Kreis'}));
   assert.ok(quick.ok,'legacy quick circle remains possible under quota');
@@ -59,6 +59,16 @@ const {APP_STANDARD}=require('./_pfad');
   },{id:migration.r.id,quick:quick.id,fourth:photos.ids[3]});
   for(const k of ['edit','radius','del','imported'])assert.ok(result[k].ok,k+': '+JSON.stringify(result[k]));
   assert.equal(result.exact,true);assert.equal(result.images,4);assert.equal(result.version,2);assert.equal(result.journal,null);
+  // Timings are diagnostic only; no flaky hardware-specific pass limit.
+  const timings=await p.evaluate(id=>{
+   const ms=[];
+   for(const r of [300,500,300,500]){
+    const t=performance.now(),res=dispatch({type:'OZONE_GEAENDERT',id,r});
+    if(!res?.ok)throw Error(JSON.stringify(res));ms.push(Math.round((performance.now()-t)*10)/10);
+   }
+   return ms;
+  },quick.id);
+  console.log('V1 browser four-photo radius changes ms: '+JSON.stringify(timings));
   await login(p);
   assert.deepEqual(await p.evaluate(({id,quick})=>({version:PROFIL.v,lock:Store.sperrgrund,images:Object.values(PROFIL.bilder).filter(x=>x.length===440000).length,deleted:!PROFIL.zonen.some(z=>z.id===id),radius:PROFIL.zonen.find(z=>z.id===quick).r,imported:PROFIL.zonen.some(z=>z.id==='ZO-950'&&z.geometrie?.typ==='rechteck')}),{id:migration.r.id,quick:quick.id}),{version:2,lock:null,images:4,deleted:true,radius:500,imported:true});
   await c.close();
@@ -85,10 +95,13 @@ const {APP_STANDARD}=require('./_pfad');
   await q.evaluate(()=>dispatch({type:'NAVIGATION',modul:'dossier'}));
   await a.waitForFunction(()=>K5_FREMDSTAND&&window.__k5fStorageEvents>0);
   assert.equal(await a.evaluate(()=>K5_FREMDSPERRE),false);
+  const hint=await a.evaluate(()=>{const w=$('k-v2-form-wahl')||$('k-form-wahl');return {disabled:w?.disabled,title:w?.title,expected:k5EditorFremdhinweis()};});
+  assert.equal(hint.disabled,true);assert.match(hint.title,/Andere Fenster schließen und Anwendung neu laden/);assert.equal(hint.title,hint.expected);
   assert.equal(await a.evaluate(()=>JSON.stringify(VIEW.karte.messErweitert)),measure);
   const readWrite=await a.evaluate(async ({id,pfad})=>({read:(await EXPORTE.lesen(pfad.split('/').slice(2))).text,write:(await EXPORTE.anlegen('zone',id,null,'shared export 2')).modus}),z);
   assert.deepEqual(readWrite,{read:'shared export',write:'neu'});
   await q.close();
+  assert.equal(await a.evaluate(()=>karteEntwurfStart('rechteck')),false,'closed second window does not silently reauthorize stale editor');
   assert.ok(await a.evaluate(()=>karteMessungKlick(VIEW.karte.messErweitert,{ll:[52.51,13.41]})));
   await a.evaluate(id=>dispatch({type:'DOSSIER_SPERREN',id}),z.dossier);
   assert.deepEqual(await a.evaluate(async ({id,pfad})=>({read:(await EXPORTE.lesen(pfad.split('/').slice(2))).fehler,write:(await EXPORTE.anlegen('zone',id,null,'denied')).fehler}),z),{read:'ENOENT',write:'herkunft'});

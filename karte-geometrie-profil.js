@@ -270,7 +270,18 @@
   const keys=schluessel(k);
   if(!pruefePaar(vor,nach))return fail('Ungültiger Transaktionsstand');
   let j,raw,reserviert,journalVersucht=false,mehr=0;
-  const speicherFehler=()=>{const belegt=belegung(s);return {ok:false,grund:'Transaktion nicht gespeichert. Zusätzlicher Spitzenbedarf: '+mehr.toLocaleString('de-DE')+' UTF-16-Zeichen'+(belegt===null?'':'; belegt nach Rücknahme: '+belegt.toLocaleString('de-DE'))+'. Freie Browserquote nicht zuverlässig ermittelbar. Bei Speicherknappheit große Dossierbilder nach externer Sicherung verkleinern oder entfernen.',mehr,belegt};};
+  const speicherFehler=e=>{
+   const belegt=belegung(s),knapp=e?.name==='QuotaExceededError',sicherung=j?.sicherung?.neu;
+   // Approximate text payload size, not a claim about browser accounting.
+   const mb=n=>(2*n/1000000).toLocaleString('de-DE',{maximumFractionDigits:2});
+   const detail='Zusätzlicher Spitzenbedarf: '+mehr.toLocaleString('de-DE')+' UTF-16-Zeichen (ca. '+mb(mehr)+' MB Text)'+(belegt===null?'':'; belegt nach Rücknahme: '+belegt.toLocaleString('de-DE')+' Zeichen (ca. '+mb(belegt)+' MB Text)')+'. Freie Browserquote nicht zuverlässig ermittelbar.';
+   let grund='Änderung nicht gespeichert. Gespeicherter Bestand unverändert.';
+   if(knapp){
+    grund=sicherung?'Änderung nicht gespeichert: Für die einmalige Profilumstellung wird eine vollständige Sicherung benötigt (ca. '+mb(vor.profil.length)+' MB Text). Dafür reicht der Browserspeicher nicht aus.':'Änderung nicht gespeichert: Der Browserspeicher reicht nicht aus.';
+    grund+=' Große Dossierbilder extern sichern und anschließend verkleinern oder entfernen.';
+   }else grund+=' Schreibzugriff fehlgeschlagen; Speicherstand prüfen.';
+   return {ok:false,grund,speicherDetail:detail,speicherknapp:knapp,mehr,belegt};
+  };
   try{
    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
    if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
@@ -313,10 +324,10 @@
    if(!journalVersucht)return fail('Speicherprüfung fehlgeschlagen: '+(e.message||''));
    try{
     const aktuell=s.getItem(keys.journal);
-    if(aktuell===null)return paarGleich(lesen(s,keys),vor)?speicherFehler():sperre('Transaktionsausgang nicht bestätigt');
+    if(aktuell===null)return paarGleich(lesen(s,keys),vor)?speicherFehler(e):sperre('Transaktionsausgang nicht bestätigt');
     if(aktuell!==raw&&aktuell!==reserviert)return sperre('Transaktionsjournal verändert');
     const r=ruecknahme(s,keys,aktuell,j);
-    return r.ok?{...speicherFehler(),zurueckgenommen:true}:r;
+    return r.ok?{...speicherFehler(e),zurueckgenommen:true}:r;
    }catch(ex){return sperre('Transaktionsausgang nicht bestätigt');}
   }
  }
