@@ -125,7 +125,7 @@
   function sync(modell){
     const c=kontext;if(!aktiv(c)||!c.a)return;
     const m=modell||karteRenderModell();
-    c.a.setData(m,{mess:VIEW.karte.messPts});
+    c.a.setData(m,{mess:VIEW.karte.messPts,entwurf:karteEntwurfVorschau(),messung:karteMessungAktuell(m.marker)?.messung||null});
     c.a.setSelection(auswahl(m));legendeAktualisieren();werkzeugAnzeige();ui.sucheAktualisieren(m);ui.gruppeAktualisieren(m);
   }
   // VIEW.karte owns geographic center and scale; V2 keeps its orientation.
@@ -170,6 +170,7 @@
   function kameraSetzen(lat,lon,zoom,animiert=false,fertig,bezugId){
     const c=kontext,z=zielKamera(lat,lon,zoom),K=VIEW.karte;
     if(!v2Aktiv()||!z||K.ansicht3d||!aktiv(c))return false;
+    c.zoneFit=null;
     if(K.flug){cancelAnimationFrame(K.flug);K.flug=null;}
     if(!c.map||!c.a){
       K.lon=z.center[0];K.lat=z.center[1];K.zoom=z.zoom+KARTE_V2_KAMERA.zoomOffset;K.init=true;
@@ -194,6 +195,30 @@
     }
     return true;
   }
+  /* Explicit whole-zone framing is a flat, north-up operation. It
+     deliberately changes orientation, but leaves ordinary clicks/pan/zoom
+     and non-zone destinations unchanged. Resolve authorization again on
+     delayed first mount; never fit an obsolete or newly locked zone. */
+  function kameraZone(id,fertig){
+    const c=kontext,K=VIEW.karte;
+    if(!v2Aktiv()||K.ansicht3d||!aktiv(c)||K.auswahl!==id)return false;
+    const x=kartePanelObjekt(id,null);
+    if(!x||x.art!=='zone'||!x.objekt.profil)return false;
+    const w=c.el.clientWidth||320,h=c.el.clientHeight||240,g=KARTE_V2_KAMERA;
+    const ziel=karteZoneKamera(x.objekt,w,h,512,g.minZoom,Math.min(g.maxZoom,Math.max(14.5,K.zoom-g.zoomOffset)));
+    if(!ziel)return false;
+    if(K.flug){cancelAnimationFrame(K.flug);K.flug=null;}
+    if(!c.map||!c.a){
+      c.zoneFit={id,fertig};
+      K.lat=ziel.lat;K.lon=ziel.lon;K.zoom=ziel.zoom+g.zoomOffset;K.init=true;
+      return true;
+    }
+    c.zoneFit=null;c.zielflug=null;c.map.stop();
+    c.map.jumpTo({center:[normLon(ziel.lon),ziel.lat],zoom:ziel.zoom,pitch:0,bearing:0});
+    kameraTeilen(c);kameraAnzeige(c);
+    if(fertig)fertig();
+    return true;
+  }
   function ansichtUmschalten(){
     const c=kontext;
     if(!aktiv(c)||!c.a||!c.map||VIEW.karte.ansicht3d)return false;
@@ -213,7 +238,7 @@
     if(t?.art==='gruppe'){
       // A bundle is a display construct, never a pin, placement or measurement target.
       const K=VIEW.karte;
-      if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen){meldung('Sammelmarker: Werkzeug beenden oder näher heranzoomen.');return;}
+      if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||K.formEditor||karteMessungAktiv()){meldung('Sammelmarker: Werkzeug beenden oder näher heranzoomen.');return;}
       if(!c.a?.gruppe(t.gruppenKey))return;
       c.gruppenWahl={key:t.gruppenKey,seite:0};ui.gruppeAktualisieren(m,true);return;
     }
@@ -224,7 +249,7 @@
     const lon=e.ll[1], ll=[e.ll[0],lon>=-180&&lon<=180?lon:((lon%360+540)%360)-180];
     if(Math.abs(ll[0])>90)return;
     c.zielflug=null;
-    const K=VIEW.karte, werkzeug=K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen;
+    const K=VIEW.karte, werkzeug=K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||K.formEditor||karteMessungAktiv();
     karteKlickVerarbeiten({ll,markerId:t&&t.art==='marker'?t.id:null,markerKey:t&&t.art==='marker'?t.renderKey:null,
       zoneId:t&&t.art==='zone'?t.id:null,kanteId:t&&t.art==='verbindung'?t.id:null,mehr:!!e.mehr},karteRendererDatenAktualisieren);
     if(!werkzeug&&aktiv(c)){
@@ -255,6 +280,7 @@
     clearTimeout(c.parkTimer);c.parkTimer=null;
     ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.stop();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
     /* Ein Fehler beim Aufräumen darf die bestehende Anwendung nicht blockieren. */
+    try{c.formDrag?.dispose();c.formDrag=null;}catch(e){}
     try{if(c.a)c.a.unmount();}catch(e){}
     try{if(c.map)c.map.remove();}catch(e){}
     if(c.geparkt||c.umgehaengt)c.el.remove();
@@ -358,6 +384,7 @@
       const basis=Object.keys(c.map.getStyle().sources).filter(id=>!privat.has(id));
       const w=c.el.offsetWidth,h=c.el.offsetHeight;
       c.geparkt=true;voll=false;c.gruppenWahl=null;
+      c.formDrag?.dispose();c.formDrag=null;
       c.a.unmount();c.a=null;
       // Preserve exactly the provider sources, never private application data.
       const rest=Object.keys(c.map.getStyle().sources);
@@ -448,7 +475,22 @@
     if(sel)for(const q of KARTE_V2_QUELLEN.bildListe())sel.appendChild(h('option',{value:q.id},q.name));
   }
   function neuerAdapter(c,installNow=false){
-    return KARTE_V2_RENDERER.adapter(c.map,{installNow,onClick:e=>klick(c,e),onError:(_text,phase,e)=>objektFehler(c,phase,e)});
+    c.formDrag?.dispose();
+    c.formDrag=karteEntwurfDragFabrik(c.el,{
+      aktiv:()=>aktiv(c)&&!!c.a?.ready(),
+      akzeptiert:ev=>ev.target===c.map.getCanvas(),
+      project:ll=>{const q=c.a.project(ll),r=c.map.getCanvas().getBoundingClientRect();return q?[r.left+q.x,r.top+q.y]:null;},
+      unproject:xy=>{const r=c.map.getCanvas().getBoundingClientRect();return c.a.unproject([xy[0]-r.left,xy[1]-r.top]);}
+    });
+    // style.load installs the object sources asynchronously, after the
+    // initial sync. Re-evaluate the tools on both readiness edges, without
+    // rebuilding sources or publishing state. The microtask also covers
+    // synchronous installNow during construction; detached adapters cannot
+    // update a replacement or a parked/locked map.
+    const adapter=KARTE_V2_RENDERER.adapter(c.map,{installNow,onClick:e=>klick(c,e),
+      onError:(_text,phase,e)=>objektFehler(c,phase,e),
+      onReadinessChange:()=>queueMicrotask(()=>{if(aktiv(c)&&c.a===adapter)werkzeugAnzeige();})});
+    return adapter;
   }
   function parkWieder(c,el,status){
     const K=VIEW.karte,z=zielKamera(K.lat,K.lon,K.zoom),p=c.parkKamera;
@@ -492,7 +534,9 @@
       if(['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName)&&e.target.type!=='checkbox'&&e.target.type!=='radio')return;
       if(!voll&&!$('k-v2-panel')?.contains(e.target))return;
       const K=VIEW.karte;
-      if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen){
+      if(K.formEditor){e.preventDefault();e.stopPropagation();karteEntwurfAbbrechen();return;}
+      if(K.messErweitert){e.preventDefault();e.stopPropagation();karteMessungVerwerfen();karteMessungAktualisieren();return;}
+      if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||K.formEditor||karteMessungAktiv()){
         e.preventDefault();e.stopPropagation();
         K.pick=null;K.pinSetzen=false;K.zoneSetzen=false;K.zugriffSetzen=false;K.messen=false;K.messPts=[];
         if(!karteWerkzeugAktualisieren())renderModule();
@@ -537,6 +581,7 @@
         if(flug&&c.zielflug===flug){c.zielflug=null;if(flug.fertig)flug.fertig();}
       });
       c.a=neuerAdapter(c);
+      if(c.zoneFit){const f=c.zoneFit;c.zoneFit=null;karteBezugSetzen(f.id);kameraZone(f.id,f.fertig);}
       quelle.ereignisse(c);
       knoepfe(c);gebaeudeKnoepfe(c);
       sync();kameraTeilen(c);karteAuswahlAnzeige();karteStatusAkt();kameraAnzeige(c);
@@ -547,6 +592,6 @@
   }
   /* Interne Renderer-Schnittstelle; Rückgabe der Adapterreferenz zur Prüfung
      tatsächlicher Treffer und des Lebenszyklus, kein zusätzlicher Datenbestand. */
-  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,renderAbbruch,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,sync,mitte,kameraSetzen,zielBeimVerlassen,ansichtUmschalten,
+  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,renderAbbruch,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,sync,mitte,kameraSetzen,kameraZone,zielBeimVerlassen,ansichtUmschalten,
     get aktiviert(){return v2Aktiv();},get solo(){return solo&&v2Aktiv();},get rueckfall(){return rueckfall;},get rueckfallGrund(){return rueckfallGrund;},adapter:()=>aktiv(kontext)?kontext.a:null});
 })(window);

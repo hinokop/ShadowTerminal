@@ -47,6 +47,30 @@ s.treffer.get(a).ll[0]=0;assert.equal(model.marker[0].ll[0],52.52);
 const dup=R.daten({...model,marker:model.marker.concat(model.marker[0])});
 assert.equal(dup.treffer.has(a),false);assert.equal(dup.treffer.has(b),true);
 assert.equal(R.daten({...model,marker:model.marker.filter(x=>x.id!=='P-1')}).quellen.kanten.features.length,0);
+
+/* K5: exact common geographic ring, canonical reference, invalid records
+   rejected before source/hit creation; no new persistent data. */
+{
+ const G=require('../karte-geometrie');
+ const shapes=[
+  {id:'ZO-101',renderKey:'rectangle',ll:[0,0],geometrie:{v:1,typ:'rechteck',ecken:[[52.51,13.42],[52.50,13.4]]}},
+  {id:'ZO-102',renderKey:'polygon',ll:[0,0],geometrie:{v:1,typ:'polygon',punkte:[[52.5,13.4],[52.5,13.42],[52.51,13.41]]}},
+  {id:'ZO-103',renderKey:'large',ll:[0,179.5],r:250000},
+  {id:'ZO-104',renderKey:'bad',ll:[52,13],r:'200'},
+  {id:'ZO-105',renderKey:'conflict',ll:[52,13],r:200,geometrie:{v:1,typ:'rechteck',ecken:[[52,13],[52.01,13.01]]}}
+ ];
+ const before=JSON.stringify(shapes),d=R.daten({zonen:shapes});
+ assert.equal(d.quellen.zonen.features.length,3);assert.equal(d.treffer.size,3);
+ for(const z of shapes.slice(0,3)){
+  const n=G.normalisieren(z);
+  assert.deepEqual(d.quellen.zonen.features.find(f=>f.properties.renderKey===z.renderKey).geometry,G.ring(n.geometrie));
+  assert.deepEqual(d.treffer.get(z.renderKey).ll,n.ll);
+ }
+ assert.ok(d.quellen.zonen.features[2].geometry.coordinates[0].some(p=>p[0]>180));
+ assert.equal(d.treffer.has('bad'),false);assert.equal(d.treffer.has('conflict'),false);
+ assert.equal(JSON.stringify(shapes),before);
+}
+
 /* K3f-3: deterministic screen layout and strict geography invariants. */
 const ringMarker=[
   {id:'PIN-R1',renderKey:key('pin','PIN-R1'),kat:'pin',ll:[52.52,13.405]},
@@ -345,7 +369,21 @@ const ringMarker=[
   assert.equal((await hit([52.516,13.405])).renderKey,edge,'Verbindung innerhalb einer Zone');
   assert.equal((await hit(model.marker[3].ll)).renderKey,p1,'Marker vor Verbindung und Zone');
   assert.equal((await hit([52.517,13.405])).renderKey,'zone-overlap','Zone außerhalb der Verbindung');
+  const areaZones=[
+    {id:'ZO-111',renderKey:'rectangle-hit',geometrie:{v:1,typ:'rechteck',ecken:[[52.520,13.400],[52.521,13.402]]}},
+    {id:'ZO-112',renderKey:'polygon-hit',geometrie:{v:1,typ:'polygon',punkte:[[52.520,13.405],[52.520,13.408],[52.522,13.405]]}}
+  ];
+  await p.evaluate(zonen=>__adapter.setData({zonen}),areaZones);await warten();
+  assert.equal((await hit([52.5205,13.401]))?.renderKey,'rectangle-hit');
+  assert.equal((await hit([52.5204,13.4054]))?.renderKey,'polygon-hit');
+  assert.equal(await hit([52.5218,13.4078]),null,'outside polygon, inside its bounds');
+  // Removing the selected marker must clear selection. Reintroducing it
+  // must not silently restore a stale selection. Explicitly select again
+  // before the original style-switch/selection regression continues.
+  assert.deepEqual(await p.evaluate(()=>__map.getFilter('shadow-v2-auswahl')),['==',['get','renderKey'],'']);
   await p.evaluate(model=>__adapter.setData(model),model);await warten();
+  assert.deepEqual(await p.evaluate(()=>__map.getFilter('shadow-v2-auswahl')),['==',['get','renderKey'],'']);
+  await p.evaluate(key=>__adapter.setSelection(key),a);
   assert.deepEqual(await p.evaluate(()=>__map.getFilter('shadow-v2-auswahl')),['==',['get','renderKey'],a]);
   const round=await p.evaluate(ll=>__adapter.unproject(__adapter.project(ll)),model.marker[0].ll);
   assert.ok(Math.abs(round[0]-52.52)<1e-6&&Math.abs(round[1]-13.4)<1e-6);

@@ -112,7 +112,7 @@ function karteSchluesselHinweis(){
       (d&&d===K.cartoKey?' · stimmt mit der Datei überein.':d?' · hat Vorrang vor abweichender Datei.':'.');
   return 'CARTO-Schlüssel: aktueller Sitzungswert.';
 }
-function merc(lat) { return Math.log(Math.tan(Math.PI / 4 + Math.max(-85, Math.min(85, lat)) * DEG / 2)); }
+function merc(lat) { return Math.log(Math.tan(Math.PI / 4 + Math.max(-85.051129, Math.min(85.051129, lat)) * DEG / 2)); }
 function mercInv(y) { return (2 * Math.atan(Math.exp(y)) - Math.PI / 2) / DEG; }
 function karteProj() {
   const K = VIEW.karte, Wd = 256 * Math.pow(2, K.zoom), my0 = merc(K.lat);
@@ -611,6 +611,32 @@ function karteSuchTreffer(modell,frage,typ='alle') {
   }).filter(Boolean).sort((a,b)=>a.rank-b.rank||a.x.name.localeCompare(b.x.name,'de')||a.x.key.localeCompare(b.x.key))
     .slice(0,30).map(a=>a.x);
 }
+/* Analytic geographic bounds, fitted in the unrotated Mercator view.
+   tileSize belongs to the target renderer (SVG 256, MapLibre 512).
+   Keep a margin on both axes; cap zoom for small zones. No persistence. */
+function karteZoneKamera(zn,breite,hoehe,tileSize=256,minZoom=1.6,maxZoom=19) {
+  const n=KARTE_GEOMETRIE.normalisieren(zn);
+  if(!n.ok||![breite,hoehe,tileSize,minZoom,maxZoom].every(Number.isFinite)||breite<=0||hoehe<=0||tileSize<=0||maxZoom<minZoom)return null;
+  const [west,sued,ost,nord]=KARTE_GEOMETRIE.bounds(n.geometrie);
+  const rad=Math.PI/180, mercator=lat=>Math.log(Math.tan(Math.PI/4+lat*rad/2));
+  const ys=mercator(sued),yn=mercator(nord),dx=(ost-west)/360,dy=(yn-ys)/(2*Math.PI);
+  const zoom=Math.max(minZoom,Math.min(maxZoom,Math.log2(Math.min(breite*.76/(tileSize*dx),hoehe*.76/(tileSize*dy)))));
+  const lat=(2*Math.atan(Math.exp((ys+yn)/2))-Math.PI/2)/rad,lon=(west+ost)/2;
+  return {lat,lon,zoom};
+}
+function karteZoneZentrieren(id,fertig) {
+  const z=karteZoneFinden(id),K=VIEW.karte;
+  if(!z||!z.profil||K.ebenen.zonen===false)return false;
+  karteBezugSetzen(id);
+  // The explicitly selected legacy iframe has no bounds-fit contract.
+  // Keep its exact geographic reference and former zoom behavior.
+  if(K.ansicht3d){karteFlug(z.ll[0],z.ll[1],Math.max(K.zoom,15),fertig,id);return true;}
+  if(typeof KARTE_V2_DEV!=='undefined'&&KARTE_V2_DEV.kameraZone(id,fertig))return true;
+  const ziel=karteZoneKamera(z,KW,KH,256,1.6,Math.max(K.zoom,15));
+  if(!ziel)return false;
+  karteFlug(ziel.lat,ziel.lon,ziel.zoom,fertig,id);
+  return true;
+}
 function karteSuchSprung(id,key) {
   const K=VIEW.karte;
   if(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen)return false;
@@ -620,10 +646,149 @@ function karteSuchSprung(id,key) {
   if(x.art==='zone'){
     if(!kartePanelObjekt(id,null,modell))return false;
     karteWaehlen(id,false);
+    if(x.objekt.profil)return karteZoneZentrieren(id,karteAuswahlAnzeige);
   }else karteWaehlen(id,false,key);
   const ll=x.objekt.ll;
   karteFlug(ll[0],ll[1],Math.max(K.zoom,16.5),karteAuswahlAnzeige,id);
   return true;
+}
+/* Same geographic ring as MapLibre, projected into the local SVG view.
+   Bounds use projected vertices, not a radius around the reference point. */
+function karteZonenPfad(zn, P) {
+  const geo = KARTE_GEOMETRIE.normalisieren(zn);
+  if (!geo.ok) return null;
+  const ring = KARTE_GEOMETRIE.ring(geo.geometrie).coordinates[0];
+  // A continuous circle can straddle the date line. Draw its nearest
+  // world copy, without changing geographic data or the persisted center.
+  const shift=360*Math.round((P.lon(KW/2)-geo.ll[1])/360);
+  const xy = ring.map(p => [P.px(p[0]+shift), P.py(p[1])]);
+  let xmin=Infinity, ymin=Infinity, xmax=-Infinity, ymax=-Infinity;
+  for(const [x,y] of xy){xmin=Math.min(xmin,x);ymin=Math.min(ymin,y);xmax=Math.max(xmax,x);ymax=Math.max(ymax,y);}
+  return {d:xy.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' ')+' Z', xmin,ymin,xmax,ymax, ll:[geo.ll[0],geo.ll[1]+shift], typ:geo.geometrie.typ};
+}
+/* Detached preview contract; never insert draft geometry into the
+   authorized object model or attach data-id / hit classes. */
+/* Screen <-> SVG viewBox for the geometry tool; preserve the real
+   aspect ratio and letterboxing, not merely the element's bounding box. */
+function karteEntwurfSVGKoordinaten(svg,xy,zurKarte){
+  try{
+    const matrix=svg.getScreenCTM();if(!matrix||!Array.isArray(xy)||xy.length!==2||!xy.every(Number.isFinite))return null;
+    const p=new DOMPoint(xy[0],xy[1]).matrixTransform(zurKarte?matrix.inverse():matrix);
+    return Number.isFinite(p.x)&&Number.isFinite(p.y)?[p.x,p.y]:null;
+  }catch(e){return null;}
+}
+function karteEntwurfSVG(v,P) {
+  if(!v)return null;
+  const kinder=[],pfad=v.form&&karteZonenPfad(v.form,P);
+  if(pfad)kinder.push(s('path',{d:pfad.d,fill:'#75d9e8','fill-opacity':.14,stroke:'#75d9e8','stroke-width':2,'stroke-dasharray':'4 4'}));
+  const max=KARTE_GEOMETRIE.grenzen;
+  for(const ll of (Array.isArray(v.punkte)?v.punkte:[]).slice(0,max.MAXPTS)){
+    if(!Array.isArray(ll)||ll.length!==2||!ll.every(Number.isFinite)||Math.abs(ll[0])>max.MAXLAT||Math.abs(ll[1])>180)continue;
+    const lon=ll[1]+360*Math.round((P.lon(KW/2)-ll[1])/360);
+    kinder.push(s('circle',{cx:P.px(lon),cy:P.py(ll[0]),r:5,fill:'#75d9e8',stroke:'#101820','stroke-width':2}));
+  }
+  return s('g',{class:'k-entwurf',style:'pointer-events:none'},...kinder);
+}
+/* Advanced measurement projection. Same detached geometries as V2;
+   no zone IDs, hit classes or interaction handlers. */
+/* Advanced measurement: session-only result and snap provenance.
+   Revoked/changed/hidden marker invalidates the entire derived result. */
+function karteMessungVerwerfen(){if(VIEW.karte)VIEW.karte.messErweitert=null;}
+function karteMessungAktuell(marker){
+  const K=VIEW.karte,e=K.messErweitert;
+  if(!e)return null;
+  if(!APP_BEREIT||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.ansicht3d||K.formEditor||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||document.body.classList.contains('locked')||Zugang.beendet()||K5_FREMDSPERRE){
+    karteMessungVerwerfen();return null;
+  }
+  if(e.refs.some(Boolean)){
+    const liste=marker||karteMarker();
+    if(e.refs.some((ref,i)=>{
+      if(!ref)return false;
+      const m=karteMarkerFinden(ref.id,ref.key,liste),ll=e.messung.punkte[i];
+      return !m||!ll||m.ll[0]!==ll[0]||m.ll[1]!==ll[1];
+    })){karteMessungVerwerfen();return null;}
+  }
+  return e;
+}
+function karteMessungAktiv(){const e=karteMessungAktuell();return !!e&&!e.messung.fertig;}
+function karteMessungStart(modus){
+  const K=VIEW.karte;
+  if(!APP_BEREIT||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.ansicht3d||K.formEditor?.busy||K.formEditor?.drag||document.body.classList.contains('locked')||Zugang.beendet()||K5_FREMDSPERRE)return false;
+  const r=KARTE_MESSUNG.start(modus);if(!r.ok)return false;
+  if(K.formEditor)karteEntwurfVerwerfen();
+  Object.assign(K,{messErweitert:{messung:r.messung,refs:[],fehler:''},messen:false,messPts:[],pinSetzen:false,zoneSetzen:false,zugriffSetzen:false,mehr:[],mehrModus:false,auswahl:null,auswahlIdentitaet:null});
+  if(!karteWerkzeugAktualisieren())renderModule();
+  return true;
+}
+function karteMessungAktualisieren(){karteMessungAnzeige();karteRendererDatenAktualisieren();}
+function karteMessungKlick(e,eingabe){
+  if(karteMessungAktuell()!==e||e.messung.fertig)return false;
+  let ll=eingabe.ll,ref=null;
+  if(eingabe.markerId){
+    const mk=karteMarkerFinden(eingabe.markerId,eingabe.markerKey);
+    if(!mk){e.fehler='Messpunkt nicht mehr zugänglich oder nicht eindeutig.';karteMessungAnzeige();return false;}
+    ll=mk.ll;ref={id:mk.id,key:karteMarkerSchluessel(mk)};
+  }
+  const r=KARTE_MESSUNG.punkt(e.messung,ll);
+  if(!r.ok){e.fehler=r.grund;karteMessungAnzeige();return false;}
+  e.messung=r.messung;e.refs=e.refs.concat([ref]);e.fehler='';
+  karteMessungAktualisieren();return true;
+}
+function karteMessungAktion(e,art){
+  if(karteMessungAktuell()!==e)return false;
+  if(art==='loeschen'){karteMessungVerwerfen();karteMessungAktualisieren();return true;}
+  const r=art==='fertig'?KARTE_MESSUNG.abschliessen(e.messung):art==='zurueck'?KARTE_MESSUNG.zurueck(e.messung):null;
+  if(!r||!r.ok){e.fehler=r?.grund||'Messaktion unbekannt';karteMessungAnzeige();return false;}
+  e.messung=r.messung;if(art==='zurueck')e.refs=e.refs.slice(0,-1);
+  e.fehler='';karteMessungAktualisieren();return true;
+}
+function karteMessungWahl(prefix){
+  return h('select',{id:prefix+'-mess-wahl','aria-label':'Erweiterte Messwerkzeuge',onchange:ev=>{
+    const mod=ev.target.value;ev.target.value='';
+    if(mod&&!karteMessungStart(mod))meldung('Messwerkzeug nicht verfügbar.');
+  }},[['','Messwerkzeuge …'],['strecke','Mehrpunktstrecke'],['flaeche','Fläche'],['radius','Radius'],['winkel','Peilung / Winkel'],['koordinaten','Koordinaten']].map(([value,label])=>h('option',{value},label)));
+}
+function karteMessungAnzeige(){
+  const K=VIEW.karte,e=karteMessungAktuell();
+  const svg=$('k-svg');if(svg)svg.classList.toggle('messen',!!(K.messen||(e&&!e.messung.fertig)));
+  for(const prefix of ['k','k-v2']){
+    const slot=$(prefix+'-mess-editor'),wahl=$(prefix+'-mess-wahl');
+    if(wahl)wahl.disabled=!!(K.pick||K.ansicht3d||K.formEditor?.busy||K.formEditor?.drag||K5_FREMDSPERRE||(prefix==='k-v2'&&!KARTE_V2_DEV.adapter()?.ready()));
+    if(!slot)continue;
+    slot.hidden=!e;
+    if(!e){slot.replaceChildren();slot._messStand=null;continue;}
+    const stand=[e,e.messung,e.fehler];
+    if(slot._messStand?.every((v,i)=>v===stand[i]))continue;
+    // Keep an expanded list expanded while the same measurement grows,
+    // is finished or undone. A different measurement starts collapsed.
+    const abschnitteOffen=slot._messStand?.[0]===e&&!!slot.querySelector('details')?.open;
+    slot._messStand=stand;
+    const s=e.messung,a=KARTE_MESSUNG.auswerten(s),id=x=>prefix+'-mess-'+x;
+    const titel={strecke:'Mehrpunktstrecke',flaeche:'Fläche',radius:'Radius',winkel:'Peilung / Winkel',koordinaten:'Koordinaten'};
+    const hilfe={strecke:'Messpunkte nacheinander wählen, dann fertigstellen.',flaeche:'Eckpunkte des Polygons wählen; die Fläche schließt sich automatisch.',radius:'Mittelpunkt und Randpunkt wählen.',winkel:'A und B für Peilung, optional C für den Winkel bei B.',koordinaten:'Einen Punkt wählen.'};
+    const button=(key,label,art,disabled=false)=>h('button',{id:id(key),type:'button',disabled,onclick:()=>karteMessungAktion(e,art)},label);
+    slot.replaceChildren(
+      h('strong',null,titel[s.modus]+(s.fertig?' · abgeschlossen':' · '+s.punkte.length+' Punkte')),
+      h('output',{id:id('ergebnis'),role:'status',style:'display:block;font-variant-numeric:tabular-nums;'},e.fehler||KARTE_MESSUNG.text(s)),
+      h('small',{hidden:s.fertig},hilfe[s.modus]),
+      a.ok&&s.modus==='strecke'?h('details',{id:id('abschnitte'),open:abschnitteOffen},h('summary',null,'Abschnitte ('+a.werte.abschnitte.length+')'),h('ol',{style:'max-height:160px;overflow:auto;'},a.werte.abschnitte.map((v,i)=>h('li',null,(i+1)+' → '+(i+2)+': '+KARTE_MESSUNG.dist(v))))):h('span',{hidden:true}),
+      h('div',{class:'row',style:'flex-wrap:wrap;gap:6px;'},
+        button('undo','Letzten Punkt zurück','zurueck',!s.punkte.length),
+        button('fertig','Fertigstellen','fertig',s.fertig||!a.ok),
+        button('clear','Messung löschen','loeschen')));
+  }
+}
+function karteMessungSVG(messung,P){
+  if(!messung)return null;
+  const kids=[];
+  for(const geo of KARTE_MESSUNG.renderGeometrien(messung)){
+    const q=geo.type==='Point'?[geo.coordinates]:geo.type==='Polygon'?geo.coordinates[0]:geo.coordinates;
+    if(!q.length)continue;
+    const shift=360*Math.round((P.lon(KW/2)-q[0][0])/360),xy=q.map(p=>[P.px(p[0]+shift),P.py(p[1])]);
+    if(geo.type==='Point')kids.push(s('circle',{cx:xy[0][0],cy:xy[0][1],r:4,class:'k-mess-p'}));
+    else kids.push(s('path',{d:xy.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' ')+(geo.type==='Polygon'?' Z':''),fill:geo.type==='Polygon'?'rgba(255,255,255,.10)':'none',stroke:'#fff','stroke-width':2,'stroke-dasharray':geo.type==='Polygon'?'4 4':'none'}));
+  }
+  return s('g',{class:'k-messung-erweitert',style:'pointer-events:none'},...kids);
 }
 function zeichneKarte(svg, renderModell) {
   const K = VIEW.karte, P = karteProj(), Z = K.ebenen, zm = K.zoom;
@@ -740,9 +905,25 @@ function zeichneKarte(svg, renderModell) {
     });
   }
   /* Lagezonen: je Standort eine Zone, dazu eigene; Radius in Metern, bewegen sich mit der Karte */
-  if (Z.zonen !== false && zm >= 8) {
+  if (Z.zonen !== false) {
     const mpx = 40075017 * Math.cos(K.lat * DEG) / P.Wd;
     modell.zonen.forEach(function (zn) {
+      if(zn.profil){
+        const p=karteZonenPfad(zn,P);
+        if(!p||p.xmax< -12||p.xmin>KW+12||p.ymax< -12||p.ymin>KH+12)return;
+        const x=P.px(p.ll[1]),y=P.py(p.ll[0]),sel=K.auswahl===zn.id,mehr=(K.mehr||[]).includes(zn.id);
+        if(zm<8&&!sel&&Math.max(p.xmax-p.xmin,p.ymax-p.ymin)<18)return;
+        const label=p.typ==='kreis'?'Radius '+zn.r+' m':p.typ==='rechteck'?'Rechteck':'Polygon';
+        const g=s('g',{class:'k-zone profil eigen'+(sel?' sel':'')+(mehr?' mehr':''),'data-id':zn.id,'data-render-key':zn.renderKey},
+          s('title',null,'Zone '+zn.name+' · '+label+' · Stand '+fmtZ(zn.stand||zn.t)),
+          s('path',{d:p.d,class:'k-zone-fl'}),s('path',{d:p.d,class:'k-zone-ring'}),
+          s('path',{d:p.d,class:'k-zone-hit',style:'fill:transparent;pointer-events:all'}));
+        // Minimum hit target is interaction-only, never an inflated area.
+        if(Math.max(p.xmax-p.xmin,p.ymax-p.ymin)<18)g.appendChild(s('circle',{cx:x,cy:y,r:9,class:'k-zone-hit',style:'fill:transparent;pointer-events:all'}));
+        if(Math.max(p.xmax-p.xmin,p.ymax-p.ymin)>=32||sel)g.appendChild(s('text',{x:x,y:p.ymax+13,class:'k-zone-t','text-anchor':'middle'},zn.name));
+        kids.push(g);return;
+      }
+      if(zm<8)return;
       const x = P.px(zn.ll[1]), y = P.py(zn.ll[0]), r = Math.max(zn.art === 'zugriff' ? 7 : 9, zn.r / mpx);
       if (x < -r || x > KW + r || y < -r || y > KH + r) return;
       const zg = zn.art === 'zugriff', lg = zg || zn.profil ? null : zoneLage(zn), kl = zg ? 'zugriff' : zn.profil ? 'profil' : zoneKlasse(zn, lg), sel = K.auswahl === zn.id, mehr = (K.mehr || []).indexOf(zn.id) >= 0;
@@ -793,7 +974,8 @@ function zeichneKarte(svg, renderModell) {
   });
   marker.forEach(function (m) { if (gez[m.renderKey]) kids.push(gez[m.renderKey]); });
   /* Messung */
-  if (K.messPts && K.messPts.length) {
+  const messung=karteMessungSVG(karteMessungAktuell(renderModell?.marker)?.messung||null,P);if(messung)kids.push(messung);
+  if (!messung && K.messPts && K.messPts.length) {
     const q = K.messPts.map(function (ll) { return [P.px(ll[1]), P.py(ll[0])]; });
     if (q.length === 2) {
       kids.push(s('line', { x1: q[0][0], y1: q[0][1], x2: q[1][0], y2: q[1][1], class: 'k-mess' }));
@@ -802,6 +984,7 @@ function zeichneKarte(svg, renderModell) {
     }
     q.forEach(function (p) { kids.push(s('circle', { cx: p[0], cy: p[1], r: 4, class: 'k-mess-p' })); });
   }
+  const entwurf=karteEntwurfSVG(karteEntwurfVorschau()||renderModell?.entwurf,P);if(entwurf)kids.push(entwurf);
   /* Maßstab, Quellenangabe, Rahmen */
   const kmProPx = 40075.017 * Math.cos(K.lat * DEG) / P.Wd, km = karteSchritt([0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000], 90, 1 / kmProPx), len = km / kmProPx;
   kids.push(s('line', { x1: 16, y1: KH - 18, x2: 16 + len, y2: KH - 18, class: 'k-mass' }), s('text', { x: 16, y: KH - 24, class: 'k-text' }, km < 1 ? Math.round(km * 1000) + ' m' : km + ' km'));
@@ -860,11 +1043,43 @@ function pinText(x, L) {
   return z.join('\n');
 }
 /* Nur Profilobjekte exportieren, ohne abgeleitete Missions- oder Umgebungsdaten. */
+/* K5: shape-derived display, no placeholder radius. */
+function zoneMassText(w, flaeche, englisch=false) {
+  const gross=w>=(flaeche?1e6:1000),x=w/(gross?(flaeche?1e6:1000):1);
+  const wert=Number(x.toPrecision(3)).toString();
+  return (englisch?wert:wert.replace('.',','))+' '+(gross?'km':'m')+(flaeche?'²':'');
+}
+function zoneFormText(z, englisch=false) {
+  const n=KARTE_GEOMETRIE.normalisieren(z);
+  if(!n.ok)return englisch?'Not renderable':'Nicht darstellbar';
+  const g=n.geometrie;
+  if(g.typ==='kreis')return 'Radius '+g.r+' m';
+  return (g.typ==='rechteck'?(englisch?'Rectangle':'Rechteck'):'Polygon')+' · '+zoneMassText(KARTE_GEOMETRIE.masse(g).flaeche,true,englisch);
+}
+function zoneKoordinatenText(z) {
+  const n=KARTE_GEOMETRIE.normalisieren(z);
+  return (n.ok?n.ll.map(x=>x.toFixed(5)).join(', ')+' · ':'')+zoneFormText(z);
+}
+function zoneNichtDarstellbarHinweis() {
+  const ids=(PROFIL.zonen||[]).filter(z=>z&&!zoneGesperrt(z)&&!KARTE_GEOMETRIE.normalisieren(z).ok).map(z=>z.id).filter(id=>typeof id==='string'&&/^ZO-\d{3,15}$/.test(id));
+  return ids.length?h('p',{class:'note pad',id:'k-zone-ungueltig',role:'status'},'Nicht darstellbare Zonen (Originaldaten erhalten): '+ids.join(', ')):null;
+}
 function eigeneZoneText(x, L) {
   L = L || KARTE_TEXT_DE;
-  return [x.id + ' ' + x.name, L.position + ': ' + x.ll[0].toFixed(5) + ', ' + x.ll[1].toFixed(5),
-    L.radius + ': ' + x.r + ' m', L.notiz + ': ' + (x.notiz || L.leer), L.stand + ': ' + L.zeitStand(x.stand || x.t),
-    L.pruefung + ': ' + (x.standBemerkung || L.leer)].join('\n');
+  const n=KARTE_GEOMETRIE.normalisieren(x),en=L.englisch===true;
+  const meta=[L.notiz + ': ' + (x.notiz || L.leer), L.stand + ': ' + L.zeitStand(x.stand || x.t), L.pruefung + ': ' + (x.standBemerkung || L.leer)];
+  const kopf=[x.id+' '+x.name];
+  if(!n.ok)return kopf.concat(zoneFormText(x,en),meta).join('\n');
+  const g=n.geometrie;
+  if(g.typ==='kreis')return kopf.concat(L.position+': '+n.ll[0].toFixed(5)+', '+n.ll[1].toFixed(5),L.radius+': '+g.r+' m',meta).join('\n');
+  const q=KARTE_GEOMETRIE.masse(g),punkte=g.typ==='rechteck'?g.ecken:g.punkte;
+  return kopf.concat(
+    (en?'Shape: ':'Form: ')+(g.typ==='rechteck'?(en?'Rectangle':'Rechteck'):'Polygon'),
+    (en?'Reference point: ':'Referenzpunkt: ')+n.ll.map(v=>v.toFixed(7)).join(', '),
+    (en?'Area: ':'Fläche: ')+zoneMassText(q.flaeche,true,en),
+    (en?'Perimeter: ':'Umfang: ')+zoneMassText(q.umfang,false,en),
+    (g.typ==='rechteck'?(en?'Corners (SW, NE):':'Ecken (SW, NO):'):(en?'Vertices:':'Eckpunkte:')),
+    punkte.map((ll,i)=>(i+1)+'. '+ll.map(v=>v.toFixed(7)).join(', ')),meta).join('\n');
 }
 /* Bestätigte Sichtung als Textblatt: Sichtungsdaten und, falls vorhanden, die Daten des Entwurfs-Pins, aus dem sie entstand */
 function sichtungText(e, si) {
@@ -881,6 +1096,19 @@ function sichtungText(e, si) {
 }
 /* Paket 4 M4 (§9.6, §9.7): Ziel "Exportspeicher /exports" ist bevorzugt; Archivordner (mit Brücke) und Browserdownload bleiben ausdrückliche
    Alternativen. zielVorgabe 'download' startet den Download ohne Dialog (bisheriges Verhalten ohne Brücke, für Aufrufe aus dem Code). */
+let karteArchivGeneration=0;
+function karteArchivWiderrufen(){karteArchivGeneration++;}
+function karteArchivSitzungAktuell(generation=karteArchivGeneration){
+  return APP_BEREIT&&generation===karteArchivGeneration&&!document.body.classList.contains('locked')&&!Zugang.beendet()&&!K5_FREMDSPERRE;
+}
+function karteArchivZoneMoment(z){
+  return z?{id:z.id,ref:z,text:JSON.stringify(z),generation:karteArchivGeneration}:null;
+}
+function karteArchivZoneAktuell(moment){
+  if(!moment||!karteArchivSitzungAktuell(moment.generation)||Store.sperrgrund)return false;
+  const z=(PROFIL.zonen||[]).find(x=>x.id===moment.id);
+  return !!z&&z===moment.ref&&!zoneGesperrt(z)&&JSON.stringify(z)===moment.text;
+}
 function kartenTxtExport(art, id, entId, zielVorgabe) {
   const objekt = function () {
     if (art === 'sichtung') {
@@ -891,6 +1119,7 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
   };
   const muster = art === 'pin' ? /^PIN-[0-9]{3,15}$/ : art === 'sichtung' ? /^SI-[0-9]{3,15}$/ : /^ZO-[0-9]{3,15}$/;
   const pruefen = function () {
+    if(art==='zone'&&!karteArchivSitzungAktuell()){meldung('TXT-Export abgebrochen. Sitzung nicht verfügbar.');return null;}
     const x = objekt();
     if (!x || !muster.test(x.id)) { meldung('TXT-Export nicht möglich. Kartenobjekt nicht vorhanden.'); return null; }
     if (x.dossier && (PROFIL.gesperrt || []).includes(x.dossier)) {
@@ -905,6 +1134,7 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
   };
   const x = pruefen();
   if (!x) return;
+  const generation=karteArchivGeneration;
   const dateiname = (art === 'pin' ? 'lageblatt-' : art === 'sichtung' ? 'sichtung-' + entId + '-' : 'zone-') + id + '.txt';   /* Sichtungsnummern gelten je Dossier, der Dateiname trägt deshalb das Dossier */
   const textVon = function (y) { return (art === 'pin' ? pinText(y) : art === 'sichtung' ? sichtungText(entitaet(entId), y) : eigeneZoneText(y)) + '\n'; };
   const herunterladen = function (y) {
@@ -925,12 +1155,17 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
     bereinigen],
     'TXT speichern', async function () {
       if (art === 'sichtung') dispatch({ type: 'SICHTUNG_KENNUNG', id: entId, sid: id });          /* Altbestand: Kennung einmalig vergeben; ein vorhandener Vermerk ohne Kennung kann nie passen */
+      if(art==='zone'&&(!karteArchivSitzungAktuell(generation)||Store.sperrgrund)){meldung('TXT-Export abgebrochen. Sitzung oder Speicherstand geändert.');return;}
       const aktuell = pruefen();
       if (!aktuell) return;
       if (ordner.value === 'download') { herunterladen(aktuell); return; }
       if (ordner.value === 'exporte') { await kartenExportSpeichern(art, id, entId, textVon(aktuell)); return; }
       const si = art === 'sichtung' ? aktuell : null, schluessel = art === 'sichtung' ? 'sichtung:' + (si.uid || '') + ':' + ordner.value : art + ':' + id + ':' + ordner.value, gemerkt = si && !si.uid ? null : (PROFIL.exporte || {})[schluessel];   /* Sichtung: Ersetzen nur über die dauerhafte Kennung; ohne Kennung stets neue Version */
+      const moment=art==='zone'?karteArchivZoneMoment(aktuell):null;
       const antwort = await terminalBruecke('export-txt', null, false, { art: art, id: art === 'sichtung' ? entId + '-' + id : id, ordner: ordner.value, text: textVon(aktuell), last: gemerkt && gemerkt.name && gemerkt.sha ? { name: gemerkt.name, sha: gemerkt.sha } : null });
+      if(moment&&!karteArchivZoneAktuell(moment)){
+        meldung(antwort.error?'Archivexport nicht bestätigt. Sitzung oder Objekt geändert.':'Archivexport abgeschlossen, aber nicht bereitgestellt. Sitzung oder Objekt geändert.');return;
+      }
       if (antwort.error) { meldung('TXT-Export nicht gespeichert. ' + antwort.error); return; }
       if (antwort.sha256 && antwort.mode !== 'unveraendert' && (!si || si.uid)) dispatch({ type: 'EXPORT_VERMERKT', schluessel: schluessel, name: antwort.name, sha: antwort.sha256 });
       const ziel = '/' + TERMINAL_DB + '/' + antwort.folder + '/' + antwort.name;
@@ -960,7 +1195,12 @@ const KARTEN_EXPORT_FEHLER = { grenze: 'Speichergrenze erreicht.', gross: 'Expor
   eio: 'Exportspeicher nicht verfügbar.', kollision: 'Name bereits vergeben; bitte erneut exportieren.', leer: 'Kein Inhalt.' };
 /* Momentaufnahme im Exportspeicher (§9.6): Erfolg erst nach dem Abschluss der Transaktion; das Protokoll wird getrennt gemeldet */
 async function kartenExportSpeichern(art, id, entId, text) {
-  const r = await EXPORTE.anlegen(art, id, art === 'sichtung' ? entId : null, text);
+  const moment=art==='zone'?karteArchivZoneMoment((PROFIL.zonen||[]).find(z=>z.id===id)):null;
+  if(art==='zone'&&!karteArchivZoneAktuell(moment)){meldung('Export nicht gespeichert. Sitzung oder Objekt geändert.');return {fehler:'herkunft'};}
+  let r = await EXPORTE.anlegen(art, id, art === 'sichtung' ? entId : null, text);
+  // A committed export remains a bound snapshot; never publish its path
+  // if the receipt crossed a session/data/authorization boundary.
+  if(art==='zone'&&!r.fehler&&!karteArchivZoneAktuell(moment))r={fehler:'nachher',modus:r.modus};
   /* gespeichert, aber das Objekt wurde währenddessen geändert oder gesperrt: kein Pfad, keine Behauptung eines Rückbaus */
   if (r.fehler === 'nachher') { meldung('Export nicht bereitgestellt. Das Objekt wurde während des Speicherns geändert oder gesperrt.'); return r; }
   if (r.fehler) { meldung('Export nicht gespeichert. ' + (KARTEN_EXPORT_FEHLER[r.fehler] || 'Exportspeicher nicht verfügbar.')); return r; }
@@ -1041,7 +1281,12 @@ function karteZonen() {
   /* Phase 5b9: Missionszonen (ZA-/ZN-) entstanden nur mit Auftragsrahmen (zDef), der seit 5b7 nie besteht. */
   /* Eigene Zonen des Profils (ZO-nnn): unabhängig vom Auftrag, ohne Bewertung, Zeitgeber und Meldungen */
   (PROFIL.zonen || []).forEach(function (zn) {
-    if (!zoneGesperrt(zn)) out.push(Object.assign({}, zn, { auto: false, profil: true, art: 'ort' }));
+    if (!zn || zoneGesperrt(zn)) return;
+    const geo = KARTE_GEOMETRIE.normalisieren(zn);
+    if (!geo.ok) return; // No fabricated geometry. The original profile record is untouched.
+    const z = Object.assign({}, zn, { ll: geo.ll, auto: false, profil: true, art: 'ort' });
+    if (geo.geometrie.typ !== 'kreis') z.geometrie = geo.geometrie; // Detached nested coordinates.
+    out.push(z);
   });
   return out;
 }
@@ -1059,12 +1304,19 @@ function zonePositionen(e) {
 }
 /* Lage einer Zone: höchste Bewertung der Dossiers im Bereich, offene Zeitfenster, Sichtungen der letzten 24 Stunden, Zielpersonen */
 function zoneLage(zn) {
+  const geo=zn.profil?KARTE_GEOMETRIE.normalisieren(zn):null;
+  const nahe=ll=>{
+    if(!geo)return karteDistanz(ll,zn.ll)*1000<=zn.r+100;
+    if(!geo.ok)return false;
+    const d=KARTE_GEOMETRIE.abstand(geo.geometrie,ll);
+    return d!==null&&d<=100;
+  };
   const ents = pool().filter(function (e) {
     if (wissen(e) === 'unbekannt') return false;
     if (zn.abwesend && zn.abwesend[e.id] && Date.now() - Date.parse(zn.abwesend[e.id]) < 43200000) return false;
     const d = STATE.dossiers.entitaeten[e.id];
     if (!zn.auto && d && (d.sichtungen || []).some(function (si) { return si.zone === zn.id && frische('E', si.t).stufe !== 'veraltet'; })) return true;
-    return zonePositionen(e).some(function (ll) { return karteDistanz(ll, zn.ll) * 1000 <= zn.r + 100; });
+    return zonePositionen(e).some(function (ll) { return nahe(ll); });
   });
   const ortId = zn.auto ? (/\bL-\d{4}\b/.exec(zn.name) || [null])[0] : null;
   if (ortId && !ents.some(function (e) { return e.id === ortId; })) { const oe = entitaet(ortId); if (oe && wissen(oe) !== 'unbekannt') ents.push(oe); }
@@ -1072,9 +1324,9 @@ function zoneLage(zn) {
   ents.forEach(function (e) { const b = bedrohung(e); if (!top || b.stufe > top.stufe) top = { stufe: b.stufe, e: e }; });
   const orte = ents.filter(function (e) { return e.typ === 'Ort'; }).map(function (e) { return e.id; }).concat(zn.auto ? [zn.standort] : []);
   const def = zDef(), fenster = karteFenster(PROFIL.karteBlanko ? null : def).filter(function (w) { return w.ort && orte.indexOf(w.ort) >= 0 && w.zustand !== 'abgelaufen'; });
-  const si = karteMarker().filter(function (m) { return m.kat === 'sichtung' && karteDistanz(m.ll, zn.ll) * 1000 <= zn.r + 100; });
+  const si = karteMarker().filter(function (m) { return m.kat === 'sichtung' && nahe(m.ll); });
   const zp = zielpersonenListe();
-  const sts = def ? def.standorte.filter(function (st) { const ll = karteKoord(st.id); return ll && karteDistanz(ll, zn.ll) * 1000 <= zn.r + 100; }).map(function (st) { return st.id; }) : [];
+  const sts = def ? def.standorte.filter(function (st) { const ll = karteKoord(st.id); return ll && nahe(ll); }).map(function (st) { return st.id; }) : [];
   return { standorte: sts, ents: ents, personen: ents.filter(function (e) { return e.typ !== 'Ort'; }), stufe: top ? top.stufe : null, quelle: top ? top.e : null, fenster: fenster, sichtungen: si.length,
            ziel: ents.filter(function (e) { return zp.indexOf(e.id) >= 0; }), asset: ents.some(function (e) { return karteAssetId(e); }) };
 }
@@ -1387,7 +1639,7 @@ function karteAuswahlAnzeige() {
       h('p', { class: 'k-pop-text' }, kurz),
       h('p', { class: 'k-pop-meta' }, vs.length + ' Verbindung(en) · ' + ((d && d.sichtungen) || []).length + ' Sichtung(en)' + (w.length ? ' · Fenster ' + w.map(function (x) { return x.id + ' (' + x.zustand + ')'; }).join(', ') : '')),
       h('div', { class: 'k-pop-akt' }, dossierLink(e, 'Karte', 'k-dl-' + e.id), h('button', { type: 'button', class: 'link', id: 'k-pop-zentrum', onclick: function () { karteWaehlen(e.id, true); } }, 'Zentrieren'),
-        h('button', { type: 'button', class: 'link', id: 'k-pop-messen', onclick: function () { VIEW.karte.messen = true; VIEW.karte.messPts = [m.ll]; renderModule(); } }, 'Messen ab hier'))]);
+        h('button', { type: 'button', class: 'link', id: 'k-pop-messen', onclick: function () { karteMessungVerwerfen(); VIEW.karte.messen = true; VIEW.karte.messPts = [m.ll]; renderModule(); } }, 'Messen ab hier'))]);
     return;
   }
   if (m.kat === 'zugriff' && m.zp && LM()) {
@@ -1431,6 +1683,7 @@ function karteRendererDatenAktualisieren() {
   const svgAktiv=!!KARTE_ST&&KARTE_ST.aktiv();
   if (!svgAktiv&&!karteGemeinsamePaneele()) return;
   const modell = karteRenderModell();
+  karteMessungAktuell(modell.marker);karteMessungAnzeige();
   if(svgAktiv)KARTE_ST.setData(modell);
   KARTE_3D_ADAPTER.setData(modell);
   if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.sync(modell);
@@ -1451,8 +1704,12 @@ function dossierOptionen(gewaehlt) {
    Position oder Pin eines gesperrten Dossiers (zielZugang) */
 function kartenObjektZeigen(id) {
   const K = VIEW.karte, ziel = (PROFIL.zonen || []).concat(PROFIL.pins || []).find(function (x) { return x.id === id; });
-  if (!ziel || !ziel.ll || !zielZugang(id) || zielZugang(id).gesperrt) return false;
-  K.pick = null; K.lat = ziel.ll[0]; K.lon = ziel.ll[1]; K.zoom = Math.max(K.zoom, 15); K.reiter = 'karte'; K.auswahl = id; K.popupVersatz = null;
+  if (!ziel || !zielZugang(id) || zielZugang(id).gesperrt) return false;
+  const geo=zielZugang(id).art==='zone'?KARTE_GEOMETRIE.normalisieren(ziel):null;
+  if(geo&&!geo.ok){meldung('Zone nicht darstellbar; Originaldaten bleiben erhalten.');return false;}
+  const ll=geo?geo.ll:ziel.ll;
+  if(!ll)return false;
+  K.pick = null; K.lat = ll[0]; K.lon = ll[1]; K.zoom = Math.max(K.zoom, 15); K.reiter = 'karte'; K.auswahl = id; K.popupVersatz = null;
   K.init = true;                  /* der Sprung legt die Ansicht fest; sonst ersetzte die Grundansicht beim ersten Öffnen der Karte Mitte und Zoom */
   const vorherKarte=STATE.ui.modul==='karte';
   dispatch({ type: 'NAVIGATION', modul: 'karte' });
@@ -1460,7 +1717,8 @@ function kartenObjektZeigen(id) {
   // The navigation render already attached a map when coming from another
   // module; same-module navigation still needs a fresh panel/camera update.
   if (vorherKarte) renderModule();
-  if (K.ansicht3d) karteFlug(ziel.ll[0], ziel.ll[1], K.zoom, null, id);
+  if(geo&&K.ebenen.zonen!==false)karteZoneZentrieren(id,karteAuswahlAnzeige);
+  else if (K.ansicht3d) karteFlug(ll[0], ll[1], K.zoom, null, id);
   return true;
 }
 /* Eigene Zone (Profil): neutrale Darstellung ohne Bewertung, Handler und Zeitgeber; Schaltflächen benennen ihre tatsächliche Wirkung */
@@ -1473,7 +1731,7 @@ function eigeneZonePopup(zn, fertig) {
       : karteZoneFinden(zn.id);
     const sub = $('oz-koordinaten'), title = $('k-auswahl')?.querySelector('.k-pop-kopf strong');
     if (K.auswahl === zn.id && aktuell) {
-      if (sub) sub.textContent = aktuell.ll[0].toFixed(5) + ', ' + aktuell.ll[1].toFixed(5) + ' · Radius ' + aktuell.r + ' m';
+      if (sub) sub.textContent = zoneKoordinatenText(aktuell);
       if (title) title.textContent = aktuell.name;
     }
   };
@@ -1481,6 +1739,7 @@ function eigeneZonePopup(zn, fertig) {
   const unterlageText = function (id) {
     const z = typeof rchZuBeobachtung === 'function' ? rchZuBeobachtung(id) : null;
     if (!z) return id + ' (nicht mehr vorhanden)';
+    if((z.b.dossiers||[]).some(id=>dossierGesperrt(entitaet(id))))return 'Unterlage nicht verfügbar';
     const titel = (z.f && z.f.dateiname) || kuerzen(String(z.b.zitat || '').replace(/\s+/g, ' '), 40) || (z.q && z.q.herkunft) || id, ft = z.b.fundstelle && z.b.fundstelle.typ && typeof rchFundstelleText === 'function' ? ', ' + rchFundstelleText(z.b.fundstelle) : '';
     return titel + (z.fall ? ' (' + kuerzen(z.fall.titel || z.fall.id, 30) + ft + ')' : '');
   };
@@ -1493,16 +1752,18 @@ function eigeneZonePopup(zn, fertig) {
   const andere = frei.filter(function (b) { return auswahl.indexOf(b) < 0; });
   const optionen = function (L) { return L.map(function (b) { return h('option', { value: b.id }, unterlageText(b.id)); }); };
   fertig(zn.name, [
-    h('p', { class: 'k-pop-sub', id: 'oz-koordinaten' }, zn.ll[0].toFixed(5) + ', ' + zn.ll[1].toFixed(5) + ' · Radius ' + zn.r + ' m'),
+    h('p', { class: 'k-pop-sub', id: 'oz-koordinaten' }, zoneKoordinatenText(zn)),
     h('div', { class: 'k-pop-form' },
       h('label', { for: 'oz-name' }, 'Name'), h('input', { type: 'text', id: 'oz-name', maxlength: '60', value: zn.name, onchange: function (ev) { ab({ name: ev.target.value }); } }),
-      h('label', { for: 'oz-r' }, 'Radius'), h('select', { id: 'oz-r', 'aria-label': 'Radius der Zone', onchange: function (ev) { ab({ r: Number(ev.target.value) }); } }, OZONE_RADIEN.map(function (r) { return h('option', { value: String(r), selected: r === zn.r }, r + ' m'); })),
+      !zn.geometrie ? h('label', { for: 'oz-r' }, 'Radius') : null, !zn.geometrie ? h('select', { id: 'oz-r', 'aria-label': 'Radius der Zone', onchange: function (ev) { ab({ r: Number(ev.target.value) }); } }, (OZONE_RADIEN.includes(zn.r)?OZONE_RADIEN:OZONE_RADIEN.concat(zn.r).sort((a,b)=>a-b)).map(function (r) { return h('option', { value: String(r), selected: r === zn.r }, r + ' m'); })) : null,
       h('label', { for: 'oz-dossier' }, 'Dossier'), h('select', { id: 'oz-dossier', 'aria-label': 'Dossier zur Zone', onchange: function (ev) { ab({ dossier: ev.target.value || null }); } },
         [h('option', { value: '' }, 'keines')].concat(dossierOptionen(zn.dossier))),
       h('label', { for: 'oz-notiz' }, 'Notiz'), h('textarea', { id: 'oz-notiz', rows: '3', maxlength: '1500', onchange: function (ev) { ab({ notiz: ev.target.value }); } }, zn.notiz || '')),
     h('p', { class: 'k-pop-meta', id: 'oz-stand-text' }, 'Stand: ' + fmtZ(zn.stand || zn.t) + (zn.standBemerkung ? ' · ' + zn.standBemerkung : '') + '. Der Stand hält fest, wann Sie die Zone zuletzt selbst geprüft haben; er löst keine Meldung aus.'),
     h('div', { class: 'k-pop-form' }, h('label', { for: 'oz-bem' }, 'Bemerkung zur Prüfung'), h('input', { type: 'text', id: 'oz-bem', maxlength: '300', placeholder: 'optional', value: VIEW.draft['oz-bem-' + zn.id] || '', oninput: function (ev) { VIEW.draft['oz-bem-' + zn.id] = ev.target.value; } })),
     (zn.unterlagen || []).length ? h('ul', { class: 'k-pop-meta', id: 'oz-unterlagen' }, zn.unterlagen.map(function (u) {
+      const z=typeof rchZuBeobachtung==='function'?rchZuBeobachtung(u):null;
+      if(z&&(z.b.dossiers||[]).some(id=>dossierGesperrt(entitaet(id))))return h('li',null,'Unterlage nicht verfügbar');
       return h('li', null, unterlageText(u) + ' ', h('button', { type: 'button', class: 'link', 'data-oz-los': u, onclick: function () { dispatch({ type: 'OZONE_UNTERLAGE', id: zn.id, unterlage: u, op: 'loesen' }); } }, 'lösen'));
     })) : h('p', { class: 'k-pop-meta' }, 'Keine Unterlage verknüpft.'),
     frei.length ? h('details', { id: 'oz-unt-details' },
@@ -1517,9 +1778,10 @@ function eigeneZonePopup(zn, fertig) {
           if (id) dispatch({ type: 'OZONE_UNTERLAGE', id: zn.id, unterlage: id, op: 'verknuepfen' });
         } }, 'Verknüpfen'))) : null,
     h('div', { class: 'k-pop-akt' },
+      h('button',{type:'button',id:'oz-geometrie',disabled:!!K.ansicht3d,onclick:()=>{if(!karteEntwurfStart(null,zn.id))meldung('Geometriewerkzeug nicht verfügbar.');}},'Geometrie bearbeiten'),
       h('button', { type: 'button', id: 'oz-stand', onclick: function () { const t = VIEW.draft['oz-bem-' + zn.id] || ''; delete VIEW.draft['oz-bem-' + zn.id]; dispatch({ type: 'OZONE_STAND', id: zn.id, bemerkung: t }, {karteAnlage:true}); } }, 'Stand aktualisieren'),
       h('button', { type: 'button', class: 'link', id: 'oz-protokoll', onclick: function () { K.kpObjekt = zn.id; K.kpFilter = ''; K.reiter = 'protokoll'; renderModule(); } }, 'Protokoll öffnen'),
-      h('button', { type: 'button', class: 'link', id: 'oz-zentrum', onclick: function () { karteFlug(zn.ll[0], zn.ll[1], Math.max(K.zoom, 15), karteAuswahlAnzeige, zn.id); } }, 'Zentrieren'),
+      h('button', { type: 'button', class: 'link', id: 'oz-zentrum', onclick: function () { karteZoneZentrieren(zn.id,karteAuswahlAnzeige); } }, 'Zentrieren'),
       h('button', { type: 'button', class: 'link', id: 'oz-export', onclick: function () { kartenTxtExport('zone', zn.id); } }, 'Als TXT exportieren'), kartenExportLoeschenKnopf('zone', zn.id, null, 'oz-export-loeschen'),
       h('button', { type: 'button', class: 'link', id: 'oz-terminal', title: 'Im Terminal in /intel öffnen', onclick: function () { if (typeof terminalImTerminal === 'function') terminalImTerminal('zone', zn.id); } }, 'Im Terminal'),
       VIEW.draft['oz-weg'] === zn.id ? h('button', { type: 'button', id: 'oz-weg-ja', onclick: function () {
@@ -1544,7 +1806,8 @@ function karteWaehlen(id, zentrieren, renderKey) {
   if (K.sichtungFokus && K.sichtungFokus !== neuKey) K.sichtungFokus = null;
   K.auswahl = id; K.auswahlIdentitaet = neuKey ? { id: id, key: neuKey } : null; K.mehr = [];
   const svg = $('k-svg');
-  if (zentrieren && m) { karteFlug(m.ll[0], m.ll[1], Math.max(K.zoom, 11), karteAuswahlAnzeige, id); }
+  if(zentrieren&&karteZoneFinden(id)?.profil)karteZoneZentrieren(id,karteAuswahlAnzeige);
+  else if (zentrieren && m) { karteFlug(m.ll[0], m.ll[1], Math.max(K.zoom, 11), karteAuswahlAnzeige, id); }
   else if (svg) zeichneKarte(svg);
   karteAuswahlAnzeige();
   if (K.ansicht3d) KARTE_3D_ADAPTER.setSelection(karteAuswahlNachricht());
@@ -1612,7 +1875,18 @@ function karte3dDaten(renderModell) {
   const K = VIEW.karte;
   const modell = renderModell || karteRenderModell();
   const marker = modell.marker.filter(function (m) { return m.ll; }).map(function (m) { return { id: m.id, renderKey: m.renderKey, kat: m.kat, typ: m.typ, stufe: m.stufe || 0, name: typeof sperreText === 'function' ? sperreText(m.name) : m.name, ll: m.ll }; });
-  const zonen = modell.zonen.filter(function (z) { return z.ll; }).map(function (z) { return { id: z.id, renderKey: z.renderKey, name: typeof sperreText === 'function' ? sperreText(z.name) : z.name, ll: z.ll, r: z.r }; });
+  const zonen = modell.zonen.flatMap(function (z) {
+    if (!z.ll) return [];
+    const basis={id:z.id,renderKey:z.renderKey,name:typeof sperreText==='function'?sperreText(z.name):z.name,ll:z.ll.slice()};
+    // Profile geometry uses the same canonical model in all three renderers.
+    // Do not leak dossier, note or attachment data into the frame.
+    if(z.profil||Object.prototype.hasOwnProperty.call(z,'geometrie')){
+      const n=KARTE_GEOMETRIE.normalisieren(z);
+      if(!n.ok)return [];
+      return [{...basis,profil:true,ll:n.ll.slice(),...(n.geometrie.typ==='kreis'?{r:n.geometrie.r}:{geometrie:n.geometrie})}];
+    }
+    return [{...basis,r:z.r}];
+  });
   /* Ohne gemerkte Kamera: bei weiter Ausgangsansicht auf den ersten Standort (sonst erste Markierung) gehen, sonst die aktuelle Mitte nehmen */
   const ziel = K.zoom < 9 ? (marker.find(function (m) { return m.kat === 'standort'; }) || marker[0]) : null;
   const kamera = K.kamera3d || (ziel
@@ -1641,6 +1915,8 @@ function karte3dUmschalten() {
     const alt = K.kamera3d;
     K.kamera3d = { center: [K.lon, K.lat], zoom: Math.max(1, K.zoom - KARTE_ZOOM_3D), pitch: alt.pitch != null ? alt.pitch : 60, bearing: alt.bearing != null ? alt.bearing : -20 };
   }
+  if(K.formEditor)karteEntwurfVerwerfen(); // legacy iframe only; V2 tilt retains draft
+  karteMessungVerwerfen();
   K.ansicht3d = !K.ansicht3d; renderModule();
 }
 function karte3dSenden(nachricht) {
@@ -1724,6 +2000,7 @@ function karte3dFolgen() {
   KARTE3D.folge = requestAnimationFrame(karte3dFolgen);
 }
 function karteRendererVorRender(modul) {
+  VIEW.karte.formEditor?.drag?.cancel();
   if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.vorRender(modul === 'karte' && VIEW.karte.reiter !== 'protokoll');
   if (KARTE_ST) { KARTE_ST.unmount(); KARTE_ST = null; }
   const K = VIEW.karte;
@@ -1740,6 +2017,7 @@ function karteRendererNachRender() {
     KARTE_3D_ADAPTER.setData();
   }
   if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.mount();
+  karteEntwurfAnzeige();karteMessungAnzeige();
 }
 /* Die 3D-Seite lebt dauerhaft außerhalb des Moduls (fest am Seitenende) und wird über den Platzhalter in der Karte positioniert.
    Ein Neuaufbau des Moduls (Pin setzen, Messen, Ebenen) lädt sie so nicht neu; kein Weißblitz, die Kamera bleibt erhalten. */
@@ -1802,11 +2080,211 @@ function karte3dEingang(d, fr) {
 /* Gemeinsame Werkzeugwahl für die alte und neue Lagekarte. Die
    eigentliche Objektanlage/Messung bleibt im Klickvertrag. */
 /* V2: reine Werkzeugzustände ohne Modul-/MapLibre-Neuaufbau aktualisieren. */
+/* Shared, transient geometry editor; never part of STATE or PROFIL. */
+function karteEntwurfVerwerfen(){if(VIEW.karte){const e=VIEW.karte.formEditor;VIEW.karte.formEditor=null;e?.drag?.cancel();}}
+/* Clear the rendered preview even when the subsequent import is denied
+   before its normal render path. */
+function karteEntwurfVorDatenwechsel(){
+  if(!VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert)return;
+  karteEntwurfVerwerfen();karteMessungVerwerfen();karteMessungAnzeige();
+  if(STATE.ui.modul==='karte'&&!document.body.classList.contains('locked'))karteEntwurfAktualisieren();
+}
+/* One gesture = at most one undo record. The transient candidate is
+   rendered during the drag, while the actual draft remains unchanged
+   until pointerup. Pointer capture belongs to the surface, never a
+   persistent object or a worker-rendered feature. */
+function karteEntwurfDragFabrik(surface,{aktiv,akzeptiert,project,unproject}){
+  let g=null,frame=null,clickBlock=false;
+  const on=(typ,fn)=>surface.addEventListener(typ,fn,{capture:true,passive:false});
+  const off=(typ,fn)=>surface.removeEventListener(typ,fn,true);
+  const stop=ev=>{ev.preventDefault();ev.stopImmediatePropagation();};
+  function position(ev){return [ev.clientX,ev.clientY];}
+  function release(){
+    if(frame!==null){cancelAnimationFrame(frame);frame=null;}
+    const alt=g;g=null;
+    if(!alt)return null;
+    if(alt.e.drag===alt)alt.e.drag=null;
+    try{if(surface.hasPointerCapture(alt.pointer))surface.releasePointerCapture(alt.pointer);}catch(ex){}
+    return alt;
+  }
+  function cancel(redraw=false){
+    const alt=release();
+    if(alt&&redraw&&aktiv()&&karteEntwurfAktuell()===alt.e)karteEntwurfAktualisieren();
+  }
+  function candidate(ev){
+    const alt=g;
+    if(!alt||!aktiv()||karteEntwurfAktuell()!==alt.e||g!==alt||alt.e.draft!==alt.base||alt.e.busy)return false;
+    const pos=position(ev),dx=pos[0]-g.start[0],dy=pos[1]-g.start[1];
+    if(!g.moved&&Math.hypot(dx,dy)<3)return true;
+    g.moved=true;
+    const ll=unproject([g.origin[0]+dx,g.origin[1]+dy]);
+    const r=KARTE_GEOMETRIE_ENTWURF.schritt(g.base,{art:'punkt',index:g.index,ll});
+    g.candidate=r.ok?r.entwurf:null;
+    return true;
+  }
+  function down(ev){
+    if(g){stop(ev);return;}
+    clickBlock=false;
+    if(!aktiv()||!akzeptiert(ev)||ev.button!==0||ev.isPrimary===false||ev.pointerType!=='mouse')return;
+    const e=karteEntwurfAktuell();if(!e||e.busy||e.drag||!e.draft.punkte.length)return;
+    const start=position(ev);
+    let index=-1,origin=null,dist=10;
+    for(let i=0;i<e.draft.punkte.length;i++){
+      const p=project(e.draft.punkte[i]);if(!p||!p.every(Number.isFinite))continue;
+      const v=Math.hypot(p[0]-start[0],p[1]-start[1]);
+      if(v<dist||(v===dist&&i===e.index)){dist=v;index=i;origin=p;}
+    }
+    if(index<0)return;
+    try{surface.setPointerCapture(ev.pointerId);}catch(ex){return;}
+    stop(ev);clickBlock=true;
+    g={e,base:e.draft,index,origin,start,pointer:ev.pointerId,moved:false,candidate:null,cancel};
+    e.drag=g;e.index=index;e.verschieben=false;e.fehler='';
+    karteEntwurfAnzeige();
+  }
+  function move(ev){
+    if(!g||ev.pointerId!==g.pointer)return;
+    stop(ev);
+    if(!candidate(ev)){cancel(true);return;}
+    if(frame===null)frame=requestAnimationFrame(()=>{
+      frame=null;const alt=g;if(alt&&aktiv()&&karteEntwurfAktuell()===alt.e&&g===alt)karteRendererDatenAktualisieren();
+    });
+  }
+  function up(ev){
+    if(!g||ev.pointerId!==g.pointer)return;
+    stop(ev);const ok=candidate(ev),alt=release();
+    if(!alt||!ok||karteEntwurfAktuell()!==alt.e)return;
+    if(alt.moved&&alt.candidate)alt.e.draft=alt.candidate;
+    if(alt.moved&&!alt.candidate)alt.e.fehler='Punkt außerhalb des zulässigen Kartenbereichs.';
+    karteEntwurfAktualisieren();
+  }
+  function lost(ev){if(g&&ev.pointerId===g.pointer)cancel(true);}
+  function click(ev){if(clickBlock){clickBlock=false;stop(ev);}}
+  function blur(){cancel(true);}
+  const wheel=ev=>{if(g)stop(ev);};
+  const handlers=[['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',lost],['lostpointercapture',lost],['click',click],['wheel',wheel]];
+  handlers.forEach(([typ,fn])=>on(typ,fn));window.addEventListener('blur',blur);
+  return {cancel,dispose(){cancel();handlers.forEach(([typ,fn])=>off(typ,fn));window.removeEventListener('blur',blur);}};
+}
+
+function karteEntwurfGueltig(e){
+  const K=VIEW.karte;
+  if(!e||!APP_BEREIT||STATE.ui.modul!=='karte'||K.reiter==='protokoll'||K.pick||K.ansicht3d||document.body.classList.contains('locked')||Zugang.beendet()||Store.sperrgrund||K5_FREMDSTAND)return false;
+  if(e.draft.art==='bearbeiten'){
+    const z=zielZugang(e.draft.id);
+    if(!z||z.art!=='zone'||z.gesperrt||(z.dossier&&(!entitaet(z.dossier)||dossierGesperrt(entitaet(z.dossier))))||K.ebenen.zonen===false||KARTE_GEOMETRIE_PROFIL.zoneRevision(z.objekt)!==e.draft.revision)return false;
+  }
+  return true;
+}
+function karteEntwurfAktuell(){
+  const e=VIEW.karte.formEditor;
+  if(e&&!karteEntwurfGueltig(e)){karteEntwurfVerwerfen();return null;}
+  return e||null;
+}
+function karteEntwurfVorschau(){
+  const e=karteEntwurfAktuell();return e?KARTE_GEOMETRIE_ENTWURF.vorschau(e.drag?.candidate||e.draft):null;
+}
+function karteEntwurfAktualisieren(){
+  const K=VIEW.karte,svg=$('k-svg');
+  if(svg)svg.classList.toggle('pick',!!(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.formEditor));
+  karteEntwurfAnzeige();karteRendererDatenAktualisieren();
+}
+function karteEntwurfStart(typ,id){
+  const K=VIEW.karte;
+  if(K.formEditor?.busy||K.formEditor?.drag||K.pick||K.ansicht3d||!Store.schreibenErlaubt()||!['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus))return false;
+  let r;
+  if(id){
+    const z=zielZugang(id);if(!z||z.art!=='zone'||z.gesperrt)return false;
+    r=KARTE_GEOMETRIE_ENTWURF.bearbeiten(z.objekt);
+  }else r=KARTE_GEOMETRIE_ENTWURF.anlegen(typ);
+  if(!r.ok){meldung(r.grund);return false;}
+  const e={draft:r.entwurf,index:0,verschieben:false,busy:false,fehler:''};
+  if(!karteEntwurfGueltig(e))return false;
+  karteMessungVerwerfen();
+  Object.assign(K,{formEditor:e,pinSetzen:false,zoneSetzen:false,zugriffSetzen:false,messen:false,messPts:[],mehr:[],mehrModus:false,auswahl:null,auswahlIdentitaet:null});
+  if(!karteWerkzeugAktualisieren())renderModule();
+  return true;
+}
+function karteEntwurfSchritt(e,a){
+  if(karteEntwurfAktuell()!==e||e.busy||e.drag)return false;
+  const r=KARTE_GEOMETRIE_ENTWURF.schritt(e.draft,a);
+  if(r.ok){e.draft=r.entwurf;e.index=Math.min(e.index,Math.max(0,e.draft.punkte.length-1));e.fehler='';}
+  else e.fehler=r.grund;
+  karteEntwurfAktualisieren();return r.ok;
+}
+async function karteEntwurfSpeichern(e){
+  if(karteEntwurfAktuell()!==e||e.busy||e.drag)return;
+  const r=KARTE_GEOMETRIE_ENTWURF.auftrag(e.draft);
+  if(!r.ok){e.fehler=r.grund;karteEntwurfAktualisieren();return;}
+  e.busy=true;e.fehler='';karteEntwurfAnzeige();
+  let erg;
+  try{erg=await zoneGeometrieExklusiv(r.aktion,()=>VIEW.karte.formEditor===e&&karteEntwurfGueltig(e));}
+  catch(ex){erg={ok:false,grund:'Speicherung nicht bestätigt; Speicherstand prüfen'};}
+  // Successful publication may already have invalidated the old revision.
+  if(erg.ok||erg.gespeichert){
+    if(VIEW.karte.formEditor===e)karteEntwurfVerwerfen();
+    meldung(erg.gespeichert?erg.grund:erg.status==='unveraendert'?'Geometrie unverändert.':'Geometrie gespeichert.');
+  }else if(VIEW.karte.formEditor===e){e.busy=false;e.fehler=erg.grund||'Speicherung nicht bestätigt';}
+  else return;
+  if(STATE.ui.modul==='karte'&&!document.body.classList.contains('locked')){
+    if(!karteWerkzeugAktualisieren())renderModule();
+  }
+}
+function karteEntwurfAbbrechen(){
+  karteEntwurfVerwerfen();if(!karteWerkzeugAktualisieren())renderModule();
+}
+/* The editor itself may hold keyboard focus rather than the canvas.
+   Scope Escape to the active card, before fullscreen/legacy shortcuts. */
+document.addEventListener('keydown',function(ev){
+  if(ev.key!=='Escape'||ev.defaultPrevented||(!VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert)||STATE.ui.modul!=='karte'||document.body.classList.contains('locked')||$('dlg')?.open||$('regie')?.open)return;
+  if(!$('main')?.contains(ev.target)&&ev.target!==document.body)return;
+  ev.preventDefault();ev.stopImmediatePropagation();
+  if(VIEW.karte.formEditor)karteEntwurfAbbrechen();else {karteMessungVerwerfen();karteMessungAktualisieren();}
+},true);
+function karteEntwurfWahl(prefix){
+  return h('select',{id:prefix+'-form-wahl','aria-label':'Neue Zone als Form entwerfen',disabled:!!(VIEW.karte.pick||VIEW.karte.ansicht3d||VIEW.karte.formEditor?.busy),onchange:ev=>{
+    const typ=ev.target.value;ev.target.value='';
+    if(typ&&!karteEntwurfStart(typ))meldung('Geometriewerkzeug nicht verfügbar.');
+  }},[['','Form entwerfen …'],['kreis','Kreis'],['rechteck','Rechteck'],['polygon','Polygon']].map(([value,label])=>h('option',{value},label)));
+}
+function karteEntwurfAnzeige(){
+  const e=karteEntwurfAktuell(),K=VIEW.karte;
+  for(const prefix of ['k','k-v2']){
+    const slot=$(prefix+'-form-editor'),wahl=$(prefix+'-form-wahl');
+    if(wahl)wahl.disabled=!!(K.pick||K.ansicht3d||e?.busy||e?.drag||Store.sperrgrund||K5_FREMDSTAND||!['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus));
+    if(!slot)continue;
+    slot.hidden=!e;
+    if(!e){slot.replaceChildren();slot._formStand=null;continue;}
+    const stand=[e,e.draft,e.index,e.verschieben,e.busy,e.fehler,!!e.drag];
+    if(slot._formStand?.every((v,i)=>v===stand[i]))continue;
+    slot._formStand=stand;
+    const d=e.draft,n=KARTE_GEOMETRIE_ENTWURF.pruefen(d),id=x=>prefix+'-form-'+x,gesperrt=e.busy||!!e.drag;
+    const button=(key,label,fn,disabled=false)=>h('button',{id:id(key),type:'button',disabled:disabled||gesperrt,onclick:()=>{if(karteEntwurfAktuell()===e&&!gesperrt&&!e.drag&&!e.busy)fn();}},label);
+    const pt=d.punkte[e.index],lat=h('input',{id:id('lat'),type:'number',step:'any',value:pt?pt[0]:'',disabled:gesperrt,'aria-label':'Breitengrad',style:'width:125px;'});
+    const lon=h('input',{id:id('lon'),type:'number',step:'any',value:pt?pt[1]:'',disabled:gesperrt,'aria-label':'Längengrad',style:'width:125px;'});
+    const radius=h('input',{id:id('radius'),type:'number',step:'any',min:1,max:1000000,value:d.radius??'',disabled:gesperrt,'aria-label':'Radius in Metern',style:'width:125px;'});
+    const coords=()=>[lat.valueAsNumber,lon.valueAsNumber];
+    slot.replaceChildren(
+      h('strong',null,({kreis:'Kreis',rechteck:'Rechteck',polygon:'Polygon'})[d.typ]+' · '+(d.art==='bearbeiten'?'Geometrie bearbeiten':'Neue Zone')),
+      h('p',{class:'note',id:id('status'),role:'status'},e.busy?'Speicherung läuft …':e.drag?'Punkt wird verschoben …':e.fehler||(!n.ok?n.grund:'Fläche: '+zoneMassText(n.masse.flaeche,true)+' · Umfang: '+zoneMassText(n.masse.umfang,false))),
+      h('small',null,e.verschieben?'Nächster Kartenklick verschiebt den gewählten Punkt.':d.typ==='kreis'?'Mittelpunkt per Maus ziehen; Radius per Kartenklick oder Eingabe.':'Eckpunkte setzen, direkt mit der Maus ziehen oder Koordinaten eingeben.'),
+      h('div',{class:'row',style:'flex-wrap:wrap;gap:6px;'},
+        h('select',{id:id('punkt'),'aria-label':'Bearbeitungspunkt',value:String(e.index),disabled:gesperrt,onchange:ev=>{e.index=Number(ev.target.value);e.verschieben=false;karteEntwurfAnzeige();}},(d.punkte.length?d.punkte:[null]).map((x,i)=>h('option',{value:String(i)},d.typ==='kreis'?'Mittelpunkt':'Punkt '+(i+1)))),
+        lat,lon,button('anwenden','Punkt übernehmen',()=>karteEntwurfSchritt(e,{art:'punkt',index:e.index,ll:coords()})),
+        button('hinzu','Punkt hinzufügen',()=>karteEntwurfSchritt(e,{art:'punkt',index:d.punkte.length,ll:coords()}),d.punkte.length>=(d.typ==='kreis'?1:d.typ==='rechteck'?2:256)),
+        button('verschieben',e.verschieben?'Verschieben aktiv':'Auf Karte verschieben',()=>{e.verschieben=!e.verschieben;karteEntwurfAnzeige();},!pt),
+        button('entfernen','Punkt entfernen',()=>karteEntwurfSchritt(e,{art:'entfernen',index:e.index}),!pt)),
+      d.typ==='kreis'?h('div',{class:'row'},radius,button('radius-anwenden','Radius übernehmen',()=>karteEntwurfSchritt(e,{art:'radius',radius:radius.valueAsNumber}))):null,
+      h('div',{class:'row',style:'flex-wrap:wrap;gap:6px;'},
+        button('undo','Rückgängig',()=>karteEntwurfSchritt(e,{art:'zurueck'}),!d.verlauf.length),
+        button('save','Speichern',()=>karteEntwurfSpeichern(e),!n.ok),
+        h('button',{id:id('cancel'),type:'button',onclick:()=>{if(VIEW.karte.formEditor===e)karteEntwurfAbbrechen();}},'Abbrechen')));
+  }
+}
 function karteWerkzeugAktualisieren() {
   if (typeof KARTE_V2_DEV === 'undefined' || !KARTE_V2_DEV.adapter() || karteAuftragsansicht()) return false;
   const K = VIEW.karte, svg = $('k-svg');
   if (svg) {
-    svg.classList.toggle('pick', !!(K.pick || K.pinSetzen || K.zoneSetzen || K.zugriffSetzen));
+    svg.classList.toggle('pick', !!(K.pick || K.pinSetzen || K.zoneSetzen || K.zugriffSetzen || K.formEditor));
     svg.classList.toggle('messen', !!K.messen);
   }
   [
@@ -1817,7 +2295,7 @@ function karteWerkzeugAktualisieren() {
     const b = $(x[0]); if (!b) return;
     b.classList.toggle('aktiv', !!x[1]); b.setAttribute('aria-pressed', String(!!x[1])); b.textContent = x[2];
   });
-  karteRendererDatenAktualisieren(); karteAuswahlAnzeige();
+  if(typeof karteEntwurfAnzeige==='function')karteEntwurfAnzeige(); karteRendererDatenAktualisieren(); karteAuswahlAnzeige();
   return true;
 }
 /* Narrow in-place path after a successfully dispatched ordinary creation.
@@ -1854,6 +2332,8 @@ function karteLoeschungAktualisieren(action) {
 }
 function karteWerkzeugWaehlen(art) {
   const K = VIEW.karte;
+  if(K.formEditor)karteEntwurfVerwerfen();
+  if(K.messErweitert)karteMessungVerwerfen();
   if (art === 'pin') {
     K.pinSetzen = !K.pinSetzen; K.zoneSetzen = false; K.zugriffSetzen = false; K.messen = false; K.messPts = [];
   } else if (art === 'zone') {
@@ -1867,6 +2347,8 @@ function karteWerkzeugWaehlen(art) {
 function karteKlickVerarbeiten(eingabe, neu) {
   const K = VIEW.karte, ll = eingabe.ll;
   if (!Array.isArray(ll) || ll.length !== 2 || !ll.every(Number.isFinite)) return;
+  if(K.pick&&K.formEditor)karteEntwurfVerwerfen();
+  if(K.pick&&K.messErweitert)karteMessungVerwerfen();
   if (K.pick === 'CI-AUS') {                                          /* Ausweichort für den Check-in */
     K.pick = null;
     VIEW.draft['aw-koord'] = ll[0].toFixed(5) + ', ' + ll[1].toFixed(5);
@@ -1896,6 +2378,15 @@ function karteKlickVerarbeiten(eingabe, neu) {
     K.auswahl = id;
     renderModule();
     return;
+  }
+  if(K.formEditor){
+    const e=karteEntwurfAktuell();
+    if(e&&!e.busy&&!e.drag){const a=e.verschieben?{art:'punkt',index:e.index,ll}:{art:'klick',ll};e.verschieben=false;karteEntwurfSchritt(e,a);}
+    else if(!e)karteEntwurfAktualisieren();
+    return;
+  }
+  if(K.messErweitert&&!K.messErweitert.messung.fertig){
+    const e=karteMessungAktuell();if(e)karteMessungKlick(e,eingabe);else karteMessungAktualisieren();return;
   }
   const t = eingabe.markerId, vt = !t && eingabe.kanteId;
   if (K.zugriffSetzen && !K.messen) {                              /* Zugriffspunkte markieren: bleibt aktiv, bis es beendet wird */
@@ -1957,6 +2448,7 @@ function karteSteuerung(svg) {
   const unmount = function () {
     if (entfernt) return;
     entfernt = true;
+    formDrag?.dispose();
     if (frame !== null && frame !== undefined) cancelAnimationFrame(frame);
     frame = null; ausstehend = false; zug = null;
     hoerer.forEach(function (x) { svg.removeEventListener(x[0], x[1], x[2]); }); hoerer.length = 0;
@@ -1976,6 +2468,13 @@ function karteSteuerung(svg) {
     return [(ev.clientX - r.left) * KW / r.width, (ev.clientY - r.top) * KH / r.height];
   };
   let zug = null;
+  // Mouse-only handles. Convert screen coordinates using the current SVG
+  // viewBox and nearest world copy. Ordinary pan/click listeners stay intact.
+  const formDrag=typeof karteEntwurfDragFabrik==='function'?karteEntwurfDragFabrik(svg,{
+    aktiv,akzeptiert:()=>true,
+    project:ll=>{const P=karteProj(),lon=ll[1]+360*Math.round((P.lon(KW/2)-ll[1])/360);return karteEntwurfSVGKoordinaten(svg,[P.px(lon),P.py(ll[0])],false);},
+    unproject:xy=>{const P=karteProj(),v=karteEntwurfSVGKoordinaten(svg,xy,true);if(!v||v[0]<0||v[0]>KW||v[1]<0||v[1]>KH)return null;const lon=P.lon(v[0]);return [P.lat(v[1]),lon>=-180&&lon<=180?lon:((lon+180)%360+360)%360-180];}
+  }):null;
   on('wheel', function (ev) { ev.preventDefault(); const c = koordUm(ev); zoomUm(ev.deltaY < 0 ? 0.5 : -0.5, c[0], c[1]); }, { passive: false });
   on('pointerdown', function (ev) {
     if (ev.button > 0) return;
@@ -1996,11 +2495,14 @@ function karteSteuerung(svg) {
   const klickGeo = function (eingabe, redraw) { if (aktiv()) karteKlickVerarbeiten(eingabe, redraw || neu); };
   const klick = function (ev) {
     if (!aktiv()) return;
-    const c = koordUm(ev), P = karteProj();
+    const praezise=!!(K.formEditor||(K.messErweitert&&!K.messErweitert.messung.fertig));
+    const c=praezise?karteEntwurfSVGKoordinaten(svg,[ev.clientX,ev.clientY],true):koordUm(ev),P=karteProj();
+    if(!c||(praezise&&(c[0]<0||c[0]>KW||c[1]<0||c[1]>KH)))return;
+    const lon=P.lon(c[0]),ll=[P.lat(c[1]),praezise&&(lon<-180||lon>180)?((lon+180)%360+360)%360-180:lon];
     const t = ev.target && ev.target.closest ? ev.target.closest('.k-marker') : null;
     const vt = !t && ev.target && ev.target.closest ? ev.target.closest('.k-verbg') : null;
     const zt = !t && !vt && ev.target && ev.target.closest ? ev.target.closest('.k-zone') : null;
-    klickGeo({ ll: [P.lat(c[1]), P.lon(c[0])], markerId: t ? t.getAttribute('data-id') : null, markerKey: t ? t.getAttribute('data-render-key') : null,
+    klickGeo({ ll, markerId: t ? t.getAttribute('data-id') : null, markerKey: t ? t.getAttribute('data-render-key') : null,
       kanteId: vt ? vt.getAttribute('data-vid') : null, zoneId: zt ? zt.getAttribute('data-id') : null,
       mehr: !!(ev.shiftKey || ev.ctrlKey || ev.metaKey) });
   };
@@ -2035,8 +2537,10 @@ function karteSteuerung(svg) {
     const z=zug;zug=null;
     if(z?.bewegt && typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.kameraSetzen(K.lat,K.lon,K.zoom);
   });
-  on('dblclick', function (ev) { if (K.pick) return; const c = koordUm(ev); zoomUm(1, c[0], c[1]); });
+  on('dblclick', function (ev) { if (K.pick||K.formEditor||(K.messErweitert&&!K.messErweitert.messung.fertig)) return; const c = koordUm(ev); zoomUm(1, c[0], c[1]); });
   on('keydown', function (ev) {
+    if(ev.key==='Escape'&&K.formEditor){ev.preventDefault?.();karteEntwurfAbbrechen();return;}
+    if(ev.key==='Escape'&&K.messErweitert){ev.preventDefault?.();karteMessungVerwerfen();karteMessungAktualisieren();return;}
     if (ev.key === 'Escape' && (K.messen || K.pick || K.pinSetzen || K.zoneSetzen || K.zugriffSetzen || (K.mehr && K.mehr.length) || K.mehrModus)) { K.pinSetzen = false; K.messen = false; K.messPts = []; K.pick = null; K.zoneSetzen = false; K.zugriffSetzen = false; K.mehr = []; K.mehrModus = false; K.auswahl = null; renderModule(); return; }
     const t = ev.target && ev.target.closest ? ev.target.closest('.k-marker') : null;
     if (t && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); klick({ target: t, clientX: 0, clientY: 0 }); }
@@ -2076,23 +2580,39 @@ function kpArt(typ, aktion) {
   return art === 'Zone' && /Zugriffspunkt/.test(String(aktion || '')) ? 'Zugriffspunkt' : art;   /* Unterart nur zur Anzeige */
 }
 /* entfernt abgelaufene Einträge; liefert die Zahl der entfernten */
-function kpVerfall(frist, nur) {
-  const P = PROFIL.kartenProtokoll, f = frist === undefined ? P.frist : frist;
+function kpVerfall(frist, nur, profil=PROFIL, zeit=Date.now()) {
+  const P = profil.kartenProtokoll, f = frist === undefined ? P.frist : frist;
   if (!f) return 0;
-  const grenze = Date.now() - f * 3600000, weg = P.eintraege.filter(function (x) { return Date.parse(x.t) < grenze; }).length;
+  const grenze = zeit - f * 3600000, weg = P.eintraege.filter(function (x) { return Date.parse(x.t) < grenze; }).length;
   if (!nur && weg) P.eintraege = P.eintraege.filter(function (x) { return Date.parse(x.t) >= grenze; });
   return weg;
 }
 /* wird von dispatch für jeden Protokolleintrag aufgerufen; true, wenn das Kartenprotokoll sich geändert hat */
-function kartenProtokollErfassen(eintrag, ereignis, typ) {
+/* Historical zone log display policy. New entries carry the event-time
+   dossier(s); legacy entries cannot prove that origin. With any locked
+   dossier, unknown-origin zone details are conservatively withheld.
+   Raw audit entries remain intact. This is UI access control, not crypto. */
+function zonenProtokollGesperrt(x){
+  const b=x?.zonenSchutz, id=typeof b?.id==='string'?b.id:x?.objekt;
+  const zone=typeof id==='string'&&/^ZO-\d{3,15}$/.test(id);
+  const legacy=x?.modul==='Karte'&&/^(Zone (angelegt|geändert|entfernt)|Stand der Zone aktualisiert|Unterlage (gelöst|verknüpft))$/.test(x.aktion);
+  if(!zone&&!legacy&&!b)return false;
+  const gesperrt=PROFIL.gesperrt||[];
+  if(!gesperrt.length)return false;
+  if(zone&&zoneGesperrt((PROFIL.zonen||[]).find(z=>z.id===id)))return true;
+  if(!zone||!b||b.id!==id||!Array.isArray(b.dossiers)||!b.dossiers.every(v=>typeof v==='string'&&/^[POL]-\d{4,15}$/.test(v)))return true;
+  return b.dossiers.some(v=>gesperrt.includes(v));
+}
+function kartenProtokollErfassen(eintrag, ereignis, typ, profil=PROFIL) {
   if (eintrag.modul === 'Mission') return false;
   const art = kpArt(typ, eintrag.aktion);
   if (!art) return false;
-  const P = PROFIL.kartenProtokoll; P.seq += 1;
+  const P = profil.kartenProtokoll; P.seq += 1;
   const ein = { id: 'KP-' + p3(P.seq), t: eintrag.t, art: art, aktion: eintrag.aktion, text: eintrag.detail || '' };
   if (ereignis && typeof ereignis.objekt === 'string' && ereignis.objekt) { ein.objekt = ereignis.objekt; ein.objektName = String(ereignis.objektName || ereignis.objekt).slice(0, 60); }   /* Bezug zum Objekt (Zone, Pin) für den Filter */
+  if(ereignis?.zonenSchutz)ein.zonenSchutz=ereignis.zonenSchutz;
   P.eintraege.push(ein);
-  kpVerfall();
+  kpVerfall(undefined,false,profil);
   return true;
 }
 /* räumt abgelaufene Einträge auf und speichert, wenn tatsächlich etwas entfernt wurde */
@@ -2103,10 +2623,13 @@ function kpAufraeumen() {
 }
 /* Beim Laden: abgelaufene Einträge entfernen und nur das Protokoll im gespeicherten Profil nachziehen. profilSpeichern() ist hier
    nicht zulässig, weil es den Stand der Dossiers aus STATE übernähme, bevor die Anwendung gestartet ist. */
-if (kpVerfall()) {
+if (kpVerfall() && Store.schreibenErlaubt()) {
   try {
     const roh = window.localStorage.getItem(PROFIL_KEY), o = roh ? JSON.parse(roh) : null;
-    if (o && o.v === 1) { o.kartenProtokoll = PROFIL.kartenProtokoll; window.localStorage.setItem(PROFIL_KEY, JSON.stringify(o)); }
+    if (o && o.v === PROFIL.v && (o.v === 1 || (o.v === 2 && K5_SCHREIBZUGRIFF.exklusiv && KARTE_GEOMETRIE_PROFIL.vorbereiten(o,{v2:true}).ok))) {
+      o.kartenProtokoll = PROFIL.kartenProtokoll;
+      window.localStorage.setItem(PROFIL_KEY, JSON.stringify(o));
+    }
   } catch (ex) { /* bleibt im Arbeitsspeicher; die nächste Speicherung zieht es nach */ }
 }
 ACTIONS.KARTENPROTOKOLL_FRIST = function (a) {
@@ -2139,9 +2662,13 @@ function kartenProtokollAnsicht() {
   const P = PROFIL.kartenProtokoll, K = VIEW.karte, filter = KP_ARTEN.indexOf(K.kpFilter) >= 0 ? K.kpFilter : '';
   kpAufraeumen();
   /* Anzeigename: aktueller Name des Objekts, solange es besteht, sonst der beim Eintrag festgehaltene */
-  const objName = function (x) { const z = (PROFIL.zonen || []).find(function (y) { return y.id === x.objekt; }), pn = (PROFIL.pins || []).find(function (y) { return y.id === x.objekt; }); return pinGesperrt(pn) ? x.objekt : (z || pn || {}).name || x.objektName || x.objekt; };
-  const gesperrt = function (x) { return pinGesperrt((PROFIL.pins || []).find(function (y) { return y.id === x.objekt; })); };   /* Pin eines gesperrten Dossiers: nur Kennung, keine Einzelheiten (Name, Position) */
+  const gesperrt = function (x) {
+    return pinGesperrt((PROFIL.pins||[]).find(y=>y.id===x.objekt))||zonenProtokollGesperrt(x);
+  };
+  const objName = function (x) { const z = (PROFIL.zonen || []).find(function (y) { return y.id === x.objekt; }), pn = (PROFIL.pins || []).find(function (y) { return y.id === x.objekt; }); return gesperrt(x) ? x.objekt : (z || pn || {}).name || x.objektName || x.objekt; };
   const objekte = {}; P.eintraege.forEach(function (x) { if (x.objekt) objekte[x.objekt] = objName(x); });
+  // An old hidden event must not reintroduce its name via a later row.
+  P.eintraege.forEach(x=>{if(x.objekt&&gesperrt(x))objekte[x.objekt]=x.objekt;});
   const objFilter = K.kpObjekt && objekte[K.kpObjekt] ? K.kpObjekt : '';
   const liste = P.eintraege.filter(function (x) { return (!filter || x.art === filter) && (!objFilter || x.objekt === objFilter); }).slice().sort(function (a, b) { return Date.parse(b.t) - Date.parse(a.t); });
   return panel('Kartenprotokoll', [h('span', { class: 'badge' }, String(liste.length))],
@@ -2197,7 +2724,7 @@ function renderKarte(m) {
   const K = VIEW.karte, def = karteAuftragsansicht(), rueckfallOffline = karteRueckfallOffline();
   if(rueckfallOffline)K.ansicht3d=false;
   if (K.auswahlIdentitaet && K.auswahlIdentitaet.id !== K.auswahl) K.auswahlIdentitaet = null;
-  if (K.reiter === 'protokoll') return [modKopf(m), kartenReiter('protokoll'), kartenProtokollAnsicht()];
+  if (K.reiter === 'protokoll') {karteEntwurfVerwerfen();karteMessungVerwerfen();return [modKopf(m), kartenReiter('protokoll'), kartenProtokollAnsicht()];}
   if (!K.init) { karteGrundansicht(); K.init = true; }
   if (K.spiel) { clearInterval(K.spiel); K.spiel = null; }
   if (!def) {
@@ -2210,9 +2737,9 @@ function renderKarte(m) {
   // Separate opt-in: no hidden SVG DOM, tile requests or adapter.
   if(!def&&typeof KARTE_V2_DEV!=='undefined'&&KARTE_V2_DEV.solo){
     K.ansicht3d=false;
-    return [modKopf(m),kartenReiter('karte'),KARTE_V2_DEV.ansicht()].filter(Boolean);
+    return [modKopf(m),kartenReiter('karte'),zoneNichtDarstellbarHinweis(),KARTE_V2_DEV.ansicht()].filter(Boolean);
   }
-  const svg = s('svg', { id: 'k-svg', class: 'karte-svg' + (K.pick || K.pinSetzen || K.zoneSetzen || K.zugriffSetzen ? ' pick' : '') + (K.messen ? ' messen' : ''), viewBox: '0 0 ' + KW + ' ' + KH, role: 'application', tabindex: '-1', 'aria-label': 'Karte, mit Maus ziehen und Mausrad zoomen' });
+  const svg = s('svg', { id: 'k-svg', class: 'karte-svg' + (K.pick || K.pinSetzen || K.zoneSetzen || K.zugriffSetzen || K.formEditor ? ' pick' : '') + (K.messen ? ' messen' : ''), viewBox: '0 0 ' + KW + ' ' + KH, role: 'application', tabindex: '-1', 'aria-label': 'Karte, mit Maus ziehen und Mausrad zoomen' });
   const st = karteSteuerung(svg); KARTE_ST = st;
   const knopf = function (id, text, fn) { return h('button', { type: 'button', id: id, onclick: fn }, text); };
   /* Ebenenleiste: ein Eintrag kann mehrere technische Ebenen schalten; das Symbol zeigt, wie die Ebene auf der Karte aussieht */
@@ -2308,11 +2835,14 @@ function renderKarte(m) {
   const res = [
     modKopf(m),
     kartenReiter('karte'),
+    zoneNichtDarstellbarHinweis(),
     panel('Lagekarte', null,
       typeof KARTE_V2_DEV!=='undefined'&&KARTE_V2_DEV.rueckfall ?
         h('p',{id:'k-v2-rueckfall',class:'note pad',role:'status'},KARTE_V2_DEV.rueckfallGrund+' Die lokale SVG-Karte ist aktiv; Online-Kacheln wurden für diese Sitzung deaktiviert. Zum erneuten V2-Versuch die Anwendung neu laden.') : null,
       (typeof KARTE_V2_DEV==='undefined'||!KARTE_V2_DEV.aktiviert) ? kartePlatzierungsMaske() : null,
-      h('div', { class: 'row' }, kopf),
+      h('div', { class: 'row' }, kopf, !def?karteEntwurfWahl('k'):null,!def?karteMessungWahl('k'):null),
+      !def?h('div',{id:'k-form-editor',class:'pad',hidden:true}):null,
+      !def?h('div',{id:'k-mess-editor',class:'pad',hidden:true}):null,
       h('div', { class: 'karte-wrap' + (K.ansicht3d ? ' ist3d' : '') }, svg, K.ansicht3d ? karte3dRahmen() : null, leiste,
         typeof KARTE_V2_DEV==='undefined'||!KARTE_V2_DEV.aktiviert ? h('div', { class: 'k-status', id: 'k-status', 'aria-label': 'Lage' }) : null,
         typeof KARTE_V2_DEV==='undefined'||!KARTE_V2_DEV.aktiviert ? h('div', { class: 'k-popup', id: 'k-auswahl', hidden: true, 'aria-live': 'polite' }) : null,

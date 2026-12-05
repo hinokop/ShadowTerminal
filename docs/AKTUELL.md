@@ -1,6 +1,6 @@
 # Shadow Terminal – aktueller Stand
 
-**Stand:** 30.11.2026, nach Merge von #142: `main` `28a7af9a5e23d1ee25e4930fd839992593319b30`. Post-Merge-[CI 46445919361](https://github.com/hinokop/ShadowTerminal/actions/runs/46445919361): tatsächlicher Joblog 146/146 grün, null ungeprüft/fehlend/unerwartet rot. Auf dem abgenommenen PR-Head `102496b1` Geospatial 35/35 und Standard 146/146 grün. Windows-Testpaket 11 durch Shadow erfolgreich gemeldet; [Claude-Gesamtreview 6114009317](https://github.com/hinokop/ShadowTerminal/pull/142#pullrequestreview-6114009317) MERGE READY, keine Critical/High/Blocker. Die SHA bezeichnet den geprüften Integrationsstand, nicht zwingend den nächsten Dokumentations-Head.
+**Stand:** 30.11.2026 nach Merge #143 auf `978ecb8`. #142 integriert als `28a7af9`, Post-Merge-[CI 46445919361](https://github.com/hinokop/ShadowTerminal/actions/runs/46445919361) 146/146 grün; Windows-Paket 11 erfolgreich gemeldet, Claude-Review 6114009317 MERGE READY. #143 auf Head `423b377` mit [Geospatial-CI 46450403406](https://github.com/hinokop/ShadowTerminal/actions/runs/46450403406) 36/36 und [Standard-CI 46450403429](https://github.com/hinokop/ShadowTerminal/actions/runs/46450403429) 147/147 grün, tatsächliche Joblogs geprüft, ausdrücklich freigegeben und gemergt. Post-Merge-CI #143 separat verifizieren. Die SHA bezeichnet den Integrationsstand; spätere Änderungen zunächst im jeweiligen PR.
 
 Diese Datei ist die zentrale Statusdatei. Sie trennt streng zwischen dem, was **in `main`** gilt, und dem, was nur in **offenen Pull Requests** vorliegt. Pflege: bei jedem Merge in `main` aktualisieren, Stand und `main`-Commit nachführen. Entwicklungsregeln stehen in [CLAUDE.md](../CLAUDE.md), nicht hier.
 
@@ -58,12 +58,12 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 2. Offene Pull Requests (nicht in `main`)
 
-Zum Integrationsprüfstand `28a7af9` waren keine Pull Requests offen. Die folgende Nacharbeit wird getrennt von #142 vorbereitet; bis zu ihrem Merge bleibt der oben genannte Produktionsstand unverändert.
+#143 (produktive Testabdeckung, Dokumentation) ist integriert. K5 wird als eigener Draft-PR vorbereitet; Geometrievertrag ist Entwurf, bis zur Entscheidung keine neuen persistenten Geometrien in main.
 
 
 ## 3. Reihenfolge der nächsten Schritte
 
-**Aktuelle Priorität (30.11.2026):** (1) Post-Merge-Abnahme #142 erledigt; (2) Branchbereinigung nur nach Nachweis und Freigabe, (3) separater Review-Folge-PR (produktive Testabdeckung 4.1, Dokumentationskorrekturen 4.5; weitere Low-Befunde als Backlog), (4) K5 Geometrievertrag und erweiterte Geometriewerkzeuge erst nach Abschluss dieser Integration und Freigabe. Historische Reihenfolge und Entscheidungen im folgenden Abschnitt bleiben als Nachweis erhalten.
+**Aktuelle Priorität (30.11.2026):** #142 und #143 integriert; Medium 4.1 im vereinbarten Umfang und aktive Dokumentationskorrekturen erledigt. Branchbereinigung auf Nutzerentscheidung zurückgestellt, kein Blocker. K5: [Geometrie- und Messvertrag (Entwurf)](geospatial-k5-geometrievertrag.md), danach Implementierung nach Entscheidung über D1–D5 und unabhängiger Prüfung. Historische Reihenfolge und Entscheidungen im folgenden Abschnitt bleiben als Nachweis erhalten.
 
 Phase 5 gilt mit dem Merge von #124 als abgeschlossen (Reihenfolge: zuerst #123, `67e1279`, dann #124); die verbleibenden optionalen Bereinigungen stehen als Backlog in [phase5-abschluss.md](phase5-abschluss.md), Phase 6 ist damit eröffnet (Punkt 5). Erledigt, jeweils in `main`: #111 (Phase 5c1b), die Dokumentationsstände #112 und #113, die dauerhafte CI #114, die Entfernung der phasengebundenen Workflows #115, die Tageszeit-Korrektur des Tests `terminal-link-kette` #117 Phase 5c2a #116 (verbliebene Missionsdaten im Dossier ausgeblendet, Entscheidung C) und Phase 5c2b (a) #118 (stillgelegter Tick-Block, Helfer und `widerspruchOffen()` entfernt).
 

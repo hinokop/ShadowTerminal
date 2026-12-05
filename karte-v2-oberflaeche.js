@@ -105,7 +105,7 @@
   function sucheAktualisieren(modell){
     const c=getKontext(),eingabe=$('k-v2-suche'),typ=$('k-v2-suchtyp'),liste=$('k-v2-suchergebnisse'),status=$('k-v2-suchstatus');
     if(!eingabe||!typ||!liste||!status)return;
-    const K=VIEW.karte,gesperrt=!aktiv(c)||!c.a||!!(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen);
+    const K=VIEW.karte,gesperrt=!aktiv(c)||!c.a||!!(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||karteMessungAktiv());
     eingabe.disabled=typ.disabled=gesperrt;
     const q=eingabe.value.trim();
     const treffer=!gesperrt&&q?karteSuchTreffer(modell||karteRenderModell(),q,typ.value):[];
@@ -129,7 +129,7 @@
     const c=getKontext(),box=$('k-v2-gruppe'),K=VIEW.karte;
     if(!box)return;
     const w=c?.gruppenWahl;
-    const g=aktiv(c)&&w&&!(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen)?c.a?.gruppe(w.key):null;
+    const g=aktiv(c)&&w&&!(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||karteMessungAktiv())?c.a?.gruppe(w.key):null;
     const schliessen=()=>{if(c)c.gruppenWahl=null;box.hidden=true;box.replaceChildren();};
     if(!g){schliessen();return;}
     const m=modell||karteRenderModell(),index=new Map();
@@ -183,6 +183,7 @@
       const b=$('k-v2-werkzeug-'+id);
       if(b){b.disabled=!getKontext()?.a||!!K.pick;b.textContent=txt;b.setAttribute('aria-pressed',String(!!aktiv));}
     }
+    karteEntwurfAnzeige();karteMessungAnzeige();
     const mess=$('k-v2-messwert');
     if(mess){
       const pts=K.messPts;
@@ -192,7 +193,7 @@
         mess.textContent='Luftlinie: '+(km<1?Math.round(km*1000)+' m':km.toFixed(2).replace('.',',')+' km');
       }else mess.textContent=pts.length===1?'Zweiten Messpunkt wählen.':'Ersten Messpunkt wählen.';
     }
-    if(getKontext()?.map)getKontext().map.getCanvas().style.cursor=(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen)?'crosshair':'';
+    if(getKontext()?.map)getKontext().map.getCanvas().style.cursor=(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||K.formEditor||karteMessungAktiv())?'crosshair':'';
   }
   const normalHoehe='clamp(420px,60vh,850px)';
   const vollHoehe='max(280px,calc(100vh - 230px))';
@@ -262,7 +263,9 @@
           h('ul',{id:'k-v2-suchergebnisse',hidden:true,style:'list-style:none;padding:0;margin:0;max-height:180px;overflow:auto;'})),
         gruppe('Werkzeuge',[
           ...['pin','zone','messen'].map((art,i)=>h('button',{type:'button',id:'k-v2-werkzeug-'+art,disabled:true,'aria-pressed':'false',
-            onclick:()=>{if(aktiv(getKontext())&&getKontext().a)karteWerkzeugWaehlen(art);}},['Pin setzen','Zone markieren','Messen'][i]))]),
+            onclick:()=>{if(aktiv(getKontext())&&getKontext().a)karteWerkzeugWaehlen(art);}},['Pin setzen','Zone markieren','Messen'][i])),karteEntwurfWahl('k-v2'),karteMessungWahl('k-v2')]),
+        h('div',{id:'k-v2-form-editor',class:'pad',hidden:true}),
+        h('div',{id:'k-v2-mess-editor',class:'pad',hidden:true}),
         kartenExportVerwaistKnopf('k-export-verwaist-leiste'),
         h('output',{id:'k-v2-messwert',role:'status',hidden:true,style:'font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;'},''),
         h('details',{id:'k-v2-legende',style:'border:1px solid var(--border);padding:6px 10px;'},
