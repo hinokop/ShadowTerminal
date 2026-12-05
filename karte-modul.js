@@ -1098,11 +1098,14 @@ function sichtungText(e, si) {
    Alternativen. zielVorgabe 'download' startet den Download ohne Dialog (bisheriges Verhalten ohne Brücke, für Aufrufe aus dem Code). */
 let karteArchivGeneration=0;
 function karteArchivWiderrufen(){karteArchivGeneration++;}
+function karteArchivSitzungAktuell(generation=karteArchivGeneration){
+  return APP_BEREIT&&generation===karteArchivGeneration&&!document.body.classList.contains('locked')&&!Zugang.beendet()&&!K5_FREMDSTAND;
+}
 function karteArchivZoneMoment(z){
   return z?{id:z.id,ref:z,text:JSON.stringify(z),generation:karteArchivGeneration}:null;
 }
 function karteArchivZoneAktuell(moment){
-  if(!moment||moment.generation!==karteArchivGeneration||document.body.classList.contains('locked')||K5_FREMDSTAND||Store.sperrgrund)return false;
+  if(!moment||!karteArchivSitzungAktuell(moment.generation)||Store.sperrgrund)return false;
   const z=(PROFIL.zonen||[]).find(x=>x.id===moment.id);
   return !!z&&z===moment.ref&&!zoneGesperrt(z)&&JSON.stringify(z)===moment.text;
 }
@@ -1116,6 +1119,7 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
   };
   const muster = art === 'pin' ? /^PIN-[0-9]{3,15}$/ : art === 'sichtung' ? /^SI-[0-9]{3,15}$/ : /^ZO-[0-9]{3,15}$/;
   const pruefen = function () {
+    if(art==='zone'&&!karteArchivSitzungAktuell()){meldung('TXT-Export abgebrochen. Sitzung nicht verfügbar.');return null;}
     const x = objekt();
     if (!x || !muster.test(x.id)) { meldung('TXT-Export nicht möglich. Kartenobjekt nicht vorhanden.'); return null; }
     if (x.dossier && (PROFIL.gesperrt || []).includes(x.dossier)) {
@@ -1151,7 +1155,7 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
     bereinigen],
     'TXT speichern', async function () {
       if (art === 'sichtung') dispatch({ type: 'SICHTUNG_KENNUNG', id: entId, sid: id });          /* Altbestand: Kennung einmalig vergeben; ein vorhandener Vermerk ohne Kennung kann nie passen */
-      if(art==='zone'&&(generation!==karteArchivGeneration||document.body.classList.contains('locked')||K5_FREMDSTAND||Store.sperrgrund)){meldung('TXT-Export abgebrochen. Sitzung oder Speicherstand geändert.');return;}
+      if(art==='zone'&&(!karteArchivSitzungAktuell(generation)||Store.sperrgrund)){meldung('TXT-Export abgebrochen. Sitzung oder Speicherstand geändert.');return;}
       const aktuell = pruefen();
       if (!aktuell) return;
       if (ordner.value === 'download') { herunterladen(aktuell); return; }
@@ -1191,7 +1195,12 @@ const KARTEN_EXPORT_FEHLER = { grenze: 'Speichergrenze erreicht.', gross: 'Expor
   eio: 'Exportspeicher nicht verfügbar.', kollision: 'Name bereits vergeben; bitte erneut exportieren.', leer: 'Kein Inhalt.' };
 /* Momentaufnahme im Exportspeicher (§9.6): Erfolg erst nach dem Abschluss der Transaktion; das Protokoll wird getrennt gemeldet */
 async function kartenExportSpeichern(art, id, entId, text) {
-  const r = await EXPORTE.anlegen(art, id, art === 'sichtung' ? entId : null, text);
+  const moment=art==='zone'?karteArchivZoneMoment((PROFIL.zonen||[]).find(z=>z.id===id)):null;
+  if(art==='zone'&&!karteArchivZoneAktuell(moment)){meldung('Export nicht gespeichert. Sitzung oder Objekt geändert.');return {fehler:'herkunft'};}
+  let r = await EXPORTE.anlegen(art, id, art === 'sichtung' ? entId : null, text);
+  // A committed export remains a bound snapshot; never publish its path
+  // if the receipt crossed a session/data/authorization boundary.
+  if(art==='zone'&&!r.fehler&&!karteArchivZoneAktuell(moment))r={fehler:'nachher',modus:r.modus};
   /* gespeichert, aber das Objekt wurde währenddessen geändert oder gesperrt: kein Pfad, keine Behauptung eines Rückbaus */
   if (r.fehler === 'nachher') { meldung('Export nicht bereitgestellt. Das Objekt wurde während des Speicherns geändert oder gesperrt.'); return r; }
   if (r.fehler) { meldung('Export nicht gespeichert. ' + (KARTEN_EXPORT_FEHLER[r.fehler] || 'Exportspeicher nicht verfügbar.')); return r; }

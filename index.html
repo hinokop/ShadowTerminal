@@ -2993,6 +2993,7 @@ window.addEventListener('storage',function(ev){
    target v2 must use this path. Never fall back to the legacy dispatch
    after a denied or failed transaction. */
 async function profilImportExklusiv(quelle,datei){
+  if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
   if(typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
   const fehler=grund=>({ok:false,grund});
   const sitzung=()=>APP_BEREIT&&STATE&&!document.body.classList.contains('locked')&&!Zugang.beendet();
