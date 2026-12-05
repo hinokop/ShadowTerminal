@@ -2498,7 +2498,7 @@ const ACTIONS = {
     const altDossier=x.dossier||null, vor = JSON.stringify([x.name, x.r, x.notiz, x.dossier || null]);
     // Validate the entire requested radius change before touching metadata.
     // Unmodified legacy-invalid circles remain readable and repairable.
-    if(!Object.prototype.hasOwnProperty.call(x,'geometrie')&&Object.prototype.hasOwnProperty.call(a,'r')&&Number(a.r)!==Number(x.r)){
+    if(!Object.prototype.hasOwnProperty.call(x,'geometrie')&&Object.prototype.hasOwnProperty.call(a,'r')&&Number(a.r)!==x.r){
       const radius=Number(a.r);
       if(!OZONE_RADIEN.includes(radius)){meldung('Radius nicht unterstützt.');return null;}
       const n=KARTE_GEOMETRIE.normalisieren({ll:x.ll,r:radius});
@@ -3321,7 +3321,7 @@ function k5Reset(){
   }catch(ex){return {...k5Schreibfehler('Zustand zurückgesetzt, Sitzungsübernahme nicht bestätigt; Dokumente nicht gelöscht',true),gespeichert:true};}
   // The document DB is a separate store. Clear only after confirmed pair
   // commit, and re-check the exact committed pair at the IDB boundary.
-  const aktuell=()=>k5DatenwechselErlaubt()&&window.localStorage.getItem(STORAGE_KEY)===r.nach.zustand&&window.localStorage.getItem(PROFIL_KEY)===r.nach.profil;
+  const aktuell=()=>!document.body.classList.contains('locked')&&!Zugang.beendet()&&k5DatenwechselErlaubt()&&window.localStorage.getItem(STORAGE_KEY)===r.nach.zustand&&window.localStorage.getItem(PROFIL_KEY)===r.nach.profil;
   IDB.leeren(aktuell).then(()=>meldung('Ausgangszustand hergestellt.')).catch(()=>meldung('Zustand zurückgesetzt; Dokumentenspeicher nicht bestätigt geleert.'));
   return {ok:true,status:r.status};
 }

@@ -35,7 +35,12 @@ const {APP_STANDARD}=require('./_pfad');
   await p.evaluate(id=>{dispatch({type:'OZONE_GEAENDERT',id,name:'K5f Rechteck'});dispatch({type:'OZONE_STAND',id,bemerkung:'K5f geprüft'});},created.id);
   assert.ok(await p.evaluate(id=>PROFIL.zonen.some(z=>z.id===id&&z.name==='K5f Rechteck'&&z.standBemerkung==='K5f geprüft'),created.id));
   await p.evaluate(()=>IDB.put('k5f-sentinel','keep'));
-  for(const key of ['state','profile'])assert.deepEqual(await fault({type:'RESET'},key),{ok:false,unchanged:true,journal:null,lock:null});
+  assert.deepEqual(await fault({type:'RESET'},'state'),{ok:false,unchanged:true,journal:null,lock:null});
+  // Reset can be a state-only commit. Force a legitimate profile delta
+  // so the profile-write fault is actually reached, not silently skipped.
+  await p.evaluate(()=>{PROFIL.identitaet=null;profilSpeichern();Store.save(STATE);});
+  assert.deepEqual(await fault({type:'RESET'},'profile'),{ok:false,unchanged:true,journal:null,lock:null});
+  await p.evaluate(()=>{identitaetUebernehmen(STATE);profilSpeichern();Store.save(STATE);});
   assert.equal(await p.evaluate(()=>IDB.get('k5f-sentinel')),'keep');
   const valid=await p.evaluate(()=>({state:localStorage.getItem(STORAGE_KEY),profile:localStorage.getItem(PROFIL_KEY)}));
   // Actual protected startup, not just a simulated Store flag.
