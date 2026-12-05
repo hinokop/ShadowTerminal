@@ -63,9 +63,9 @@ ck(R.daten(model,{messung:invalid}).quellen.mess.features.every(f=>f.geometry.ty
  // Actual controller uses marker registry and immutable kernel; fake only UI and session boundaries.
  const K={},VIEW={karte:K},STATE={ui:{modul:'karte'}};
  let locked=false,markers=[{id:'SI-001',key:'A',ll:[52,13]},{id:'SI-001',key:'B',ll:[53,14]}];
- const factory=new Function('VIEW','STATE','APP_BEREIT','document','Zugang','K5_FREMDSTAND','KARTE_MESSUNG','karteMarker','karteMarkerFinden','karteMarkerSchluessel','karteEntwurfVerwerfen','karteWerkzeugAktualisieren','renderModule','karteMessungAnzeige','karteRendererDatenAktualisieren',src.slice(start,end)+';return {karteMessungStart,karteMessungAktuell,karteMessungAktiv,karteMessungKlick,karteMessungAktion,karteMessungVerwerfen};');
+ const factory=new Function('VIEW','STATE','APP_BEREIT','document','Zugang','KARTE_MESSUNG','karteMarker','karteMarkerFinden','karteMarkerSchluessel','karteEntwurfVerwerfen','karteWerkzeugAktualisieren','renderModule','karteMessungAnzeige','karteRendererDatenAktualisieren','let K5_FREMDSTAND=false,K5_FREMDSPERRE=false;'+src.slice(start,end)+';return {karteMessungStart,karteMessungAktuell,karteMessungAktiv,karteMessungKlick,karteMessungAktion,karteMessungVerwerfen,fremdstand(hart){K5_FREMDSTAND=true;K5_FREMDSPERRE=hart;}};');
  const find=(id,key,list=markers)=>{const a=list.filter(m=>m.id===id&&(!key||m.key===key));return a.length===1?a[0]:null;};
- const api=factory(VIEW,STATE,true,{body:{classList:{contains:()=>locked}}},{beendet:()=>false},false,M,()=>markers,find,m=>m.key,()=>{K.formEditor=null;},()=>true,()=>{},()=>{},()=>{});
+ const api=factory(VIEW,STATE,true,{body:{classList:{contains:()=>locked}}},{beendet:()=>false},M,()=>markers,find,m=>m.key,()=>{K.formEditor=null;},()=>true,()=>{},()=>{},()=>{});
  ck(api.karteMessungStart('strecke'),'start');let e=K.messErweitert;
  ck(!api.karteMessungKlick(e,{markerId:'SI-001',ll:[0,0]}),'ambiguous snap not free point');
  eq(e.messung.punkte,[],'no stale point');
@@ -84,6 +84,18 @@ ck(R.daten(model,{messung:invalid}).quellen.mess.features.every(f=>f.geometry.ty
  ck(api.karteMessungStart('koordinaten'),'start free');e=K.messErweitert;ck(api.karteMessungKlick(e,{ll:[1,1]}),'free');
  locked=true;eq(api.karteMessungAktuell(),null,'session lock');locked=false;
  ck(api.karteMessungStart('radius'),'restart');STATE.ui.modul='dossier';eq(api.karteMessungAktuell(),null,'module exit');
+ STATE.ui.modul='karte';
+ ck(api.karteMessungStart('strecke'),'start before shared foreign write');e=K.messErweitert;
+ ck(api.karteMessungKlick(e,{ll:[52,13]}),'first point before shared write');
+ api.fremdstand(false);
+ ck(api.karteMessungAktuell()===e,'ordinary shared foreign write preserves active measurement');
+ ck(api.karteMessungKlick(e,{ll:[52.01,13.01]}),'continue after shared write');
+ ck(api.karteMessungStart('radius'),'new measurement allowed after ordinary shared write');
+ e=K.messErweitert;
+ api.fremdstand(true);
+ eq(api.karteMessungAktuell(),null,'hard foreign access revokes active measurement');
+ ck(!api.karteMessungStart('strecke'),'hard foreign access denies new measurement');
+ ck(!api.karteMessungKlick(e,{ll:[52,13]}),'revoked callback cannot add point');
 }
 // Delayed style.load reproduces the real initial toolbar race. The
 // readiness signal is a renderer contract, not a periodic polling timer.
