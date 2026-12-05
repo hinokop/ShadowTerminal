@@ -255,6 +255,71 @@ check(!P.v1Sichern(store({[key]:s2}),key,s2).ok,'do not back up v2 as v1');
  const shr=P.transaktion(s,stateKey,va,vb);check(!shr.ok&&shr.zurueckgenommen,'reservation shrink rollback');pair(s,va,'shrink fault');clean(s,'shrink fault');equal(s.getItem(backup),null,'no backup on shrink fault');
 }
 
+// V6: capture the durable image at every actual write boundary. A
+// snapshot represents process termination without running the interrupted
+// transaction's catch/finally. Recovery uses a new storage instance.
+// Small image strings here keep the exhaustive matrix deterministic;
+// the preceding real-size quota fixture covers 440000-character images.
+{
+ const quota=5234375;
+ const pic=i=>'data:image/jpeg;base64,'+String(i).repeat(4096);
+ const large={...ap,bilder:{a:pic(1),b:pic(2),c:pic(3)}};
+ const a={zustand:av.zustand,profil:JSON.stringify(large)};
+ const plan=P.zoneVorbereiten(large,create,{zeit,v2:true});
+ check(plan.ok,'V6 actual migration candidate');
+ const b={zustand:after.zustand,profil:JSON.stringify(plan.profil)};
+ const c={zustand:b.zustand,profil:JSON.stringify({...plan.profil,bilder:{...large.bilder,d:pic(4)}})};
+ const changed=P.zoneVorbereiten(JSON.parse(c.profil),{...edit,revision:P.zoneRevision(JSON.parse(c.profil).zonen[0])},{zeit,v2:true});
+ check(changed.ok,'V6 actual edit candidate');
+ const d={zustand:'{"v":5,"test":3}',profil:JSON.stringify(changed.profil)};
+ function capture(entries,record=true){
+  const data=new Map(Object.entries(entries)),steps=[{op:'initial',entries:Object.fromEntries(data)}];
+  const snapshot=(op,k)=>{if(record)steps.push({op,k,entries:Object.fromEntries(data)});};
+  const store={getItem:k=>data.get(k)??null,setItem(k,v){
+   const next=new Map(data);next.set(k,String(v));
+   if([...next].reduce((n,[x,y])=>n+x.length+y.length,0)>quota)throw Error('quota');
+   data.set(k,String(v));snapshot('set',k);
+  },removeItem(k){data.delete(k);snapshot('remove',k);},
+  get length(){return data.size;},key:i=>[...data.keys()][i]??null};
+  return {store,data,steps};
+ }
+ const cases=[
+  {name:'migration',a,b,extra:{},owned:backup},
+  {name:'migration distinct backup',a,b,extra:{[backup]:'independent backup'},owned:backup+'.1'},
+  {name:'migration existing equal backup',a,b,extra:{[backup]:a.profil},owned:null},
+  {name:'v2 fourth image',a:b,b:c,extra:{[backup]:a.profil},owned:null},
+  {name:'v2 radius edit',a:c,b:d,extra:{[backup]:a.profil},owned:null}
+ ];
+ let count=0,restarts=0;
+ for(const f of cases){
+  const original={[stateKey]:f.a.zustand,[key]:f.a.profil,...f.extra};
+  const x=capture(original);
+  check(P.transaktion(x.store,stateKey,f.a,f.b).ok,f.name+' baseline commit');
+  check(x.steps.length>=5,f.name+' actual writes captured');
+  for(let i=0;i<x.steps.length;i++){
+   const snap=x.steps[i],committed=i===x.steps.length-1,expected=committed?f.b:f.a;
+   const verify=q=>{
+    check(q.store.getItem(stateKey)===expected.zustand&&q.store.getItem(key)===expected.profil,f.name+' exact pair at '+i);
+    check(q.store.getItem(journal)===null,f.name+' journal cleared at '+i);
+    for(const [k,v] of Object.entries(f.extra))check(q.store.getItem(k)===v,f.name+' original backup retained at '+i);
+    if(f.owned)check(q.store.getItem(f.owned)===(committed?f.a.profil:null),f.name+' owned backup at '+i);
+    const expectedKeys=Object.keys(original).concat(committed&&f.owned?[f.owned]:[]).sort();
+    equal([...q.data.keys()].sort(),expectedKeys,f.name+' no extra durable keys');
+   };
+   const q=capture(snap.entries);
+   check(P.wiederanlauf(q.store,stateKey).ok,f.name+' restart at '+i+' '+snap.op+' '+(snap.k||''));
+   verify(q);count++;
+   // Recovery itself may be interrupted at any durable write.
+   for(const step of q.steps.slice(1)){
+    const r=capture(step.entries,false);
+    check(P.wiederanlauf(r.store,stateKey).ok,f.name+' repeated restart at '+i);
+    verify(r);restarts++;
+   }
+  }
+ }
+ console.log('V6: '+count+' commit snapshots, '+restarts+' recovery snapshots recovered');
+}
+
 // Cross-check the raw fingerprint against Node's independent SHA-256.
 // UTF-16LE preserves lone surrogates, unlike a lossy UTF-8 conversion.
 {
