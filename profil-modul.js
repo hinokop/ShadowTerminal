@@ -352,6 +352,45 @@ function terminalArchivZielGesperrt(z) {
   const objekt = terminalVaultObjekte().find(function (p) { return p.id === z.id && p.art === z.art; });
   return !!objekt && objekt.gesperrt;
 }
+/* Archive filenames identify a zone, not its historical file origin.
+   Capture the live relationship at read start (including Windows aliases,
+   whose canonical filename is only returned by the bridge). No file or
+   profile changes; /exports remains the authoritative bound snapshot store. */
+function terminalArchivZonenStart(op){
+  if(!['cat','head','tail','wget','send'].includes(op))return null;
+  const zonen=new Map();
+  for(const z of PROFIL.zonen||[])if(z&&/^ZO-\d{3,15}$/.test(z.id)){
+    if(zonen.has(z.id)){zonen.set(z.id,null);continue;}
+    zonen.set(z.id,INTEL.zoneAbhaengigkeit(z.id));
+  }
+  return {zonen,generation:karteArchivGeneration};
+}
+function terminalArchivZonenAntwort(start,ziele){
+  const ids=[...new Set(ziele.filter(z=>z.art==='zone').map(z=>z.id))];
+  if(!start||!ids.length)return {ok:true,deps:[]};
+  if(start.generation!==karteArchivGeneration||document.body.classList.contains('locked')||K5_FREMDSTAND)return {ok:false};
+  const deps=[];
+  for(const id of ids){
+    const heute=(PROFIL.zonen||[]).filter(z=>z&&z.id===id);
+    if(!start.zonen.has(id)&&!heute.length)continue; // existing legacy orphan rule
+    const alt=start.zonen.get(id);
+    if(!alt||heute.length!==1||INTEL.gesperrt(alt))return {ok:false};
+    const neu=INTEL.zoneAbhaengigkeit(id);
+    if(alt.t!==neu.t||alt.dossier!==neu.dossier)return {ok:false};
+    deps.push(alt);
+  }
+  return {ok:true,deps};
+}
+function terminalArchivAntwortGueltig(a){
+  const deps=a?.zonenMomente||[];
+  return !deps.length||(!document.body.classList.contains('locked')&&!K5_FREMDSTAND&&a.zonenGeneration===karteArchivGeneration&&deps.every(d=>{
+    const z=(PROFIL.zonen||[]).filter(x=>x&&x.id===d.id);
+    return z.length===1&&!INTEL.gesperrt(d)&&INTEL.zoneAbhaengigkeit(d.id).dossier===d.dossier;
+  }));
+}
+function terminalArchivAusgabeSchutz(a,alt){
+  return a?.zonenMomente?.length?{intel:a.zonenMomente}:alt;
+}
 async function terminalBruecke(op, parts, hidden, exportDaten) {
   if (op === 'ls' && Array.isArray(parts)) {
     /* Variante B (Plan 9.3): Namen gesperrter Archivobjekte erscheinen in keiner Listung; alle Verbraucher (ls, Tab, strenge
@@ -364,12 +403,16 @@ async function terminalBruecke(op, parts, hidden, exportDaten) {
   /* Vor UND nach dem asynchronen Lesezugriff prüfen: die Sperre könnte
      während einer laufenden Anfrage aktiviert worden sein. */
   if (terminalArchivZiele(op, parts).some(terminalArchivZielGesperrt)) return { error: 'Permission denied' };
+  const zonenStart=terminalArchivZonenStart(op);
   const antwort = await terminalBrueckeSenden(op === 'export-txt' ? {
     op: op, folder: exportDaten.ordner, kind: exportDaten.art, id: exportDaten.id, text: exportDaten.text,
     last: exportDaten.last || undefined
   } : { op: op, parts: parts, hidden: hidden });
-  if (terminalArchivZiele(op, parts, antwort).some(terminalArchivZielGesperrt)) return { error: 'Permission denied' };
-  return antwort;
+  const ziele=terminalArchivZiele(op,parts,antwort);
+  if (ziele.some(terminalArchivZielGesperrt)) return { error: 'Permission denied' };
+  const zonen=terminalArchivZonenAntwort(zonenStart,ziele);
+  if(!zonen.ok)return {error:'Permission denied'};
+  return zonen.deps.length?{...antwort,zonenMomente:zonen.deps,zonenGeneration:zonenStart.generation}:antwort;
 }
 /* ls über alle Seiten der Brücke (je 500 Einträge, nach Namen sortiert): kein stilles Abschneiden. Eine fehlerhafte
    Seitenfolge ergibt einen Fehler statt einer unvollständigen Liste. */
@@ -596,16 +639,21 @@ async function terminalDateiBefehl(befehl, arg, version) {
     terminalAusgabe(antwort.error === 'Datei oder Ordner nicht gefunden' ? nichtGefunden : befehl + ': ' + antwort.error);
     return 1;
   }
+  if(!terminalArchivAntwortGueltig(antwort)){terminalAusgabe(befehl+': Permission denied');return 1;}
   if (befehl === 'wget') {
     const daten = Uint8Array.from(atob(antwort.data), function (c) { return c.charCodeAt(0); });
     const bytes = daten.byteLength;
-    terminalAusgabe(terminalWgetProtokoll(antwort, pfad, wgetStart, bytes));
-    const fertig = await terminalTransfer(antwort.name, bytes, function () { return t.version === version; });
+    const schutz=terminalArchivAusgabeSchutz(antwort,null);
+    terminalAusgabe(terminalWgetProtokoll(antwort, pfad, wgetStart, bytes),schutz);
+    const fertig = await terminalTransfer(antwort.name, bytes, function () { return t.version === version&&terminalArchivAntwortGueltig(antwort); });
     if (t.version !== version) return 1;
     terminalTransferStop();
+    if(!fertig||!terminalArchivAntwortGueltig(antwort)){
+      terminalSchutzPruefen();terminalAusgabe('wget: Permission denied');return 1;
+    }
     terminalDownload(antwort, daten);
-    terminalAusgabe([fertig, 'Empfangen [' + bytes + '/' + bytes + '] · Download gestartet']);
-  } else terminalAusgabe(antwort.text, terminalArchivZiele(befehl, pfad, antwort).at(-1) || null);
+    terminalAusgabe([fertig, 'Empfangen [' + bytes + '/' + bytes + '] · Download gestartet'],schutz);
+  } else terminalAusgabe(antwort.text, terminalArchivAusgabeSchutz(antwort,terminalArchivZiele(befehl, pfad, antwort).at(-1) || null));
   return 0;
 }
 
@@ -2653,7 +2701,8 @@ async function terminalSendQuelle(pfad) {
     if (a.error && a.error !== 'Datei zu groß') return { fehler: 'bruecke', text: a.error };
     if (p.endeVerzeichnis) return fehlt;   /* Datei mit "/" (ENOTDIR) */
     /* Exportobjekte der Anwendung im Archiv (Lageblatt, Zone, Sichtung): Zuordnung und, soweit auflösbar, Bindung beim Start */
-    const deps = terminalArchivSendDeps(terminalArchivZiele('send', seg.slice(1), a));
+    if(!terminalArchivAntwortGueltig(a))return fehlt;
+    const deps = terminalArchivSendDeps(terminalArchivZiele('send', seg.slice(1), a)).concat(a.zonenMomente||[]);
     return { quelle: 'archiv', name: a.name, bytes: a.error ? Infinity : a.bytes, schutz: deps.length ? { deps: deps, bindung: deps.map(INTEL.bindung) } : undefined };
   }
   if (art === 'intel') {
@@ -3488,12 +3537,12 @@ async function terminalVaultListe(args) {
     terminalAusgabe(suchtext ? 'No indexed records matching query' : 'Index empty');
     return suchtext ? 1 : 0;
   }
-  terminalAusgabe(eintraege.map(function (gruppe) {
-    const p = gruppe[0];
-    return p.id + '  ' + (p.gesperrt ? '[LOCKED]' : p.name) +
-      (p.gesperrt ? '' : '  [RECORDS ' + gruppe.length + ']');
-  }));
-  terminalAusgabe('INDEX :: ' + eintraege.length + ' OBJECTS');
+  // Resolve names once more after the two asynchronous folder listings.
+  // Readable zone rows retain the relationship at the time of display.
+  const zeilen=eintraege.map(gruppe=>({gruppe,aktuell:terminalVaultZuordnung(gruppe[0].id)})).filter(x=>x.aktuell);
+  terminalAusgabe(zeilen.map(({gruppe,aktuell:p})=>p.id+'  '+(p.gesperrt?'[LOCKED]':p.name)+(p.gesperrt?'':'  [RECORDS '+gruppe.length+']')),
+    {jeEintrag:zeilen.map(({aktuell:p})=>p.art==='zone'&&!p.gesperrt?{intel:[INTEL.zoneAbhaengigkeit(p.id)]}:null)});
+  terminalAusgabe('INDEX :: ' + zeilen.length + ' OBJECTS');
   return 0;
 }
 function terminalVaultAufloesen(text) {
@@ -3552,7 +3601,7 @@ async function terminalVaultOeffnen(args, sudo = false) {
   }
   /* Die Daten könnten während der Anfrage erneut gesperrt worden sein. */
   const jetzt = terminalVaultObjekte().find(function (x) { return x.id === rec.id; });
-  if (!jetzt || jetzt.gesperrt) { terminalAusgabe('VAULT: access revoked'); return 1; }
+  if (!jetzt || jetzt.gesperrt || !terminalArchivAntwortGueltig(antwort)) { terminalAusgabe('VAULT: access revoked'); return 1; }
   const vermerk = (PROFIL.exporte || {})[rec.art + ':' + rec.id + ':' + rec.ordner];
   const registriert = !!(vermerk && vermerk.name === rec.dateiname && vermerk.sha);
   const istHash = await terminalVaultHash(antwort.text);
@@ -3563,7 +3612,7 @@ async function terminalVaultOeffnen(args, sudo = false) {
     !sollHash ? 'VERIFIED' : sollHash === istHash ? 'VERIFIED / CURRENT' : 'VERIFIED / OUTDATED';
   /* Ausschließlich fiktive Datenbanksemantik in der Oberfläche, kein Transferprotokoll oder Dateisystempfad. */
   const zuletzt = terminalVaultObjekte().find(function (x) { return x.id === rec.id; });
-  if (!zuletzt || zuletzt.gesperrt) { terminalAusgabe('VAULT: access revoked'); return 1; }
+  if (!zuletzt || zuletzt.gesperrt || TERMINAL_ZUSTAND.version!==version || !terminalArchivAntwortGueltig(antwort)) { terminalAusgabe('VAULT: access revoked'); return 1; }
   terminalAusgabe([
     'VAULT :: RECORD ACCESS',
     'OBJECT     ' + zuletzt.id + ' · ' + zuletzt.name,
@@ -3573,7 +3622,7 @@ async function terminalVaultOeffnen(args, sudo = false) {
     antwort.text.replace(/\n$/, ''),
     '────────────────────────────────────────',
     'VAULT :: END OF RECORD'
-  ].join('\n'), { art: rec.art, id: rec.id });
+  ].join('\n'), terminalArchivAusgabeSchutz(antwort,{ art: rec.art, id: rec.id }));
   return 0;
 }
 

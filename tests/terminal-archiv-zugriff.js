@@ -154,6 +154,60 @@ const { APP } = require('./_pfad');
       assert.match(await cmd('cat ' + pfad(datei)), new RegExp(token), art + ' nach Lösen der Verknüpfung wieder lesbar');
     }
 
+    /* 3b K5e: at read time capture current zone origin, including alias.
+       Existing external bytes are unchanged; no claim about creation time. */
+    const zoneDatei='dokumente/zone-'+z.zone+'.txt';
+    alias.set('dokumente/zone~1.txt',zoneDatei);
+    await p.evaluate(({id,d})=>{
+      dispatch({type:'DOSSIER_ENTSPERREN',id:d});
+      dispatch({type:'OZONE_GEAENDERT',id,dossier:d});
+    },{id:z.zone,d:z.frei});
+    await cmd('cat '+pfad('dokumente/zone~1.txt'));
+    await cmd('open export '+z.zone);
+    assert.match(await speicher(),/TOKEN_ZONE_WECHSEL/);
+    await p.evaluate(({id,d})=>{
+      dispatch({type:'OZONE_GEAENDERT',id,dossier:null});
+      dispatch({type:'DOSSIER_SPERREN',id:d});
+    },{id:z.zone,d:z.frei});
+    // Earlier free-zone outputs from section 3 may remain. Specifically
+    // verify the rows bound to the subsequently locked dossier are gone.
+    assert.equal(await p.evaluate(d=>TERMINAL_ZUSTAND.ausgabeMeta.some(m=>m?.intel?.some(x=>x.art==='zone'&&x.dossier===d)),z.frei),false);
+    assert.match(await cmd('cat '+pfad(zoneDatei)),/TOKEN_ZONE_WECHSEL/,'current unbound archive remains readable');
+    // Real bridge wrapper with a controlled pending local response.
+    const race=await p.evaluate(async ({id,d,datei})=>{
+      dispatch({type:'DOSSIER_ENTSPERREN',id:d});
+      dispatch({type:'OZONE_GEAENDERT',id,dossier:d});
+      const orig=terminalBrueckeSenden;let release;
+      terminalBrueckeSenden=()=>new Promise(ok=>{release=ok;});
+      try{
+        const lauf=terminalBruecke('cat',['dokumente','zone~1.txt'],false);
+        if(!release)throw Error('bridge not called');
+        dispatch({type:'OZONE_GEAENDERT',id,dossier:null});
+        dispatch({type:'DOSSIER_SPERREN',id:d});
+        release({file:datei.split('/').at(-1),text:'K5e pending alias'});
+        return await lauf;
+      }finally{terminalBrueckeSenden=orig;}
+    },{id:z.zone,d:z.frei,datei:zoneDatei});
+    assert.deepEqual(race,{error:'Permission denied'});
+    // Revoke between the bridge response and a simulated local download.
+    const download=await p.evaluate(async ({id,d,datei})=>{
+      dispatch({type:'DOSSIER_ENTSPERREN',id:d});
+      dispatch({type:'OZONE_GEAENDERT',id,dossier:d});
+      const transfer=terminalTransfer,save=terminalDownload;let saved=0,continued=null;
+      terminalDownload=()=>{saved++;};
+      terminalTransfer=async(name,bytes,weiter)=>{
+        dispatch({type:'OZONE_GEAENDERT',id,dossier:null});
+        dispatch({type:'DOSSIER_SPERREN',id:d});
+        continued=weiter();return continued?'complete':null;
+      };
+      try{
+        const status=await terminalDateiBefehl('wget','/'+TERMINAL_DB+'/'+datei,TERMINAL_ZUSTAND.version);
+        return {status,saved,continued};
+      }finally{terminalTransfer=transfer;terminalDownload=save;}
+    },{id:z.zone,d:z.frei,datei:zoneDatei});
+    assert.deepEqual(download,{status:1,saved:0,continued:false});
+    assert.match(await cmd('cat '+pfad('ops/unrelated.txt')),/TOKEN_NEUTRAL/);
+
     /* 4 ls und Tab: Einträge jenseits der ersten Seite */
     for (let i = 0; i < 520; i++) put('ops/aaa-' + String(i).padStart(4, '0') + '.txt', '');
     put('ops/zzz-spaet.txt', 'TOKEN_SPAET\n');
