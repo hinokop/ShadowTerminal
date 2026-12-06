@@ -480,6 +480,12 @@ function terminalSchutzFiltern(zeile, meta, sicht) {
   return { zeile: rein.join('\n'), meta: neu };
 }
 /* Nach jeder Zustandsänderung (index.html, dispatch) */
+// Separate generation for closing/reopening the console without resetting the shell.
+let TERMINAL_BILD_GENERATION=0;
+function terminalBildWiderrufen(){
+  TERMINAL_BILD_GENERATION++;
+  if(terminalSchutzBereinigen())terminalAusgabe([]);
+}
 function terminalSchutzPruefen() { terminalSperrstandPruefen(); terminalPppSchutzBereinigen(); terminalTabSchutzPruefen(); if (terminalSchutzBereinigen()) terminalAusgabe([]); }
 /* Name am Zeilenende einer ls-Ausgabe (kurz: ganze Zeile; lang: letztes Feld nach zwei oder mehr Leerzeichen), ohne Ordnerzeichen und
    ohne Pfad: Dateioperanden erscheinen so, wie sie eingegeben wurden (absolut, relativ, mit ./ oder ../), geprüft wird der Basisname.
@@ -708,7 +714,7 @@ const TERMINAL_ANBIETER = {
     name: 'intel', schreibFehler: 'EROFS',
     stat: async function (seg) { return INTEL.stat(seg.slice(1)); },
     readdir: async function (seg) { return INTEL.readdir(seg.slice(1)); },
-    readFile: async function (seg) { return INTEL.readFile(seg.slice(1)); },
+    readFile: async function (seg) { return INTEL.readFileAsync(seg.slice(1)); },
     readlink: async function (seg) { return INTEL.readlink(seg.slice(1)); }
   },
   archiv: {
@@ -1220,7 +1226,7 @@ async function terminalBefehlLs(ctx) {
   };
   const zeile = function (name, dir, e, adapter) {
     if (opt.format !== 'l' || adapter === 'virtuell' || !e) return marke(name, dir, e && e.link && opt.format !== 'l');
-    return modus(adapter, dir, e) + '  ' + (opt.h ? terminalLsGroesse(e.bytes) : String(e.bytes)).padStart(8) + '  ' + fmtZ(e.mtime * 1000) + '  ' + marke(name, dir) + (e.link ? ' -> ' + e.ziel : '');
+    return modus(adapter, dir, e) + '  ' + (e.bytes===null?'-':opt.h ? terminalLsGroesse(e.bytes) : String(e.bytes)).padStart(8) + '  ' + fmtZ(e.mtime * 1000) + '  ' + marke(name, dir) + (e.link ? ' -> ' + e.ziel : '');
   };
   /* Schutzmetadaten je Ausgabezeile für /intel (E4): eine spätere Sperre entfernt genau die betroffenen Zeilen aus dem Scrollback */
   const schutz = [];
@@ -4692,6 +4698,7 @@ function terminalKonsoleOeffnen() {
 }
 function terminalKonsoleSchliessen(fokus = true) {
   if (!TERMINAL_ZUSTAND.offen) return;
+  if(PROFIL.v===3)terminalBildWiderrufen();
   if (TERMINAL_ZUSTAND.sudo) terminalKetteAbbrechen(130); /* Schließen verwirft Kennwort und offenen Auftrag */
   TERMINAL_ZUSTAND.offen = false;
   $('profil-terminal').hidden = true;

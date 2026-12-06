@@ -55,6 +55,7 @@ const INTEL = (function () {
   function dossierGesperrtId(id) { return (PROFIL.gesperrt || []).includes(id); }
   function gesperrt(dep) {
     if (!dep) return false;
+    if(dep.art==='bildstand')return !bildStandAktuell(dep);
     if (dep.art === 'dossier') return dossierGesperrtId(dep.id);
     if (dep.art === 'sichtung') return dossierGesperrtId(dep.dossier);
     if (dep.art === 'pin') { const p = (PROFIL.pins || []).find(function (x) { return x.id === dep.id; }); return !!p && pinGesperrt(p); }
@@ -144,7 +145,53 @@ const INTEL = (function () {
     });
     return tabelle(['DIR', 'ID', 'RELATION', 'RATING', 'NAME'], z);
   }
+  // No payload access in stat/readdir or the legacy synchronous API.
+  // v3 metadata is ephemeral and inherits the session and binding revision.
+  function bildStandAktuell(d){
+    try{return typeof bildUiFreigabe==='function'&&bildUiFreigabe({art:'portrait',id:d.id})&&
+      d.revision===BILD_UI_REVISION&&d.version===TERMINAL_ZUSTAND.version&&d.konsole===TERMINAL_BILD_GENERATION;}
+    catch(e){return false;}
+  }
+  function bildStand(id){
+    return {art:'bildstand',id,revision:BILD_UI_REVISION,version:TERMINAL_ZUSTAND.version,konsole:TERMINAL_BILD_GENERATION};
+  }
+  function bildDatei(r){
+    const k=r.kanonisch;
+    return PROFIL.v===3&&k.length===4&&k[0]==='dossiers'&&k[3]==='images';
+  }
+  async function bilderV3(id){
+    const stand=bildStand(id),gate=()=>bildStandAktuell(stand);
+    if(!gate())return {fehler:'Permission denied'};
+    const own=(o,k)=>o&&Object.prototype.hasOwnProperty.call(o,k);
+    const liste=own(PROFIL.galerie,id)?PROFIL.galerie[id]:[];
+    if(!Array.isArray(liste))return {fehler:'EIO'};
+    const auftraege=[];
+    if(own(PROFIL.bilder,id))auftraege.push({bindung:{art:'portrait',id},kennung:'portrait',zeit:'-',text:'-'});
+    for(const f of liste){
+      if(!f||typeof f.id!=='string')return {fehler:'EIO'};
+      auftraege.push({bindung:{art:'galerie',id,foto:f.id},kennung:f.id,zeit:zeit(f.t),text:f.text||'-'});
+    }
+    const zeilen=[];
+    const quelle=PROFIL_BILD_AUFLOESUNG.idbQuelle(window.indexedDB);
+    const control=PROFIL_BILD_AUFLOESUNG.erstellen({freigabe:gate,bindungLesen:bildUiBindung,quelle});
+    try{
+      for(const a of auftraege){
+        if(!gate())return {fehler:'Permission denied'};
+        let groesse;
+        const slot={};
+        const x=await control.anfordern(slot,a.bindung,{modus:'bytes',setzen:v=>{groesse=v;},leeren:()=>{groesse=undefined;}});
+        if(!gate())return {fehler:'Permission denied'};
+        if(!x.ok||groesse===undefined)return {fehler:'EIO'};
+        zeilen.push({spalten:[a.kennung,groesse,a.zeit,a.text],deps:[]});
+        control.entfernen(slot);
+      }
+      if(!gate())return {fehler:'Permission denied'};
+      const x=tabelle(['ID','BYTES','TAKEN','CAPTION'],zeilen);
+      return {text:typeof sperreText==='function'?String(sperreText(x.text)):x.text,deps:[dep.dossier(id),stand],zeilenDeps:x.zeilenDeps};
+    }finally{control.widerrufen();}
+  }
   function bilder(e) {
+    if(PROFIL.v===3)return {text:'',fehler:'EAGAIN'};
     const groesse = function (b) { const m = /^data:[^,]*;base64,(.*)$/.exec(String(b || '')); return m ? Math.floor(m[1].length * 3 / 4) - (m[1].endsWith('==') ? 2 : m[1].endsWith('=') ? 1 : 0) : '-'; };
     const z = (PROFIL.galerie && PROFIL.galerie[e.id] || []).map(function (f) { return { spalten: [f.id, groesse(f.bild), zeit(f.t), f.text || '-'], deps: [] }; });
     if (PROFIL.bilder && PROFIL.bilder[e.id]) z.unshift({ spalten: ['portrait', groesse(PROFIL.bilder[e.id]), '-', '-'], deps: [] });
@@ -312,6 +359,7 @@ const INTEL = (function () {
   function anzeige(e) {
     const x = { name: e.name, dir: e.art === 'dir', mtime: Math.floor(e.mtime / 1000), deps: e.deps };
     if (e.art === 'link') { x.link = true; x.ziel = '/intel/' + e.ziel.join('/'); x.zielDir = true; x.bytes = x.ziel.length; }
+    else if(PROFIL.v===3&&e.name==='images'&&e.art==='file')x.bytes=null; // unknown without asynchronous payload read
     else x.bytes = e.art === 'dir' ? 4096 : bytes(rendern(e).text);
     return x;
   }
@@ -376,10 +424,19 @@ const INTEL = (function () {
       const k = kinder(r.kanonisch) || [];
       return { eintraege: k.filter(function (e) { return !e.deps.some(gesperrt); }).map(anzeige), kanonisch: ['intel'].concat(r.kanonisch), deps: r.eintrag.deps };
     },
+    // Only the asynchronous file-provider boundary resolves v3 image metadata.
+    readFileAsync: async function(rel){
+      const r=aufloesen(rel,true);
+      if(r.fehler)return f(r);
+      if(r.eintrag.art!=='file')return {fehler:'EISDIR'};
+      if(bildDatei(r))return bilderV3(r.kanonisch[2]);
+      return this.readFile(rel);
+    },
     readFile: function (rel) {
       const r = aufloesen(rel, true);
       if (r.fehler) return f(r);
       if (r.eintrag.art !== 'file') return { fehler: 'EISDIR' };
+      if(bildDatei(r))return {fehler:'Operation not supported'};
       const x = rendern(r.eintrag);
       /* Prüfung unmittelbar vor der Rückgabe (die Sperre kann sich während eines Befehls ändern) */
       if (r.eintrag.deps.some(gesperrt)) return { fehler: 'Permission denied' };
@@ -393,6 +450,9 @@ const INTEL = (function () {
       const pfad = [], r = aufloesen(rel, true, 0, pfad);
       if (r.fehler) return f(r);
       if (r.eintrag.art !== 'file') return { fehler: 'EISDIR' };
+      // Ephemeral image generation dependencies must never become
+      // persistent export provenance. Explicitly refuse until S2c.
+      if(bildDatei(r))return {fehler:'Operation not supported'};
       const x = rendern(r.eintrag), k = r.kanonisch, eingebettet = [];
       if (k[0] === 'geospatial' && k[1] === 'sightings' && k[4] === 'record' && typeof sichtungPin === 'function') {
         const si = sichtungen(k[2]).find(function (y) { return y.id === k[3]; }), p = si && sichtungPin(si, k[2]);

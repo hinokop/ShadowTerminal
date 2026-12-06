@@ -2127,7 +2127,7 @@ function bildUiBindung(b){
   return {ref,revision:BILD_UI_REVISION};
 }
 function bildUiWiderrufen(bereich){
-  if(!bereich)BILD_UI_REVISION++;
+  if(!bereich){BILD_UI_REVISION++;if(typeof terminalBildWiderrufen==='function')terminalBildWiderrufen();}
   for(const [el,b] of BILD_UI_SLOTS){
     if(bereich&&b.bereich!==bereich)continue;
     BILD_UI_SLOTS.delete(el);
