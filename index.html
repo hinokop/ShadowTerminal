@@ -818,6 +818,7 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 <script src="profil-bild-idb.js"></script>
 <script src="profil-bild-aufloesung.js"></script>
 <script src="profil-bild-schreiben.js"></script>
+<script src="profil-bild-aktion.js"></script>
 <script src="profil-bild-koordinator.js"></script>
 <script src="profil-bild-start.js"></script>
 <script src="karte-geometrie-entwurf.js"></script>
@@ -1128,6 +1129,7 @@ const Store = (function () {
     /* Jeder Aufruf versucht es erneut: nach vollem Speicher erholt sich das Sichern, sobald wieder Platz ist. Ergebnis: true = geschrieben.
        Ist das Speichern gesperrt (Sicherung oder Überführung gescheitert, siehe sperren), bleibt der gespeicherte Stand unberührt. */
     save: function (state) {
+      if (typeof PROFIL!=='undefined'&&PROFIL.v===3)return false; // v3 requires a confirmed pair transaction
       if (!Store.schreibenErlaubt()) return false;
       try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); lastSaved = new Date(); ok = true; return true; }
       catch (e) { ok = false; return false; }
@@ -1344,6 +1346,7 @@ function profilSpiegeln(zustand, profil) {
   }
 }
 function profilSpeichern() {
+  if(PROFIL.v===3)return false; // never bypass v3 pair transaction
   if(!K5_SCHREIBZUGRIFF.schreibbar||(PROFIL.v===2&&!K5_SCHREIBZUGRIFF.exklusiv))return false;
   profilSpiegeln(STATE,PROFIL);
   /* Phase 5c1b (Review #111): Solange der Zustand nicht geprüft gespeichert ist, wird das Profil nicht fortgeschrieben (Aufschub); ist die
@@ -3370,6 +3373,20 @@ function k5ProtokollEintrag(st,pr,e,typ){
     if(!kartenProtokollErfassen(log,e,typ,pr))throw Error('Kartenprotokoll');
   }
 }
+// Detached v3 planning uses the existing application log and mirror
+// contracts. The live v3 loader and centralized writer are not enabled yet.
+function bildAktionsplanV3(vor,action,zeit=nowIso()){
+  return PROFIL_BILD_AKTION.vorbereiten(vor,action,{
+    zeit,
+    ziel:(typ,id)=>{
+      if(typ==='LEGENDE_BILD'){const L=legende(id);return L?{id:L.id,name:L.name,bezeichnung:L.bezeichnung}:null;}
+      const e=entitaet(id);
+      return e&&!dossierGesperrt(e)&&dossierRechercheBestand().some(x=>x.id===id)?{id:e.id,name:e.name}:null;
+    },
+    protokoll:k5ProtokollEintrag,spiegeln:profilSpiegeln,
+    validieren:(st,pr)=>isValidState(st)&&pr.v===3&&pr.idv===2&&Array.isArray(pr.eigene)&&Array.isArray(pr.eigeneKanten)
+  });
+}
 function k5ZoneAktion(action,opt){
   let vor,st,pr,e,ergebnis;
   const karte={auswahl:VIEW.karte.auswahl};
@@ -3431,6 +3448,7 @@ function k5Reset(){
   return {ok:true,status:r.status};
 }
 function dispatch(action, opt) {
+  if(PROFIL.v===3)return {ok:false,grund:'Produktive v3-Aktionsgrenze noch nicht freigegeben'};
   // An ordinary action must not mutate live state while its writes are
   // disabled in the asynchronous lease handover.
   if(K5_SCHREIBZUGRIFF.modus==='wechsel'){const grund='Schreibzugriff wird gewechselt. Aktion bitte erneut ausführen';meldung(grund+'.');return {ok:false,grund};}

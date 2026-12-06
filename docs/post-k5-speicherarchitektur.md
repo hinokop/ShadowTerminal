@@ -255,3 +255,16 @@ S2b-2b auf `9957c9a`: [Standard 47672438265](https://github.com/hinokop/ShadowTe
 - Neue Chromium-IDB-Regression in beiden Auswahlen: Einzel-/Batchstaging, fehlende/ungebundene Payload, Austausch, Metadaten/Entfernung ohne Payloadread, Wiederbindung, Quotenfehler mit Rücknahme, Widerruf, erhaltene Alt-Payloads, Batchabbruch bei korruptem Bestand und verweigerte Inventarinitialisierung. Simulierter LocalStorage-Adapter für Quotenfehler, tatsächliche IDB; kein lokaler Lauf, keine Geräteausfallmessung.
 
 **Nächstes Gate:** S2b-3b detached Bildaktionsplanung für Dossier-/Identitätsbilder und Galerie (inkl. Log/Sequenz), anschließende zentrale Schreib- und Publikationsgrenze. Dossieranlage/-löschung, allgemeine v3-Schreibpfade, Export und Windows-Abnahme bleiben offen. Keine produktive Migration, keine Löschung, kein Merge.
+
+
+## 19. S2b-3b – detached Bildaktionsplanung
+
+S2b-3a auf `80415a8`: [Standard 47675478546](https://github.com/hinokop/ShadowTerminal/actions/runs/47675478546) 177/177, [Geospatial 47675478551](https://github.com/hinokop/ShadowTerminal/actions/runs/47675478551) 59/59; tatsächliche Joblogs geprüft.
+
+- `profil-bild-aktion.js`: reine Vorbereitung von DOSSIER_BILD, LEGENDE_BILD, DOSSIER_FOTO_HINZU und DOSSIER_FOTO_ENTFERNT aus exakten detached v3-Rohtexten, expliziter Ziel-/Zeit-/Validierungsgrenze, Referenzen statt Bildrohtexte, getrennte neue Datensätze. Beibehaltung der bisherigen deutschen Logdetails, KB-Näherung, Galeriezeit/-beschriftung, 60er-Grenze und Kennungsvergabe. Mehrdeutige/ungültige Galeriekennungen und gesperrte Ziele verweigert; Entfernung löst nur Bindungen. Kein Live- oder Speicherzugriff im Planer.
+- `bildAktionsplanV3` verwendet die tatsächlichen Anwendungshilfen für Zielauflösung, K5-Protokollzähler, Logbegrenzung und Profilspiegelung. Semantische Validierung ist weiterhin nur eine Teilgrenze; tatsächlicher Live-/Rohstand und vollständige Profilsemantik sind vor späterer Freigabe vom zentralen Aufrufer zu bestätigen.
+- `ausfuehren` koppelt den vorbereiteten Plan an den S2b-3a-Schreiber. Publikation nur nach dessen Erfolg, exaktem Zielpaar und erneuter synchroner Freigabe. Der Aufrufer muss über alle awaits den Live-Ausgangsstand und Autorisierung prüfen sowie sämtliche anderen Schreiber serialisieren; bestätigte Speicherung mit gescheiterter Publikation führt zur Sperrdiagnose, keine eigenmächtige Rückschreibung. Noch keine produktive Instanz.
+- Zusätzliche Fail-closed-Grenzen: v3 darf vor vollständiger Integration weder durch normalen dispatch noch durch Store.save/profilSpeichern geschrieben werden. v1/v2 unverändert. Keine Freigabe des v3-Loaders oder einer Migration.
+- Isolierte Node-Regression in beiden Auswahlen: Austausch, Identität, Galerie-ID/-Grenzen, Entfernung, gesperrtes Ziel, Logsequenz, unveränderte Ausgangsrohtexte, exakte Publikationsgrenze. Testprotokoll-Callback simuliert Anwendungslog; noch keine echte App-/IDB-End-to-End-Aktionsabnahme. Kein lokaler Lauf.
+
+**Nächstes Gate:** S2b-3c zentrale Live-Schreib-/Publikationsserialisierung unter exklusiver Lease, echte App-Aktionsregression und übrige Mutationspfade (Dossieranlage/-löschung, allgemeine v3-Metadaten). Anschließend S2c Export/Import und produktive Migration erst nach vollständiger Integration. Kein Merge oder physische Löschung.
