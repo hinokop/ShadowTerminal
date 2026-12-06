@@ -1166,7 +1166,7 @@ const Store = (function () {
     /* Speichern des Zustands für diese Sitzung aussetzen; der gespeicherte Stand bleibt, wie er ist */
     sperrgrund: null, sperrzusatz: null,
     /* Der erste Grund bleibt maßgeblich. zusatz: abweichender Hinweis zum Stand des gespeicherten Zustands (Vorgabe: unverändert). */
-    sperren: function (grund, zusatz) { if (!Store.sperrgrund) { Store.sperrgrund = grund; Store.sperrzusatz = zusatz || null; } ok = false; try{if(APP_BEREIT&&PROFIL.v===3)bildUiWiderrufen();}catch(e){} }
+    sperren: function (grund, zusatz) { if (!Store.sperrgrund) { Store.sperrgrund = grund; Store.sperrzusatz = zusatz || null; } ok = false; try{if(APP_BEREIT&&PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}}catch(e){} }
   };
 })();
 
@@ -3048,7 +3048,7 @@ let K5_FREMDSTAND = false, K5_FREMDSPERRE = false;
 window.addEventListener('storage',function(ev){
   if(ev.storageArea!==window.localStorage||!(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===STORAGE_KEY+'.bildmigration'))return;
   K5_FREMDSTAND=true; // stale editor/commit baseline even in shared v1
-  if(PROFIL.v===3)bildUiWiderrufen();
+  if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
   let fremdProfil=false;
   if(ev.key===PROFIL_KEY){
     try{fremdProfil=ev.newValue===null||JSON.parse(ev.newValue)?.v!==1;}catch(e){fremdProfil=true;}
@@ -3374,7 +3374,7 @@ function k5ProtokollEintrag(st,pr,e,typ){
   }
 }
 // Detached v3 planning uses the existing application log and mirror
-// contracts. The live v3 loader and centralized writer are not enabled yet.
+// contracts. The live v3 loader remains disabled.
 function bildAktionsplanV3(vor,action,zeit=nowIso()){
   return PROFIL_BILD_AKTION.vorbereiten(vor,action,{
     zeit,
@@ -3386,6 +3386,79 @@ function bildAktionsplanV3(vor,action,zeit=nowIso()){
     protokoll:k5ProtokollEintrag,spiegeln:profilSpiegeln,
     validieren:(st,pr)=>isValidState(st)&&pr.v===3&&pr.idv===2&&Array.isArray(pr.eigene)&&Array.isArray(pr.eigeneKanten)
   });
+}
+// Single in-session writer for the admitted v3 image actions.
+// Other v3 dispatch and legacy persistence routes remain closed.
+let BILD_SCHREIBER=null,BILD_SCHREIB_AKTIV=false,BILD_SCHREIB_EPOCHE=0;
+function bildSchreibWiderrufen(){
+  BILD_SCHREIB_EPOCHE++;
+  if(BILD_SCHREIBER)BILD_SCHREIBER.widerrufen();
+  BILD_SCHREIBER=null;
+}
+function bildSchreibFreigabe(){
+  try{return PROFIL.v===3&&APP_BEREIT&&!!STATE&&!document.body.classList.contains('locked')&&!Zugang.beendet()&&
+    K5_SCHREIBZUGRIFF.exklusiv&&Store.schreibenErlaubt()&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
+    localStorage.getItem(STORAGE_KEY+'.bildmigration')===null&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;}
+  catch(e){return false;}
+}
+function bildSchreibPaar(){
+  return {zustand:JSON.stringify(STATE),profil:dossierProfilText()};
+}
+function bildSchreibRohGleich(p){
+  return localStorage.getItem(STORAGE_KEY)===p.zustand&&localStorage.getItem(PROFIL_KEY)===p.profil;
+}
+function bildSchreibValidieren(st,pr){
+  return isValidState(st)&&pr.v===3&&pr.idv===2&&Array.isArray(pr.eigene)&&Array.isArray(pr.eigeneKanten)&&
+    !!pr.bilder&&!!pr.galerie&&Array.isArray(pr.gesperrt)&&!!pr.seq;
+}
+async function bildAktionV3(action){
+  if(BILD_SCHREIB_AKTIV)return {ok:false,grund:'Bildspeicherung läuft; Aktion erneut ausführen'};
+  if(!bildSchreibFreigabe())return {ok:false,grund:'Bildschreibzugriff nicht bestätigt'};
+  BILD_SCHREIB_AKTIV=true;
+  const epoche=BILD_SCHREIB_EPOCHE,revision=BILD_UI_REVISION;
+  const freigabe=()=>epoche===BILD_SCHREIB_EPOCHE&&bildSchreibFreigabe();
+  let vor;
+  try{
+    vor=bildSchreibPaar();
+    if(!bildSchreibRohGleich(vor))return k5Schreibfehler('Bild-Ausgangsstand nicht bestätigt',true);
+    const a={type:action.type,id:action.id,bild:action.bild,foto:action.foto,text:action.text};
+    const ziel=()=>bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
+    const aktuell=()=>{
+      const live=bildSchreibPaar();
+      return freigabe()&&revision===BILD_UI_REVISION&&ziel()&&live.zustand===vor.zustand&&live.profil===vor.profil;
+    };
+    if(!aktuell())return {ok:false,grund:'Bildziel nicht freigegeben'};
+    const plan=bildAktionsplanV3(vor,a);
+    if(!plan.ok||plan.status==='unveraendert')return plan;
+    if(!BILD_SCHREIBER){
+      const w=await PROFIL_BILD_SCHREIBEN.erstellen(localStorage,indexedDB,{vor,freigabe,validieren:bildSchreibValidieren});
+      if(!w.ok)return k5Schreibfehler(w.grund,!!w.sperren);
+      if(!aktuell()){w.widerrufen();return {ok:false,grund:'Bildauftrag widerrufen'};}
+      BILD_SCHREIBER=w;
+    }
+    const result=await PROFIL_BILD_AKTION.ausfuehren(BILD_SCHREIBER,vor,plan,{aktuell,publizieren:neu=>{
+      if(!aktuell()||!bildSchreibRohGleich(neu))return false;
+      const st=JSON.parse(neu.zustand),pr=JSON.parse(neu.profil);
+      // Preserve unrelated live aliases and only publish planned fields.
+      PROFIL.bilder=pr.bilder;PROFIL.galerie=pr.galerie;
+      STATE.seq.log=st.seq.log;STATE.log=st.log;profilSpiegeln(STATE,PROFIL);
+      const live=bildSchreibPaar();
+      if(live.zustand!==neu.zustand||live.profil!==neu.profil)return false;
+      Store.geometrieBestaetigt();
+      return true;
+    }});
+    if(!result.ok){
+      if(result.sperren){bildSchreibWiderrufen();return {...k5Schreibfehler(result.grund,true),gespeichert:!!result.gespeichert};}
+      return result;
+    }
+    // A successful publication invalidates all prior image bindings,
+    // but does not discard the verified current writer inventory.
+    bildUiWiderrufen();
+    if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
+    if(freigabe())render();
+    return result;
+  }catch(e){bildSchreibWiderrufen();return k5Schreibfehler('Bildschreibausgang nicht bestätigt',true);}
+  finally{BILD_SCHREIB_AKTIV=false;}
 }
 function k5ZoneAktion(action,opt){
   let vor,st,pr,e,ergebnis;
@@ -3448,7 +3521,10 @@ function k5Reset(){
   return {ok:true,status:r.status};
 }
 function dispatch(action, opt) {
-  if(PROFIL.v===3)return {ok:false,grund:'Produktive v3-Aktionsgrenze noch nicht freigegeben'};
+  if(PROFIL.v===3){
+    if(PROFIL_BILD_AKTION.TYPEN.includes(action?.type))return bildAktionV3(action);
+    return {ok:false,grund:'Produktive v3-Aktionsgrenze noch nicht freigegeben'};
+  }
   // An ordinary action must not mutate live state while its writes are
   // disabled in the asynchronous lease handover.
   if(K5_SCHREIBZUGRIFF.modus==='wechsel'){const grund='Schreibzugriff wird gewechselt. Aktion bitte erneut ausführen';meldung(grund+'.');return {ok:false,grund};}
@@ -3773,7 +3849,11 @@ function bildWaehler(id, onBild) {
     onchange: function (ev) {
       const f = ev.target.files && ev.target.files[0];
       if (!f) return;
-      bildAusDatei(f, onBild, function (grund) { meldung('Lichtbild nicht übernommen: ' + grund); });
+      const v3=PROFIL.v===3,epoche=v3?BILD_SCHREIB_EPOCHE:null,revision=v3?BILD_UI_REVISION:null,el=ev.target;
+      bildAusDatei(f, function(b){
+        if(v3&&(!bildSchreibFreigabe()||epoche!==BILD_SCHREIB_EPOCHE||revision!==BILD_UI_REVISION||!el.isConnected))return;
+        onBild(b);
+      }, function (grund) { meldung('Lichtbild nicht übernommen: ' + grund); });
     } });
 }
 function dossierBearbeiten(e) {
@@ -4368,9 +4448,22 @@ function galerieBlock(e) {
     const dateien = Array.prototype.slice.call(ev.target.files || []);
     ev.target.value = '';
     const text = $('gal-text') ? $('gal-text').value : '';
+    const v3=PROFIL.v===3,epoche=v3?BILD_SCHREIB_EPOCHE:null;
+    let revision=v3?BILD_UI_REVISION:null;
+    const aktuell=()=>!v3||(bildSchreibFreigabe()&&epoche===BILD_SCHREIB_EPOCHE&&revision===BILD_UI_REVISION&&bildUiFreigabe({art:'portrait',id:e.id}));
     const weiter = function (i) {
+      if(!aktuell())return;
       if (i >= dateien.length) { delete VIEW.draft[key]; return; }
-      bildAusDatei(dateien[i], function (b) { dispatch({ type: 'DOSSIER_FOTO_HINZU', id: e.id, bild: b, text: text }); weiter(i + 1); },
+      bildAusDatei(dateien[i], function (b) {
+        if(!aktuell())return;
+        const r=dispatch({ type: 'DOSSIER_FOTO_HINZU', id: e.id, bild: b, text: text });
+        if(!v3){weiter(i+1);return;}
+        Promise.resolve(r).then(x=>{
+          if(!x?.ok){if(x?.grund)meldung(x.grund);return;}
+          if(BILD_UI_REVISION!==revision+1)return;
+          revision=BILD_UI_REVISION;weiter(i+1);
+        });
+      },
         function (grund) { meldung('Aufnahme nicht übernommen: ' + grund); weiter(i + 1); }, { gross: true });
     };
     weiter(0);
@@ -4969,7 +5062,7 @@ const Zugang = (function () {
     if (!APP_BEREIT || document.body.classList.contains('locked')) return;
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
     document.body.classList.add('locked');
-    if(PROFIL.v===3)bildUiWiderrufen();
+    if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
     if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
     if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
     if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen();
@@ -5069,7 +5162,7 @@ const Zugang = (function () {
   function beenden() {
     if (beendet || !APP_BEREIT) return;
     beendet = true;
-    if(PROFIL.v===3)bildUiWiderrufen();
+    if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
     clearTimeout(seqTimer);
     autosaveAlle();
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });

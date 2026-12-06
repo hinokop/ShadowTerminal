@@ -268,3 +268,16 @@ S2b-3a auf `80415a8`: [Standard 47675478546](https://github.com/hinokop/ShadowTe
 - Isolierte Node-Regression in beiden Auswahlen: Austausch, Identität, Galerie-ID/-Grenzen, Entfernung, gesperrtes Ziel, Logsequenz, unveränderte Ausgangsrohtexte, exakte Publikationsgrenze. Testprotokoll-Callback simuliert Anwendungslog; noch keine echte App-/IDB-End-to-End-Aktionsabnahme. Kein lokaler Lauf.
 
 **Nächstes Gate:** S2b-3c zentrale Live-Schreib-/Publikationsserialisierung unter exklusiver Lease, echte App-Aktionsregression und übrige Mutationspfade (Dossieranlage/-löschung, allgemeine v3-Metadaten). Anschließend S2c Export/Import und produktive Migration erst nach vollständiger Integration. Kein Merge oder physische Löschung.
+
+
+## 20. S2b-3c – begrenzte Live-Bildaktionsgrenze
+
+S2b-3b auf `e200d62`: [Standard 47678402986](https://github.com/hinokop/ShadowTerminal/actions/runs/47678402986) 178/178, [Geospatial 47678402976](https://github.com/hinokop/ShadowTerminal/actions/runs/47678402976) 60/60; tatsächliche Joblogs geprüft.
+
+- Vier vorbereitete Bildaktionen über zentralen dispatch bei v3 geroutet. Exklusive Lease, Sitzung, Speicher-/Fremdstand, Journal-Abwesenheit, exaktes Live-/Primärrohtextpaar, Bildziel und Revision geprüft. Ein laufender Auftrag blockiert weitere Aufträge; alle übrigen v3-dispatch- und Legacy-Speicherpfade weiterhin gesperrt. Kein produktiver v3-Start.
+- Privater, lazily initialisierter Schreibkoordinator bleibt nach bestätigten Änderungen erhalten; Sperre, Abmeldung, Fremdstand und Store-Sperre invalidieren seine Epoche und sein Inventar. Keine erneute Vollprüfung pro regulärer Bildänderung. Vor Veröffentlichung exakt bestätigtes Zielrohtextpaar und unveränderter Live-Ausgang; nur Bilder/Galerie/Log und bestehende Profilspiegelung übernehmen, Live-Readback prüfen, Store bestätigen, Bild-/Terminalausgaben widerrufen und neu rendern. Unbestätigte Übernahme sperrt die Sitzung ohne unabhängige Rückschreibung.
+- Dateiwähler prüfen Sitzungs-/Bindungsrevision und noch verbundenes Eingabeelement nach asynchroner Konvertierung. Galerie-Mehrfachauswahl wartet bei v3 auf die bestätigte Einzelaktion, aktualisiert nur die eigene erwartete Revision und bricht bei Fehler/Widerruf ab. Keine Änderung der v1/v2-Abfolge. Weitere UI-Auftragskontexte (z.B. Ansichtswechsel innerhalb einer Galerie-Serie) vor Freigabe prüfen.
+- Neuer file://-Browserfall in beiden Auswahlen mit ausschließlich testseitig installiertem v3-Roh-/Live-Paar, realer IDB und LocalStorage, tatsächlichem dispatch, Vorab-Live-Unverändertheit, paralleler Ablehnung, Austausch, Galerie, Identität, Bindungslösung, simuliertem Quotenfehler und Widerruf. Keine tatsächliche produktive Migration; kein lokaler Lauf.
+- Noch offen: alle sonstigen v3-Aktionen und direkten Schreibstellen, insbesondere Dossieranlage/-löschung, allgemeine Metadaten, Auth-Protokoll, Reset/Import/Export, vollständige Profilsemantik und dynamische Terminalparität. Die begrenzte Grenze ist absichtlich nicht als vollständig nutzbarer v3-Modus freigegeben.
+
+**Nächstes Gate:** S2b-3d Dossieranlage/-löschung und gemeinsame detached Mutationsgrenze; danach übrige Schreibpfade und S2c. Kein Merge oder physische Löschung.
