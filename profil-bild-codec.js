@@ -91,5 +91,27 @@
    return {ok:true,profil:q};
   }catch(e){return fail('Bildprofil konnte nicht vollständig aufgelöst werden');}
  }
- return Object.freeze({payloadOk,referenz,refOk,datensatzOk,auslagern,einbetten});
+ // Validate the compact profile and collect unique references without
+ // touching payloads. Geometry retains its K5 v2 canonical contract.
+ function referenzen(roh){
+  try{
+   if(typeof roh!=='string')return fail('Referenzprofil fehlt');
+   const p=JSON.parse(roh);
+   if(!obj(p)||p.v!==3)return fail('Referenzprofilversion ungültig');
+   const g=P.vorbereiten({...p,v:2},{v2:true});
+   if(!g.ok||JSON.stringify(g.profil)!==JSON.stringify({...p,v:2}))return fail('Geometrie nicht kanonisch');
+   const refs=new Map();
+   let bindungen=0;
+   bildfelder(p,r=>{
+    if(!refOk(r))throw 0;
+    const alt=refs.get(r.id);
+    if(alt&&!gleicheRef(alt,r))throw 0;
+    if(!alt)refs.set(r.id,{...r});
+    bindungen++;
+    return r;
+   });
+   return {ok:true,profil:p,referenzen:[...refs.values()],bindungen};
+  }catch(e){return fail('Bildreferenzen ungültig');}
+ }
+ return Object.freeze({payloadOk,referenz,refOk,datensatzOk,auslagern,einbetten,referenzen});
 });

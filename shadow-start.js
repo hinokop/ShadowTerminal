@@ -80,7 +80,18 @@
           });
           // Only a verified OLD pair may enter the legacy loaders.
           // A verified v3 stays blocked until its own consumers exist.
-          if(!r.ok||r.status!=='alt'){sperre('Bildmigration oder Profilformat 3 erkannt. '+(r.ok?'Migration bestätigt; v3-Anwendung noch nicht freigegeben.':'Wiederanlauf nicht bestätigt. Profilordner sichern; keine Daten löschen.'));return;}
+          if(!r.ok||!['alt','neu'].includes(r.status)){sperre('Bildmigration oder Profilformat 3 erkannt. Wiederanlauf nicht bestätigt. Profilordner sichern; keine Daten löschen.');return;}
+        }
+      }catch(e){bildmigrationSperre();return;}
+      try{
+        const s=root.localStorage;
+        if(s.getItem(BASIS+'.bildmigration')===null&&JSON.parse(s.getItem(BASIS+'.profil'))?.v===3&&root.PROFIL_BILD_START&&root.indexedDB){
+          const r=await root.PROFIL_BILD_START.v3Laden(s,root.indexedDB,{
+            scenario:typeof SCENARIO==='object'?SCENARIO:null,freigabe:()=>modus==='exklusiv'
+          });
+          // Do not publish even a verified profile to old consumers.
+          sperre('Bildmigration oder Profilformat 3 erkannt. '+(r.ok?'Referenzbestand geprüft; v3-Anwendung noch nicht freigegeben.':'Referenzbestand nicht bestätigt. Profilordner sichern; keine Daten löschen.'));
+          return;
         }
       }catch(e){bildmigrationSperre();return;}
       if(bildmigrationSperre())return;

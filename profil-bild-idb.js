@@ -114,5 +114,30 @@
    t.oncomplete=()=>gleich(q.result)?ok(q.result):no(new Error('Abschluss nicht bestätigt'));
   });
  }
- return Object.freeze({oeffnen,lesen,staging,abschliessen});
+ // Read one payload at a time in a single readonly transaction. Do not
+ // accumulate payloads or hydrate the profile. A verified ref is not a
+ // permission to render it; callers must separately enforce access.
+ function referenzenPruefen(db,refs){
+  return new Promise((ok,no)=>{
+   if(!Array.isArray(refs)||!refs.every(C.refOk)||new Set(refs.map(r=>r.id)).size!==refs.length){no(new Error('Bildreferenzliste ungültig'));return;}
+   const t=db.transaction('bilder','readonly'),s=t.objectStore('bilder');
+   let i=0,problem=null;
+   const stop=()=>{problem=new Error('Bildreferenz fehlt oder ist beschädigt');try{t.abort();}catch(e){}};
+   t.onabort=()=>no(problem||t.error||new Error('Bildprüfung abgebrochen'));
+   t.oncomplete=()=>i===refs.length?ok({ok:true,anzahl:i}):no(new Error('Bildprüfung unvollständig'));
+   function weiter(){
+    if(i===refs.length)return;
+    const r=refs[i],q=s.get(r.id);
+    q.onsuccess=()=>{
+     try{
+      const d=q.result;
+      if(!C.datensatzOk(d)||d.ref.id!==r.id||d.ref.laenge!==r.laenge){stop();return;}
+      i++;weiter();
+     }catch(e){stop();}
+    };
+   }
+   weiter();
+  });
+ }
+ return Object.freeze({oeffnen,lesen,staging,abschliessen,referenzenPruefen});
 });

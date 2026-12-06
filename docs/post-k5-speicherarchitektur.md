@@ -156,3 +156,30 @@ S2a-0 auf `3875016`: [Standard 47648832271](https://github.com/hinokop/ShadowTer
 - Neue echte file://-Browserregression `geospatial-s2a-wiederanlauf`: realer App-Zustand und Dossierbild, Alt-Recovery, ungültiger Zustand trotz formal passendem isoliertem Manifest, Neu-Recovery mit fortdauernder v3-Sperre und Neustart. Kein lokaler Lauf; neue CI ausstehend. Die alten isolierten Tests behalten synthetische Minimalzustände, jetzt mit richtigem Versionsfeld.
 
 **Nächster Schritt:** v3-Referenzprüfung/geschützter Loader ohne allgemeine Schreibfreigabe, vollständige Verbraucher- und Profilsemantik-Inventur, danach explizite Migrationsaktion und erst nach vollständiger Integration freischalten. Keine produktive Migration oder Löschung, kein Merge. Windows-Abnahme S4.
+
+
+## 12. S2a-2 – geschützter v3-Loader und Verbraucher-Inventur
+
+S2a-1 auf `34fe118`: [Standard 47652054831](https://github.com/hinokop/ShadowTerminal/actions/runs/47652054831) 169/169, [Geospatial 47652054879](https://github.com/hinokop/ShadowTerminal/actions/runs/47652054879) 53/53; Joblogs geprüft.
+
+- Codec `referenzen`: v3-Referenzschema, K5-Geometrie über kanonischen v2-Vergleich (keine Geometrieänderung), eindeutige Inhaltsreferenzen, gleiche ID mit abweichender Länge als Fehler. Alle Bindungen und Galerie-Metadaten bleiben erhalten.
+- IDB `referenzenPruefen`: eine readonly-Transaktion, sequentielles Lesen und Prüfen jedes eindeutigen Datensatzes, keine Sammlung aller Bildrohtexte, keine Hydrierung des Profils. Fehlende/abweichende Daten sperren. Der Start benötigt dafür einmalig die Bildpayloads zur Integritätsprüfung; normale Metadaten-/Geometrieaktionen sollen später keine solchen Reads auslösen.
+- `v3Laden`: tatsächliche Zustandsprüfung, gemeinsame Profilstrukturgrenze, Marker-/K5-Abwesenheit, exklusive Lease und unveränderte Primärrohtexte vor/nach den asynchronen Grenzen, bestehende IDB ohne Erzeugung/Upgrade. Ergebnis ausschließlich kompakter, losgelöster Profilwert; keine Live-Publikation. Der echte Starter unterscheidet bestätigten von unbestätigtem v3-Bestand, hält beide jedoch weiterhin vor allen produktiven Loadern gesperrt. Keine Anzeige von Bildinhalten vor Autorisierung. Auch nach erfolgreicher Neu-Recovery erfolgt diese Referenzprüfung.
+- Neuer echter file://-Browserfall: vier Bindungen auf zwei eindeutige Bilddatensätze (Hauptbild, Identität, Galerie), gültiges v3, fehlender und beschädigter Datensatz, gemischtes Inline-/Referenzprofil, verweigerte Lease, Wiederöffnung nach Wiederherstellung der Testfixture. Primärrohtexte und Loadergrenze geprüft. Keine produktive Migration; lokale Ausführung nicht erfolgt.
+
+### 12.1 Verbraucher-Inventur (Quellstand 34fe118)
+
+| Bereich | Konkreter Verbraucher | Integrationspflicht |
+|---|---|---|
+| Hauptbild | index.html 2099–2146, 3660–3673: bildPfad, bildFeld, bildWaehler, bildAusDatei | explizite gebundene Referenz gegenüber statischem Fallback; asynchrone Anzeige mit Sitzungs-/Dossierprüfung |
+| Identität | profil-modul.js 4831–4838 | Identitätsbild und Entfernung, gleiche Speichergrenze |
+| Beziehungsansicht | index.html 4159–4172: SVG image href | eigener asynchroner SVG-Pfad; keine Objekt-URLs nach Sperre/Ansichtswechsel |
+| Galerie | index.html 4236–4272: galerieZusammenfuehren, galerieZeigen, galerieBlock | Bildgleichheit nach Payload, lokale IDs/Metadaten, Thumbnail/Vergrößerung, mehrfache asynchrone Dateiabschlüsse |
+| Terminal | terminal-intel.js 147–151: bilder(e), BYTES | bisherige Base64-Byteberechnung erwartet Rohtext; Referenzlänge allein reicht wegen Padding nicht; gezielter autorisierter Read oder geprüfte abgeleitete Metadaten, keine globale Hydrierung |
+| Schreibaktionen | index.html 2289–2361: DOSSIER_ANGELEGT, DOSSIER_GELOESCHT, LEGENDE_BILD, DOSSIER_BILD, DOSSIER_FOTO_HINZU/ENTFERNT | Staging vor Bindung, Schutz/Revision, kein physischer Delete; Galerieentfernung separat absichern |
+| Datenwechsel | index.html 2565 ff., 2815–2954, 2999–3355: PROFIL_LEEREN, profilImportKern, K5-Rohpaar, Reset | bewusste Bindungslösung, ID-Remapping nur fachlicher Felder, nicht Bildrohtext/Referenz; v3-K5-Transaktionsvertrag und keine Rückstufung |
+| Portabilität | index.html 4282–4327: profilPanel, profilExportieren, profilImportieren | Profilzählung ohne Payload, selbstenthaltender Export, alte Formate unverändert importierbar |
+
+Quellsichtung von index.html, profil-modul.js, terminal-intel.js, recherche-modul.js, arbeitsstand-modul.js, fall-modul.js, akten-modul.js, karte-modul.js, terminal-exporte.js und terminal-vfs.js. In den sieben zuletzt genannten Modulen bei der Suche nach direkten Bildfeld-/Helper-Referenzen keine Treffer; das ist kein Nachweis der Abwesenheit indirekter Verbraucher. Eine vollständige dynamische Aufruf- und Alt-Test-Inventur bleibt offen. Insbesondere K5-Profilvertrag, produktive Schreibpfade und Zugriffs-/Sitzungsgeneration müssen vor Freigabe weiterhin angepasst werden.
+
+**Nächstes Gate:** S2a-3 v3-K5-Schema-/Transaktionsvertrag mit expliziter Versionstrennung und kompaktem Rohpaar, anschließend Bildverbraucher und kontrollierter Migrationszugang. Keine v3-Schreibfreigabe, keine Löschung, kein Merge. Windows-Gate S4.

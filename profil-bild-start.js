@@ -2,9 +2,9 @@
    No v3 publication or new migration is enabled here. */
 (function(root,factory){
  'use strict';
- if(typeof module==='object'&&module.exports)module.exports=factory(require('./profil-zustand-validierung'),require('./profil-bild-migration'),require('./profil-bild-koordinator'),require('./profil-bild-idb'));
- else root.PROFIL_BILD_START=factory(root.PROFIL_ZUSTAND_VALIDIERUNG,root.PROFIL_BILD_MIGRATION,root.PROFIL_BILD_KOORDINATOR,root.PROFIL_BILD_IDB);
-})(typeof globalThis==='object'?globalThis:this,function(V,M,K,I){
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./profil-zustand-validierung'),require('./profil-bild-migration'),require('./profil-bild-koordinator'),require('./profil-bild-idb'),require('./profil-bild-codec'));
+ else root.PROFIL_BILD_START=factory(root.PROFIL_ZUSTAND_VALIDIERUNG,root.PROFIL_BILD_MIGRATION,root.PROFIL_BILD_KOORDINATOR,root.PROFIL_BILD_IDB,root.PROFIL_BILD_CODEC);
+})(typeof globalThis==='object'?globalThis:this,function(V,M,K,I,C){
  'use strict';
  const own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -13,14 +13,17 @@
  // Migration admission is deliberately narrower than ordinary legacy load.
  // Preserve unknown fields; validate known outer containers and use the
  // existing exact K5 geometry + image codec/roundtrip checks.
+ function strukturOk(p){
+  return obj(p)&&p.idv===2&&Array.isArray(p.eigene)&&Array.isArray(p.eigeneKanten)&&obj(p.seq)&&
+   ['ausgeblendeteKanten','ausgang','pins','zonen','gesperrt'].every(f=>!own(p,f)||Array.isArray(p[f]))&&
+   ['daten','bilder','galerie','koord','idmap','aenderungen','dossierDaten','tausch','dokFristen'].every(f=>!own(p,f)||obj(p[f]))&&
+   p.eigene.every(e=>obj(e)&&typeof e.id==='string')&&p.eigeneKanten.every(obj);
+ }
  function vorbereiten(vor,id,scenario){
   try{
    if(!V.gueltig(JSON.parse(vor.zustand),scenario))return fail('Zustand entspricht nicht dem produktiven Format 5');
    const p=JSON.parse(vor.profil);
-   if(!obj(p)||p.idv!==2||!Array.isArray(p.eigene)||!Array.isArray(p.eigeneKanten)||!obj(p.seq))return fail('Profil muss zuerst im bisherigen Format vollständig geladen sein');
-   for(const f of ['ausgeblendeteKanten','ausgang','pins','zonen','gesperrt'])if(own(p,f)&&!Array.isArray(p[f]))return fail('Profilliste ungültig');
-   for(const f of ['daten','bilder','galerie','koord','idmap','aenderungen','dossierDaten','tausch','dokFristen'])if(own(p,f)&&!obj(p[f]))return fail('Profilfeld ungültig');
-   if(!p.eigene.every(e=>obj(e)&&typeof e.id==='string')||!p.eigeneKanten.every(obj))return fail('Dossierbestand ungültig');
+   if(!strukturOk(p))return fail('Profilstruktur ungültig');
    return M.vorbereiten(vor,id);
   }catch(e){return fail('Migrationsbestand nicht prüfbar');}
  }
@@ -51,5 +54,25 @@
   }catch(e){return fail('Bildmigration konnte nicht sicher abgeschlossen werden');}
   finally{if(db)db.close();}
  }
- return Object.freeze({vorbereiten,wiederanlauf});
+ // Protected v3 preloader: only return a detached compact profile.
+ // No live publication, no authorization, no legacy loader or writes.
+ async function v3Laden(s,idb,{scenario,freigabe}={}){
+  let db;
+  try{
+   const gate=()=>typeof freigabe==='function'&&freigabe()===true&&s.getItem(k.k5)===null&&s.getItem(k.marker)===null;
+   if(!gate())return fail('Exklusive Profilgrenze fehlt');
+   const paar={zustand:s.getItem(k.zustand),profil:s.getItem(k.profil)};
+   const aktuell=()=>gate()&&s.getItem(k.zustand)===paar.zustand&&s.getItem(k.profil)===paar.profil;
+   if(!V.gueltig(JSON.parse(paar.zustand),scenario))return fail('Zustand ungültig');
+   const p=C.referenzen(paar.profil);
+   if(!p.ok||!strukturOk(p.profil)||!aktuell())return fail('Referenzprofil ungültig');
+   db=await I.oeffnen(idb,undefined,{nurVorhanden:true});
+   if(!aktuell())return fail('Profilstand geändert');
+   const x=await I.referenzenPruefen(db,p.referenzen);
+   if(!x.ok||x.anzahl!==p.referenzen.length||!aktuell())return fail('Bildbestand nicht bestätigt');
+   return {ok:true,status:'v3-geprueft',profil:p.profil,bindungen:p.bindungen,referenzen:x.anzahl};
+  }catch(e){return fail('Referenzprofil nicht vollständig prüfbar');}
+  finally{if(db)db.close();}
+ }
+ return Object.freeze({vorbereiten,wiederanlauf,v3Laden});
 });
