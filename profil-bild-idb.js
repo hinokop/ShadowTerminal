@@ -70,11 +70,15 @@
   await new Promise((ok,no)=>{
    // No await inside an active IDB transaction; the request chain runs
    // exclusively in IDB callbacks. add never overwrites existing records.
-   const t=db.transaction(STORES,'readwrite',{durability:'strict'}),bilder=t.objectStore('bilder');
+   const t=db.transaction(ALLE,'readwrite',{durability:'strict'}),bilder=t.objectStore('bilder');
    let problem=null;
    const stop=()=>{problem=new Error('Bilddatensatz kollidiert oder ist beschädigt');try{t.abort();}catch(e){}};
    t.onabort=()=>no(problem||t.error||new Error('Bildstaging abgebrochen'));
    t.oncomplete=()=>ok();
+   // A previous completion without its manifest is also a collision.
+   // Reserve the attempt across all stores before any primary write.
+   const ende=t.objectStore('abschluesse').get(p.manifest.id);
+   ende.onsuccess=()=>{if(ende.result!==undefined)stop();};
    t.objectStore('migrationen').add(p.manifest);
    for(const d of p.datensaetze){
     const q=bilder.get(d.ref.id);

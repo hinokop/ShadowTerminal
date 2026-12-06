@@ -22,9 +22,13 @@ const assert=require('node:assert/strict');
    const duplicate=await I.staging(db,p).then(()=>false,()=>true);
    const y=await I.staging(db,M.vorbereiten(vor,id2));
    const wrong=await I.lesen(db,id,'{}').then(()=>false,()=>true);
-   db.close();return {journal:p.journal,backup:x.manifest.vor,duplicate,dedup:y.datensaetze.length,wrong};
+   const id5='e'.repeat(32),orphan=M.vorbereiten(vor,id5);
+   await new Promise((ok,no)=>{const t=db.transaction('abschluesse','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('abschluesse').add({v:1,id:id5,journal:orphan.journal,status:'alt'});});
+   const orphanRejected=await I.staging(db,orphan).then(()=>false,()=>true);
+   const orphanAbsent=await I.lesen(db,id5,orphan.journal).then(()=>false,()=>true);
+   db.close();return {journal:p.journal,backup:x.manifest.vor,duplicate,dedup:y.datensaetze.length,wrong,orphanRejected,orphanAbsent};
   },{vor,id,id2,name});
-  assert.deepStrictEqual(a.backup,vor);assert.ok(a.duplicate&&a.wrong);assert.equal(a.dedup,1);
+  assert.deepStrictEqual(a.backup,vor);assert.ok(a.duplicate&&a.wrong&&a.orphanRejected&&a.orphanAbsent);assert.equal(a.dedup,1);
   // New document, same origin and persisted database.
   await laden();
   const b=await page.evaluate(async({vor,id,name,journal})=>{

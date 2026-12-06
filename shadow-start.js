@@ -43,14 +43,31 @@
   function brauchtExklusiv(){
     try{
       const s=root.localStorage;
-      if(s.getItem(BASIS+'.geometrie-transaktion')!==null)return true;
+      if(s.getItem(BASIS+'.bildmigration')!==null||s.getItem(BASIS+'.geometrie-transaktion')!==null)return true;
       const raw=s.getItem(BASIS+'.profil');
       if(raw===null)return false;
-      try{return JSON.parse(raw)?.v===2;}catch(e){return false;}
+      try{return [2,3].includes(JSON.parse(raw)?.v);}catch(e){return false;}
     }catch(e){return true;}
+  }
+  // S2a-0: until the v3 loader/recovery path exists, no ordinary
+  // loader may open a migration marker or v3 profile, even without locks.
+  // Leave the entire raw pair and both journal kinds untouched.
+  function bildmigrationBlockiert(){
+    try{
+      if(root.localStorage.getItem(BASIS+'.bildmigration')!==null)return true;
+    }catch(e){return true;}
+    // Existing K5 profile read failures/corruption retain their diagnostic.
+    try{return JSON.parse(root.localStorage.getItem(BASIS+'.profil'))?.v===3;}
+    catch(e){return false;}
+  }
+  function bildmigrationSperre(){
+    if(!bildmigrationBlockiert())return false;
+    sperre('Bildmigration oder Profilformat 3 erkannt. Dieser Entwicklungsstand kann den Bestand noch nicht sicher öffnen. Profilordner sichern; keine Daten löschen.');
+    return true;
   }
   async function halten(m){
     modus=m;
+    if(bildmigrationSperre())return;
     try{await laden();}catch(e){sperre('Start fehlgeschlagen. Alle Anwendungsdateien prüfen und neu laden.');return;}
     // Browser releases the lock on document destruction, not on logout.
     // Only the explicit upgrade may release an ordinary shared lease.
@@ -99,7 +116,7 @@
   }
   // Only for a newly upgraded, still unchanged v1 session. The caller
   // validates the exact original pair and journal absence under the new
-  // shared lease. Never downgrade a durable v2 session.
+  // shared lease. Never downgrade a durable v2/v3 session or an open marker.
   async function geteiltWechseln(pruefen){
     if(typeof pruefen!=='function'||modus!=='exklusiv'||!freigeben||!exklusivFertig||brauchtExklusiv())return {ok:false,status:'nicht-verfuegbar'};
     modus='wechsel';
@@ -111,7 +128,7 @@
   }
   async function starten(){
     if(!root.navigator?.locks?.request){
-      modus='altbrowser';await laden();return;
+      modus='altbrowser';if(!bildmigrationSperre())await laden();return;
     }
     const belegt=()=>sperre('Exklusiver Profilzugriff ist in einem anderen Fenster belegt oder erforderlich. Andere Fenster schließen und hier neu laden.');
     let exklusivNoetig=false;
