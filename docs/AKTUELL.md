@@ -58,7 +58,7 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 2. Offene Pull Requests (nicht in `main`)
 
-#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146: V4/V5 Speicherarchitektur und Sicherungsverwaltung (aktiver Draft); S0 und S1a isoliert, S1b-1 Migrationsplan und atomarer IDB-Stagingadapter implementiert; S1b-2 Schreib-/Recovery-Koordinator ausstehend. Kein produktiver v3-Loader, keine Migration oder Löschung. [Architektur](post-k5-speicherarchitektur.md).
+#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146: V4/V5 Speicherarchitektur und Sicherungsverwaltung (aktiver Draft); S0 und S1a isoliert, S1b-1 und S1b-2 isoliert implementiert; CI und unabhängige Gegenprüfung vor S2a ausstehend. Kein produktiver v3-Loader, keine Migration oder Löschung. [Architektur](post-k5-speicherarchitektur.md).
 
 
 ## 3. Reihenfolge der nächsten Schritte

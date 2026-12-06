@@ -5,26 +5,34 @@
  else root.PROFIL_BILD_IDB=factory(root.PROFIL_BILD_MIGRATION,root.PROFIL_BILD_CODEC);
 })(typeof globalThis==='object'?globalThis:this,function(M,C){
  'use strict';
- const NAME='fieldterminal.bilder',STORES=['bilder','migrationen'];
+ const NAME='fieldterminal.bilder',STORES=['bilder','migrationen'],ALLE=[...STORES,'abschluesse'];
  function oeffnen(idb,name=NAME){
   return new Promise((ok,no)=>{
-   const q=idb.open(name,1);
+   const q=idb.open(name,2);
    let abgelehnt=false;
-   q.onupgradeneeded=()=>{
-    q.result.createObjectStore('bilder',{keyPath:'ref.id'});
-    q.result.createObjectStore('migrationen',{keyPath:'id'});
+   q.onupgradeneeded=e=>{
+    const db=q.result,t=q.transaction;
+    try{
+     if(e.oldVersion===0){
+      db.createObjectStore('bilder',{keyPath:'ref.id'});
+      db.createObjectStore('migrationen',{keyPath:'id'});
+     }else if(e.oldVersion!==1||db.objectStoreNames.length!==2||
+       !STORES.every(s=>db.objectStoreNames.contains(s))||
+       t.objectStore('bilder').keyPath!=='ref.id'||t.objectStore('migrationen').keyPath!=='id')throw 0;
+     db.createObjectStore('abschluesse',{keyPath:'id'});
+    }catch(e){t.abort();}
    };
    q.onblocked=()=>{abgelehnt=true;no(new Error('Bildspeicher belegt'));};
    q.onerror=()=>no(q.error);
    q.onsuccess=()=>{
     const db=q.result;
     if(abgelehnt){db.close();return;}
-    if(db.objectStoreNames.length!==2||!STORES.every(s=>db.objectStoreNames.contains(s))){
+    if(db.objectStoreNames.length!==3||!ALLE.every(s=>db.objectStoreNames.contains(s))){
      db.close();no(new Error('Bildspeicherschema ungültig'));return;
     }
     try{
-     const t=db.transaction(STORES,'readonly');
-     if(t.objectStore('bilder').keyPath!=='ref.id'||t.objectStore('migrationen').keyPath!=='id')throw 0;
+     const t=db.transaction(ALLE,'readonly');
+     if(t.objectStore('bilder').keyPath!=='ref.id'||t.objectStore('migrationen').keyPath!=='id'||t.objectStore('abschluesse').keyPath!=='id')throw 0;
     }catch(e){db.close();no(new Error('Bildspeicherschema ungültig'));return;}
     db.onversionchange=()=>db.close();ok(db);
    };
@@ -81,5 +89,24 @@
   });
   return lesen(db,p.manifest.id,p.journal);
  }
- return Object.freeze({oeffnen,lesen,staging});
+ // Completion is immutable and idempotent. Verify the referenced stage
+ // first; the coordinator must hold the exclusive application lease.
+ async function abschliessen(db,id,journal,status){
+  if(!['alt','neu'].includes(status))throw new Error('Abschlussstatus ungültig');
+  await lesen(db,id,journal);
+  const record={v:1,id,journal,status};
+  const gleich=x=>x&&Object.keys(x).length===4&&x.v===1&&x.id===id&&x.journal===journal&&x.status===status;
+  await new Promise((ok,no)=>{
+   const t=db.transaction('abschluesse','readwrite',{durability:'strict'}),s=t.objectStore('abschluesse');
+   t.oncomplete=ok;t.onabort=()=>no(t.error||new Error('Abschluss widersprüchlich'));
+   const q=s.get(id);
+   q.onsuccess=()=>{try{if(q.result===undefined)s.add(record);else if(!gleich(q.result))t.abort();}catch(e){t.abort();}};
+  });
+  return new Promise((ok,no)=>{
+   const t=db.transaction('abschluesse','readonly'),q=t.objectStore('abschluesse').get(id);
+   t.onabort=()=>no(t.error||new Error('Abschluss nicht lesbar'));
+   t.oncomplete=()=>gleich(q.result)?ok(q.result):no(new Error('Abschluss nicht bestätigt'));
+  });
+ }
+ return Object.freeze({oeffnen,lesen,staging,abschliessen});
 });
