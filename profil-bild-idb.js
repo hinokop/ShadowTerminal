@@ -166,5 +166,42 @@
    return d;
   }finally{if(db)db.close();}
  }
- return Object.freeze({oeffnen,lesen,staging,abschliessen,referenzenPruefen,bildLesen,bildQuelle});
+ // Immutable batch staging for ordinary v3 edits. No migration
+ // manifest, no overwrite/delete, exact equality even on digest match.
+ async function bilderStaging(db,datensaetze){
+  if(!Array.isArray(datensaetze))throw Error('Bildauftrag ungültig');
+  const daten=new Map();
+  for(const d of datensaetze){
+   if(!C.datensatzOk(d))throw Error('Bilddatensatz ungültig');
+   const alt=daten.get(d.ref.id);
+   if(alt&&alt.roh!==d.roh)throw Error('Bilddatensatz kollidiert');
+   if(!alt)daten.set(d.ref.id,{ref:{...d.ref},roh:d.roh});
+  }
+  if(!daten.size)return [];
+  await new Promise((ok,no)=>{
+   const t=db.transaction('bilder','readwrite',{durability:'strict'}),s=t.objectStore('bilder');
+   let problem=null;
+   const stop=()=>{problem=Error('Bilddatensatz kollidiert oder ist beschädigt');try{t.abort();}catch(e){}};
+   t.onabort=()=>no(problem||t.error||Error('Bildstaging abgebrochen'));
+   t.oncomplete=ok;
+   for(const d of daten.values()){
+    const q=s.get(d.ref.id);
+    q.onsuccess=()=>{
+     try{
+      if(q.result===undefined)s.add(d);
+      else if(!C.datensatzOk(q.result)||q.result.roh!==d.roh||q.result.ref.laenge!==d.ref.laenge)stop();
+     }catch(e){stop();}
+    };
+   }
+  });
+  // Independent readback after durable transaction; return only refs.
+  const refs=[];
+  for(const d of daten.values()){
+   const x=await bildLesen(db,d.ref);
+   if(x.roh!==d.roh)throw Error('Bildstaging nicht bestätigt');
+   refs.push({...d.ref});
+  }
+  return refs;
+ }
+ return Object.freeze({oeffnen,lesen,staging,abschliessen,referenzenPruefen,bildLesen,bildQuelle,bilderStaging});
 });

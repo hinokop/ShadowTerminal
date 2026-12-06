@@ -1,0 +1,69 @@
+'use strict';
+const assert=require('node:assert/strict'),path=require('node:path');
+const {chromium}=require('playwright');
+(async()=>{
+ const b=await chromium.launch({args:['--no-sandbox']});
+ try{
+  const c=await b.newContext(),p=await c.newPage();
+  await p.route('https://bildschreiben.invalid/**',r=>r.fulfill({contentType:'text/html',body:'<!doctype html>'}));
+  await p.goto('https://bildschreiben.invalid/');
+  for(const f of ['karte-geometrie.js','karte-geometrie-profil.js','profil-bild-codec.js','profil-bild-migration.js','profil-bild-idb.js','profil-bild-schreiben.js'])await p.addScriptTag({path:path.join(__dirname,'..',f)});
+  const result=await p.evaluate(async()=>{
+   const C=PROFIL_BILD_CODEC,M=PROFIL_BILD_MIGRATION,I=PROFIL_BILD_IDB,W=PROFIL_BILD_SCHREIBEN;
+   const k='fieldterminal.v1',pk=k+'.profil',jk=k+'.geometrie-transaktion';
+   const raw='data:image/jpeg;base64,YQ==',make=roh=>({ref:C.referenz(roh).ref,roh});
+   const a=make(raw),b=make('data:image/jpeg;base64,YWI='),d=make('data:image/jpeg;base64,YWJj'),e=make('data:image/jpeg;base64,YWJjZA==');
+   const plan=M.vorbereiten({zustand:'{"version":5}',profil:JSON.stringify({v:1,bilder:{P:raw}})},'a'.repeat(32));
+   const db=await I.oeffnen(indexedDB);await I.staging(db,plan);db.close();
+   let vor={zustand:plan.manifest.vor.zustand,profil:plan.manifest.nach};
+   const m=new Map([[k,vor.zustand],[pk,vor.profil]]),events=[];
+   let quota=false;
+   const s={getItem:x=>m.get(x)??null,setItem(x,v){if(quota&&x===pk){quota=false;throw new DOMException('Quota','QuotaExceededError');}events.push(x);m.set(x,v);},removeItem(x){events.push(x);m.delete(x);}};
+   let allowed=true;
+   const w=await W.erstellen(s,indexedDB,{vor,freigabe:()=>allowed,validieren:(z,p)=>z.version===5&&p.v===3});
+   if(!w.ok)throw Error(w.grund);
+   const next=(p,bilder)=>({zustand:JSON.stringify({...JSON.parse(p.zustand),seq:(JSON.parse(p.zustand).seq||0)+1}),profil:JSON.stringify({...JSON.parse(p.profil),bilder})});
+   const write=(nach,datensaetze=[],gate=()=>true)=>w.schreiben({vor,nach,datensaetze,freigabe:gate});
+   const nach=next(vor,{P:b.ref});
+   const missing=await write(nach);const noWrite=!missing.ok&&events.length===0;
+   const wrong=await write(nach,[d]);const noUnbound=!wrong.ok&&events.length===0;
+   const x=await write(nach,[b,b]);if(!x.ok)throw Error(x.grund);
+   const committed=m.get(pk)===nach.profil&&m.get(k)===nach.zustand&&!m.has(jk);vor=nach;
+   const original=IDBObjectStore.prototype.get,reads=[];
+   IDBObjectStore.prototype.get=function(k){if(this.name==='bilder')reads.push(k);return original.call(this,k);};
+   try{
+    const meta=next(vor,{P:b.ref}),y=await write(meta);
+    const noPayloadRead=y.ok&&reads.length===0;vor=meta;
+    const removal=next(vor,{}),z=await write(removal);
+    const removed=z.ok&&m.get(pk)===removal.profil&&reads.length===0;vor=removal;
+    // Old references no longer in the live inventory must be staged
+    // with an exact payload again; IDB never physically removes them.
+    const reuse=next(vor,{P:a.ref}),without=await write(reuse);
+    const reuseDenied=!without.ok;
+    const re=await write(reuse,[a]);if(!re.ok)throw Error(re.grund);vor=reuse;
+    const quotaTarget=next(vor,{P:d.ref});quota=true;
+    const q=await write(quotaTarget,[d]);
+    const rollback=!q.ok&&m.get(pk)===vor.profil&&m.get(k)===vor.zustand&&!m.has(jk);
+    const pendingTarget=next(vor,{P:e.ref});
+    let checks=0;const ev=events.length;
+    const revoked=await write(pendingTarget,[e],()=>++checks<3);
+    const revokedSafe=!revoked.ok&&events.length===ev&&m.get(pk)===vor.profil;
+    const db=await I.oeffnen(indexedDB);
+    const retained=(await I.bildLesen(db,a.ref)).roh===a.roh&&(await I.bildLesen(db,b.ref)).roh===b.roh&&(await I.bildLesen(db,d.ref)).roh===d.roh;
+    // Collision/corruption must abort the whole new batch, including
+    // any earlier newly inserted key.
+    await new Promise((ok,no)=>{const t=db.transaction('bilder','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('bilder').put({...a,roh:b.roh});});
+    const fresh=make('data:image/jpeg;base64,YWJjZGU=');
+    let collision=false,atomic=false;
+    try{await I.bilderStaging(db,[fresh,a]);}catch(err){collision=true;}
+    try{await I.bildLesen(db,fresh.ref);}catch(err){atomic=true;}
+    const bad=await W.erstellen(s,indexedDB,{vor,freigabe:()=>true,validieren:()=>true});
+    db.close();w.widerrufen();
+    const blocked=!(await write(next(vor,{}))).ok;
+    return {noWrite,noUnbound,committed,noPayloadRead,removed,reuseDenied,rollback,revokedSafe,retained,collision,atomic,bad:!bad.ok,blocked};
+   }finally{IDBObjectStore.prototype.get=original;}
+  });
+  assert.deepEqual(result,{noWrite:true,noUnbound:true,committed:true,noPayloadRead:true,removed:true,reuseDenied:true,rollback:true,revokedSafe:true,retained:true,collision:true,atomic:true,bad:true,blocked:true});
+  console.log('S2b-3a: immutable batch, verified current inventory, exact K5 commit, no payload reads on metadata/removal, rollback, revocation and collision atomicity');
+ }finally{await b.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
