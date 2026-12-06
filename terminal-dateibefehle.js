@@ -480,7 +480,8 @@ async function terminalIntelNotizUmleitung(woerter, um, seg) {
   if (t.version !== version) return 1;
   if (z2.fehler) return f(z2.fehler);
   if (z2.id !== z1.id) return f('ENOENT');
-  const r = dossierNotizDauerhaft(z1.id, text, 'Terminal');
+  const r = await dossierNotizDauerhaft(z1.id, text, 'Terminal');
+  if(t.version!==version)return 1;
   if (r.fehler) {
     if (r.inkonsistent) { terminalAusgabe('bash: ' + ziel + ': Input/output error (storage could not be restored; the saved state may be inconsistent)'); return 1; }
     return f(r.fehler);

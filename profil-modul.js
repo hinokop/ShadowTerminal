@@ -3587,9 +3587,11 @@ async function terminalVaultOeffnen(args, sudo = false) {
   let objekt = kandidaten[0];
   if (objekt.gesperrt) {
     if (!sudo) { terminalAusgabe('VAULT: ' + objekt.id + ': Permission denied'); return 1; }
-    const ok = await terminalSudoKennwort();
-    if (ok !== true) return ok === 'abbruch' ? 130 : 1;
-    dispatch({ type: 'DOSSIER_ENTSPERREN', id: objekt.objekt.dossier });
+    const id= objekt.objekt.dossier,v3=PROFIL.v===3;
+    const ok = await terminalSudoKennwort(v3?id:null);
+    if (v3?(!ok||typeof ok!=='object'):ok!==true) return ok === 'abbruch' ? 130 : 1;
+    const r=await dispatch({ type: 'DOSSIER_ENTSPERREN', id, freigabe:v3?ok:undefined });
+    if(v3&&!r?.ok){terminalAusgabe('VAULT: access denied');return 1;}
     objekt = terminalVaultObjekte().find(function (x) { return x.id === objekt.id; });
     if (!objekt || objekt.gesperrt) { terminalAusgabe('VAULT: access denied'); return 1; }
   }
@@ -3724,9 +3726,11 @@ async function terminalNavigation(befehl, args, sudo = false) {
   if (z.gesperrt) {
     if (!sudo) { terminalAusgabe(befehl + ': ' + z.id + ': Permission denied'); return 1; }
     /* sudo: Zugangskennung der Oberfläche, dann dieselbe dauerhafte Dossierentsperrung */
-    const ok = await terminalSudoKennwort();
-    if (ok !== true) return ok === 'abbruch' ? 130 : 1;
-    dispatch({ type: 'DOSSIER_ENTSPERREN', id: z.dossier });
+    const id=z.dossier,v3=PROFIL.v===3;
+    const ok = await terminalSudoKennwort(v3?id:null);
+    if (v3?(!ok||typeof ok!=='object'):ok!==true) return ok === 'abbruch' ? 130 : 1;
+    const r=await dispatch({ type: 'DOSSIER_ENTSPERREN', id, freigabe:v3?ok:undefined });
+    if(v3&&!r?.ok){terminalAusgabe(befehl+': '+z.id+': Permission denied');return 1;}
     z = zielZugang(z.id);
     if (!z || z.gesperrt) { terminalAusgabe(befehl + ': ' + (z?.id || eingabe) + ': Permission denied'); return 1; }
   }
@@ -3744,7 +3748,9 @@ async function terminalNavigation(befehl, args, sudo = false) {
       terminalAusgabe('open: ' + z.id + ': Permission denied');
       return 1;
     }
-    dispatch({ type: 'DOSSIER_GEOEFFNET', id: dossier.id, navigieren: true, ueber: 'Terminal' });
+    if(PROFIL.v===3){
+      if(STATE.ui.modul!=='dossier'||STATE.dossiers.auswahl!==dossier.id){const r=await dispatch({type:'DOSSIER_GEOEFFNET',id:dossier.id,navigieren:true,ueber:'Terminal'});if(!r?.ok){terminalAusgabe('open: '+dossier.id+': Input/output error');return 1;}}
+    }else dispatch({ type: 'DOSSIER_GEOEFFNET', id: dossier.id, navigieren: true, ueber: 'Terminal' });
   }
   terminalNachNavigation();
   return 0;
@@ -3780,9 +3786,11 @@ async function terminalSudo(args) {
 }
 const TERMINAL_SUDO_ADMIN = new Set(['nano', 'cp', 'mv', 'rm', 'mkdir', 'rmdir', 'touch', 'cat', 'head', 'tail', 'ls']);
 /* Verdeckte Eingabe: die Zeichen landen nur in TERMINAL_ZUSTAND.sudo.puffer, nie im Eingabefeld, im Verlauf oder in der Ausgabe. */
-function terminalSudoKennwort() {
+function terminalSudoKennwort(dossier=null) {
+  const kontext=dossier?DOSSIER_ENTSPERR_AUTH_V3.kontext(dossier):null;
+  if(dossier&&!kontext)return Promise.resolve(false);
   return new Promise(function (fertig) {
-    TERMINAL_ZUSTAND.sudo = { puffer: '', versuche: 0, pruefen: false, fertig };
+    TERMINAL_ZUSTAND.sudo = { puffer: '', versuche: 0, pruefen: false, fertig, kontext };
     const input = $('profil-terminal-eingabe');
     if (input) { terminalEingabeSetzen(input, ''); input.setAttribute('aria-label', 'Kennwort'); input.parentElement?.classList.add('verdeckt'); }
     terminalKanalPromptSync();
@@ -3806,10 +3814,10 @@ async function terminalSudoEingabe() {
   s.puffer = ''; s.pruefen = true;
   terminalAusgabe(terminalSudoPrompt() + ' ');
   terminalKanalPromptSync();
-  const ok = await kennungPruefen(kennwort);
+  const ok = s.kontext?await DOSSIER_ENTSPERR_AUTH_V3.pruefen(s.kontext,kennwort,()=>TERMINAL_ZUSTAND.sudo===s):await kennungPruefen(kennwort);
   if (TERMINAL_ZUSTAND.sudo !== s) return;
   s.pruefen = false;
-  if (ok) { terminalSudoEnde(true); return; }
+  if (ok) { terminalSudoEnde(s.kontext?ok:true); return; }
   if (++s.versuche >= TERMINAL_SUDO_VERSUCHE) { terminalAusgabe('sudo: ' + s.versuche + ' incorrect password attempts'); terminalSudoEnde(false); return; }
   terminalAusgabe('Sorry, try again.');
   terminalKanalPromptSync();
