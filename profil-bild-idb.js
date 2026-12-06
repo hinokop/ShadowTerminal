@@ -139,5 +139,32 @@
    weiter();
   });
  }
- return Object.freeze({oeffnen,lesen,staging,abschliessen,referenzenPruefen});
+ // Targeted readonly access; never scan all image records or create DBs.
+ function bildLesen(db,ref){
+  return new Promise((ok,no)=>{
+   if(!C.refOk(ref)){no(new Error('Bildreferenz ungültig'));return;}
+   const erwartet={...ref},t=db.transaction('bilder','readonly'),q=t.objectStore('bilder').get(erwartet.id);
+   t.onabort=()=>no(t.error||new Error('Bildlesung abgebrochen'));
+   t.oncomplete=()=>{
+    try{
+     const d=q.result;
+     if(!C.datensatzOk(d)||d.ref.id!==erwartet.id||d.ref.laenge!==erwartet.laenge)throw new Error('Bilddatensatz fehlt oder ist beschädigt');
+     ok(d);
+    }catch(e){no(e);}
+   };
+  });
+ }
+ // A late DB open must not trigger a payload read after revocation.
+ async function bildQuelle(idb,ref,aktuell){
+  let db;
+  try{
+   if(typeof aktuell!=='function'||aktuell()!==true)throw new Error('Bildzugriff widerrufen');
+   db=await oeffnen(idb,undefined,{nurVorhanden:true});
+   if(aktuell()!==true)throw new Error('Bildzugriff widerrufen');
+   const d=await bildLesen(db,ref);
+   if(aktuell()!==true)throw new Error('Bildzugriff widerrufen');
+   return d;
+  }finally{if(db)db.close();}
+ }
+ return Object.freeze({oeffnen,lesen,staging,abschliessen,referenzenPruefen,bildLesen,bildQuelle});
 });
