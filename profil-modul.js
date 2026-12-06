@@ -19,7 +19,19 @@ const AGENT_RADAR = [
 function arbeitsProfilStatus() {
   return ARBEITS_STATUS.includes(PROFIL.arbeitsstatus) ? PROFIL.arbeitsstatus : 'Offline';
 }
+// v3 accepts only the known work-profile fields, never an arbitrary key.
+function arbeitsProfilPlanV3(pr,a){
+  const d=a.modulDaten,f=d?.feld,w=d?.wert;
+  if(!d)return null;
+  const skala=(liste)=>w&&typeof w==='object'&&!Array.isArray(w)&&Object.keys(w).length===liste.length&&liste.every(k=>Object.hasOwn(w,k[0])&&assessmentWertGueltig(w[k[0]]));
+  if(!(f==='arbeitsstatus'&&ARBEITS_STATUS.includes(w)||f==='agentRadar'&&skala(AGENT_RADAR)||f==='agentPsycho'&&skala(PSYCH_FAKTOREN)||
+    f==='assessmentRotation'&&assessmentRotationGueltig(w)&&Object.keys(w).length===2))return null;
+  if(JSON.stringify(pr[f])===JSON.stringify(w))return {unveraendert:true};
+  pr[f]=w;
+  return {modul:'Profil',aktion:'Arbeitsprofil gespeichert',detail:f,leicht:true};
+}
 function arbeitsProfilSpeichern(feldName, wert) {
+  if(PROFIL.v===3)return Promise.resolve(dispatch({type:'V3_ARBEITSPROFIL',modulDaten:{feld:feldName,wert}})).then(r=>{if(!r?.ok)meldung('Änderung konnte nicht gespeichert werden.');return !!r?.ok;});
   const alt = PROFIL[feldName];
   PROFIL[feldName] = wert;
   if (profilSpeichern()) return true;
@@ -67,12 +79,12 @@ function agentRadarPanel(stand) {
       }))),
     stand.quelle !== 'eigen' ? null : h('details', { class: 'pad' }, h('summary', null, 'Werte bearbeiten'),
       h('p', { class: 'note' }, 'Deine Startwerte sind vorbelegt. Änderungen bleiben in diesem Browser und lösen nichts aus.'),
-      h('form', { class: 'profil-radar-formular', onsubmit: function (ev) {
+      h('form', { class: 'profil-radar-formular', onsubmit: async function (ev) {
         ev.preventDefault();
         const neu = {};
         AGENT_RADAR.forEach(function (a) { neu[a[0]] = ev.target.elements[a[0]].valueAsNumber; });
         if (AGENT_RADAR.every(function (a) { const n = neu[a[0]]; return Number.isInteger(n) && n >= 0 && n <= 100; }) &&
-            arbeitsProfilSpeichern('agentRadar', neu)) {
+            await arbeitsProfilSpeichern('agentRadar', neu)) {
           renderModule();
           $('profil-radar-speichern').closest('details').querySelector('summary').focus();
         }
@@ -104,11 +116,20 @@ function assessmentRotationGueltig(r) {
 let assessmentRotationErsatz;
 function assessmentRotation(now) {
   if (assessmentRotationGueltig(PROFIL.assessmentRotation)) return PROFIL.assessmentRotation;
-  if (assessmentRotationErsatz) return assessmentRotationErsatz;
+  if (assessmentRotationErsatz&&PROFIL.v!==3) return assessmentRotationErsatz;
+  if(PROFIL.v===3&&assessmentRotationErsatz){assessmentRotationV3Planen();return assessmentRotationErsatz;}
   const start = new Date(now).toISOString().slice(0, 10);
   const neu = { start: start, bZuerst: Math.random() < .5 };
-  if (!arbeitsProfilSpeichern('assessmentRotation', neu)) assessmentRotationErsatz = neu;
+  if(PROFIL.v===3){assessmentRotationErsatz=neu;assessmentRotationV3Planen();}
+  else if (!arbeitsProfilSpeichern('assessmentRotation', neu)) assessmentRotationErsatz = neu;
   return neu;
+}
+let ASSESSMENT_V3_GEPLANT=false;
+function assessmentRotationV3Planen(){
+  if(ASSESSMENT_V3_GEPLANT||!bildSchreibFreigabe()||BILD_SCHREIB_AKTIV)return;
+  ASSESSMENT_V3_GEPLANT=true;
+  const epoche=BILD_SCHREIB_EPOCHE,wert=assessmentRotationErsatz;
+  queueMicrotask(async()=>{try{if(epoche===BILD_SCHREIB_EPOCHE&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV&&!assessmentRotationGueltig(PROFIL.assessmentRotation))await arbeitsProfilSpeichern('assessmentRotation',wert);}finally{ASSESSMENT_V3_GEPLANT=false;}});
 }
 function assessmentTermin(start, periode) {
   const d = new Date(start), tag = d.getUTCDate();
@@ -147,11 +168,11 @@ function psychoPanel(stand) {
         h('span', { class: 'mono' }, String(werte[i]))));
     })),
     stand.quelle !== 'eigen' ? null : h('details', { class: 'pad' }, h('summary', null, 'Psychologische Werte bearbeiten'),
-      h('form', { class: 'profil-radar-formular', onsubmit: function (ev) {
+      h('form', { class: 'profil-radar-formular', onsubmit: async function (ev) {
         ev.preventDefault();
         const neu = {};
         PSYCH_FAKTOREN.forEach(function (a) { neu[a[0]] = ev.target.elements[a[0]].valueAsNumber; });
-        if (Object.values(neu).every(assessmentWertGueltig) && arbeitsProfilSpeichern('agentPsycho', neu)) {
+        if (Object.values(neu).every(assessmentWertGueltig) && await arbeitsProfilSpeichern('agentPsycho', neu)) {
           renderModule();
           $('profil-psycho-speichern').closest('details').querySelector('summary').focus();
         }
@@ -4873,8 +4894,8 @@ function renderArbeitsprofil(m) {
   const kennung = panel('Agentenkennung', null, h('dl', { class: 'fields' }, feld('Codename', A.codename), feld('Interne ID', A.id),
     feld('Aktive Identität', id ? id.name + ' · ' + id.bezeichnung : '–', 'full'), feld('Status', statusLabel(status), 'full')),
     h('div', { class: 'row top' }, h('label', { for: 'sel-status' }, 'Status setzen'),
-      h('select', { id: 'sel-status', value: status, onchange: function (ev) {
-        arbeitsProfilSpeichern('arbeitsstatus', ev.target.value);
+      h('select', { id: 'sel-status', value: status, onchange: async function (ev) {
+        await arbeitsProfilSpeichern('arbeitsstatus', ev.target.value);
         renderHeader(); renderModule();
       } }, ARBEITS_STATUS.map(function (x) { return h('option', { value: x }, x); }))));
   kennung.id = 'profil-kennung';

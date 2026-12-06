@@ -13,22 +13,50 @@ function xDossierLesbar(e) { return !!(e && dossierRechercheBestand().some(funct
 function xPins(f) { return Array.isArray(f.pins) ? f.pins : []; }
 function xDossiers(f) { return Array.isArray(f.dossiers) ? f.dossiers : []; }
 
-function xAnlegen(daten, dossier) {
-  const R = PROFIL.recherche;
+function xAnlegen(daten, dossier, R=PROFIL.recherche,zeit=nowIso()) {
   const titel = String(daten.titel || '').trim().slice(0, 120);
   if (!titel) return null;
   /* Nur vorhandene Fälle belegen Nummern. Der Import verwendet weiterhin seine eigene Reservierung. */
   R.seq.fall = R.faelle.reduce(function (max, f) {
     return /^F-\d+$/.test(f.id) ? Math.max(max, Number(f.id.slice(2))) : max;
   }, 0);
-  const f = { id: rchNr('fall'), titel: titel, frage: String(daten.frage || '').trim().slice(0, 300), zustand: 'sammlung', erfasst: nowIso() };
+  const f = { id: rchNr('fall',R), titel: titel, frage: String(daten.frage || '').trim().slice(0, 300), zustand: 'sammlung', erfasst: zeit };
   if (dossier) f.dossiers = [dossier];
   R.faelle.push(f);
   return f;
 }
 
+// Only explicit case commands can mutate the detached v3 snapshot.
+function xFallPlanV3(pr,a,zeit){
+  const R=pr.recherche,d=a.modulDaten;
+  if(!R||!Array.isArray(R.faelle)||!d||typeof d!=='object')return null;
+  if(a.type==='V3_FALL_ANLEGEN'){
+    if(typeof d.titel!=='string'||!d.titel.trim()||d.titel.trim().length>120||
+       (d.dossier&&!xDossierLesbar(entitaet(d.dossier))))return null;
+    if(R.faelle.some(f=>!/^F-\d+$/.test(f.id)||!Number.isSafeInteger(Number(f.id.slice(2)))||Number(f.id.slice(2))>=Number.MAX_SAFE_INTEGER))return null;
+    const f=xAnlegen(d,d.dossier,R,zeit);return f?{modul:'Recherche',aktion:'Fall angelegt',objekt:f.id,detail:f.id+' '+f.titel}:null;
+  }
+  const hits=R.faelle.filter(f=>f.id===d.id);if(hits.length!==1)return null;
+  const f=hits[0],vor=JSON.stringify(f);
+  if(a.type==='V3_FALL_BEZUG'){
+    if(!['dossiers','pins'].includes(d.art)||typeof d.ziel!=='string'||typeof d.loesen!=='boolean')return null;
+    const alt=d.art==='dossiers'?xDossiers(f):xPins(f);
+    if(d.loesen?!alt.includes(d.ziel):alt.includes(d.ziel))return {unveraendert:true,objekt:f.id};
+    if(!d.loesen&&!(d.art==='dossiers'?xDossierLesbar(entitaet(d.ziel)):xPinLesbar(pr.pins.find(p=>p.id===d.ziel))))return null;
+    f[d.art]=d.loesen?alt.filter(x=>x!==d.ziel):alt.concat(d.ziel);
+  }else if(a.type==='V3_FALL_BEARBEITEN'){
+    if(typeof d.titel!=='string'||!d.titel.trim()||d.titel.trim().length>120||typeof d.html!=='string'||d.html.length>24000||
+      !X_STATUS.some(x=>x[0]===d.zustand)||!X_BEWERTUNG.some(x=>x[0]===d.bewertung)||typeof d.begruendung!=='string'||d.begruendung.length>500)return null;
+    const html=xTextKanon(d.html),klar=xTextPlain(html);if(klar.length>300)return null;
+    Object.assign(f,{titel:d.titel.trim(),frage:klar,zustand:d.zustand,bewertung:d.bewertung,begruendung:d.begruendung.trim()});
+    if(klar&&html!==xTextAusKlartext(klar))f.frageFormat=html;else delete f.frageFormat;
+  }else return null;
+  if(JSON.stringify(f)===vor)return {unveraendert:true,objekt:f.id};
+  return {modul:'Recherche',aktion:a.type==='V3_FALL_BEZUG'?'Fallbezug geändert':'Fall bearbeitet',objekt:f.id,detail:f.id};
+}
 /* Änderungen atomar im Profil sichern, bevor die Oberfläche Erfolg meldet. */
 function xSchreiben(aenderung) {
+  if(PROFIL.v===3){meldung('Diese Falloperation ist für Profilformat 3 noch nicht freigegeben.');return false;}
   const R = PROFIL.recherche, sicher = JSON.stringify(R);
   const ergebnis = aenderung();
   if (!ergebnis) return false;
@@ -89,6 +117,7 @@ async function xLoeschen(id) {
 }
 
 function xVerknuepfen(f, art, id, loesen) {
+  if(PROFIL.v===3)return Promise.resolve(dispatch({type:'V3_FALL_BEZUG',modulDaten:{id:f.id,art,ziel:id,loesen}})).then(r=>!!r?.ok);
   const akt = xFall(f.id);
   if (!akt || !id) return false;
   const alt = art === 'dossiers' ? xDossiers(akt) : xPins(akt);
@@ -113,12 +142,13 @@ function xNeu(dossier) {
   bestaetigen(dossier ? 'Dossier zu Fall hinzufügen' : 'Neuen Fall anlegen',
     [dossier ? feldZeile('Fall', fallwahl.id, fallwahl) : null, feldZeile('Falltitel', titel.id, titel)],
     dossier ? 'Zuordnen und öffnen' : 'Fall anlegen',
-    function () {
+    async function () {
       if (dossier && !xDossierLesbar(entitaet(dossier.id))) return;
       if (fallwahl.value !== '__neu') {
         const f = xFall(fallwahl.value);
-        if (f && (xDossiers(f).includes(dossier.id) || xVerknuepfen(f, 'dossiers', dossier.id, false))) xOeffnen(f.id);
+        if (f && (xDossiers(f).includes(dossier.id) || await xVerknuepfen(f, 'dossiers', dossier.id, false))) xOeffnen(f.id);
       } else {
+        if(PROFIL.v===3){const r=await dispatch({type:'V3_FALL_ANLEGEN',modulDaten:{titel:titel.value,dossier:dossier?.id}});if(r?.ok)xOeffnen(r.id);else meldung(r?.grund||'Fall nicht angelegt');return;}
         let f;
         if (xSchreiben(function () { f = xAnlegen({ titel: titel.value }, dossier && dossier.id); return !!f; })) xOeffnen(f.id);
       }
@@ -189,12 +219,13 @@ function xForm(f) {
   const status = xSelect('x-status', X_STATUS, d.zustand ?? xStatus(f.zustand)[0], { onchange: merken('zustand') });
   const bewertung = xSelect('x-bewertung', X_BEWERTUNG, d.bewertung ?? xAuswahl(X_BEWERTUNG, f.bewertung)[0], { onchange: merken('bewertung') });
   const begruendung = h('textarea', { id: 'x-begruendung', rows: 2, maxlength: 500, value: d.begruendung ?? f.begruendung ?? '', oninput: merken('begruendung') });
-  return h('form', { class: 'x-form', onsubmit: function (ev) {
+  return h('form', { class: 'x-form', onsubmit: async function (ev) {
     ev.preventDefault();
     const akt = xFall(f.id), name = titel.value.trim();
     if (!akt || !name) { meldung('Bitte einen Falltitel eingeben.'); return; }
     const html = lage.wert(), klar = xTextPlain(html);
     if (klar.length > 300) { meldung('Höchstens 300 Zeichen für die Kurzlage.'); return; }
+    if(PROFIL.v===3){const draft=JSON.stringify(VIEW.draft[key]);const r=await dispatch({type:'V3_FALL_BEARBEITEN',modulDaten:{id:f.id,titel:name,html,zustand:status.value,bewertung:bewertung.value,begruendung:begruendung.value}});if(r?.ok){if(JSON.stringify(VIEW.draft[key])===draft)delete VIEW.draft[key];meldung(f.id+' gespeichert.');renderModule();}else meldung(r?.grund||'Fall nicht gespeichert');return;}
     if (xSchreiben(function () {
       Object.assign(akt, { titel: name, frage: klar, zustand: status.value, bewertung: bewertung.value, begruendung: begruendung.value.trim() });
       if (klar && html !== xTextAusKlartext(klar)) akt.frageFormat = html; else delete akt.frageFormat;
@@ -212,16 +243,16 @@ function xBezugPanel(f, pins) {
   const k = pins ? 'pin' : 'dossier';
   const sel = xSelect('x-' + k + '-wahl', [['', pins ? 'Pin wählen' : 'Dossier wählen']].concat(verfuegbar.map(function (x) { return [x.id, x.id + ' · ' + x.name]; })), '', { 'aria-label': pins ? 'Vorhandener Pin' : 'Vorhandenes Dossier' });
   return panel(pins ? 'Kartenpins' : 'Dossiers', null, h('div', { class: 'pad' },
-    h('div', { class: 'row' }, sel, xBtn('x-' + k + '-hinzu', 'Verknüpfen', function () {
+    h('div', { class: 'row' }, sel, xBtn('x-' + k + '-hinzu', 'Verknüpfen', async function () {
       if (!sel.value) { meldung(pins ? 'Bitte einen Pin auswählen.' : 'Bitte ein Dossier auswählen.'); return; }
-      if (xVerknuepfen(f, art, sel.value, false)) renderModule();
+      if (await xVerknuepfen(f, art, sel.value, false)) renderModule();
     }), pins ? xBtn('x-pin-neu', 'Pin auf Karte setzen', function () { xZurKarte(f); }) : null),
     ids.length ? h('ul', { class: 'x-items' }, ids.map(function (id) {
       const o = alle.find(function (x) { return x.id === id; });
       return h('li', null, o ? xBtn('x-' + k + '-offen-' + id, id + ' · ' + o.name, function () {
         if (pins) xZurKarte(f, o); else xDossierOeffnen(id);
       }) : h('span', { class: 'dim' }, id + ' · nicht verfügbar'),
-      xBtn('x-' + k + '-loesen-' + id, 'Verknüpfung lösen', function () { if (xVerknuepfen(f, art, id, true)) renderModule(); }));
+      xBtn('x-' + k + '-loesen-' + id, 'Verknüpfung lösen', async function () { if (await xVerknuepfen(f, art, id, true)) renderModule(); }));
     })) : h('p', { class: 'note' }, pins ? 'Noch keine Pins verknüpft.' : 'Noch keine Dossiers verknüpft.')));
 }
 function xUnterlagen(f) {
@@ -415,6 +446,7 @@ function xAltSchrittKandidaten() {
   return PROFIL.recherche.faelle.filter(function (f) { return f && f.naechsterSchritt && typeof f.naechsterSchritt === 'object' && typeof f.naechsterSchritt.text === 'string'; });
 }
 function xAltSchrittUebernehmen() {
+  if(PROFIL.v===3)return; // startup migration of historical entries is separate
   const K = xAltSchrittKandidaten();
   if (!K.length) { X_ALT_SCHRITT_FEHLER = false; return; }
   if (X_ALT_SCHRITT_FEHLER) return;

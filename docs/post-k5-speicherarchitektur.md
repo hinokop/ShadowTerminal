@@ -358,3 +358,14 @@ S2b-4b3b auf `56976bc`: [Standard 47703562465](https://github.com/hinokop/Shadow
 - Ausdrücklich bestätigte Kartenbereinigung behält bisherigen fachlichen Umfang (auch gesperrte Kartenobjekte, keine selektive Teilbereinigung): Pins, Zonen, Sichtungen, Fall-Pin-Bindungen und gesetzte Positionen gemeinsam im Zielpaar; Ausgangsorte selbst, Protokolle, Exportvermerke, Bilddaten und Sicherungen erhalten. Keine direkte Legacy-Rücknahme in v3. Ansichts-/Archiv-/Entwurfsbereinigung erst nach Commit. Keine produktive Ausführung der Löschung.
 - Neuer file://-Browserfall in beiden Auswahlen: Ausgangsorte, Exportvermerk und verweigertes Ziel, Frist/Leeren, Quotenrücknahme der Kartenbereinigung, danach bestätigte Bereinigung und unveränderte Bildbindungen. Noch kein dedizierter automatischer Verfall-/Archiv-UI-Test, kein lokaler Lauf.
 - Nächste Bündelung S2b-4c: direkte Profil-/Fall-/Recherche-/XMPP-Schreibstellen, Arbeitsstand und Auth-/Lifecycle-Grenzen. Danach S2c portable Formate. Kein produktiver v3-Start, keine Migration, keine physische Löschung, kein Merge.
+
+
+## 28. S2b-4c1 – Arbeitsprofil und Fallmetadaten
+
+S2b-4b4 auf `99e8f8e`: [Standard 47706836838](https://github.com/hinokop/ShadowTerminal/actions/runs/47706836838) 186/186, [Geospatial 47706836789](https://github.com/hinokop/ShadowTerminal/actions/runs/47706836789) 68/68; tatsächliche Joblogs geprüft.
+
+- Explizite v3-Modulaktionen in gemeinsamer detached Schreibgrenze: Arbeitsstatus, Kompetenz-/Psychoprofil, Assessmentrotation (Feld-Allowlist, Wertebereiche, No-op), Fallanlage, Fallmetadaten/Kurzlage und Dossier-/Pin-Verknüpfungen. Keine frei wählbare Profilmutation und keine generische Callback-Ausführung auf Live-Daten. Fallobjekte bei Publikation erhalten, Bildinventar unverändert.
+- UI-Aufrufer warten auf bestätigten Commit; Fallformular löscht nur unveränderten Entwurf. Assessmentrotation wird bei v3 aus dem Renderaufruf heraus geplant, nicht direkt geschrieben. Legacy-Ablauf bleibt grundsätzlich synchron; aktualisierte UI-Aufrufer akzeptieren beide Ergebnisformen.
+- Noch nicht portierte xSchreiben-Callbacks werden unter v3 vor Ausführung verweigert, insbesondere Falllöschung und Briefing-Einträge; Alt-Schritt-Migration aus Rendern ausgesetzt. Diese Funktionen sind im v3-Zwischenstand nicht nutzbar. Keine produktive v3-Freigabe.
+- Neuer file://-Browserfall in beiden Auswahlen: Arbeitsprofil-Allowlist, Fallanlage/-bearbeitung, Pinbindung, Quotenrücknahme, Bindungslösung, abgelehnte fremde Felder und blockierter Legacy-Callback. Kein lokaler Lauf.
+- S2b-4c2: Fallbriefing und Falllöschung (einschließlich Zonen-/Unterlagenbezug und nachgelagerter Dateispeicher); Recherchebelege und XMPP benötigen getrennte Transaktions-/Lifecycle-Prüfung. Arbeitsstand, portable Formate, produktiver v3-Start, V5 und Windows-Abnahme offen. Keine Migration/Löschung, kein Merge.
