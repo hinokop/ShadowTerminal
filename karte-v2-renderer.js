@@ -2,7 +2,9 @@
    Rendermodell aus K1. Kein Profilzugriff, kein Anbieterabruf, keine Dispatch-Aktion. */
 (function(root){
   'use strict';
-  const P='shadow-v2-', ids={punkte:P+'punkte',zonen:P+'zonen',kanten:P+'kanten',mess:P+'mess',unsicherheit:P+'unsicherheit',leit:P+'leit',gruppen:P+'gruppen'};
+  const G=typeof module!=='undefined'&&module.exports?require('./karte-geometrie'):root.KARTE_GEOMETRIE;
+  const M=typeof module!=='undefined'&&module.exports?require('./karte-messung'):root.KARTE_MESSUNG;
+  const P='shadow-v2-', ids={punkte:P+'punkte',zonen:P+'zonen',kanten:P+'kanten',mess:P+'mess',unsicherheit:P+'unsicherheit',leit:P+'leit',gruppen:P+'gruppen',entwurf:P+'entwurf'};
   const farben={pin:'#2e9d4f',sichtung:'#d13b2f',person:'#2f7fd1',org:'#7a4fc9',ort:'#8e5bd6',ausgang:'#2e9d4f',standort:'#0f8a8a',zugriff:'#e08a00'};
   const linienfarben=Object.freeze({zone:'#e08a00',kante:'#879fb6',unsicherheit:farben.sichtung,auswahl:'#ffe66a',mess:'#fff'});
   // K3d-2: shared local symbol vocabulary, independent of provider sprites.
@@ -100,18 +102,34 @@
     }
     for(const z of zonen){
       if(!eindeutig(z))continue;
-      const g=ring(z.ll,z.r);if(!g)continue;
-      flaechen.push(feature(z,g));treffer.set(z.renderKey,{id:z.id,renderKey:z.renderKey,art:'zone',ll:z.ll.slice()});
+      // Profile geometries and standalone local zone fixtures use the same
+      // validated ring as SVG. Historical/uncertainty rings stay separate.
+      if(!G)continue;
+      const n=G.normalisieren(z);if(!n.ok)continue;
+      const g=G.ring(n.geometrie);
+      flaechen.push(feature(z,g));treffer.set(z.renderKey,{id:z.id,renderKey:z.renderKey,art:'zone',ll:n.ll.slice()});
     }
     for(const v of kanten){
       if(!eindeutig(v)||!dossier.get(v.von)||!dossier.get(v.nach))continue;
       verbindungen.push(feature(v,linie(dossier.get(v.von),dossier.get(v.nach))));
       treffer.set(v.renderKey,{id:v.id,renderKey:v.renderKey,art:'verbindung'});
     }
-    const mp=arr(o.mess).slice(0,2).filter(gueltig);
-    mp.forEach(ll=>mess.push({type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(ll)}}));
-    if(mp.length===2)mess.push({type:'Feature',properties:{},geometry:linie(mp[0],mp[1])});
-    return {quellen:{punkte:fc(punkte),zonen:fc(flaechen),kanten:fc(verbindungen),mess:fc(mess),unsicherheit:fc(unsicherheit),leit:fc([]),gruppen:fc([])},treffer};
+    if(o.messung&&M){
+      for(const geometry of M.renderGeometrien(o.messung))mess.push({type:'Feature',properties:{},geometry});
+    }else{
+      const mp=arr(o.mess).slice(0,2).filter(gueltig);
+      mp.forEach(ll=>mess.push({type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(ll)}}));
+      if(mp.length===2)mess.push({type:'Feature',properties:{},geometry:linie(mp[0],mp[1])});
+    }
+    const entwurf=[];
+    const v=o.entwurf;
+    if(v&&G){
+      const n=v.form?G.normalisieren(v.form):null;
+      if(n?.ok)entwurf.push({type:'Feature',properties:{},geometry:G.ring(n.geometrie)});
+      for(const ll of arr(v.punkte).slice(0,G.grenzen.MAXPTS).filter(gueltig))
+        entwurf.push({type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(ll)}});
+    }
+    return {quellen:{punkte:fc(punkte),zonen:fc(flaechen),kanten:fc(verbindungen),mess:fc(mess),unsicherheit:fc(unsicherheit),leit:fc([]),gruppen:fc([]),entwurf:fc(entwurf)},treffer};
   }
   // Fixed local bitmap labels: no glyph service, no dynamic sprite cache.
   // Exact counts are in the accessible member list; large badges use bands.
@@ -290,8 +308,13 @@
     {id:P+'zone-line',type:'line',source:ids.zonen,paint:{'line-color':linienfarben.zone,'line-width':2,'line-dasharray':[3,2]}},
     {id:P+'unsicherheit-line',type:'line',source:ids.unsicherheit,paint:{'line-color':linienfarben.unsicherheit,'line-width':2,'line-dasharray':[2,2]}},
     {id:P+'kante',type:'line',source:ids.kanten,paint:{'line-color':linienfarben.kante,'line-width':3}},
+    {id:P+'mess-fill',type:'fill',source:ids.mess,filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':linienfarben.mess,'fill-opacity':.10}},
+    {id:P+'mess-ring',type:'line',source:ids.mess,filter:['==',['geometry-type'],'Polygon'],paint:{'line-color':linienfarben.mess,'line-width':2,'line-dasharray':[2,2]}},
     {id:P+'mess-line',type:'line',source:ids.mess,filter:['==',['geometry-type'],'LineString'],paint:{'line-color':linienfarben.mess,'line-width':3}},
     {id:P+'mess-point',type:'circle',source:ids.mess,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':5,'circle-color':linienfarben.mess,'circle-stroke-width':2,'circle-stroke-color':'#101820'}},
+    {id:P+'entwurf-fill',type:'fill',source:ids.entwurf,filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':'#75d9e8','fill-opacity':.14}},
+    {id:P+'entwurf-line',type:'line',source:ids.entwurf,filter:['==',['geometry-type'],'Polygon'],paint:{'line-color':'#75d9e8','line-width':2,'line-dasharray':[2,2]}},
+    {id:P+'entwurf-punkt',type:'circle',source:ids.entwurf,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':5,'circle-color':'#75d9e8','circle-stroke-width':2,'circle-stroke-color':'#101820'}},
     {id:P+'auswahl-zone',type:'line',source:ids.zonen,filter:['==',['get','renderKey'],''],paint:{'line-color':linienfarben.auswahl,'line-width':4}},
     {id:P+'auswahl-kante',type:'line',source:ids.kanten,filter:['==',['get','renderKey'],''],paint:{'line-color':linienfarben.auswahl,'line-width':5}},
     {id:P+'leit-kontur',type:'line',source:ids.leit,filter:['==',['geometry-type'],'LineString'],paint:{'line-color':'#101820','line-width':3,'line-opacity':.8}},
@@ -392,6 +415,7 @@
         for(const [k,id] of Object.entries(ids))map.addSource(id,{type:'geojson',data:anzeige[k]});
         for(const l of layer)map.addLayer(JSON.parse(JSON.stringify(l)));
         installiert=true;markieren();
+        if(aktiv&&!fehlerhaft&&installiert&&typeof o.onReadinessChange==='function')o.onReadinessChange(true);
       }catch(e){fehler('layer',e);}
     }
     function setData(modell,opts){
@@ -459,7 +483,11 @@
       if(t.blockiert)return;
       o.onClick({ll:[e.lngLat.lat,e.lngLat.lng],treffer:t.treffer,mehr:!!(ev&&(ev.shiftKey||ev.ctrlKey||ev.metaKey))});
     }
-    function stilwechsel(stil){if(!aktiv||fehlerhaft)return;installiert=false;map.setStyle(stil,{diff:false});}
+    function stilwechsel(stil){
+      if(!aktiv||fehlerhaft)return;installiert=false;
+      if(typeof o.onReadinessChange==='function')o.onReadinessChange(false);
+      map.setStyle(stil,{diff:false});
+    }
     map.on('style.load',installieren);map.on('error',quellFehler);map.on('click',click);map.on('move',bewegung);map.on('moveend',bewegungEnde);map.on('resize',bewegungEnde);
     // Only the controller's verified, unchanged parked local style may
     // install immediately despite dirty source-removal bookkeeping.

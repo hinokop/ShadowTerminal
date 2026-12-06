@@ -60,7 +60,7 @@ function rchHash(blob) {
     return Array.prototype.map.call(new Uint8Array(d), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
   }).catch(function () { return null; });
 }
-function rchNr(art) { const R = PROFIL.recherche; R.seq[RCH_ID[art][1]] += 1; return RCH_ID[art][0] + p3(R.seq[RCH_ID[art][1]]); }
+function rchNr(art, R=PROFIL.recherche) { R.seq[RCH_ID[art][1]] += 1; return RCH_ID[art][0] + p3(R.seq[RCH_ID[art][1]]); }
 
 /* Rücknahme: Stand wiederherstellen, wenn das Profil nicht gesichert werden konnte */
 const RCH_LISTEN = ['faelle', 'quellen', 'fassungen', 'beobachtungen', 'aussagen'];
@@ -250,6 +250,21 @@ function rchUnterlageZeigen(id) {
   ziel.focus({ preventScroll: true });
   ziel.scrollIntoView({ block: 'center', inline: 'nearest' });
 }
+/* Shared, live map backlinks for a research observation. A link is
+   derived from the profile, never a new relationship in the case file.
+   Do not disclose a locked zone via an otherwise readable observation. */
+function rchZonenZuUnterlage(id) {
+  if(!(PROFIL.recherche?.beobachtungen||[]).some(b=>b.id===id))return [];
+  return (PROFIL.zonen||[]).filter(z=>z&&!zoneGesperrt(z)&&/^ZO-\d{3,15}$/.test(z.id)&&Array.isArray(z.unterlagen)&&z.unterlagen.includes(id));
+}
+function rchZonenVerweise(id,prefix) {
+  const zonen=rchZonenZuUnterlage(id);
+  if(!zonen.length)return null;
+  return h('div',{class:'note',id:prefix+id},'Auf der Karte: ',zonen.map(z=>[
+    h('button',{type:'button',class:'link','data-zone':z.id,onclick:()=>{
+      if(rchZonenZuUnterlage(id).some(x=>x.id===z.id)&&typeof kartenObjektZeigen==='function')kartenObjektZeigen(z.id);
+    }},'Zone '+z.name+' · '+zoneFormText(z)),' ']));
+}
 function rchUnterlageZeile(e, z) {
   const b = z.b, p = b.pruefung || null, ok = !!(p && p.nuetzlich), nk = 'rch-n-' + b.id;
   const titel = z.f.dateiname || kuerzen(String(b.zitat || '').replace(/\s+/g, ' '), 90) || z.q.id;
@@ -260,7 +275,7 @@ function rchUnterlageZeile(e, z) {
   const sprung = VIEW.recherche.sprungziel.get(e.id) === b.id;
   return h('div', { class: 'pad' + (sprung ? ' rch-sprungziel' : ''), id: 'rch-u-' + b.id, tabindex: '-1', style: 'border-top:1px dashed #33425a;min-width:0;overflow-wrap:anywhere' },
     h('div', null, h('strong', null, titel), sprung ? h('span', { class: 'rch-sprungmarke' }, 'Verweis aus Kurzlage') : null, ' ', ok ? h('span', { class: 'label s-accent' }, 'geprüft und nützlich') : null, fremd ? h('span', { class: 'label s-dim' }, ' anderes Dossier: ' + (b.dossiers || []).join(', ')) : null),
-    (function () { const zs = (PROFIL.zonen || []).filter(function (y) { return (y.unterlagen || []).indexOf(b.id) >= 0; }); return zs.length ? h('div', { class: 'note', id: 'rch-karte-' + b.id }, 'Auf der Karte: ', zs.map(function (y) { return [h('button', { type: 'button', class: 'link', 'data-zone': y.id, onclick: function () { if (typeof kartenObjektZeigen === 'function') kartenObjektZeigen(y.id); } }, 'Zone ' + y.name), ' ']; })) : null; })(),
+    rchZonenVerweise(b.id,'rch-karte-'),
     h('div', { class: 'note' }, 'Quelle: ' + (z.q.herkunft || 'nicht angegeben') + (b.fundstelle && b.fundstelle.typ ? ' · Fundstelle: ' + rchFundstelleText(b.fundstelle) : '')),
     z.b.zitat && z.f.dateiname ? h('details', { id: 'rch-z-' + b.id }, h('summary', null, 'Textauszug'), h('div', { class: 'note', style: 'white-space:pre-wrap', 'data-vollstaendig': '1' }, b.zitat))
       : (b.zitat ? h('details', { id: 'rch-z-' + b.id }, h('summary', null, 'Vollständigen Textauszug anzeigen'), h('div', { class: 'note', style: 'white-space:pre-wrap', 'data-vollstaendig': '1' }, b.zitat)) : null),
@@ -332,7 +347,8 @@ function rechercheBelege(e) {
 
 /* Orte zum Dossier: Zonen und Pins, die auf dieses Dossier verweisen (Rückbezug der Verknüpfung auf der Karte) */
 function rechercheOrte(e) {
-  const liste = (PROFIL.zonen || []).filter(function (z) { return z.dossier === e.id; }).map(function (z) { return { id: z.id, art: 'Zone', name: z.name, zusatz: 'Radius ' + z.r + ' m' }; })
+  if(!e||dossierGesperrt(e))return null;
+  const liste = (PROFIL.zonen || []).filter(function (z) { return z.dossier === e.id&&!zoneGesperrt(z); }).map(function (z) { return { id: z.id, art: 'Zone', name: z.name, zusatz: zoneFormText(z) }; })
     .concat((PROFIL.pins || []).filter(function (x) { return x.dossier === e.id; }).map(function (x) { return { id: x.id, art: 'Pin', name: x.name, zusatz: '' }; }));
   if (!liste.length) return null;
   return panel('Orte zu diesem Dossier', [h('span', { class: 'badge' }, String(liste.length))],
@@ -469,9 +485,9 @@ function rchPaketPruefen(o) {
 
 /* ---------- Zusammenführen (gemeinsam für Fallpaket und Profilimport) ---------- */
 let RCH_LETZTER = null;
-function rchZusammenfuehren(inh, opt) {
+function rchZusammenfuehren(inh, opt, R=PROFIL.recherche) {
   if (!inh.faelle && inh.fall) inh = Object.assign({}, inh, { faelle: [inh.fall] });             /* Fallpaket: ein Fall; Profil: Liste */
-  const R = PROFIL.recherche, z = { neu: 0, gleich: 0, neueNr: 0, ohneDossier: 0, verlorenVerkn: 0, verworfen: 0 };
+  const z = { neu: 0, gleich: 0, neueNr: 0, ohneDossier: 0, verlorenVerkn: 0, verworfen: 0 };
   const map = { fall: {}, quelle: {}, fassung: {}, beobachtung: {}, aussage: {} };
   Object.keys(RCH_PLURAL).forEach(function (art) {                   /* eingehende Nummern vorab reservieren, damit Ersatznummern nie kollidieren */
     const k = RCH_ID[art][1], hoechst = (inh[RCH_PLURAL[art]] || []).reduce(function (mx, x) { const n = /^[A-Z]-(\d+)$/.exec(x && x.id || ''); return n ? Math.max(mx, Number(n[1])) : mx; }, 0);
@@ -487,7 +503,7 @@ function rchZusammenfuehren(inh, opt) {
       if (inhaltVon(lokal, art) === inhaltVon(c, art)) { map[art][x.id] = lokal.id; z.gleich += 1; return; }
       const kopie = liste.find(function (y) { return y.importVon === x.id && inhaltVon(y, art) === inhaltVon(c, art); });
       if (kopie) { map[art][x.id] = kopie.id; z.gleich += 1; return; }
-      c.id = rchNr(art); c.importVon = x.id; liste.push(c); map[art][x.id] = c.id; z.neueNr += 1;
+      c.id = rchNr(art,R); c.importVon = x.id; liste.push(c); map[art][x.id] = c.id; z.neueNr += 1;
     });
   };
   const dos = function (l) { const aus = []; (l || []).forEach(function (d) { const n = opt.dossier(d); if (n) { if (aus.indexOf(n) < 0) aus.push(n); } else z.ohneDossier += 1; }); return aus; };
@@ -519,20 +535,23 @@ function rchZusammenfassung(z) {
     (z.verworfen ? ', ' + z.verworfen + ' Datensatz/Datensätze unvollständig, nicht übernommen' : '');
 }
 /* Profilimport: Dossiernummern gelten nur, wenn das lokale Dossier dasselbe ist */
-function rchProfilZusammenfuehren(rq, q, pinNeu) {
-  rchProfilZusammenfuehren.abbildung = null;      /* eingehende → lokale Nummern des letzten Laufs, für Verweise aus anderen Objekten (Zonen) */
-  if (!rq || !['faelle', 'quellen', 'fassungen', 'beobachtungen', 'aussagen'].every(function (k) { return Array.isArray(rq[k] || []); })) return '; Recherchedaten im Profil unlesbar, nicht übernommen';
+function rchProfilImportKern(rq,q,pinNeu,R,finden) {
+  if (!rq || !['faelle', 'quellen', 'fassungen', 'beobachtungen', 'aussagen'].every(function (k) { return Array.isArray(rq[k] || []); })) return {text:'; Recherchedaten im Profil unlesbar, nicht übernommen',abbildung:null};
   const eing = {}; (q.eigene || []).forEach(function (e) { eing[e.id] = e; });
   const z = rchZusammenfuehren(rq, { dossier: function (id) {
-    const lok = entitaet(id), e = eing[id];
+    const lok = finden(id), e = eing[id];
     if (e) return lok && lok.name === e.name && lok.typ === e.typ ? id : null;
     return lok ? id : null;
   }, pin: function (id) {
     return Array.isArray(q.pins) && q.pins.some(function (p) { return p && p.id === id && Array.isArray(p.ll); }) ? ((pinNeu || {})[id] || id) : null;
-  } });
-  rchProfilZusammenfuehren.abbildung = z.map;
+  } },R);
   const mitDatei = (rq.fassungen || []).some(function (f) { return f && f.anhang; });
-  return '; Recherche: ' + rchZusammenfassung(z) + (mitDatei ? '. Belegdateien sind nicht Teil der Profilsicherung; dafür Fallpakete verwenden' : '');
+  return {text:'; Recherche: ' + rchZusammenfassung(z) + (mitDatei ? '. Belegdateien sind nicht Teil der Profilsicherung; dafür Fallpakete verwenden' : ''),abbildung:z.map};
+}
+function rchProfilZusammenfuehren(rq,q,pinNeu) {
+  const x=rchProfilImportKern(rq,q,pinNeu,PROFIL.recherche,entitaet);
+  rchProfilZusammenfuehren.abbildung=x.abbildung;
+  return x.text;
 }
 
 /* ---------- Übernehmen ---------- */

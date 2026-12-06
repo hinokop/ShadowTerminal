@@ -42,6 +42,10 @@ const {ROOT}=require('./_pfad');
   // Subsequent reloads exercise genuine application storage, not a fixture
   // getter or a recurring initialization script.
   await p.goto(APP+'?geospatial-v2=svg');
+  // The writer-lock bootstrap loads the application asynchronously after
+  // navigation. Wait for the real pre-login UI, not an arbitrary delay:
+  // the gate becomes visible only after all classic scripts have run.
+  await p.locator('#gate-pw').waitFor({state:'visible'});
   await p.evaluate(()=>localStorage.setItem(STORAGE_KEY+'.kartenwahl',JSON.stringify({anbieter:'carto',ebenen:{kacheln:false}})));
   await p.reload();await login();
   await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));

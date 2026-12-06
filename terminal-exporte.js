@@ -105,14 +105,17 @@ const EXPORTE = (function () {
        wird der gespeicherte Datensatz erneut geprüft: ist er inzwischen nicht mehr zugänglich, meldet anlegen 'nachher' (gespeichert, aber
        nicht bereitgestellt), nie einen Rückbau, der nicht stattgefunden hat. */
     anlegen: async function (art, qid, dossier, text) {
+      const moment=art==='zone'?karteArchivZoneMoment(objekt(art,qid,dossier)):null;
+      if(art==='zone'&&!karteArchivZoneAktuell(moment))return {fehler:'herkunft'};
       const h0 = herkunft(art, qid, dossier);
       if (!h0 || h0.deps.some(INTEL.gesperrt)) return { fehler: 'herkunft' };
       const kennung = JSON.stringify([h0.deps, h0.bindung]);
-      const unveraendert = function () { const h = herkunft(art, qid, dossier); return !!h && JSON.stringify([h.deps, h.bindung]) === kennung && !h.deps.some(INTEL.gesperrt); };
+      const unveraendert = function () { if(art==='zone'&&!karteArchivZoneAktuell(moment))return false; const h = herkunft(art, qid, dossier); return !!h && JSON.stringify([h.deps, h.bindung]) === kennung && !h.deps.some(INTEL.gesperrt); };
       const bytes = new TextEncoder().encode(text).length;
       if (!bytes) return { fehler: 'leer' };
       if (bytes > EXPORTE_GRENZE.datei) return { fehler: 'gross' };
       const sha = await sha256(text), erstellt = Date.now(), q = quelle(art, qid, dossier);
+      if(art==='zone'&&!unveraendert())return {fehler:'herkunft'};
       let gespeichert = null;
       const r = await tx('readwrite', async function (E, T) {
         const alle = await anf(E.getAll());
@@ -132,22 +135,23 @@ const EXPORTE = (function () {
         gespeichert = rec;
         return { modus: 'neu', rec: anzeige(rec) };
       });
-      if (r && !r.fehler && gespeichert && zustand(gespeichert) !== 'zugaenglich') return { fehler: 'nachher', modus: r.modus };
+      if (r && !r.fehler && gespeichert && (zustand(gespeichert) !== 'zugaenglich'||(art==='zone'&&!unveraendert()))) return { fehler: 'nachher', modus: r.modus };
       return r;
     },
     /* Lesen eines zugänglichen Exports über den relativen Pfad (ohne "exports"); Prüfsumme geprüft */
     lesen: async function (rel) {
-      const pfad = rel.join('/');
+      const pfad = rel.join('/'), zone=rel[0]==='zones',generation=karteArchivGeneration;
+      if(zone&&!karteArchivSitzungAktuell(generation))return {fehler:'ENOENT'};
       const r = await tx('readonly', async function (E, T) {
         const rec = await anf(E.index('pfad').get(pfad));
-        if (!rec || zustand(rec) !== 'zugaenglich') return { fehler: 'ENOENT' };
+        if (!rec || zustand(rec) !== 'zugaenglich'||(zone&&!karteArchivSitzungAktuell(generation))) return { fehler: 'ENOENT' };
         const t = await anf(T.get(rec.id));
         return { rec: rec, text: t ? t.text : null };
       });
       if (r.fehler === 'eio' || r.fehler === 'speicher') return { fehler: 'EIO' };
       if (r.fehler) return r;
       if (typeof r.text !== 'string' || await sha256(r.text) !== r.rec.sha256) return { fehler: 'EIO' };
-      if (zustand(r.rec) !== 'zugaenglich') return { fehler: 'ENOENT' };   /* nach dem asynchronen Lesen erneut */
+      if (zustand(r.rec) !== 'zugaenglich'||(zone&&!karteArchivSitzungAktuell(generation))) return { fehler: 'ENOENT' };   /* nach dem asynchronen Lesen erneut */
       return r;
     },
     liste: liste,

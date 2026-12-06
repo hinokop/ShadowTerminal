@@ -36,7 +36,7 @@ jobs:
           printf 'window.KARTEN_SCHLUESSEL = {carto: "cb1_ci_fixture_not_a_real_token"};\n' > kartenschluessel.js
       - name: Syntax of map scripts and runner
         run: |
-          for f in karte-modul.js karte-v2-*.js tests/runall.js tests/geospatial-*.js; do node --check "$f" || exit 1; done
+          for f in shadow-start.js karte-geometrie*.js karte-messung.js karte-modul.js karte-v2-*.js tests/runall.js tests/geospatial-*.js; do node --check "$f" || exit 1; done
       - name: Geospatial test selection
         env:
           FT_PARALLEL: '4'

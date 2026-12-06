@@ -248,3 +248,8 @@ Gezielte Tests auf Browser, mit kontrollierter Uhr:
 - **9.11 (a):** Zonen erhalten bei `OZONE_ANGELEGT` ein Anlegedatum `t`, das `OZONE_GEAENDERT` und `OZONE_STAND` nicht ändern (Review 6065257014). **(b):** Die Oberfläche verhindert das Löschen gesperrter Pins und Zonen nicht zuverlässig (`PIN_ENTFERNT`, `OZONE_ENTFERNT`, `KARTE_BEREINIGEN`). Der Vertrag stützt sich nicht darauf, gelöschte Objekte machen Exporte verwaist. **(c):** Echter Speichermangel nicht geprüft, nur simuliert.
 - **Mehrere Fenster:** Die Datenbank serialisiert den Bestand, nicht das Profil im Speicher anderer Fenster. Die Grenze ist in `docs/terminal.md` dokumentiert.
 
+
+
+### K5e: Grenze der externen Archivkopie
+
+Die bisherige Namenszuordnung (`zone-ZO-…[-vN].txt`) identifiziert ein Kartenobjekt, belegt aber weder dessen Dossier zum Erstellungszeitpunkt noch die Herkunft älterer Dateiversionen. K5e schützt den asynchronen Lesevorgang und die daraus abgeleiteten flüchtigen Ausgaben anhand der zu Lesebeginn bekannten Zone; dies ist keine nachträgliche Klassifizierung externer Dateien. Dateien auf dem Host, bereits übergebene Downloads und nicht mehr zuordenbare Altdateien bleiben der bestehenden Archiv-/Hostzugriffsgrenze unterworfen. Für verwaltete Momentaufnahmen mit ursprünglichen und aktuellen Abhängigkeiten ist `/exports` vorgesehen. Ein dauerhafter Herkunftsindex für externe Archivversionen (inkl. Hash, Identität, Umverknüpfung, Import/Reset und Wiederherstellung) bedarf gesonderter Spezifikation und Freigabe. Keine stillschweigende Migration oder Löschung von Altdateien.

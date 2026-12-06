@@ -760,7 +760,7 @@ body:not(.locked) #gate{display:none}
   <div class="gate-box" id="gate-box">
     <h1>Shadow Terminal</h1>
     <p class="gate-sub" id="gate-sub">Anmeldung</p>
-    <form class="gate-form" id="gate-form" autocomplete="off" novalidate>
+    <form class="gate-form" id="gate-form" autocomplete="off" novalidate hidden>
       <label for="gate-pw" id="gate-lbl">Zugangskennung</label>
       <input type="password" id="gate-pw" autocomplete="current-password" spellcheck="false">
       <div id="gate-pw2-wrap" hidden>
@@ -810,7 +810,11 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 <script src="karte.js"></script>
 <script src="karte2.js"></script>
 <script src="kartenschluessel.js"></script>
-<script>
+<script src="karte-geometrie.js"></script>
+<script src="karte-geometrie-profil.js"></script>
+<script src="karte-geometrie-entwurf.js"></script>
+<script src="karte-messung.js"></script>
+<script type="application/x-shadow-start">
 'use strict';
 /* Die Szenariodaten (globales Objekt SCENARIO) stehen in szenario.js und werden vor diesem Skript geladen.
    Auf oberster Ebene dieses Skripts wird SCENARIO nicht ausgewertet; fehlt die Datei, zeigt szenarioFehlt() eine Meldung. */
@@ -818,7 +822,7 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 /* =====================================================================
    GRUNDLAGEN
    ===================================================================== */
-const STORAGE_KEY = 'fieldterminal.v1';
+const STORAGE_KEY = K5_SCHREIBZUGRIFF.speicherBasis;
 const STATE_VERSION = 5;                        /* Phase 5c1b: aktiver Kern ohne Missionsfelder; Zustände der Versionen 2 bis 4 werden beim Laden überführt */
 /* Felder des aktiven Zustands im Format 5. Alle übrigen Felder eines Zustands im Format 4 (Missionen, Plan, Kanäle, Berichte usw.)
    gehen bei der Überführung unverändert nach STATE.altbestand und werden dort nur noch gelesen (ALT()). */
@@ -1003,17 +1007,17 @@ function aktiveLegendeId() { return PROFIL.identitaet && legende(PROFIL.identita
 /* Einmalige Übernahme aus einem (alten) Zustand: Identität und Fristen gehen ins Profil, sofern dort noch nichts steht (null = unbefristet zählt als Wert).
    Danach hat das Profil Vorrang; der Agentenwert wird nur gespiegelt, solange Altlogik ihn liest. Läuft beim Laden, vor Reset und nach Zustandsimport.
    Speichert selbst nichts (profilSpeichern schreibt auch die Dossiers aus STATE): der Aufrufer speichert, sobald das Profil eingespielt ist. Gibt zurück, ob sich etwas geändert hat. */
-function identitaetUebernehmen(z) {
+function identitaetUebernehmen(z, profil=PROFIL) {
   if (!z || !z.agent) return false;
   let neu = false;
-  if (!PROFIL.identitaet && z.agent.legende && legende(z.agent.legende)) { PROFIL.identitaet = z.agent.legende; neu = true; }
+  if (!profil.identitaet && z.agent.legende && legende(z.agent.legende)) { profil.identitaet = z.agent.legende; neu = true; }
   Object.keys(z.agent.dokumente || {}).forEach(function (id) {
-    if (!(id in PROFIL.dokFristen)) { PROFIL.dokFristen[id] = z.agent.dokumente[id] ? (z.agent.dokumente[id].gueltigBis || null) : null; neu = true; }
+    if (!(id in profil.dokFristen)) { profil.dokFristen[id] = z.agent.dokumente[id] ? (z.agent.dokumente[id].gueltigBis || null) : null; neu = true; }
   });
-  if (PROFIL.identitaet && legende(PROFIL.identitaet)) z.agent.legende = PROFIL.identitaet;
+  if (profil.identitaet && legende(profil.identitaet)) z.agent.legende = profil.identitaet;
   return neu;
 }
-function startLegende(def) { return PROFIL.identitaet && legende(PROFIL.identitaet) ? PROFIL.identitaet : def.legendeStart; }
+function startLegende(def, profil=PROFIL) { return profil.identitaet && legende(profil.identitaet) ? profil.identitaet : def.legendeStart; }
 function opText(def) { return def.nummer + ' ' + def.name; }
 function kuerzen(t, n) { return t.length > n ? t.slice(0, n - 1) + '…' : t; }
 
@@ -1080,8 +1084,11 @@ const Store = (function () {
   return {
     /* Ergebnis der Schreibprobe beim Start (unabhängig von späteren Schreibfehlern) */
     sondeOk: function () { return probeOk; },
-    isPersistent: function () { return ok && !Store.sperrgrund; },
+    isPersistent: function () { return ok && !Store.sperrgrund && K5_SCHREIBZUGRIFF.schreibbar; },
+    schreibenErlaubt: function () { return !Store.sperrgrund && K5_SCHREIBZUGRIFF.schreibbar; },
     lastSaved: function () { return lastSaved; },
+    /* Only after the raw two-key journal has confirmed the commit. */
+    geometrieBestaetigt: function () { lastSaved = new Date(); ok = true; },
     /* belegter Platz aller Schlüssel dieser Anwendung in KB (Zeichen, Näherung; das Browserlimit liegt bei etwa 5 MB je Ursprung) */
     groesseKb: function () { try { let n = 0; for (let i = 0; i < window.localStorage.length; i++) { const k = window.localStorage.key(i); if (k && k.indexOf(STORAGE_KEY) === 0) n += k.length + (window.localStorage.getItem(k) || '').length; } return Math.round(n / 1024); } catch (e) { return 0; } },
     /* Phase 5c1b (Review #111): Lesen des gespeicherten Zustands mit eindeutigem Status, unabhängig von der Schreibprobe.
@@ -1101,6 +1108,7 @@ const Store = (function () {
     defektGesichert: false,
     sichereDefekt: function (raw) {
       Store.defektGesichert = false;
+      if(!K5_SCHREIBZUGRIFF.schreibbar)return;
       try {
         /* Ein leerer Text trägt keinen Inhalt; eine frühere, nicht leere Ablage wird dadurch nicht überschrieben */
         const frueher = String(raw) === '' ? window.localStorage.getItem(STORAGE_KEY + '.defekt') : null;
@@ -1112,7 +1120,7 @@ const Store = (function () {
     /* Jeder Aufruf versucht es erneut: nach vollem Speicher erholt sich das Sichern, sobald wieder Platz ist. Ergebnis: true = geschrieben.
        Ist das Speichern gesperrt (Sicherung oder Überführung gescheitert, siehe sperren), bleibt der gespeicherte Stand unberührt. */
     save: function (state) {
-      if (Store.sperrgrund) return false;
+      if (!Store.schreibenErlaubt()) return false;
       try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); lastSaved = new Date(); ok = true; return true; }
       catch (e) { ok = false; return false; }
     },
@@ -1126,12 +1134,13 @@ const Store = (function () {
     },
     /* Rückschreibversuch des Originaltexts nach unbestätigtem Speichern. Ergebnis: true nur, wenn das Original zeichengleich zurückgelesen wird. */
     wiederherstellen: function (raw) {
+      if(!Store.schreibenErlaubt())return false;
       try { window.localStorage.setItem(STORAGE_KEY, raw); return window.localStorage.getItem(STORAGE_KEY) === raw; } catch (e) { return false; }
     },
     /* Phase 5c1b: Sicherung des Rohtexts vor der Überführung. Eine vorhandene Sicherung wird nie überschrieben; weicht sie vom
        aktuellen Text ab, entsteht eine weitere unter eigenem Schlüssel. Ergebnis: Schlüssel der geprüften Sicherung oder null. */
     altstandSichern: function (raw) {
-      if (typeof raw !== 'string') return null;
+      if (!Store.schreibenErlaubt() || typeof raw !== 'string') return null;
       const lesen = function (k) { try { return window.localStorage.getItem(k); } catch (e) { return undefined; } };
       const vorhanden = lesen(ALTSTAND_SICHERUNG_KEY);
       if (vorhanden === raw) return ALTSTAND_SICHERUNG_KEY;
@@ -1158,6 +1167,20 @@ const Store = (function () {
    Bilder, Aufnahmen und Kartenpositionen liegen nur dort, nicht im Spielstand.
    ===================================================================== */
 const PROFIL_KEY = STORAGE_KEY + '.profil';
+/* K5b-2b: Wiederanlauf vor PROFIL und vor Store.laden in init.
+   Bei unklarem Journal darf auch der In-Memory-Ersatz nicht als
+   regulärer Datenbestand behandelt oder in den Speicher geschrieben werden. */
+const K5_WIEDERANLAUF = (function () {
+  let r;
+  try {
+    if(!K5_SCHREIBZUGRIFF.exklusiv && window.localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null)
+      r={ok:false,grund:'Exklusiver Profilzugriff für Journal-Wiederanlauf erforderlich'};
+    else r = KARTE_GEOMETRIE_PROFIL.wiederanlauf(window.localStorage, STORAGE_KEY, { zustandGueltig: isValidState });
+  } catch (e) { r = { ok: false, grund: 'Transaktionsjournal konnte nicht geprüft werden' }; }
+  if (!r.ok) Store.sperren(r.grund || 'Geometrietransaktion nicht bestätigt',
+    'Zustand und Profil werden nicht fortgeschrieben. Den ursprünglichen Profilordner einschließlich Transaktionsjournal sichern; diese Sitzung enthält keinen bestätigten Datenbestand.');
+  return r;
+})();
 /* Dossier-Nummern laufen je Typ durchgehend ab 0001 (Personen P-0001, Organisationen O-0001, Orte L-0001). Ältere Bestände (Beispiele 9051 ff., eigene 9101 ff.)
    werden einmalig umgeschrieben (Schlüssel und Zeichenketten in Zustand und Profil; Marker idv = 2); die Zuordnung eigener Dossiers liegt in PROFIL.idmap. */
 const ID_BASIS = { P: 17, O: 5, L: 9 };
@@ -1223,10 +1246,18 @@ function idMigrieren(obj, karte) {
 const PROFIL = (function () {
   const leer = function () { return { v: 1, eigene: [], eigeneKanten: [], ausgeblendeteKanten: [], daten: {}, seq: { eigen: 0, kante: 0, ausgang: 0 }, bilder: {}, galerie: {}, koord: {}, ausgang: [], pins: [], zonen: [], idv: 2, idmap: {}, karteBlanko: false, gesperrt: [], aenderungen: {}, dossierDaten: {}, tausch: {}, identitaet: null, dokFristen: {}, xmpp: null }; };
   let p = leer();
+  /* Nicht lesbare/unbekannte Profile dürfen nie durch ein leeres
+     Profil ersetzt werden. v2 nur unter bestätigtem exklusivem Zugriff;
+     ohne Web Locks bleibt der bisherige v1-Vertrag bestehen. */
   try {
-    const raw = window.localStorage.getItem(PROFIL_KEY);
-    if (raw) { const o = JSON.parse(raw); if (o && o.v === 1) p = Object.assign(leer(), o, { idv: o.idv, seq: Object.assign({ eigen: 0, kante: 0, ausgang: 0 }, o.seq || {}) }); }
-  } catch (e) { /* ohne Profil */ }
+    const l = K5_WIEDERANLAUF.ok ? KARTE_GEOMETRIE_PROFIL.laden(window.localStorage, PROFIL_KEY, {v2:K5_SCHREIBZUGRIFF.exklusiv}) : { status: 'gesperrt' };
+    if (l.status === 'vorhanden') {
+      const o = l.profil;
+      p = Object.assign(leer(), o, { idv: o.idv, seq: Object.assign({ eigen: 0, kante: 0, ausgang: 0 }, o.seq || {}) });
+    } else if (l.status !== 'fehlt') Store.sperren(l.grund || 'Das gespeicherte Profil konnte nicht geöffnet werden',
+      'Das vorhandene Profil wurde nicht geöffnet. Änderungen an Zustand und Profil werden nicht gespeichert. Den ursprünglichen Profilordner sichern; ein Export dieser Sitzung ersetzt das ursprüngliche Profil nicht.');
+  } catch (e) { Store.sperren('Das gespeicherte Profil konnte nicht geöffnet werden',
+    'Änderungen an Zustand und Profil werden nicht gespeichert. Den ursprünglichen Profilordner sichern; ein Export dieser Sitzung ersetzt das ursprüngliche Profil nicht.'); }
   if (p.idv !== 2) {
     if (!p.idmap || typeof p.idmap !== 'object') p.idmap = {};
     const karte = p.idmap; delete p.idmap;                          /* die Zuordnung selbst bleibt unverändert */
@@ -1283,11 +1314,11 @@ function zonenImportieren(q, abbildung) {
   return (neu ? '; ' + neu + ' Zone(n) übernommen' : '') + (neuId ? '; ' + neuId + ' Zone(n) mit gleicher Kennung, aber abweichendem Inhalt unter neuer Kennung übernommen' : '') + (doppelt ? '; ' + doppelt + ' Zone(n) bereits vorhanden' : '') + (verworfen ? '; ' + verworfen + ' Bezug/Bezüge zu Dossier oder Unterlage nicht eindeutig zuzuordnen und weggelassen' : '');
 }
 const PROFIL_AKTIONEN = { TEXT_GEAENDERT: 1, IMPORT: 1, LEGENDE_GEWECHSELT: 1, NACHRICHT_TEXT_GEAENDERT: 1, PERSON_UEBERMITTELN: 1, DOSSIER_ANGELEGT: 1, DOSSIER_GELOESCHT: 1, VERBINDUNG_ANGELEGT: 1, DOSSIER_NOTIZ: 1, DOSSIER_NOTIZ_GELOESCHT: 1, SICHTUNG_HINZU: 1, SICHTUNG_ENTFERNT: 1, SICHTUNG_BEWERTET: 1, DOSSIER_STATUS: 1, DOSSIER_BILD: 1, LEGENDE_BILD: 1, DOSSIER_FOTO_HINZU: 1, DOSSIER_FOTO_ENTFERNT: 1, DOSSIER_ORT: 1, DOSSIER_BEARBEITET: 1, DOSSIER_KURZLAGE: 1, DOSSIER_ZURUECKGESETZT: 1, AUSGANG_ANGELEGT: 1, AUSGANG_GELOESCHT: 1, AUSGANG_ORT: 1, PROFIL_IMPORT: 1, PROFIL_LEEREN: 1, PIN_ANGELEGT: 1, PIN_GEAENDERT: 1, PIN_ENTFERNT: 1, DOSSIER_SPERREN: 1, DOSSIER_ENTSPERREN: 1, OZONE_ANGELEGT: 1, OZONE_GEAENDERT: 1, OZONE_STAND: 1, OZONE_UNTERLAGE: 1, OZONE_ENTFERNT: 1, EXPORT_VERMERKT: 1, SICHTUNG_KENNUNG: 1, ARBEITSSTAND_GESPEICHERT: 1 };
-function profilSpeichern() {
-  if (STATE && STATE.dossiers) {
-    const d = STATE.dossiers, daten = {};
+function profilSpiegeln(zustand, profil) {
+  if (zustand && zustand.dossiers) {
+    const d = zustand.dossiers, daten = {};
     d.eigene.forEach(function (e) { if (d.entitaeten[e.id]) daten[e.id] = d.entitaeten[e.id]; });
-    PROFIL.eigene = d.eigene; PROFIL.eigeneKanten = d.eigeneKanten; PROFIL.daten = daten;
+    profil.eigene = d.eigene; profil.eigeneKanten = d.eigeneKanten; profil.daten = daten;
     /* Notizen und Status aller Beispieldossiers; seit Phase 5c1b gelten P-0001 bis P-0003 wie die übrigen Standarddossiers */
     const dd = {};
     SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers).forEach(function (e) {
@@ -1299,10 +1330,14 @@ function profilSpeichern() {
         if (x.selbstBearbeitet === true) dd[e.id].selbstBearbeitet = true;
       }
     });
-    PROFIL.dossierDaten = dd;
-    PROFIL.seq.eigen = Math.max(PROFIL.seq.eigen || 0, STATE.seq.eigen || 0);
-    PROFIL.seq.kante = Math.max(PROFIL.seq.kante || 0, STATE.seq.kante || 0);
+    profil.dossierDaten = dd;
+    profil.seq.eigen = Math.max(profil.seq.eigen || 0, zustand.seq.eigen || 0);
+    profil.seq.kante = Math.max(profil.seq.kante || 0, zustand.seq.kante || 0);
   }
+}
+function profilSpeichern() {
+  if(!K5_SCHREIBZUGRIFF.schreibbar||(PROFIL.v===2&&!K5_SCHREIBZUGRIFF.exklusiv))return false;
+  profilSpiegeln(STATE,PROFIL);
   /* Phase 5c1b (Review #111): Solange der Zustand nicht geprüft gespeichert ist, wird das Profil nicht fortgeschrieben (Aufschub); ist die
      Zustandsspeicherung gesperrt, bleibt auch das gespeicherte Profil unverändert. So entsteht keine Teilmigration. */
   if (Store.sperrgrund) return false;
@@ -1320,17 +1355,17 @@ function profilFreigeben() {
   PROFIL_AUFSCHUB.an = false; PROFIL_AUFSCHUB.offen = false;
   return offen ? profilSpeichern() : true;
 }
-function profilEinspielen(z) {
+function profilEinspielen(z, profil=PROFIL) {
   const D = z.dossiers, kopie = function (o) { return JSON.parse(JSON.stringify(o)); };
-  PROFIL.eigene.forEach(function (e) {
+  profil.eigene.forEach(function (e) {
     if (!D.eigene.some(function (x) { return x.id === e.id; })) D.eigene.push(kopie(e));
-    if (!D.entitaeten[e.id]) D.entitaeten[e.id] = kopie(PROFIL.daten[e.id] || { status: null, statusAm: null, notizen: [], aktualisiert: z.t0 });
+    if (!D.entitaeten[e.id]) D.entitaeten[e.id] = kopie(profil.daten[e.id] || { status: null, statusAm: null, notizen: [], aktualisiert: z.t0 });
   });
-  PROFIL.eigeneKanten.forEach(function (k) { if (!D.eigeneKanten.some(function (x) { return x.id === k.id; })) D.eigeneKanten.push(kopie(k)); });
-  z.seq.eigen = Math.max(z.seq.eigen || 0, PROFIL.seq.eigen || 0);
-  z.seq.kante = Math.max(z.seq.kante || 0, PROFIL.seq.kante || 0);
-  Object.keys(PROFIL.dossierDaten || {}).forEach(function (id) {
-    const x = D.entitaeten[id], q = PROFIL.dossierDaten[id];
+  profil.eigeneKanten.forEach(function (k) { if (!D.eigeneKanten.some(function (x) { return x.id === k.id; })) D.eigeneKanten.push(kopie(k)); });
+  z.seq.eigen = Math.max(z.seq.eigen || 0, profil.seq.eigen || 0);
+  z.seq.kante = Math.max(z.seq.kante || 0, profil.seq.kante || 0);
+  Object.keys(profil.dossierDaten || {}).forEach(function (id) {
+    const x = D.entitaeten[id], q = profil.dossierDaten[id];
     if (!x || !q) return;
     if (Array.isArray(q.notizen) && q.notizen.length && !(x.notizen && x.notizen.length)) {
       x.notizen = kopie(q.notizen);
@@ -1346,7 +1381,7 @@ function profilEinspielen(z) {
       x.sichtungen.forEach(function (n) {
         if (!belegt[n.id]) return;
         const alt = n.id; hoechst += 1; n.id = 'SI-' + p3(hoechst);
-        (PROFIL.pins || []).forEach(function (y) { if (n.pin && y.id === n.pin && y.dossier === id && y.sichtung === alt) y.sichtung = n.id; });
+        (profil.pins || []).forEach(function (y) { if (n.pin && y.id === n.pin && y.dossier === id && y.sichtung === alt) y.sichtung = n.id; });
       });
       x.sichtungen.forEach(function (n) { const m = /^SI-(\d+)$/.exec(n.id || ''); if (m) z.seq.sichtung = Math.max(z.seq.sichtung || 0, Number(m[1])); });
     }
@@ -1359,7 +1394,7 @@ function profilEinspielen(z) {
       x.durch = kopie(q.durch); x.aktualisiert = q.aktualisiert;
     }
   });
-  profiltexteSpiegeln(z);                                   /* Phase 5c1a: Profiltexte überstehen Zurücksetzen und Import */
+  profiltexteSpiegeln(z,profil);                                   /* Phase 5c1a: Profiltexte überstehen Zurücksetzen und Import */
 }
 /* Phase 5c1a: Notizen und Operative Einschränkungen des Profils liegen in PROFIL.profiltexte ({ text, t, verdraengt } je Feld).
    t = null heißt „nie gesetzt“; ein bewusst geleertes Feld trägt einen Zeitpunkt. STATE.agent führt nur noch eine Spiegelung
@@ -1389,21 +1424,21 @@ function profiltexteAnlegen(z) {
   PROFIL.profiltexte = p;
   return true;
 }
-function profiltexteSpiegeln(z) {
-  if (!z || !z.agent || !PROFIL.profiltexte) return;
-  PROFILTEXT_FELDER.forEach(function (f) { const x = PROFIL.profiltexte[f]; z.agent[f] = x.text; z.agent[f + 'Geaendert'] = x.t; });   /* Zeitpunkt stets mitspiegeln, auch null */
+function profiltexteSpiegeln(z, profil=PROFIL) {
+  if (!z || !z.agent || !profil.profiltexte) return;
+  PROFILTEXT_FELDER.forEach(function (f) { const x = profil.profiltexte[f]; z.agent[f] = x.text; z.agent[f + 'Geaendert'] = x.t; });   /* Zeitpunkt stets mitspiegeln, auch null */
 }
 /* Fremde Texte (aus Profil- oder Zustandsimport) einarbeiten. quelle: { feld: { text, t, verdraengt? } }. Rückgabe: Zahl neu aufbewahrter Texte.
    leerstandGilt: Ein leerer Text mit Zeitpunkt bedeutet „bewusst geleert“ und wird in ein nie gesetztes Feld übernommen. Nur beim
    Profilimport verlässlich; Zustandsdateien (Format 4) tragen einen Änderungszeitpunkt auch ohne jede Eingabe. */
-function profiltexteZusammenfuehren(quelle, herkunft, leerstandGilt) {
+function profiltexteZusammenfuehren(quelle, herkunft, leerstandGilt, profil=PROFIL) {
   let n = 0;
   const aufbewahren = function (lok, text, t, woher) {
     if (!text || text === lok.text || lok.verdraengt.some(function (v) { return v.text === text; })) return;
     lok.verdraengt.push({ text: text, t: t || null, quelle: woher, am: nowIso() }); n += 1;
   };
   PROFILTEXT_FELDER.forEach(function (f) {
-    const q = quelle && quelle[f], lok = PROFIL.profiltexte[f];
+    const q = quelle && quelle[f], lok = profil.profiltexte[f];
     if (!q || typeof q !== 'object') return;
     const text = typeof q.text === 'string' ? q.text : '', t = typeof q.t === 'string' && !isNaN(Date.parse(q.t)) ? q.t : null;
     if (lok.t === null && !lok.text) {                     /* nie gesetztes Feld übernimmt den Stand der Quelle */
@@ -1470,7 +1505,7 @@ function missionAnsetzen(zustand, def, tMs) {
   if (def.funkstille && def.funkstille.ab === 'annahme') planen(zustand, { typ: 'funkstille', mission: def.id, faelligAm: isoB });
 }
 /* Ausgangszustand im Format 4 mit Missionsstruktur: nur noch für die Überführung von Zuständen der Version 3 (migrate) */
-function buildInitialStateV4(t0) {
+function buildInitialStateV4(t0, profil=PROFIL) {
   const at = function (min) { return new Date(t0 + min * 60000).toISOString(); };
   const S = SCENARIO, M1 = missionDef(S.serie.start), iso0 = new Date(t0).toISOString();
   const kanaele = {};
@@ -1495,7 +1530,7 @@ function buildInitialStateV4(t0) {
     vorlauf: true,                      /* Erststart: noch kein Auftrag angenommen */
     nachbereitung: null,
     agent: {
-      status: 'Ruhend', legende: startLegende(M1), checkin: { t: iso0, standortId: null }, ablehnungen: 0,
+      status: 'Ruhend', legende: startLegende(M1,profil), checkin: { t: iso0, standortId: null }, ablehnungen: 0,
       notizen: '', notizenGeaendert: iso0,
       einschraenkungen: '', einschraenkungenGeaendert: iso0,
       dokumente: dok
@@ -1512,13 +1547,13 @@ function buildInitialStateV4(t0) {
     extraktion: { stufe: 1, begruendung: [{ t: iso0, text: 'Kein laufender Auftrag.', quelle: 'System' }], bewertet: iso0, anforderung: leereAnforderung(), standortfreigabe: false },
     log: []
   };
-  profilEinspielen(zustand);
+  profilEinspielen(zustand,profil);
   return zustand;
 }
 /* Phase 5c1b: Ausgangszustand im Format 5. Er besteht aus dem aktiven Kern des bisherigen Ausgangszustands
    (Identität, Dokumentfristen und Dossierbestand unverändert) und hat keinen Altbestand. */
-function buildInitialState(t0) {
-  const v4 = buildInitialStateV4(t0), n = {};
+function buildInitialState(t0, profil=PROFIL) {
+  const v4 = buildInitialStateV4(t0,profil), n = {};
   STATE_KERN.forEach(function (k) { if (k in v4) n[k] = v4[k]; });
   n.version = STATE_VERSION;
   return n;
@@ -1538,7 +1573,8 @@ function isValidState(x) {
       typeof x.agent.notizen === 'string' && typeof x.agent.einschraenkungen === 'string' &&
       obj(D) && obj(D.entitaeten) && Array.isArray(D.eigene) && Array.isArray(D.eigeneKanten) &&
       D.eigene.every(function (e) { return obj(e) && typeof e.id === 'string'; }) &&
-      (!!entitaet(D.auswahl) || D.eigene.some(function (e) { return e.id === D.auswahl; })) &&
+      /* Nur der zu prüfende Snapshot zählt; STATE ist beim Journal-Wiederanlauf noch nicht initialisiert. */
+      (SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers, D.eigene).some(function (e) { return e.id === D.auswahl; })) &&
       SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers).every(function (e) { return obj(D.entitaeten[e.id]) && Array.isArray(D.entitaeten[e.id].notizen); }) &&
       Array.isArray(x.log) && (x.alterung === undefined || obj(x.alterung)) &&
       (x.altbestand === undefined || obj(x.altbestand));
@@ -1879,7 +1915,10 @@ function adresseHinterlegt(e) {
    STATE.alterung.faktor: 1 = Echtzeit, 0 = Alterung aus, höhere Werte = Zeitraffer (Regie).
    ===================================================================== */
 const ALT_GRENZE = { A: 7 * 86400000, B: 7 * 86400000, C: 72 * 3600000, D: 72 * 3600000, E: 24 * 3600000, F: 24 * 3600000 };
-function altS() { if (!STATE.alterung) STATE.alterung = { faktor: 1 }; return STATE.alterung; }
+/* Missing optional legacy aging setting means the default factor 1.
+   Reading freshness during rendering must not mutate a saved state. */
+const ALT_FAKTOR_STANDARD = Object.freeze({ faktor: 1 });
+function altS() { return STATE.alterung || ALT_FAKTOR_STANDARD; }
 function frische(q, t) {
   const g = ALT_GRENZE[q] || ALT_GRENZE.F, ms = Date.parse(t);
   if (!isFinite(ms)) return { ms: 0, grenze: g, verhaeltnis: 0, stufe: 'aktuell', abwertung: 0, text: '' };
@@ -2170,10 +2209,8 @@ const ACTIONS = {
     return { modul: 'System', aktion: 'Zustand importiert', detail: a.datei + ', ' + a.state.log.length + ' Protokolleinträge übernommen' + (ptN ? '; ' + ptN + ' abweichende(r) Profiltext(e) aus der Datei erhalten, vorhandener Text unverändert' : '') };
   },
   IMPORT_ABGELEHNT: function (a) { return { modul: 'System', aktion: 'Import abgelehnt', detail: a.datei + ': ' + a.grund }; },
-  RESET: function () {
-    identitaetUebernehmen(STATE); profilSpeichern(); STATE = buildInitialState(Date.now()); VIEW.draft = {}; planeAlle(); IDB.leeren();
-    return { modul: 'System', aktion: 'Zustand zurückgesetzt', detail: 'Ausgangszustand hergestellt, Seed-Zeiten neu berechnet' };
-  },
+  // RESET is routed through the checked detached reset in dispatch.
+  RESET: function () { return null; },
 
   LEGENDE_GEWECHSELT: function (a) {
     const neu = legende(a.legende), alt = legende(aktiveLegendeId());
@@ -2438,54 +2475,73 @@ const ACTIONS = {
     PROFIL.gesperrt = PROFIL.gesperrt.filter(function (i) { return i !== a.id; });
     return { modul: 'Dossier', aktion: 'Dossier entsperrt', detail: a.id };
   },
-  OZONE_ANGELEGT: function (a) {
-    if (!Array.isArray(a.ll) || !isFinite(a.ll[0]) || !isFinite(a.ll[1])) return null;
-    PROFIL.zonen = PROFIL.zonen || [];
+  OZONE_ANGELEGT: function (a, profil=PROFIL, karte=VIEW.karte) {
+    const form=KARTE_GEOMETRIE.normalisieren({ll:a.ll,r:200});
+    if(!form.ok){meldung('Zone nicht angelegt: '+form.grund+'.');return null;}
+    const zonen=profil.zonen||[],seq=profil.seq.zone??0;
+    if(!Number.isSafeInteger(seq)||seq<0||seq>=999999999999999){meldung('Zonenzähler ungültig oder erschöpft.');return null;}
+    const hoechste=zonen.reduce((max,y)=>{const k=/^ZO-(\d+)$/.exec(y?.id||'');return k?Math.max(max,Number(k[1])):max;},0);
+    if(!Number.isSafeInteger(hoechste)||hoechste>=999999999999999){meldung('Zonenzähler erschöpft.');return null;}
+    profil.zonen=zonen;
     let nr = 1;                                       /* Anzeigenummer darf Lücken füllen, die Kennung nie */
-    while (PROFIL.zonen.some(function (y) { return y.name === 'Zone ' + nr; })) nr++;
-    const hoechste = PROFIL.zonen.reduce(function (m, y) { const k = /^ZO-(\d+)$/.exec(y.id || ''); return k ? Math.max(m, Number(k[1])) : m; }, 0);
-    PROFIL.seq.zone = Math.max(PROFIL.seq.zone || 0, hoechste) + 1;
-    const id = 'ZO-' + p3(PROFIL.seq.zone), t = nowIso();
+    while (profil.zonen.some(function (y) { return y.name === 'Zone ' + nr; })) nr++;
+    profil.seq.zone = Math.max(seq, hoechste) + 1;
+    const id = 'ZO-' + p3(profil.seq.zone), t = nowIso();
     const eigen = typeof a.name === 'string' && a.name.trim() ? a.name.trim().slice(0, 60) : '';
-    PROFIL.zonen.push({ id: id, name: eigen || 'Zone ' + nr, ll: [Number(a.ll[0]), Number(a.ll[1])], r: 200, notiz: '', unterlagen: [], t: t, stand: t });
-    VIEW.karte.auswahl = id;
-    return { modul: 'Karte', aktion: 'Zone angelegt', objekt: id, objektName: eigen || 'Zone ' + nr, detail: (eigen || 'Zone ' + nr) + ' bei ' + Number(a.ll[0]).toFixed(4) + ', ' + Number(a.ll[1]).toFixed(4) + ', Radius 200 m' };
+    profil.zonen.push({ id: id, name: eigen || 'Zone ' + nr, ll: form.ll.slice(), r: 200, notiz: '', unterlagen: [], t: t, stand: t });
+    karte.auswahl = id;
+    return { modul: 'Karte', aktion: 'Zone angelegt', objekt: id, objektName: eigen || 'Zone ' + nr, zonenSchutz:{id,dossiers:[]}, detail: (eigen || 'Zone ' + nr) + ' bei ' + Number(a.ll[0]).toFixed(4) + ', ' + Number(a.ll[1]).toFixed(4) + ', Radius 200 m' };
   },
-  OZONE_GEAENDERT: function (a) {
-    const x = (PROFIL.zonen || []).find(function (y) { return y.id === a.id; });
-    if (!x) return null;
-    const vor = JSON.stringify([x.name, x.r, x.notiz, x.dossier || null]), teile = [];
+  OZONE_GEAENDERT: function (a, profil=PROFIL, karte=VIEW.karte) {
+    const x = (profil.zonen || []).find(function (y) { return y.id === a.id; });
+    if (!x||zoneGesperrt(x)) return null;
+    const altDossier=x.dossier||null, vor = JSON.stringify([x.name, x.r, x.notiz, x.dossier || null]);
+    // Validate the entire requested radius change before touching metadata.
+    // Unmodified legacy-invalid circles remain readable and repairable.
+    if(!Object.prototype.hasOwnProperty.call(x,'geometrie')&&Object.prototype.hasOwnProperty.call(a,'r')&&Number(a.r)!==x.r){
+      const radius=Number(a.r);
+      if(!OZONE_RADIEN.includes(radius)){meldung('Radius nicht unterstützt.');return null;}
+      const n=KARTE_GEOMETRIE.normalisieren({ll:x.ll,r:radius});
+      if(!n.ok){meldung('Radius nicht geändert: '+n.grund+'.');return null;}
+    }
     if (typeof a.name === 'string' && a.name.trim()) x.name = a.name.trim().slice(0, 60);
-    if (OZONE_RADIEN.indexOf(Number(a.r)) >= 0) x.r = Number(a.r);
+    if (!Object.prototype.hasOwnProperty.call(x,'geometrie') && OZONE_RADIEN.indexOf(Number(a.r)) >= 0) x.r = Number(a.r);
     if (typeof a.notiz === 'string') x.notiz = a.notiz.slice(0, 1500);
     if ('dossier' in a) { const de = a.dossier ? entitaet(a.dossier) : null; if (de) x.dossier = de.id; else delete x.dossier; }
     if (JSON.stringify([x.name, x.r, x.notiz, x.dossier || null]) === vor) return null;
-    return { modul: 'Karte', aktion: 'Zone geändert', leicht: true, objekt: x.id, objektName: x.name, detail: x.name + ', Radius ' + x.r + ' m' + (x.dossier ? ', Dossier ' + x.dossier : '') };
+    return { modul: 'Karte', aktion: 'Zone geändert', leicht: true, objekt: x.id, objektName: x.name, zonenSchutz:{id:x.id,dossiers:[...new Set([altDossier,x.dossier].filter(Boolean))]}, detail: x.name + ', ' + zoneFormText(x) + (x.dossier ? ', Dossier ' + x.dossier : '') };
   },
-  OZONE_STAND: function (a) {
-    const x = (PROFIL.zonen || []).find(function (y) { return y.id === a.id; });
-    if (!x) return null;
+  OZONE_STAND: function (a, profil=PROFIL, karte=VIEW.karte) {
+    const x = (profil.zonen || []).find(function (y) { return y.id === a.id; });
+    if (!x||zoneGesperrt(x)) return null;
     const bem = typeof a.bemerkung === 'string' ? a.bemerkung.trim().slice(0, 300) : '';
     x.stand = nowIso(); x.standBemerkung = bem;
-    return { modul: 'Karte', aktion: 'Stand der Zone aktualisiert', objekt: x.id, objektName: x.name, detail: x.name + ': eigene Prüfung' + (bem ? ' (' + bem + ')' : '') };
+    return { modul: 'Karte', aktion: 'Stand der Zone aktualisiert', objekt: x.id, objektName: x.name, zonenSchutz:{id:x.id,dossiers:[x.dossier].filter(Boolean)}, detail: x.name + ': eigene Prüfung' + (bem ? ' (' + bem + ')' : '') };
   },
-  OZONE_UNTERLAGE: function (a) {
-    const x = (PROFIL.zonen || []).find(function (y) { return y.id === a.id; });
-    if (!x) return null;
-    x.unterlagen = Array.isArray(x.unterlagen) ? x.unterlagen : [];
-    const hat = x.unterlagen.indexOf(a.unterlage) >= 0;
-    if (a.op === 'loesen') { if (!hat) return null; x.unterlagen = x.unterlagen.filter(function (u) { return u !== a.unterlage; }); return { modul: 'Karte', aktion: 'Unterlage gelöst', leicht: true, objekt: x.id, objektName: x.name, detail: x.name + ': ' + a.unterlage }; }
-    const ok = ((PROFIL.recherche && PROFIL.recherche.beobachtungen) || []).some(function (b) { return b.id === a.unterlage; });
+  OZONE_UNTERLAGE: function (a, profil=PROFIL, karte=VIEW.karte) {
+    const x = (profil.zonen || []).find(function (y) { return y.id === a.id; });
+    if (!x||zoneGesperrt(x)) return null;
+    const unterlagen=Array.isArray(x.unterlagen)?x.unterlagen:[];
+    const hat = unterlagen.indexOf(a.unterlage) >= 0;
+    if (a.op === 'loesen') {
+      // Existing missing references may be removed; a still existing
+      // protected observation cannot be changed through a stale control.
+      const b=((profil.recherche&&profil.recherche.beobachtungen)||[]).find(y=>y.id===a.unterlage);
+      if(!hat||(b&&(b.dossiers||[]).some(id=>dossierGesperrt(entitaet(id)))))return null;
+      x.unterlagen = x.unterlagen.filter(function (u) { return u !== a.unterlage; }); return { modul: 'Karte', aktion: 'Unterlage gelöst', leicht: true, objekt: x.id, objektName: x.name, zonenSchutz:{id:x.id,dossiers:[...new Set([x.dossier,...(b?.dossiers||[])].filter(Boolean))]}, detail: x.name + ': ' + a.unterlage }; }
+    const ok = ((profil.recherche && profil.recherche.beobachtungen) || []).find(function (b) {
+      return b.id===a.unterlage&&!(b.dossiers||[]).some(id=>dossierGesperrt(entitaet(id)));
+    });
     if (!ok || hat) return null;
-    x.unterlagen.push(a.unterlage);
-    return { modul: 'Karte', aktion: 'Unterlage verknüpft', leicht: true, objekt: x.id, objektName: x.name, detail: x.name + ': ' + a.unterlage };
+    x.unterlagen=unterlagen.concat([a.unterlage]);
+    return { modul: 'Karte', aktion: 'Unterlage verknüpft', leicht: true, objekt: x.id, objektName: x.name, zonenSchutz:{id:x.id,dossiers:[...new Set([x.dossier,...(ok.dossiers||[])].filter(Boolean))]}, detail: x.name + ': ' + a.unterlage };
   },
-  OZONE_ENTFERNT: function (a) {
-    const i = (PROFIL.zonen || []).findIndex(function (y) { return y.id === a.id; });
-    if (i < 0) return null;
-    const x = PROFIL.zonen.splice(i, 1)[0];
-    if (VIEW.karte.auswahl === x.id) VIEW.karte.auswahl = null;
-    return { modul: 'Karte', aktion: 'Zone entfernt', objekt: x.id, objektName: x.name, detail: x.name };
+  OZONE_ENTFERNT: function (a, profil=PROFIL, karte=VIEW.karte) {
+    const i = (profil.zonen || []).findIndex(function (y) { return y.id === a.id; });
+    if (i < 0||zoneGesperrt(profil.zonen[i])) return null;
+    const x = profil.zonen.splice(i, 1)[0];
+    if (karte.auswahl === x.id) karte.auswahl = null;
+    return { modul: 'Karte', aktion: 'Zone entfernt', objekt: x.id, objektName: x.name, zonenSchutz:{id:x.id,dossiers:[x.dossier].filter(Boolean)}, detail: x.name };
   },
   AUSGANG_ANGELEGT: function (a) {
     const name = String(a.name || '').trim().slice(0, 80);
@@ -2513,98 +2569,11 @@ const ACTIONS = {
     return { modul: 'Profil', aktion: 'Position eines Ausgangsorts gesetzt', detail: x.id + ' ' + x.name };
   },
   PROFIL_IMPORT: function (a) {
-    const q = a.profil;
-    if (!q || q.v !== 1 || !Array.isArray(q.eigene) || !Array.isArray(q.eigeneKanten)) return null;
-    { delete q.idmap; const km = idImportAbbilden(q.eigene, (STATE.dossiers.eigene || []).concat(PROFIL.eigene)); idMigrieren(q, km); q.idv = 2; }
-    let neu = 0;
-    const uebernommen = [];                                                                      /* Dossierdaten, die dieser Import neu ins Profil bringt (eigene und Standarddossiers) */
-    q.eigene.forEach(function (e) { if (!PROFIL.eigene.some(function (x) { return x.id === e.id; })) { PROFIL.eigene.push(e); if (q.daten && q.daten[e.id]) { PROFIL.daten[e.id] = q.daten[e.id]; uebernommen.push({ id: e.id, daten: PROFIL.daten[e.id] }); } neu += 1; } });
-    q.eigeneKanten.forEach(function (k) { if (!PROFIL.eigeneKanten.some(function (x) { return x.id === k.id; })) PROFIL.eigeneKanten.push(k); });
-    if (Array.isArray(q.ausgeblendeteKanten)) {
-      const bekannt = new Set(SCENARIO.verbindungen.concat(SCENARIO.standard.verbindungen).map(function (v) { return v.id; }));
-      PROFIL.ausgeblendeteKanten = Array.from(new Set((Array.isArray(PROFIL.ausgeblendeteKanten) ? PROFIL.ausgeblendeteKanten : [])
-        .concat(q.ausgeblendeteKanten.filter(function (id) { return bekannt.has(id); }))));
-    }
-    Object.keys(q.bilder || {}).forEach(function (k) { if (!PROFIL.bilder[k] && bildGueltig(q.bilder[k])) PROFIL.bilder[k] = q.bilder[k]; });
-    Object.keys(q.koord || {}).forEach(function (k) { if (!PROFIL.koord[k]) PROFIL.koord[k] = q.koord[k]; });
-    Object.keys(q.galerie || {}).forEach(function (k) {
-      const l = PROFIL.galerie[k] = PROFIL.galerie[k] || [];
-      galerieZusammenfuehren(l, q.galerie[k]);
-    });
-    (Array.isArray(q.ausgang) ? q.ausgang : []).forEach(function (x) { if (x && x.id && !PROFIL.ausgang.some(function (y) { return y.id === x.id; })) PROFIL.ausgang.push(x); });
-    PROFIL.pins = PROFIL.pins || [];
-    let pinKonflikt = 0, pinDoppelt = 0;
-    const pinNr = function (y) { const k = /^PIN-(\d+)$/.exec(y.id || ''); return k ? Number(k[1]) : 0; };
-    const eingehend = (Array.isArray(q.pins) ? q.pins : []).filter(function (x) { return x && x.id && Array.isArray(x.ll); });
-    /* alle eingehenden IDs sind reserviert, bevor Ersatz-IDs vergeben werden */
-    const hoechst = eingehend.concat(PROFIL.pins).reduce(function (m, y) { return Math.max(m, pinNr(y)); }, 0);
-    PROFIL.seq.pin = Math.max(PROFIL.seq.pin || 0, (q.seq && q.seq.pin) || 0, hoechst);
-    const inhalt = function (y) { const c = Object.assign({}, y); delete c.importVon; delete c.importName; delete c.id; delete c.name; return JSON.stringify(c); };
-    const pinNeu = {};                                                                           /* alte Pin-Kennung -> neue, damit Sichtungen ihren Ursprungspin behalten */
-    eingehend.forEach(function (x) {
-      const gl = PROFIL.pins.find(function (y) { return y.id === x.id; });
-      if (!gl) { PROFIL.pins.push(x); return; }
-      if (JSON.stringify(gl) === JSON.stringify(x)) { pinDoppelt += 1; return; }                  /* vollständig identisch */
-      /* gleiche ID, anderer Inhalt oder Name: als eigener Pin mit neuer ID übernehmen. Originalname und Importzusatz bleiben getrennt;
-         dieselbe Datei erzeugt beim zweiten Import keine weitere Kopie, eine geänderte Fassung (auch nur umbenannt) dagegen schon */
-      const kopie = PROFIL.pins.find(function (y) { return y.importVon === x.id && inhalt(y) === inhalt(x) && y.importName === (x.name || 'Pin'); });
-      if (kopie) { pinNeu[x.id] = kopie.id; pinDoppelt += 1; return; }
-      PROFIL.seq.pin += 1; pinNeu[x.id] = 'PIN-' + p3(PROFIL.seq.pin);
-      PROFIL.pins.push(Object.assign({}, x, { id: 'PIN-' + p3(PROFIL.seq.pin), name: (x.name || 'Pin') + ' (Import ' + x.id + ')', importVon: x.id, importName: x.name || 'Pin' }));
-      pinKonflikt += 1;
-    });
-    Object.keys(q.aenderungen || {}).forEach(function (k) { if (!PROFIL.aenderungen[k] && entitaet(k)) PROFIL.aenderungen[k] = q.aenderungen[k]; });
-    PROFIL.dossierDaten = PROFIL.dossierDaten || {};
-    Object.keys(q.dossierDaten || {}).forEach(function (k) {
-      const daten = q.dossierDaten[k];
-      if (!daten || !entitaet(k)) return;
-      if (!PROFIL.dossierDaten[k]) { PROFIL.dossierDaten[k] = daten; uebernommen.push({ id: k, daten: daten }); }
-      else if (daten.selbstBearbeitet === true) PROFIL.dossierDaten[k].selbstBearbeitet = true;
-    });
-    /* Sichtungen der übernommenen Dossiers: Pin-Verweise auf neue Pin-Kennungen umschreiben, kollidierende SI-Nummern neu vergeben und die Gegenseite (pin.sichtung) mitziehen */
-    (function () {
-      const ids = {}, belegt = {}, uids = {}; let hoechst = 0;
-      uebernommen.forEach(function (u) { ids[u.id] = true; });
-      const erfassen = function (l) { (l || []).forEach(function (n) { belegt[n.id] = true; if (n.uid) uids[n.uid] = true; const m = /^SI-(\d+)$/.exec(n.id || ''); if (m) hoechst = Math.max(hoechst, Number(m[1])); }); };
-      Object.keys(STATE.dossiers.entitaeten).forEach(function (k) { if (!ids[k] && STATE.dossiers.entitaeten[k]) erfassen(STATE.dossiers.entitaeten[k].sichtungen); });
-      [PROFIL.daten, PROFIL.dossierDaten].forEach(function (S) { Object.keys(S || {}).forEach(function (k) { if (!ids[k] && S[k]) erfassen(S[k].sichtungen); }); });
-      uebernommen.forEach(function (u) { (u.daten.sichtungen || []).forEach(function (n) { const m = /^SI-(\d+)$/.exec(n.id || ''); if (m) hoechst = Math.max(hoechst, Number(m[1])); }); });
-      uebernommen.forEach(function (u) {
-        (u.daten.sichtungen || []).forEach(function (n) {
-          const altNr = n.id;
-          if (n.pin && pinNeu[n.pin]) n.pin = pinNeu[n.pin];
-          if (n.uid && (uids[n.uid] || !/^[0-9a-f]{12}$/.test(n.uid))) n.uid = sichtungKennung();
-          if (n.uid) uids[n.uid] = true;
-          if (belegt[n.id]) { hoechst += 1; n.id = 'SI-' + p3(hoechst); }
-          belegt[n.id] = true;
-          if (n.pin) (PROFIL.pins || []).forEach(function (y) { if (y.id === n.pin && y.dossier === u.id && (y.sichtung === altNr || y.sichtung === n.id)) y.sichtung = n.id; });
-        });
-      });
-    })();
-    aenderungenAnwenden();
-    ['eigen', 'kante', 'ausgang'].forEach(function (k) { PROFIL.seq[k] = Math.max(PROFIL.seq[k] || 0, (q.seq && q.seq[k]) || 0); });
-    profilEinspielen(STATE);
-    /* Recherche, Identität, Fristen: zusammengeführt statt verworfen; die lokale Identität bleibt, wenn eine gewählt ist */
-    let rchText = '';
-    if (!PROFIL.identitaet && typeof q.identitaet === 'string' && legende(q.identitaet)) PROFIL.identitaet = q.identitaet;
-    if (!ARBEITS_STATUS.includes(PROFIL.arbeitsstatus) && ARBEITS_STATUS.includes(q.arbeitsstatus)) PROFIL.arbeitsstatus = q.arbeitsstatus;
-    [['agentRadar', AGENT_RADAR], ['agentPsycho', PSYCH_FAKTOREN]].forEach(function (eintrag) {
-      const feld = eintrag[0];
-      eintrag[1].forEach(function (achse) {
-        const id = achse[0], n = q[feld] && q[feld][id], lokal = PROFIL[feld] && PROFIL[feld][id];
-        if (assessmentWertGueltig(n) && !assessmentWertGueltig(lokal)) {
-          PROFIL[feld] = Object.assign({}, PROFIL[feld], { [id]: n });
-        }
-      });
-    });
-    if (!assessmentRotationGueltig(PROFIL.assessmentRotation) && assessmentRotationGueltig(q.assessmentRotation)) {
-      PROFIL.assessmentRotation = { start: q.assessmentRotation.start, bZuerst: q.assessmentRotation.bZuerst };
-    }
-    Object.keys(q.dokFristen || {}).forEach(function (k) { if (!(k in PROFIL.dokFristen)) PROFIL.dokFristen[k] = q.dokFristen[k]; });
-    const ptN = profiltexteZusammenfuehren(q.profiltexte, 'Profilimport ' + a.datei, true); profiltexteSpiegeln(STATE);   /* Phase 5c1a */
-    if (q.recherche && typeof rchProfilZusammenfuehren === 'function') rchText = rchProfilZusammenfuehren(q.recherche, q, pinNeu);
-    const zr = zonenImportieren(q, q.recherche && typeof rchProfilZusammenfuehren === 'function' ? rchProfilZusammenfuehren.abbildung : null);
-    return { modul: 'Dossier', aktion: 'Profil geladen', detail: a.datei + ': ' + neu + ' neue eigene Dossiers, Bilder und Aufnahmen zusammengeführt' + (pinKonflikt ? '; ' + pinKonflikt + ' Pin(s) mit gleicher Nummer, aber abweichendem Inhalt unter neuer Nummer übernommen' : '') + (pinDoppelt ? '; ' + pinDoppelt + ' Pin(s) bereits vorhanden' : '') + zr + rchText + (ptN ? '; ' + ptN + ' abweichende(r) Profiltext(e) erhalten, vorhandener Text unverändert' : '') };
+    // v2 inputs or targets must never enter the legacy live merge.
+    if (!Store.schreibenErlaubt() || PROFIL.v !== 1 || !a.profil || a.profil.v !== 1 || !Array.isArray(a.profil.eigene) || !Array.isArray(a.profil.eigeneKanten)) return null;
+    const geometriePruefung=KARTE_GEOMETRIE_PROFIL.vorbereiten(a.profil);
+    if(!geometriePruefung.ok){meldung('Profil abgelehnt: '+geometriePruefung.grund+'.');return null;}
+    return profilImportKern(STATE,PROFIL,geometriePruefung.profil,a.datei,true);
   },
   PROFIL_LEEREN: function () {
     /* Eine offene Profanity-Sitzung gehört zum verworfenen Kontakt: sie endet samt Timern (OMEMO-Aufbau, Antworten,
@@ -2853,7 +2822,375 @@ function missionsbetrieb() { return false; }
    gespeicherten Texte zeichengenau gesichert. Scheitert der Commit, wird beides im Speicher und im lokalen Speicher zurückgesetzt; gelingt
    das Zurückschreiben nicht, ist das Ergebnis ausdrücklich { fehler: 'EIO', inkonsistent: true }. Während eines Profilaufschubs oder einer
    Speichersperre wird nichts ausgeführt (EAGAIN). Ergebnis { ok, id } oder { fehler: 'EACCES' | 'ENOENT' | 'EINVAL' | 'EAGAIN' | 'EIO' }. */
+/* Shared profile-merge kernel. The legacy v1 dispatch keeps its live
+   publication semantics. The staged path works exclusively on detached
+   state/profile arguments, without mutating SCENARIO or research globals. */
+function profilImportKern(zustand,profil,q,datei,live=false){
+  let standardAnwenden=false;
+  const finden=id=>{
+    if(live)return entitaet(id);
+    const standard=SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers).find(e=>e.id===id);
+    if(standard){
+      const b=standardAnwenden&&(profil.aenderungen[id]||standard._orig);
+      return b?{...standard,name:b.name,aliase:b.aliase,land:b.land,rolle:b.rolle,eckdaten:b.eckdaten,bedrohung:b.bedrohung}:standard;
+    }
+    return zustand.dossiers.eigene.find(e=>e.id===id);
+  };
+    { delete q.idmap; const km = idImportAbbilden(q.eigene, (zustand.dossiers.eigene || []).concat(profil.eigene)); idMigrieren(q, km); q.idv = 2; }
+    let neu = 0;
+    const uebernommen = [];                                                                      /* Dossierdaten, die dieser Import neu ins Profil bringt (eigene und Standarddossiers) */
+    q.eigene.forEach(function (e) { if (!profil.eigene.some(function (x) { return x.id === e.id; })) { profil.eigene.push(e); if (q.daten && q.daten[e.id]) { profil.daten[e.id] = q.daten[e.id]; uebernommen.push({ id: e.id, daten: profil.daten[e.id] }); } neu += 1; } });
+    q.eigeneKanten.forEach(function (k) { if (!profil.eigeneKanten.some(function (x) { return x.id === k.id; })) profil.eigeneKanten.push(k); });
+    if (Array.isArray(q.ausgeblendeteKanten)) {
+      const bekannt = new Set(SCENARIO.verbindungen.concat(SCENARIO.standard.verbindungen).map(function (v) { return v.id; }));
+      profil.ausgeblendeteKanten = Array.from(new Set((Array.isArray(profil.ausgeblendeteKanten) ? profil.ausgeblendeteKanten : [])
+        .concat(q.ausgeblendeteKanten.filter(function (id) { return bekannt.has(id); }))));
+    }
+    Object.keys(q.bilder || {}).forEach(function (k) { if (!profil.bilder[k] && bildGueltig(q.bilder[k])) profil.bilder[k] = q.bilder[k]; });
+    Object.keys(q.koord || {}).forEach(function (k) { if (!profil.koord[k]) profil.koord[k] = q.koord[k]; });
+    Object.keys(q.galerie || {}).forEach(function (k) {
+      const l = profil.galerie[k] = profil.galerie[k] || [];
+      galerieZusammenfuehren(l, q.galerie[k]);
+    });
+    (Array.isArray(q.ausgang) ? q.ausgang : []).forEach(function (x) { if (x && x.id && !profil.ausgang.some(function (y) { return y.id === x.id; })) profil.ausgang.push(x); });
+    profil.pins = profil.pins || [];
+    let pinKonflikt = 0, pinDoppelt = 0;
+    const pinNr = function (y) { const k = /^PIN-(\d+)$/.exec(y.id || ''); return k ? Number(k[1]) : 0; };
+    const eingehend = (Array.isArray(q.pins) ? q.pins : []).filter(function (x) { return x && x.id && Array.isArray(x.ll); });
+    /* alle eingehenden IDs sind reserviert, bevor Ersatz-IDs vergeben werden */
+    const hoechst = eingehend.concat(profil.pins).reduce(function (m, y) { return Math.max(m, pinNr(y)); }, 0);
+    profil.seq.pin = Math.max(profil.seq.pin || 0, (q.seq && q.seq.pin) || 0, hoechst);
+    const inhalt = function (y) { const c = Object.assign({}, y); delete c.importVon; delete c.importName; delete c.id; delete c.name; return JSON.stringify(c); };
+    const pinNeu = {};                                                                           /* alte Pin-Kennung -> neue, damit Sichtungen ihren Ursprungspin behalten */
+    eingehend.forEach(function (x) {
+      const gl = profil.pins.find(function (y) { return y.id === x.id; });
+      if (!gl) { profil.pins.push(x); return; }
+      if (JSON.stringify(gl) === JSON.stringify(x)) { pinDoppelt += 1; return; }                  /* vollständig identisch */
+      /* gleiche ID, anderer Inhalt oder Name: als eigener Pin mit neuer ID übernehmen. Originalname und Importzusatz bleiben getrennt;
+         dieselbe Datei erzeugt beim zweiten Import keine weitere Kopie, eine geänderte Fassung (auch nur umbenannt) dagegen schon */
+      const kopie = profil.pins.find(function (y) { return y.importVon === x.id && inhalt(y) === inhalt(x) && y.importName === (x.name || 'Pin'); });
+      if (kopie) { pinNeu[x.id] = kopie.id; pinDoppelt += 1; return; }
+      profil.seq.pin += 1; pinNeu[x.id] = 'PIN-' + p3(profil.seq.pin);
+      profil.pins.push(Object.assign({}, x, { id: 'PIN-' + p3(profil.seq.pin), name: (x.name || 'Pin') + ' (Import ' + x.id + ')', importVon: x.id, importName: x.name || 'Pin' }));
+      pinKonflikt += 1;
+    });
+    Object.keys(q.aenderungen || {}).forEach(function (k) { if (!profil.aenderungen[k] && finden(k)) profil.aenderungen[k] = q.aenderungen[k]; });
+    profil.dossierDaten = profil.dossierDaten || {};
+    Object.keys(q.dossierDaten || {}).forEach(function (k) {
+      const daten = q.dossierDaten[k];
+      if (!daten || !finden(k)) return;
+      if (!profil.dossierDaten[k]) { profil.dossierDaten[k] = daten; uebernommen.push({ id: k, daten: daten }); }
+      else if (daten.selbstBearbeitet === true) profil.dossierDaten[k].selbstBearbeitet = true;
+    });
+    /* Sichtungen der übernommenen Dossiers: Pin-Verweise auf neue Pin-Kennungen umschreiben, kollidierende SI-Nummern neu vergeben und die Gegenseite (pin.sichtung) mitziehen */
+    (function () {
+      const ids = {}, belegt = {}, uids = {}; let hoechst = 0;
+      uebernommen.forEach(function (u) { ids[u.id] = true; });
+      const erfassen = function (l) { (l || []).forEach(function (n) { belegt[n.id] = true; if (n.uid) uids[n.uid] = true; const m = /^SI-(\d+)$/.exec(n.id || ''); if (m) hoechst = Math.max(hoechst, Number(m[1])); }); };
+      Object.keys(zustand.dossiers.entitaeten).forEach(function (k) { if (!ids[k] && zustand.dossiers.entitaeten[k]) erfassen(zustand.dossiers.entitaeten[k].sichtungen); });
+      [profil.daten, profil.dossierDaten].forEach(function (S) { Object.keys(S || {}).forEach(function (k) { if (!ids[k] && S[k]) erfassen(S[k].sichtungen); }); });
+      uebernommen.forEach(function (u) { (u.daten.sichtungen || []).forEach(function (n) { const m = /^SI-(\d+)$/.exec(n.id || ''); if (m) hoechst = Math.max(hoechst, Number(m[1])); }); });
+      uebernommen.forEach(function (u) {
+        (u.daten.sichtungen || []).forEach(function (n) {
+          const altNr = n.id;
+          if (n.pin && pinNeu[n.pin]) n.pin = pinNeu[n.pin];
+          if (n.uid && (uids[n.uid] || !/^[0-9a-f]{12}$/.test(n.uid))) n.uid = sichtungKennung();
+          if (n.uid) uids[n.uid] = true;
+          if (belegt[n.id]) { hoechst += 1; n.id = 'SI-' + p3(hoechst); }
+          belegt[n.id] = true;
+          if (n.pin) (profil.pins || []).forEach(function (y) { if (y.id === n.pin && y.dossier === u.id && (y.sichtung === altNr || y.sichtung === n.id)) y.sichtung = n.id; });
+        });
+      });
+    })();
+    if(live) aenderungenAnwenden();
+    else standardAnwenden=true;
+    ['eigen', 'kante', 'ausgang'].forEach(function (k) { profil.seq[k] = Math.max(profil.seq[k] || 0, (q.seq && q.seq[k]) || 0); });
+    profilEinspielen(zustand,profil);
+    /* Recherche, Identität, Fristen: zusammengeführt statt verworfen; die lokale Identität bleibt, wenn eine gewählt ist */
+    let rchText = '';
+    if (!profil.identitaet && typeof q.identitaet === 'string' && legende(q.identitaet)) profil.identitaet = q.identitaet;
+    if (!ARBEITS_STATUS.includes(profil.arbeitsstatus) && ARBEITS_STATUS.includes(q.arbeitsstatus)) profil.arbeitsstatus = q.arbeitsstatus;
+    [['agentRadar', AGENT_RADAR], ['agentPsycho', PSYCH_FAKTOREN]].forEach(function (eintrag) {
+      const feld = eintrag[0];
+      eintrag[1].forEach(function (achse) {
+        const id = achse[0], n = q[feld] && q[feld][id], lokal = profil[feld] && profil[feld][id];
+        if (assessmentWertGueltig(n) && !assessmentWertGueltig(lokal)) {
+          profil[feld] = Object.assign({}, profil[feld], { [id]: n });
+        }
+      });
+    });
+    if (!assessmentRotationGueltig(profil.assessmentRotation) && assessmentRotationGueltig(q.assessmentRotation)) {
+      profil.assessmentRotation = { start: q.assessmentRotation.start, bZuerst: q.assessmentRotation.bZuerst };
+    }
+    Object.keys(q.dokFristen || {}).forEach(function (k) { if (!(k in profil.dokFristen)) profil.dokFristen[k] = q.dokFristen[k]; });
+    const ptN = profiltexteZusammenfuehren(q.profiltexte, 'Profilimport ' + datei, true,profil); profiltexteSpiegeln(zustand,profil);   /* Phase 5c1a */
+    let abbildung=null;
+    if(q.recherche&&typeof rchProfilImportKern==='function'){
+      if(live){rchText=rchProfilZusammenfuehren(q.recherche,q,pinNeu);abbildung=rchProfilZusammenfuehren.abbildung;}
+      else{const x=rchProfilImportKern(q.recherche,q,pinNeu,profil.recherche,finden);rchText=x.text;abbildung=x.abbildung;}
+    }
+    let zr;
+    if(live)zr=zonenImportieren(q,abbildung);
+    else{
+      const dq=new Map((q.eigene||[]).map(e=>[e.id,e])),bmap=abbildung?.beobachtung||{};
+      const z=KARTE_GEOMETRIE_PROFIL.zonenImportPlan(profil,q,{
+        dossierZuordnen:id=>{const lok=finden(id),e=dq.get(id);return lok&&(!lok.eigen||(e&&lok.name===e.name&&lok.typ===e.typ))?id:null;},
+        unterlageZuordnen:id=>{const u=bmap[id];return u&&profil.recherche.beobachtungen.some(b=>b.id===u)?u:null;}
+      });
+      if(!z.ok)throw Error(z.grund);
+      profil.zonen=z.profil.zonen;profil.seq.zone=z.profil.seq.zone;profil.v=z.profil.v;
+      zr=(z.neu?'; '+z.neu+' Zone(n) übernommen':'')+(z.konflikte?'; '+z.konflikte+' Zone(n) mit gleicher Kennung, aber abweichendem Inhalt unter neuer Kennung übernommen':'')+(z.doppelt?'; '+z.doppelt+' Zone(n) bereits vorhanden':'')+(z.verworfen?'; '+z.verworfen+' Bezug/Bezüge zu Dossier oder Unterlage nicht eindeutig zuzuordnen und weggelassen':'');
+    }
+    return { modul: 'Dossier', aktion: 'Profil geladen', detail: datei + ': ' + neu + ' neue eigene Dossiers, Bilder und Aufnahmen zusammengeführt' + (pinKonflikt ? '; ' + pinKonflikt + ' Pin(s) mit gleicher Nummer, aber abweichendem Inhalt unter neuer Nummer übernommen' : '') + (pinDoppelt ? '; ' + pinDoppelt + ' Pin(s) bereits vorhanden' : '') + zr + rchText + (ptN ? '; ' + ptN + ' abweichende(r) Profiltext(e) erhalten, vorhandener Text unverändert' : '') };
+}
+/* Prepare the WHOLE candidate from an explicit raw pair. No Store call,
+   dispatch, renderer, global remap, or live object publication. A future
+   exclusive caller must commit this candidate with the two-key journal. */
+function profilImportVorbereiten(vor,quelle,datei,{v2=false,zeit=nowIso()}={}){
+  const fehler=grund=>({ok:false,grund});
+  try{
+    if(!vor||typeof vor.zustand!=='string'||typeof vor.profil!=='string'||typeof datei!=='string'||!Number.isFinite(Date.parse(zeit)))return fehler('Unvollständiger Importauftrag');
+    const zustand=JSON.parse(vor.zustand),lokal=KARTE_GEOMETRIE_PROFIL.vorbereiten(JSON.parse(vor.profil),{v2}),eingang=KARTE_GEOMETRIE_PROFIL.vorbereiten(quelle,{v2});
+    if(!lokal.ok)return lokal;if(!eingang.ok)return eingang;
+    const profil=lokal.profil,q=eingang.profil;
+    if(!isValidState(zustand)||!Array.isArray(q.eigene)||!Array.isArray(q.eigeneKanten)||!Number.isSafeInteger(zustand.seq.log)||zustand.seq.log<0||zustand.seq.log>=Number.MAX_SAFE_INTEGER)return fehler('Importstand ungültig');
+    const ereignis=profilImportKern(zustand,profil,q,datei);
+    zustand.log.push({id:++zustand.seq.log,t:zeit,modul:ereignis.modul,aktion:ereignis.aktion,detail:ereignis.detail||''});
+    if(zustand.log.length>LOG_LIMIT)zustand.log.splice(0,zustand.log.length-LOG_LIMIT);
+    profilSpiegeln(zustand,profil);
+    const fertig=KARTE_GEOMETRIE_PROFIL.vorbereiten(profil,{v2});
+    if(!fertig.ok)return fertig;
+    if(!isValidState(zustand))return fehler('Importziel ungültig');
+    return {ok:true,ereignis,zustand,profil:fertig.profil,nach:{zustand:JSON.stringify(zustand),profil:JSON.stringify(fertig.profil)}};
+  }catch(e){return fehler('Profilimport konnte nicht vollständig vorbereitet werden');}
+}
 function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(function (k) { if (k !== 'leer') o[k] = PROFIL[k]; }); return JSON.stringify(o); }
+/* K5b: live application adapter. v2 is reached only by a confirmed
+   exclusive journalled geometry transaction (no eager migration).
+   A foreign storage event invalidates the session's geometry write gate;
+   exact raw comparison also detects a change before its event arrives.
+   Shared v1 documents keep the established legacy multiwindow contract.
+   An exclusive recovery document is isolated from cooperating writers. */
+let K5_FREMDSTAND = false, K5_FREMDSPERRE = false;
+window.addEventListener('storage',function(ev){
+  if(ev.storageArea!==window.localStorage||!(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion'))return;
+  K5_FREMDSTAND=true; // stale editor/commit baseline even in shared v1
+  let fremdProfil=false;
+  if(ev.key===PROFIL_KEY){
+    try{fremdProfil=ev.newValue===null||JSON.parse(ev.newValue)?.v!==1;}catch(e){fremdProfil=true;}
+  }
+  // Routine shared-v1 writes do not revoke the historical live-session
+  // read contract. Foreign journal/v2/deletion or exclusive drift does.
+  const hart=K5_SCHREIBZUGRIFF.exklusiv||fremdProfil||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===null;
+  if(hart){
+    K5_FREMDSPERRE=true;
+    if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
+    Store.sperren('Fremder Profil- oder Zustandszugriff','Gespeicherte Daten nicht fortschreiben. Andere Fenster schließen und Anwendung neu laden.');
+  }
+  if(typeof APP_BEREIT!=='undefined'&&APP_BEREIT){
+    const entwurf=!!VIEW.karte?.formEditor, messung=hart&&!!VIEW.karte?.messErweitert;
+    if(entwurf)karteEntwurfVerwerfen();
+    if(messung)karteMessungVerwerfen();
+    if(STATE.ui.modul==='karte'&&!document.body.classList.contains('locked')){
+      karteMessungAnzeige();
+      if(entwurf||messung)karteEntwurfAktualisieren();else karteEntwurfAnzeige();
+    }
+    if(hart){renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}
+  }
+});
+// Restore shared v1 only when this operation acquired the exclusive
+// lease and a confirmed noncommit left the exact original pair intact.
+function k5Meldesatz(text){
+  const s=String(text||'').trim();
+  return s&&!/[.!?]$/.test(s)?s+'.':s;
+}
+async function k5NachFehlversuch(vor,ergebnis){
+  if(ergebnis.ok||ergebnis.sperren||ergebnis.gespeichert||PROFIL.v!==1||!K5_SCHREIBZUGRIFF.exklusiv)return ergebnis;
+  const aktuell=()=>!Store.sperrgrund&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
+    window.localStorage.getItem(STORAGE_KEY)===vor.zustand&&window.localStorage.getItem(PROFIL_KEY)===vor.profil&&
+    window.localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null&&
+    JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
+  let sicher=false;
+  try{sicher=aktuell();}catch(e){}
+  if(sicher){
+    const r=await K5_SCHREIBZUGRIFF.geteiltWechseln(aktuell);
+    if(r.ok)return ergebnis;
+  }
+  Store.sperren('Schreibzugriff nach fehlgeschlagenem Versuch nicht bestätigt','Gespeicherte Daten sichern, andere Fenster schließen und Anwendung neu laden.');
+  renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);
+  return {...ergebnis,sperren:true,grund:[k5Meldesatz(ergebnis.grund),k5Meldesatz(Store.sperrgrund)].filter(Boolean).join(' ')};
+}
+/* K5b-4e: journalled full-profile import for v1/v2. Any source or
+   target v2 must use this path. Never fall back to the legacy dispatch
+   after a denied or failed transaction. */
+async function profilImportExklusiv(quelle,datei){
+  if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
+  if(typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
+  const fehler=grund=>({ok:false,grund});
+  const sitzung=()=>APP_BEREIT&&STATE&&!document.body.classList.contains('locked')&&!Zugang.beendet();
+  if(!sitzung())return fehler('Keine aktive Sitzung');
+  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v)||
+    !['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus)||(PROFIL.v===2&&!K5_SCHREIBZUGRIFF.exklusiv))return fehler('Exklusiver Profilimport nicht verfügbar');
+  const s=window.localStorage;
+  let vor,plan;
+  const sperren=grund=>{
+    Store.sperren(grund,'Gespeicherte Daten nicht fortschreiben. Originalordner einschließlich Journal sichern und Anwendung neu laden.');
+    try{renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}catch(e){}
+    return fehler(Store.sperrgrund);
+  };
+  try{
+    vor={zustand:JSON.stringify(STATE),profil:dossierProfilText()};
+    if(s.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null)return sperren('Offenes Geometrietransaktionsjournal');
+    if(s.getItem(STORAGE_KEY)!==vor.zustand||s.getItem(PROFIL_KEY)!==vor.profil)return fehler('Speicherstand weicht von der laufenden Sitzung ab');
+    // Detached source and whole target, prepared once. Do not retain
+    // mutable caller input across an await or regenerate random IDs.
+    plan=profilImportVorbereiten(vor,quelle,datei,{v2:true});
+    if(!plan.ok)return plan;
+    // The existing scenario publication expects these fields to be
+    // present. Reject an unusable standard-dossier override before I/O.
+    for(const e of SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers)){
+      const b=plan.profil.aenderungen[e.id]||e._orig;
+      if(!b||typeof b.name!=='string'||typeof b.land!=='string'||typeof b.rolle!=='string'||
+        !Array.isArray(b.aliase)||!b.aliase.every(x=>typeof x==='string')||!Array.isArray(b.eckdaten)||!b.eckdaten.every(x=>typeof x==='string')||
+        !b.bedrohung||!Number.isFinite(b.bedrohung.stufe)||typeof b.bedrohung.begruendung!=='string')return fehler('Dossieränderung im Importziel ungültig');
+    }
+  }catch(e){return fehler('Profilimport konnte nicht vorbereitet werden');}
+  const aktuell=()=>!Store.sperrgrund&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
+    s.getItem(STORAGE_KEY)===vor.zustand&&s.getItem(PROFIL_KEY)===vor.profil&&s.getItem(STORAGE_KEY+'.geometrie-transaktion')===null&&
+    JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
+  const neuExklusiv=!K5_SCHREIBZUGRIFF.exklusiv;
+  if(neuExklusiv){
+    const r=await K5_SCHREIBZUGRIFF.exklusivWechseln(aktuell);
+    if(!r.ok){
+      if(K5_SCHREIBZUGRIFF.modus==='gesperrt')return sperren('Profilstand während Schreibsperrenwechsel nicht bestätigt');
+      return fehler(r.status==='belegt'?'Andere Fenster geöffnet; vor Profilimport schließen':'Exklusiver Profilzugriff nicht bestätigt');
+    }
+  }
+  if(!sitzung())return neuExklusiv?k5NachFehlversuch(vor,fehler('Keine aktive Sitzung')):fehler('Keine aktive Sitzung');
+  try{if(!aktuell())return sperren('Profilstand vor Importcommit nicht bestätigt');}
+  catch(e){return sperren('Profilstand vor Importcommit nicht lesbar');}
+  const r=KARTE_GEOMETRIE_PROFIL.transaktion(s,STORAGE_KEY,vor,plan.nach);
+  if(!r.ok){
+    if(r.sperren)sperren(r.grund);
+    return neuExklusiv?k5NachFehlversuch(vor,r):r;
+  }
+  // The committed pair is authoritative. Never restore an old pair
+  // after confirmation merely because UI publication failed.
+  try{
+    const uebernehmen=(ziel,neu,auslassen)=>{
+      for(const k of Object.keys(ziel))if(k!==auslassen&&!Object.prototype.hasOwnProperty.call(neu,k))delete ziel[k];
+      for(const k of Object.keys(neu))if(JSON.stringify(ziel[k])!==JSON.stringify(neu[k]))ziel[k]=neu[k];
+    };
+    uebernehmen(STATE,plan.zustand);
+    uebernehmen(PROFIL,plan.profil,'leer');
+    // Reconnect the live state/profile dossier aliases without writing.
+    profilSpiegeln(STATE,PROFIL);
+    if(JSON.stringify(STATE)!==plan.nach.zustand||dossierProfilText()!==plan.nach.profil)throw Error('Live readback');
+    aenderungenAnwenden();
+    Store.geometrieBestaetigt();
+    if(typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.parkVerwerfen(true);
+    if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
+    render();
+  }catch(e){
+    sperren('Profilimport gespeichert, Sitzungsübernahme nicht bestätigt');
+    return {ok:false,gespeichert:true,grund:Store.sperrgrund};
+  }
+  return {ok:true,status:r.status};
+}
+/* Request the exclusive lease only for an explicitly submitted geometry
+   action. Preserve the detached request and exact current raw pair across
+   the asynchronous upgrade. No hidden flush, no automatic retry. */
+async function zoneGeometrieExklusiv(a,nochAktuell=()=>true){
+  const fehler=grund=>({ok:false,grund});
+  if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
+  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v))return fehler(k5EditorFremdhinweis()||'Geometriespeicherung gesperrt; Speicherstand prüfen');
+  if(!nochAktuell())return fehler('Entwurf verworfen');
+  if(K5_SCHREIBZUGRIFF.exklusiv)return zoneGeometrieDauerhaft(a);
+  if(K5_SCHREIBZUGRIFF.modus!=='geteilt')return fehler('Exklusiver Profilzugriff nicht verfügbar');
+  let auftrag,vor;
+  const s=window.localStorage;
+  try{
+    auftrag=JSON.parse(JSON.stringify(a));
+    const plan=KARTE_GEOMETRIE_PROFIL.zoneVorbereiten(PROFIL,auftrag,{zeit:nowIso(),v2:true});
+    if(!plan.ok)return plan;
+    if(auftrag.art==='bearbeiten'){
+      const z=zielZugang(auftrag.id);
+      if(!z||z.art!=='zone'||z.gesperrt||(z.dossier&&(!entitaet(z.dossier)||dossierGesperrt(entitaet(z.dossier)))))return fehler('Zone nicht verfügbar');
+    }
+    vor={zustand:JSON.stringify(STATE),profil:dossierProfilText()};
+    if(s.getItem(STORAGE_KEY)!==vor.zustand||s.getItem(PROFIL_KEY)!==vor.profil||s.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null)return fehler('Speicherstand weicht von der laufenden Sitzung ab');
+    if(plan.status==='unveraendert')return plan;
+  }catch(e){return fehler('Zonenaktion konnte nicht vorbereitet werden');}
+  const aktuell=()=>!Store.sperrgrund&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
+    s.getItem(STORAGE_KEY)===vor.zustand&&s.getItem(PROFIL_KEY)===vor.profil&&s.getItem(STORAGE_KEY+'.geometrie-transaktion')===null&&
+    JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
+  const r=await K5_SCHREIBZUGRIFF.exklusivWechseln(aktuell);
+  if(!r.ok){
+    if(K5_SCHREIBZUGRIFF.modus==='gesperrt'){
+      Store.sperren('Profilstand während Schreibsperrenwechsel nicht bestätigt','Gespeicherte Daten nicht fortschreiben. Andere Fenster schließen und Anwendung neu laden.');
+      renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);
+    }
+    return fehler(r.status==='belegt'?'Andere Fenster geöffnet; vor Geometriespeicherung schließen':'Exklusiver Profilzugriff nicht bestätigt');
+  }
+  // Recheck after the asynchronous boundary, including current session,
+  // dossier access and the exact geometry revision in the existing adapter.
+  try{
+    if(!aktuell()){
+      Store.sperren('Profilstand nach Schreibsperrenwechsel nicht bestätigt','Andere Fenster schließen und Anwendung neu laden.');
+      return fehler(Store.sperrgrund);
+    }
+  }catch(e){Store.sperren('Profilstand nach Schreibsperrenwechsel nicht lesbar');return fehler(Store.sperrgrund);}
+  if(!nochAktuell())return k5NachFehlversuch(vor,fehler('Entwurf verworfen'));
+  return k5NachFehlversuch(vor,zoneGeometrieDauerhaft(auftrag));
+}
+function k5EditorFremdhinweis(){return K5_FREMDSTAND&&!K5_FREMDSPERRE&&!Store.sperrgrund?'Form-Editor gesperrt: Ein anderes Fenster hat gespeichert. Andere Fenster schließen und Anwendung neu laden.':'';}
+function zoneGeometrieDauerhaft(a) {
+  const fehler=grund=>({ok:false,grund});
+  if(!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||STATE.ui.modul!=='karte')return fehler('Keine aktive Kartensitzung');
+  if(!K5_SCHREIBZUGRIFF.exklusiv||Store.sperrgrund||PROFIL_AUFSCHUB.an||K5_FREMDSTAND||![1,2].includes(PROFIL.v))return fehler(k5EditorFremdhinweis()||'Geometriespeicherung gesperrt; Speicherstand prüfen');
+  if(!a||!['anlegen','bearbeiten'].includes(a.art))return fehler('Ungültige Zonenaktion');
+  if(a.art==='bearbeiten'){
+    const z=zielZugang(a.id);
+    if(!z||z.art!=='zone'||z.gesperrt||(z.dossier&&(!entitaet(z.dossier)||dossierGesperrt(entitaet(z.dossier)))))return fehler('Zone nicht verfügbar');
+  }
+  const zeit=nowIso(),s=window.localStorage;
+  let vor;
+  try{
+    vor={zustand:s.getItem(STORAGE_KEY),profil:s.getItem(PROFIL_KEY)};
+    if(s.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null){
+      Store.sperren('Offenes Geometrietransaktionsjournal','Zustand und Profil nicht fortschreiben; Originalordner und Journal sichern.');
+      return fehler(Store.sperrgrund);
+    }
+    // Never flush unrelated pending memory changes to create a matching
+    // pair; reject instead. The caller may retry after ordinary persistence.
+    if(vor.zustand!==JSON.stringify(STATE)||vor.profil!==dossierProfilText())return fehler('Speicherstand weicht von der laufenden Sitzung ab');
+  }catch(e){return fehler('Speicherstand nicht lesbar');}
+  const r=KARTE_GEOMETRIE_PROFIL.zoneTransaktion(s,STORAGE_KEY,vor,a,{zeit,v2:true,zustandGueltig:isValidState,logLimit:LOG_LIMIT});
+  if(!r.ok){
+    if(r.sperren)Store.sperren(r.grund,'Geometrietransaktion nicht bestätigt; Originalordner einschließlich Journal sichern.');
+    return r;
+  }
+  if(r.status==='unveraendert')return r;
+  // Only these fields were changed by the verified transaction. Keep live
+  // references for dossiers, other profile modules and session state.
+  try{
+    STATE.seq.log=r.zustand.seq.log;STATE.log=r.zustand.log;
+    PROFIL.v=r.profil.v;
+    PROFIL.seq.zone=r.profil.seq.zone;PROFIL.zonen=r.profil.zonen;
+    PROFIL.kartenProtokoll=r.profil.kartenProtokoll;
+    if(s.getItem(STORAGE_KEY)!==JSON.stringify(STATE)||s.getItem(PROFIL_KEY)!==dossierProfilText())throw Error('Live readback');
+    Store.geometrieBestaetigt();
+    VIEW.karte.auswahl=r.id;VIEW.karte.auswahlIdentitaet=null;VIEW.karte.popupVersatz=null;
+    VIEW.karte.mehr=[];VIEW.karte.mehrModus=false;
+    if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
+    render();
+  }catch(e){
+    Store.sperren('Geometrie gespeichert, Sitzungsübernahme nicht bestätigt','Gespeicherte Daten nicht fortschreiben. Originalordner sichern und Anwendung neu laden.');
+    try{renderHeader();meldung(Store.sperrgrund+'. '+Store.sperrzusatz);}catch(ex){}
+    return {ok:false,gespeichert:true,grund:Store.sperrgrund};
+  }
+  return {ok:true,status:r.status,id:r.id};
+}
 function dossierNotizDauerhaft(id, text, quelle) {
   const klar = String(text || '').trim();
   return dossierAktionDauerhaft(id, function (e) {
@@ -2879,7 +3216,7 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
   const e = entitaet(id);
   if (!e || !STATE.dossiers.entitaeten[e.id]) return { fehler: 'ENOENT' };
   if (dossierGesperrt(e)) return { fehler: 'EACCES' };
-  if (PROFIL_AUFSCHUB.an || Store.sperrgrund) return { fehler: 'EAGAIN' };
+  if (PROFIL_AUFSCHUB.an || !Store.schreibenErlaubt()) return { fehler: 'EAGAIN' };
   let rohZustand, rohProfil;
   try { rohZustand = window.localStorage.getItem(STORAGE_KEY); rohProfil = window.localStorage.getItem(PROFIL_KEY); } catch (ex) { return { fehler: 'EIO' }; }
   const kopie = function (o) { return JSON.parse(JSON.stringify(o)); };
@@ -2898,6 +3235,7 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
   const rueck = function (schluessel, roh) {
     try {
       if (window.localStorage.getItem(schluessel) === roh) return true;
+      if(!Store.schreibenErlaubt())return false;
       if (roh === null) window.localStorage.removeItem(schluessel); else window.localStorage.setItem(schluessel, roh);
       return window.localStorage.getItem(schluessel) === roh;
     } catch (ex) { return false; }
@@ -2913,7 +3251,129 @@ function dossierAktionDauerhaft(id, aktion, fehlerText) {
   return { fehler: 'EIO' };
 }
 /* opt.kontrolliert: ohne eigene Speicherung (Schritt 3); der Aufrufer übernimmt den geprüften Commit (dossierNotizDauerhaft) */
+/* K5f: checked synchronous legacy writes, without changing the existing
+   shared-v1 document lease or forcing v2 migration. Detached candidate
+   construction prevents ghost rows on either storage failure. */
+const K5_ZONEN_AKTIONEN=new Set(['OZONE_ANGELEGT','OZONE_GEAENDERT','OZONE_STAND','OZONE_UNTERLAGE','OZONE_ENTFERNT']);
+function k5Schreibfehler(grund,sperren=false,detail=''){
+  if(sperren)Store.sperren(grund,'Gespeicherte Daten nicht fortschreiben. Originalordner und ggf. Journal sichern; Anwendung neu laden.');
+  renderHeader();meldung(k5Meldesatz(grund)+(sperren?' '+Store.sperrzusatz:''),detail);
+  return {ok:false,grund,...(detail?{speicherDetail:detail}:{})};
+}
+function k5DatenwechselErlaubt(){
+  if(!Store.schreibenErlaubt()||PROFIL_AUFSCHUB.an||(PROFIL.v===2&&!K5_SCHREIBZUGRIFF.exklusiv)||
+     (K5_SCHREIBZUGRIFF.exklusiv&&K5_FREMDSTAND))return false;
+  try{
+    if(window.localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null)return false;
+    const raw=window.localStorage.getItem(PROFIL_KEY);
+    if(raw!==null){const p=JSON.parse(raw);if(p.v!==PROFIL.v)return false;}
+    return true;
+  }catch(e){return false;}
+}
+function k5Rohpaar(){
+  if(!k5DatenwechselErlaubt())return null;
+  const s=window.localStorage,vor={zustand:s.getItem(STORAGE_KEY),profil:s.getItem(PROFIL_KEY)};
+  // Exclusive mode must never overwrite an unconfirmed live/raw drift.
+  // Shared v1 retains its pre-existing last-writer semantics.
+  if(K5_SCHREIBZUGRIFF.exklusiv&&(vor.zustand!==JSON.stringify(STATE)||vor.profil!==dossierProfilText()))return null;
+  return vor;
+}
+function k5PaarSpeichern(vor,zustand,profil){
+  if(!isValidState(zustand))return {ok:false,grund:'Zielzustand ungültig'};
+  const r=KARTE_GEOMETRIE_PROFIL.vorbereiten(profil,{v2:K5_SCHREIBZUGRIFF.exklusiv});
+  if(!r.ok||JSON.stringify(r.profil)!==JSON.stringify(profil))return {ok:false,grund:'Zielprofil nicht bestätigt'};
+  const nach={zustand:JSON.stringify(zustand),profil:JSON.stringify(profil)};
+  const f=K5_SCHREIBZUGRIFF.exklusiv?KARTE_GEOMETRIE_PROFIL.transaktion:KARTE_GEOMETRIE_PROFIL.transaktionGeteilt;
+  return {...f(window.localStorage,STORAGE_KEY,vor,nach),nach};
+}
+function k5ProtokollEintrag(st,pr,e,typ){
+  if(!Number.isSafeInteger(st.seq.log)||st.seq.log<0||st.seq.log>=Number.MAX_SAFE_INTEGER)throw Error('Logzähler');
+  const log={id:++st.seq.log,t:e.t||nowIso(),modul:e.modul,aktion:e.aktion,detail:e.detail||''};
+  if(e.krit)log.krit=true;
+  if(e.zonenSchutz)log.zonenSchutz=e.zonenSchutz;
+  st.log.push(log);
+  if(st.log.length>LOG_LIMIT)st.log.splice(0,st.log.length-LOG_LIMIT);
+  if(K5_ZONEN_AKTIONEN.has(typ)){
+    const P=pr.kartenProtokoll;
+    if(!P||!Number.isSafeInteger(P.seq)||P.seq<0||P.seq>=Number.MAX_SAFE_INTEGER||!Array.isArray(P.eintraege)||![0,24,48,72].includes(P.frist))throw Error('Kartenprotokoll');
+    if(!kartenProtokollErfassen(log,e,typ,pr))throw Error('Kartenprotokoll');
+  }
+}
+function k5ZoneAktion(action,opt){
+  let vor,st,pr,e,ergebnis;
+  const karte={auswahl:VIEW.karte.auswahl};
+  try{
+    vor=k5Rohpaar();if(!vor)return k5Schreibfehler('Zonenänderung nicht gespeichert; Speicherstand oder Schreibzugriff nicht bestätigt');
+    st=JSON.parse(JSON.stringify(STATE));pr=JSON.parse(dossierProfilText());
+    e=ACTIONS[action.type](action,pr,karte);
+    if(!e)return; // invalid, locked or no-op; no memory/log/primary mutation
+    k5ProtokollEintrag(st,pr,e,action.type);
+    profilSpiegeln(st,pr);
+    ergebnis=k5PaarSpeichern(vor,st,pr);
+  }catch(ex){return k5Schreibfehler('Zonenänderung konnte nicht vorbereitet werden');}
+  if(!ergebnis.ok)return k5Schreibfehler(ergebnis.grund||'Zonenänderung nicht gespeichert',!!ergebnis.sperren,ergebnis.speicherDetail);
+  try{
+    // Preserve unrelated live aliases and existing zone references for
+    // metadata controls. Only publish after verified durable success.
+    const alt=new Map((PROFIL.zonen||[]).map(z=>[z.id,z]));
+    PROFIL.zonen=pr.zonen.map(z=>{
+      const a=alt.get(z.id);if(!a)return z;
+      for(const k of Object.keys(a))if(!Object.hasOwn(z,k))delete a[k];
+      Object.assign(a,z);return a;
+    });
+    PROFIL.seq.zone=pr.seq.zone;PROFIL.kartenProtokoll=pr.kartenProtokoll;
+    STATE.seq.log=st.seq.log;STATE.log=st.log;profilSpiegeln(STATE,PROFIL);
+    if(JSON.stringify(STATE)!==ergebnis.nach.zustand||dossierProfilText()!==ergebnis.nach.profil)throw Error('Live readback');
+    Store.geometrieBestaetigt();VIEW.karte.auswahl=karte.auswahl;
+    if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
+    const anlage=opt?.karteAnlage===true&&!action.xFall&&!action.dossier&&['OZONE_ANGELEGT','OZONE_STAND'].includes(action.type)&&STATE.ui.modul==='karte'&&karteAnlageAktualisieren(action);
+    const loeschung=opt?.karteLoeschung===true&&action.type==='OZONE_ENTFERNT'&&STATE.ui.modul==='karte'&&karteLoeschungAktualisieren(action);
+    render(anlage||loeschung||e.leicht);
+    return {ok:true,status:ergebnis.status,id:e.objekt};
+  }catch(ex){return {...k5Schreibfehler('Zonenänderung gespeichert, Sitzungsübernahme nicht bestätigt',true),gespeichert:true};}
+}
+function k5Reset(){
+  let vor,st,pr,r;
+  try{
+    vor=k5Rohpaar();if(!vor)return k5Schreibfehler('Zurücksetzen verweigert; Speicherstand oder Schreibzugriff nicht bestätigt');
+    const alt=JSON.parse(JSON.stringify(STATE));pr=JSON.parse(dossierProfilText());
+    identitaetUebernehmen(alt,pr);profilSpiegeln(alt,pr);
+    st=buildInitialState(Date.now(),pr);
+    k5ProtokollEintrag(st,pr,{modul:'System',aktion:'Zustand zurückgesetzt',detail:'Ausgangszustand hergestellt, Seed-Zeiten neu berechnet'},'RESET');
+    r=k5PaarSpeichern(vor,st,pr);
+  }catch(ex){return k5Schreibfehler('Zurücksetzen konnte nicht vorbereitet werden');}
+  if(!r.ok)return k5Schreibfehler(r.grund||'Zurücksetzen nicht gespeichert',!!r.sperren,r.speicherDetail);
+  try{
+    STATE=st;
+    for(const k of Object.keys(PROFIL))if(k!=='leer'&&!Object.hasOwn(pr,k))delete PROFIL[k];
+    for(const k of Object.keys(pr))if(JSON.stringify(PROFIL[k])!==JSON.stringify(pr[k]))PROFIL[k]=pr[k];
+    if(JSON.stringify(STATE)!==r.nach.zustand||dossierProfilText()!==r.nach.profil)throw Error('Live readback');
+    Store.geometrieBestaetigt();VIEW.draft={};planeAlle();
+    if(typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.parkVerwerfen(true);
+    if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
+    render();
+  }catch(ex){return {...k5Schreibfehler('Zustand zurückgesetzt, Sitzungsübernahme nicht bestätigt; Dokumente nicht gelöscht',true),gespeichert:true};}
+  // The document DB is a separate store. Clear only after confirmed pair
+  // commit, and re-check the exact committed pair at the IDB boundary.
+  const aktuell=()=>!document.body.classList.contains('locked')&&!Zugang.beendet()&&k5DatenwechselErlaubt()&&window.localStorage.getItem(STORAGE_KEY)===r.nach.zustand&&window.localStorage.getItem(PROFIL_KEY)===r.nach.profil;
+  IDB.leeren(aktuell).then(()=>meldung('Ausgangszustand hergestellt.')).catch(()=>meldung('Zustand zurückgesetzt; Dokumentenspeicher nicht bestätigt geleert.'));
+  return {ok:true,status:r.status};
+}
 function dispatch(action, opt) {
+  // An ordinary action must not mutate live state while its writes are
+  // disabled in the asynchronous lease handover.
+  if(K5_SCHREIBZUGRIFF.modus==='wechsel'){const grund='Schreibzugriff wird gewechselt. Aktion bitte erneut ausführen';meldung(grund+'.');return {ok:false,grund};}
+  if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','KARTE_BEREINIGEN'].includes(action.type)&&!k5DatenwechselErlaubt())return k5Schreibfehler('Datenwechsel verweigert; Schreibzugriff nicht bestätigt');
+  if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN','KARTE_BEREINIGEN'].includes(action.type)&&typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
+  if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN','KARTE_BEREINIGEN','DOSSIER_SPERREN'].includes(action.type)&&typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
+  // Route both directions at the central boundary, including callers
+  // other than the file picker. A controlled legacy dispatch cannot
+  // bypass the v2 journal; its asynchronous result is explicit.
+  if(action.type==='PROFIL_IMPORT'&&(PROFIL.v===2||action.profil?.v===2)){
+    return profilImportExklusiv(action.profil,action.datei);
+  }
+  if(action.type==='RESET')return k5Reset();
+  if(K5_ZONEN_AKTIONEN.has(action.type))return k5ZoneAktion(action,opt);
   const handler = ACTIONS[action.type];
   if (!handler) return;
   const ergebnis = handler(action);                      /* (1) */
@@ -2928,6 +3388,7 @@ function dispatch(action, opt) {
     STATE.seq.log += 1;
     const eintrag = { id: STATE.seq.log, t: e.t || t, modul: e.modul, aktion: e.aktion, detail: e.detail || '' };
     if (e.krit) eintrag.krit = true;
+    if(e.zonenSchutz)eintrag.zonenSchutz=e.zonenSchutz;
     STATE.log.push(eintrag);
     try { if (typeof kartenProtokollErfassen === 'function' && kartenProtokollErfassen(eintrag, e, action.type)) kpNeu = true; } catch (ex) { /* das Kartenprotokoll darf den Ablauf nicht stoppen */ }
   });
@@ -3156,9 +3617,12 @@ const IDB = {
       r.onerror = function () { nein(r.error); };
     });
   },
-  tun: function (modus, f) {
+  tun: function (modus, f, nochAktuell=()=>true) {
+    const erlaubt=()=>modus!=='readwrite'||(k5DatenwechselErlaubt()&&nochAktuell());
+    if(!erlaubt())return Promise.reject(Error('Dokumentenspeicher schreibgesperrt'));
     return IDB.oeffnen().then(function (db) {
       return new Promise(function (ok, nein) {
+        if(!erlaubt()){nein(Error('Dokumentenspeicher schreibgesperrt'));return;}
         const tx = db.transaction('dok', modus), req = f(tx.objectStore('dok'));
         tx.oncomplete = function () { ok(req ? req.result : null); };
         tx.onerror = tx.onabort = function () { nein(tx.error); };
@@ -3167,7 +3631,7 @@ const IDB = {
   },
   put: function (k, blob) { return IDB.tun('readwrite', function (st) { return st.put(blob, k); }); },
   get: function (k) { return IDB.tun('readonly', function (st) { return st.get(k); }); },
-  leeren: function () { return IDB.tun('readwrite', function (st) { return st.clear(); }).catch(function () {}); }
+  leeren: function (nochAktuell) { return IDB.tun('readwrite', function (st) { return st.clear(); },nochAktuell); }
 };
 function hatFoto(id) { return !!(PROFIL.bilder[id] || (PROFIL.galerie[id] && PROFIL.galerie[id].length)); }
 const ZP_RADIEN = [0, 50, 100, 250, 500];
@@ -3421,7 +3885,7 @@ function chronikBlock(e) {
   const d = STATE.dossiers.entitaeten[e.id], jung = d && d.aktualisiert ? Date.now() - Date.parse(d.aktualisiert) : null;
   return [
     h('p', { class: 'note pad' }, 'Alle Vorgänge im Protokoll, die ' + e.id + ' betreffen: Meldungen, Anfragen, Freigaben, Sichtungen, Notizen. ' + (jung !== null ? 'Letzte Aktualisierung des Dossiers vor ' + fmtRest(jung) + '.' : '')),
-    tabelle(['Zeit (UTC)', 'Modul', 'Aktion', 'Detail'], L.map(function (x) { return [td('nw', fmtZ(x.t)), td('nw', x.modul), td('nw', x.aktion), td('txt', x.detail)]; }), 'Keine Einträge zu diesem Dossier.')
+    tabelle(['Zeit (UTC)', 'Modul', 'Aktion', 'Detail'], L.map(function (x) { return [td('nw', fmtZ(x.t)), td('nw', x.modul), td('nw', x.aktion), td('txt', zonenProtokollGesperrt(x)?'–':x.detail)]; }), 'Keine Einträge zu diesem Dossier.')
   ];
 }
 function sichtungDialog(e) {
@@ -3831,7 +4295,7 @@ function profilPanel() {
   const n = PROFIL.eigene.length, f = Object.keys(PROFIL.galerie).reduce(function (a, k) { return a + PROFIL.galerie[k].length; }, 0);
   return panel('Profil', [h('span', { class: 'badge' }, profilGroesseKb() + ' kB')],
     h('p', { class: 'note pad' }, 'Eigene Dossiers (' + n + '), Ausgangsorte (' + PROFIL.ausgang.length + '), Bilder (' + Object.keys(PROFIL.bilder).length + '), Aufnahmen (' + f + ') und Kartenpositionen (' + Object.keys(PROFIL.koord).length +
-      ') liegen im Profil und bleiben beim Zurücksetzen erhalten. Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.'),
+      ') liegen im Profil und bleiben beim Zurücksetzen erhalten. Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.'+(PROFIL.v===2?' Profilformat 2: nur mit einer kompatiblen Anwendung und exklusivem Profilzugriff öffnen. Bei der ersten lokalen Umstellung wird der v1-Rohstand gesichert.':'')),
     h('div', { class: 'row top' },
       h('button', { type: 'button', id: 'btn-profil-ex', onclick: profilExportieren }, 'Profil sichern'),
       h('label', { for: 'file-profil' }, 'Profil laden'),
@@ -3855,11 +4319,21 @@ function profilExportieren() {
 function profilImportieren(file) {
   const r = new FileReader();
   r.onerror = function () { meldung('Profil nicht lesbar.'); };
-  r.onload = function () {
+  r.onload = async function () {
     let o = null;
     try { o = JSON.parse(String(r.result)); } catch (e) { /* ungültig */ }
-    if (!o || o.v !== 1) { meldung('Profil abgelehnt: kein gültiges Profil.'); return; }
-    dispatch({ type: 'PROFIL_IMPORT', profil: o, datei: file.name });
+    if (!o || ![1,2].includes(o.v)) { meldung('Profil abgelehnt: kein gültiges Profil.'); return; }
+    if(PROFIL.v!==2&&o.v===1){
+      dispatch({type:'PROFIL_IMPORT',profil:o,datei:file.name});
+      return;
+    }
+    try{
+      const erg=await dispatch({type:'PROFIL_IMPORT',profil:o,datei:file.name});
+      if(erg?.ok)meldung('Profil geladen: '+file.name);
+      else if(erg?.gespeichert)meldung(erg.grund+'. Anwendung neu laden.');
+      else if(Store.sperrgrund)meldung(Store.sperrgrund+'. '+(Store.sperrzusatz||'Gespeicherte Daten nicht fortschreiben; Anwendung neu laden.'));
+      else meldung('Profil abgelehnt: '+(erg?.grund||'Import nicht bestätigt'),erg?.speicherDetail);
+    }catch(e){meldung('Profilimport nicht bestätigt. Speicherstand prüfen; nicht erneut importieren, bevor der Stand geklärt ist.');}
   };
   r.readAsText(file);
 }
@@ -3901,7 +4375,7 @@ const RENDER = {
 };
 
 function renderModule() {
-  if (STATE.ui.modul !== 'karte' && VIEW.karte) { if (VIEW.karte.pick && VIEW.karte.pick.startsWith('X:')) VIEW.karte.pick = null; VIEW.karte.messen = false; VIEW.karte.pinSetzen = false; VIEW.karte.zoneSetzen = false; VIEW.karte.zugriffSetzen = false; VIEW.karte.mehr = []; VIEW.karte.mehrModus = false; VIEW.karte.messPts = []; if (VIEW.karte.spiel) { clearInterval(VIEW.karte.spiel); VIEW.karte.spiel = null; } }
+  if (STATE.ui.modul !== 'karte' && VIEW.karte) { if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen(); if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen(); if (VIEW.karte.pick && VIEW.karte.pick.startsWith('X:')) VIEW.karte.pick = null; VIEW.karte.messen = false; VIEW.karte.pinSetzen = false; VIEW.karte.zoneSetzen = false; VIEW.karte.zugriffSetzen = false; VIEW.karte.mehr = []; VIEW.karte.mehrModus = false; VIEW.karte.messPts = []; if (VIEW.karte.spiel) { clearInterval(VIEW.karte.spiel); VIEW.karte.spiel = null; } }
   const m = ARBEITSMODULE.find(function (x) { return x.id === STATE.ui.modul; }) || ARBEITSMODULE[0];   /* Phase 5b8: nur Arbeitsmodule haben Renderer */
   const main = $('main'), act = document.activeElement;
   let halten = null;
@@ -3964,7 +4438,7 @@ function renderLog() {
     const e = rows[i];
     body.appendChild(h('tr', null,
       h('td', { class: 'c-t' }, fmtZ(e.t)), h('td', { class: 'c-m' }, e.modul),
-      h('td', { class: 'c-a' }, e.aktion, e.krit ? [' ', h('span', { class: 'badge' }, 'kritisch')] : null), h('td', { class: 'c-d' }, e.detail)));
+      h('td', { class: 'c-a' }, e.aktion, e.krit ? [' ', h('span', { class: 'badge' }, 'kritisch')] : null), h('td', { class: 'c-d' }, zonenProtokollGesperrt(e)?'–':e.detail)));
   }
 }
 
@@ -3976,14 +4450,16 @@ function renderSysbar() {
     ? 'Archiv pgcl-eu3.arch07 verbunden · ' + kb + ' KB · Gesichert ' + (x ? dtg(x) : '–') + ' · Protokoll ' + STATE.log.length + ' · Tasten 1–4 · P, L, X'
     : 'Archiv pgcl-eu3.arch07 nicht erreichbar, nicht gesichert · Protokoll ' + STATE.log.length + ' · Tasten 1–4 · P, L, X';
 }
-function meldung(text) {
+function meldung(text,detail='') {
   const msg=text ? dtg(new Date()) + ' · ' + text : '';
-  $('sys-msg').textContent=msg;
-  const spiegel=$('k-v2-systemmeldung');if(spiegel)spiegel.textContent=msg;
+  const zeigen=el=>{if(!el)return;el.textContent=msg;if(detail)el.title=detail;else el.removeAttribute('title');};
+  zeigen($('sys-msg'));zeigen($('k-v2-systemmeldung'));
 }
 
 /* leicht = true: Modulbereich bleibt stehen, nur die Änderungszeitstempel der Freitextfelder werden nachgeführt */
 function render(leicht) {
+  if(VIEW.karte?.messErweitert&&typeof karteMessungAktuell==='function'&&!karteMessungAktuell()&&STATE.ui.modul==='karte'&&!document.body.classList.contains('locked'))karteMessungAktualisieren();
+  if(VIEW.karte?.formEditor&&typeof karteEntwurfAktuell==='function'&&!karteEntwurfAktuell()&&STATE.ui.modul==='karte'&&!document.body.classList.contains('locked'))karteEntwurfAktualisieren();
   renderBanner(); renderHeader(); renderNav();
   if (leicht) {
     document.querySelectorAll('[data-geaendert]').forEach(function (e) { e.textContent = fmtZ(STATE.agent[e.getAttribute('data-geaendert') + 'Geaendert']); });
@@ -4063,7 +4539,7 @@ function importFile(file) {
     bestaetigen('Zustand importieren',
       'Der aktuelle Zustand wird durch den Inhalt von "' + file.name + '" ersetzt (Stand T0 ' + fmtZ(obj.t0) + ', ' + obj.log.length + ' Protokolleinträge).',
       'Importieren',
-      function () { dispatch({ type: 'IMPORT', state: obj, datei: file.name }); meldung('Import übernommen: ' + file.name); });
+      function () { const r=dispatch({ type: 'IMPORT', state: obj, datei: file.name }); if(r?.ok!==false)meldung('Import übernommen: ' + file.name); });
   };
   reader.readAsText(file);
 }
@@ -4399,6 +4875,9 @@ const Zugang = (function () {
     if (!APP_BEREIT || document.body.classList.contains('locked')) return;
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
     document.body.classList.add('locked');
+    if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
+    if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
+    if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen();
     if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.unmount();
     Leiste.relais(0);
     wieder = true;
@@ -4599,7 +5078,7 @@ const Zugang = (function () {
   return {
     start: function (cb) {
       initCb = cb; rec = authLaden();
-      const x = Store.load();
+      const x = K5_WIEDERANLAUF.ok ? Store.load() : null;
       Leiste.init(x && typeof x.kontext === 'string' ? x.kontext : (x && x.altbestand && typeof x.altbestand.kontext === 'string' ? x.altbestand.kontext : null));
       hintergrund();
       $('gate-form').addEventListener('submit', abschicken);
@@ -4638,7 +5117,7 @@ function init() {
      überführt gespeichert. Scheitert die Sicherung oder das Speichern, läuft die Sitzung ohne Speichern des Zustands;
      der gespeicherte Stand bleibt unverändert. */
   PROFIL_AUFSCHUB.an = true;                                       /* Profil erst schreiben, wenn der Zustand geprüft gespeichert ist */
-  const L = Store.laden(), roh = L.roh, gelesen = L.wert;
+  const L = K5_WIEDERANLAUF.ok ? Store.laden() : { status: 'lesefehler', roh: null, wert: null }, roh = L.roh, gelesen = L.wert;
   if (L.status === 'lesefehler') Store.sperren('Der gespeicherte Zustand konnte nicht gelesen werden');
   else if (L.status === 'defekt') {
     Store.sichereDefekt(roh);
@@ -4699,7 +5178,7 @@ function init() {
     bestaetigen('Zustand zurücksetzen',
       'Der Ausgangszustand wird hergestellt. Das Protokoll dieser Sitzung geht verloren. Im Profil erhalten bleiben: eigene Dossiers, Notizen und Sichtungen an Dossiers, Bilder, Aufnahmen, Kartenpositionen sowie die Notizen und Operativen Einschränkungen. Ein vorheriger Export wird empfohlen.',
       'Zurücksetzen',
-      function () { dispatch({ type: 'RESET' }); meldung('Ausgangszustand hergestellt.'); });
+      function () { dispatch({ type: 'RESET' }); });
   });
   window.addEventListener('pagehide', autosaveAlle);
 
@@ -4734,31 +5213,37 @@ function init() {
   planeAlle();
   APP_BEREIT = true;
   if (Store.sperrgrund) meldung(Store.sperrgrund + '. ' + (Store.sperrzusatz || 'Änderungen am Zustand und am Profil werden in dieser Sitzung nicht gespeichert; der gespeicherte Stand bleibt unverändert. Vor dem nächsten Start Export anlegen und Speicherplatz prüfen.'));
+  else if (K5_WIEDERANLAUF.status === 'zurueckgenommen') meldung('Eine nicht bestätigte Geometrietransaktion wurde zurückgenommen. Der vorherige Speicherstand wurde bestätigt.');
   else if (ueberfuehrt) meldung('Gespeicherter Zustand in das Format ' + STATE_VERSION + ' überführt. Der bisherige Stand liegt unverändert unter "' + sicherung + '" im Browserspeicher.');
   if (Store.defektGesichert) meldung('Der gespeicherte Spielstand war nicht lesbar. Der alte Inhalt liegt unter "' + STORAGE_KEY + '.defekt" im Browserspeicher, ein neuer Zustand wurde angelegt.');
   if (AUTH_PENDING.length) dispatch({ type: 'AUTH_EREIGNIS', liste: AUTH_PENDING.splice(0) });
   tick();
   setInterval(tick, 1000);
 }
-if (typeof SCENARIO === 'undefined' || !SCENARIO || !Array.isArray(SCENARIO.missionen) || !SCENARIO.missionen.length) szenarioFehlt();
-else window.addEventListener('load', function () { Zugang.start(init); });   /* nach allen Skripten, auch karte-modul.js */
+/* Invoked once by shadow-start.js, after all classic application scripts
+   have loaded under the document-lifetime writer lock. */
+function shadowAnwendungStarten() {
+  if (typeof SCENARIO === 'undefined' || !SCENARIO || !Array.isArray(SCENARIO.missionen) || !SCENARIO.missionen.length) szenarioFehlt();
+  else Zugang.start(init);
+}
 </script>
-<script src="karte-modul.js"></script>
-<script src="karte-v2-quellensteuerung.js"></script>
-<script src="karte-v2-oberflaeche.js"></script>
-<script src="karte-v2-anbindung.js"></script>
-<script src="akten-modul.js"></script>
-<script src="recherche-modul.js"></script>
-<script src="satellite.min.js"></script>
-<script src="terminal-locale.js"></script>
-<script src="terminal-vfs.js"></script>
-<script src="terminal-dateibefehle.js"></script>
-<script src="terminal-intel.js"></script>
-<script src="terminal-exporte.js"></script>
-<script src="terminal-recherche.js"></script>
-<script src="terminal-sys.js"></script>
-<script src="profil-modul.js"></script>
-<script src="fall-modul.js"></script>
-<script src="arbeitsstand-modul.js"></script>
+<script type="application/x-shadow-start" src="karte-modul.js"></script>
+<script type="application/x-shadow-start" src="karte-v2-quellensteuerung.js"></script>
+<script type="application/x-shadow-start" src="karte-v2-oberflaeche.js"></script>
+<script type="application/x-shadow-start" src="karte-v2-anbindung.js"></script>
+<script type="application/x-shadow-start" src="akten-modul.js"></script>
+<script type="application/x-shadow-start" src="recherche-modul.js"></script>
+<script type="application/x-shadow-start" src="satellite.min.js"></script>
+<script type="application/x-shadow-start" src="terminal-locale.js"></script>
+<script type="application/x-shadow-start" src="terminal-vfs.js"></script>
+<script type="application/x-shadow-start" src="terminal-dateibefehle.js"></script>
+<script type="application/x-shadow-start" src="terminal-intel.js"></script>
+<script type="application/x-shadow-start" src="terminal-exporte.js"></script>
+<script type="application/x-shadow-start" src="terminal-recherche.js"></script>
+<script type="application/x-shadow-start" src="terminal-sys.js"></script>
+<script type="application/x-shadow-start" src="profil-modul.js"></script>
+<script type="application/x-shadow-start" src="fall-modul.js"></script>
+<script type="application/x-shadow-start" src="arbeitsstand-modul.js"></script>
+<script src="shadow-start.js"></script>
 </body>
 </html>

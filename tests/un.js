@@ -8,7 +8,15 @@ const r=await p.evaluate(()=>{const id='P-0015';dispatch({type:'SICHTUNG_HINZU',
  const d=STATE.dossiers.entitaeten[id];const si=d.sichtungen[d.sichtungen.length-1];
  const out={};
  [0,6,24,72].forEach(h=>{si.t=new Date(Date.now()-h*3600000).toISOString();const m=karteMarker().find(x=>x.id===si.id);out[h]=m?{m:m.unM.m,genau:m.genau}:'kein Marker'});
- STATE.alterung.faktor=0;si.t=new Date(Date.now()-48*3600000).toISOString();const m0=karteMarker().find(x=>x.id===si.id);out.ohneAlterung=m0&&m0.unM.m;STATE.alterung.faktor=1;
+ // Rendering is read-only. Explicitly supply the optional aging setting
+ // for the disabled-aging case and restore the original state afterwards.
+ const hatteAlterung=Object.prototype.hasOwnProperty.call(STATE,'alterung'),altAlterung=STATE.alterung;
+ try {
+  STATE.alterung={...altAlterung,faktor:0};
+  si.t=new Date(Date.now()-48*3600000).toISOString();const m0=karteMarker().find(x=>x.id===si.id);out.ohneAlterung=m0&&m0.unM.m;
+ } finally {
+  if(hatteAlterung)STATE.alterung=altAlterung;else delete STATE.alterung;
+ }
  return out});
 console.log(JSON.stringify(r));
 ok(r[0]&&r[0].m&&r[72].m>r[0].m&&r[24].m>r[6].m,'Radius wächst mit Alter');ok(r[72].m<=r[0].m+1200,'Obergrenze');ok(r.ohneAlterung===r[0].m,'ohne Alterung nur Grundwert');
