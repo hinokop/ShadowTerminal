@@ -1167,7 +1167,7 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
         meldung(antwort.error?'Archivexport nicht bestätigt. Sitzung oder Objekt geändert.':'Archivexport abgeschlossen, aber nicht bereitgestellt. Sitzung oder Objekt geändert.');return;
       }
       if (antwort.error) { meldung('TXT-Export nicht gespeichert. ' + antwort.error); return; }
-      if (antwort.sha256 && antwort.mode !== 'unveraendert' && (!si || si.uid)) dispatch({ type: 'EXPORT_VERMERKT', schluessel: schluessel, name: antwort.name, sha: antwort.sha256 });
+      if (antwort.sha256 && antwort.mode !== 'unveraendert' && (!si || si.uid)) {const r=await dispatch({type:'EXPORT_VERMERKT',schluessel,name:antwort.name,sha:antwort.sha256});if(PROFIL.v===3&&!r?.ok){meldung('Archivdatei gespeichert, Exportvermerk nicht bestätigt.');return;}}
       const ziel = '/' + TERMINAL_DB + '/' + antwort.folder + '/' + antwort.name;
       meldung(antwort.mode === 'ersetzt' ? 'TXT ersetzt · ' + ziel : antwort.mode === 'unveraendert' ? 'TXT unverändert, keine neue Datei · ' + ziel
         : antwort.mode === 'version' ? 'Vorhandene Datei wurde nicht ersetzt, da sie verändert wurde. Neue Version gespeichert · ' + ziel : 'TXT gespeichert · ' + ziel);
@@ -2617,15 +2617,26 @@ function kartenProtokollErfassen(eintrag, ereignis, typ, profil=PROFIL) {
   return true;
 }
 /* räumt abgelaufene Einträge auf und speichert, wenn tatsächlich etwas entfernt wurde */
+let KP_V3_VERFALL_GEPLANT=false;
 function kpAufraeumen() {
-  if(PROFIL.v===3)return 0; // expiry will move to a confirmed v3 transaction
+  if(PROFIL.v===3){
+    if(!KP_V3_VERFALL_GEPLANT&&kpVerfall(undefined,true)&&bildSchreibFreigabe()){
+      KP_V3_VERFALL_GEPLANT=true;
+      const epoche=BILD_SCHREIB_EPOCHE;
+      queueMicrotask(async()=>{
+        try{if(epoche===BILD_SCHREIB_EPOCHE&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV)await dispatch({type:'KARTENPROTOKOLL_VERFALL'});}
+        finally{KP_V3_VERFALL_GEPLANT=false;}
+      });
+    }
+    return 0;
+  }
   const n = kpVerfall();
   if (n) profilSpeichern();
   return n;
 }
 /* Beim Laden: abgelaufene Einträge entfernen und nur das Protokoll im gespeicherten Profil nachziehen. profilSpeichern() ist hier
    nicht zulässig, weil es den Stand der Dossiers aus STATE übernähme, bevor die Anwendung gestartet ist. */
-if (kpVerfall() && Store.schreibenErlaubt()) {
+if (PROFIL.v!==3 && kpVerfall() && Store.schreibenErlaubt()) {
   try {
     const roh = window.localStorage.getItem(PROFIL_KEY), o = roh ? JSON.parse(roh) : null;
     if (o && o.v === PROFIL.v && (o.v === 1 || (o.v === 2 && K5_SCHREIBZUGRIFF.exklusiv && KARTE_GEOMETRIE_PROFIL.vorbereiten(o,{v2:true}).ok))) {
@@ -2634,17 +2645,22 @@ if (kpVerfall() && Store.schreibenErlaubt()) {
     }
   } catch (ex) { /* bleibt im Arbeitsspeicher; die nächste Speicherung zieht es nach */ }
 }
-ACTIONS.KARTENPROTOKOLL_FRIST = function (a) {
-  const f = Number(a.stunden), P = PROFIL.kartenProtokoll;
+ACTIONS.KARTENPROTOKOLL_FRIST = function (a,st=STATE,pr=PROFIL,zeit=nowIso()) {
+  const f = Number(a.stunden), P = pr.kartenProtokoll;
   if (!KP_FRISTEN.some(function (x) { return x[0] === f; }) || f === P.frist) return null;
-  const alt = P.frist; P.frist = f; const weg = kpVerfall();
+  const alt = P.frist; P.frist = f; const weg = kpVerfall(undefined,false,pr,Date.parse(zeit));
   return { modul: 'Karte', aktion: 'Protokollfrist geändert', detail: (alt ? alt + ' h' : 'nie') + ' → ' + (f ? f + ' h' : 'nie') + (weg ? '; ' + weg + ' abgelaufene Einträge entfernt' : '') };
 };
-ACTIONS.KARTENPROTOKOLL_LEEREN = function () {
-  const P = PROFIL.kartenProtokoll, n = P.eintraege.length;
+ACTIONS.KARTENPROTOKOLL_LEEREN = function (a,st=STATE,pr=PROFIL) {
+  const P = pr.kartenProtokoll, n = P.eintraege.length;
   if (!n) return null;
   P.eintraege = [];
   return { modul: 'Karte', aktion: 'Protokoll geleert', detail: n + ' Einträge des Kartenprotokolls entfernt' };
+};
+ACTIONS.KARTENPROTOKOLL_VERFALL=function(a,st=STATE,pr=PROFIL,zeit=nowIso()){
+  if(pr.v!==3||pr===PROFIL)return null;
+  const n=kpVerfall(undefined,false,pr,Date.parse(zeit));
+  return n?{modul:'Karte',aktion:'Protokollverfall',detail:n+' abgelaufene Einträge entfernt'}:null;
 };
 function kartenProtokollReiterText() {
   return 'Protokoll (' + (PROFIL.kartenProtokoll?.eintraege?.length || 0) + ')';

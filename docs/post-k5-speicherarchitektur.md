@@ -347,3 +347,14 @@ S2b-4b3a auf `a48c257`: [Standard 47700838300](https://github.com/hinokop/Shadow
 - Sichtungskennungen über gemeinsame v3-Grenze; vorhandene gültige UID als No-op, Export-/Terminal-Aufrufer warten auf bestätigte Vergabe. Kein vollständiger Export-/Versandpfad damit freigegeben.
 - Neuer file://-Browserfall in beiden Auswahlen mit Test-v3-Paar, Standard-/eigener Dossierbearbeitung, Rücksetzung, Rechteckanlage/-änderung über Editoradapter, Quotenfehler, veralteter Revision, Widerruf, gesperrtem Direktdispatch und unveränderten Bildbindungen. Keine echte Editor-Gesten-/Export-/Shell-End-to-End-Abnahme, kein lokaler Lauf.
 - Nächste Bündelung: verbleibende Kartenaktionen (Ausgangsorte, Protokollverwaltung, Exportvermerke, Kartenbereinigung) und direkte Profil-/Fall-/Recherche-/XMPP-Pfade. Vollständige Profilsemantik, portable Formate, produktiver v3-Start, V5 und Windows-Abnahme offen. Keine Migration/Löschung, kein Merge.
+
+
+## 27. S2b-4b4 – verbleibende Kartenoperationen
+
+S2b-4b3b auf `56976bc`: [Standard 47703562465](https://github.com/hinokop/ShadowTerminal/actions/runs/47703562465) 185/185, [Geospatial 47703562375](https://github.com/hinokop/ShadowTerminal/actions/runs/47703562375) 67/67; tatsächliche Joblogs geprüft.
+
+- Ausgangsorte, Kartenprotokollfrist/-leerung, Exportvermerke und Exportprotokoll an gemeinsame detached v3-Schreibgrenze angebunden. Exportvermerk prüft noch vorhandenes, freigegebenes Ziel; Archivdatei und Vermerk bleiben separate Speicheroperationen, unbestätigter Vermerk wird ausdrücklich gemeldet.
+- Automatischer Kartenprotokollverfall unter v3 als separat bestätigte Aktion aus dem Renderaufruf heraus geplant, keine direkte Mutation; doppelte Aufträge verhindert, bei gleichzeitig aktivem Schreiber keine Wiederholungsschleife, erneute Prüfung beim nächsten Render. Startup-Verfall mutiert v3 nicht. Frist-/Verfallsberechnung am Aktionszeitpunkt. Vollständige Lifecycle-/Aufruferparität noch zu prüfen.
+- Ausdrücklich bestätigte Kartenbereinigung behält bisherigen fachlichen Umfang (auch gesperrte Kartenobjekte, keine selektive Teilbereinigung): Pins, Zonen, Sichtungen, Fall-Pin-Bindungen und gesetzte Positionen gemeinsam im Zielpaar; Ausgangsorte selbst, Protokolle, Exportvermerke, Bilddaten und Sicherungen erhalten. Keine direkte Legacy-Rücknahme in v3. Ansichts-/Archiv-/Entwurfsbereinigung erst nach Commit. Keine produktive Ausführung der Löschung.
+- Neuer file://-Browserfall in beiden Auswahlen: Ausgangsorte, Exportvermerk und verweigertes Ziel, Frist/Leeren, Quotenrücknahme der Kartenbereinigung, danach bestätigte Bereinigung und unveränderte Bildbindungen. Noch kein dedizierter automatischer Verfall-/Archiv-UI-Test, kein lokaler Lauf.
+- Nächste Bündelung S2b-4c: direkte Profil-/Fall-/Recherche-/XMPP-Schreibstellen, Arbeitsstand und Auth-/Lifecycle-Grenzen. Danach S2c portable Formate. Kein produktiver v3-Start, keine Migration, keine physische Löschung, kein Merge.
