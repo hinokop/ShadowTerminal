@@ -1,0 +1,80 @@
+# Post-K5 – Speicherarchitektur V4/V5
+
+**S0: Bestandsaufnahme und Architekturvorschlag.** Basis [11e1673](https://github.com/hinokop/ShadowTerminal/commit/11e1673213734856b4ca9bc61f01ae87e6e80341), K5 integriert (#144), Windows-Abnahme und Mergefreigabe erteilt. Entwicklung Post-K5 am 06.12.2026 freigegeben. Ergänzung zur Roadmap #145 ([Abstimmung](https://github.com/hinokop/ShadowTerminal/pull/145#issuecomment-7448492708)); keine vorgezogene K6-/Quellenimplementierung. Dieses Dokument legt den vorgeschlagenen technischen Vertrag zur Prüfung vor. Keine Datenmigration oder Löschung mit diesem Commit; neues Format erst nach Prüfung des Vertrags, unabhängigem Review und geeigneten Regressionen.
+
+## 1. Bestand und konkrete Abhängigkeiten
+
+| Bereich | Fundstelle auf der Basis | Konsequenz für V4 |
+|---|---|---|
+| Profil-Ladeweg | index.html 1246–1277; karte-geometrie-profil.js vorbereiten/laden; shadow-start.js brauchtExklusiv | v1/v2 unverändert lesen; unbekannte Versionen geschützt lassen; Loader und Lease-Gate gemeinsam erweitern |
+| Synchrones Profil | index.html 1338 ff., 2967, 3026–3350 | profilSpeichern, dossierProfilText, K5-Rohpaar, Journal, Import und Reset serialisieren derzeit Bildwerte mit |
+| Hauptbild / Identität | index.html 2112–2159, 2314–2351, 3673–3679, 4172; profil-modul.js 4831–4834 | Dossier- und Legendenbilder in denselben neuen Bildspeicher; statische Szenariobilder und bisherige Fallbacks unverändert |
+| Bildaufbereitung | index.html 2127–2159 | Hauptbild 240×300 JPEG, Galerie längste Seite ≤960 px, bisheriger Data-URL-Vertrag <450000 Zeichen; Migration ohne erneute Kompression/Umkodierung |
+| Galerie | index.html 2354–2375, 4245–4288; Tests profil-seq-galerie, dossier-galerie-nummern | Aufnahme-ID ist je Dossier lokal; Zeit, Text, importVon, Reihenfolge, bestehende 60er-Grenze für Neuanlage und Dublettenlogik erhalten; gleiches Bild in mehreren Aufnahmen ist zulässig |
+| Import | index.html 2828 ff., 2849–2853, 2949, 3026 ff., 4319 ff. | alte v1/v2-JSON-Dateien mit Bildern bleiben vollständig importierbar; lokale Hauptbilder haben bisher Vorrang, Galerie-Dubletten vergleichen Bildinhalt, Zeit und Text; Dossier-ID-Abbildung nicht auf Bildpayload anwenden |
+| Export | index.html 4308 ff. | bisheriges JSON enthält Bildpayloads; neues internes Referenzformat allein wäre kein gleichwertiger Profilexport |
+| Dossierlöschung / Profil leeren | index.html 2325, 2578 ff. | aktive Bildbindungen erst nach bestätigter Änderung lösen; keine fremden Bilder oder Sicherungen löschen; historischer Profil-leeren-Vertrag muss explizit geprüft werden |
+| Reset / Arbeitsstand | index.html k5Reset; arbeitsstand-modul.js | Reset bewahrt Profilbestand; Arbeitsstand ist kein Vollbackup; Bildspeicher nicht mit Dokument-IDB-Clear koppeln |
+| Andere Bestände | fieldterminal.dok, fieldterminal.recherche, fieldterminal.exporte, fieldterminal.vfs, Kartenbildcache; docs/datenvertrag.md | getrennte Verträge; Fallpaket v1 enthält bewusst keine Dossierbilder/-notizen; keine unautorisierte Ausdehnung oder Datenübernahme |
+| Sicherungen | karte-geometrie-profil.js v1Sichern, sichernPlan, sicherungRuecknahme; K5-Vertrag §§2/8 | vorhandene v1-Sicherungen (.v1-sicherung, .1 … .99), v4-Zustandssicherung und defekte Rohstände unterscheiden; Journal ist kein gewöhnlicher Backupkandidat |
+| UI / Schutz | dossierGesperrt, zielZugang, Sitzungsgeneration und K5-Fremdstand; vorhandene Bilddialoge | zusätzliche asynchrone Grenze muss aktuelle Dossierbindung, Revision, Sitzung und sichtbare Ansicht prüfen, kein verspäteter Render nach Widerruf |
+
+Quellsichtung der oben genannten produktiven Module. Kein vollständiger dynamischer Aufrufgraph, kein neuer Browserlauf. Weitere direkte oder indirekte Bildverbraucher und alte nichtstandardisierte Tests werden vor produktiver Umschaltung mit einer repo-weiten Inventur geprüft. Insbesondere direkte Galerieentfernung/Profil-leeren und asynchroner Dateiabschluss verdienen eigenständige Negativtests; nicht ohne Reproduktion als bereits bestehender Mergeblocker behaupten.
+
+### 1.1 Größenbaseline (synthetisch, kein Browserquotenmodell)
+
+Ein minimales v2-Profil mit einem Kreis, seq und Galerieobjekt, je Hauptbild 440000 Zeichen. Tatsächliche JSON.stringify-Länge im isolierten JS-Lauf:
+
+| Bildanzahl | Profilzeichen | Text in UTF-16 (Bytes) |
+|---:|---:|---:|
+| 0 | 96 | 192 |
+| 3 | 1320131 | 2640262 |
+| 4 | 1760143 | 3520286 |
+| 12 | 5280239 | 10560478 |
+
+Kreisänderung mit 0 Bildern im tatsächlichen K5-Transaktionskern und In-Memory-Storage: Journal einschließlich Reservierung maximal 565 Zeichen, erfolgreich. Für 3/4/12 Bilder hier nur Rohtextgröße gemessen; kein behaupteter erfolgreicher Browsercommit, keine reale JPEG-Decodierung, keine Laufzeitmessung. 12 Bilder bewusst ein außerhalb der üblichen LocalStorage-Größenordnung liegender synthetischer Fall. K5 vermeidet bereits unveränderte Bildkopien im Journal, nicht aber Serialisierung und Hash des großen Primärtexts. Claude-V1-Vergleich (vier Bilder, Linux/Chromium): v2 kalt 164 ms, warm Median 109 ms, zuvor 320/214 ms; Windows-Bediengefühl positiv. Ziel V4: Metadaten-/Geometrieaktion unabhängig vom Bildpayload; nachweisen durch fehlende Blobreads/-writes und nicht mehr mit Bildbytes wachsenden Profiltext. Zusätzlich reale identische Vorher-/Nachher-Browsermessung kalt/warm, Import und Bilddarstellung getrennt, kein instabiler absoluter CI-Zeitgrenzwert.
+
+## 2. Architekturentscheidung (Vorschlag für S1)
+
+- Eigene IndexedDB `fieldterminal.bilder`, Version 1, unveränderliche Datensätze mit eindeutiger Referenz, Typ, exakter Länge und SHA-256 des ursprünglichen JPEG-Data-URL-Rohtexts (UTF-16LE gemäß K5); S1 prüft, ob Data-URL als String oder Blob verlustfrei gespeichert wird. Keine erneute verlustbehaftete Konvertierung. Referenz nicht aus Dossier-ID oder Galerie-ID ableiten, da deren Identität beim Import wechselt. Gleicher Inhalt kann dedupliziert werden, aber nur nach exaktem Inhaltsvergleich, keine Gleichheitsannahme allein wegen Hash. Keine öffentliche URL oder Netzwerkverbindung.
+- Empfohlenes internes Profilformat v3: bildbezogene Felder enthalten typisierte Referenzen, Galerie-Metadaten bleiben im Profil. Unveränderte v1/v2-Rohprofile bleiben in ihren bisherigen Modi lesbar und schreibbar. Keine automatische Formatumstellung beim Start oder bei bloßer Ansicht. Ziel: einmalige, klar bestätigte Migration bestehender Daten; kein pauschales v1→v2→v3-Zwangskopieren. v3 ausschließlich exklusiv; unbekannte Profile/Journalversionen und Altbrowser ohne Web Locks/IDB nicht zu Schreibzwecken öffnen. Bestehende v1-Mehrfenstersemantik bis zur Migration erhalten. Formatnummer und Referenzschema im S1-Vertrag fixieren, erst danach produktiv verwenden. Alten Code niemals mit einer produktiven v3-Ablage öffnen.
+- Trennung: internes kompaktes Profil vs. portables Profilexportformat. Bestehender Austausch bleibt selbstenthaltendes v1/v2-JSON, sofern alle enthaltenen Felder dort darstellbar sind; für v3 ein dokumentierter Export mit eingebetteten, zuvor vollständig überprüften Bildpayloads (bevorzugt kompatibles v2, keine absichtliche Reduktion der Daten). Falls semantisch nicht verlustfrei darstellbar: eigenes versioniertes Austauschformat erst nach Entscheidung. Keine stillen fehlenden Bilder, keine bloßen lokalen DB-Referenzen in einer als vollständig bezeichneten Sicherung. Export ist kein vollständiger Ordner-/VFS-/Archivbackup. Bei gesperrtem/ungeklärtem Stand keine Erfolgsmeldung.
+- Aufgelöste Bilddaten nur an der tatsächlichen Ansichtsgrenze laden; keine Hydrierung aller Bilder in PROFIL, kein Wiedereinbetten in Geometrie-/Zonenjournal. Begrenzter RAM-Cache, bei Sperre/Ansichtswechsel/Sitzungswechsel Objekt-URLs und stale Rückläufe invalidieren. Statischer Fallback nur bei tatsächlich fehlender aktiver Bindung; fehlende oder beschädigte gebundene Bilddaten explizit melden, nicht still ersetzen.
+- Bestehendes K5-Journalformat, SHA-256, Write/Readback und Rohpaarvergleich erhalten. Schemaerweiterung als eigene, rückwärts lesbare Journalversion nur falls zwingend nötig; keinesfalls alte Journale überschreiben. Kompatibilitätsmatrix für v1/v2/v3 und alle unterstützten Journale. Keine globale Transaktion über LocalStorage und IndexedDB behaupten.
+
+## 3. Migrations-/Schreibprotokoll
+
+1. Autorisierung, aktiven Sitzungsstatus, exklusive Lease, unveränderte Rohpaare und fehlendes offenes Journal bestätigen. Alte Version bleibt bis zum bestätigten Commit intakt.
+2. Getrenntes Bildmigrationsmanifest mit eindeutiger Versuch-ID und exaktem Ausgangsfingerprint in der neuen DB; alle benötigten unveränderlichen Bilddatensätze in einer IDB-Transaktion anlegen. Manifest und Daten nach Transaktionsende erneut vollständig lesen und prüfen. Bestehende bestätigte Daten nicht überschreiben.
+3. Neue Profilreferenzen vollständig vorbereiten. Verifizierten originalen Rohstand als unabhängig wiederherstellbare Sicherung vorhalten. S1 muss einen kompakten und kapazitätsverträglichen v2→v3-Wiederanlaufvertrag zeigen; ein Volltextjournal oder zusätzliche LocalStorage-Vollkopie des gesamten bildreichen Profils kann genau den alten K5-Quotenfehler wieder erzeugen. Falls Quotenreservierung oder Sicherung nicht bestätigt: keine Primärmutation, kein ungesicherter Ausweichwrite. Nicht bereits vorhandene Sicherungen entfernen.
+4. Unmittelbar vor K5-Primärcommit Autorisierung und Basis erneut prüfen. Erst nach bestätigtem Commit Live-Referenzen veröffentlichen. Bei unbestätigtem Ausgang: Sperre, ursprüngliche/gestagte Daten und Manifest behalten. Nach Commit und bestätigtem Referenzbestand Abschlussmarker im Bildmanifest; fehlt dieser bei Neustart, auf Grundlage der tatsächlich gespeicherten Primärdaten entscheiden, nicht anhand einer Erfolgsmeldung.
+5. Wiederanlauf unter exklusiver Lease, vor normalem Loader/Rendering: kein Manifest / unvollständiges Staging / alter Primärstand / neuer Stand / offene oder fremde Journale / fehlende Bilddaten als getrennte Zustände. Alte Journale weiterhin unverändert recovern. Bei neuer Referenz ohne bestätigten Payload kein stilles Leeren, kein partieller Export, keine Schreibfreigabe. Staged/ungebundene Bilder bleiben bis zur gesondert bestätigten Bereinigung recoverbar. Kein automatischer Löschlauf.
+6. Im regulären v3-Betrieb dasselbe Prinzip für Anlegen, Ersetzen, Galerieimport und Entfernen: erst verifizierte neue Payloads, dann geprüfte Referenz-/Metadatenänderung. Löschung einer aktiven Bildbindung ist nicht automatisch physische Löschung aller identischen Payloads. Kein verfrühtes Löschen bei Referenzen in anderen Bildern oder Sicherungen. UI-Quittung nur bei aktuellem Sitzungs-/Objektstand.
+
+S1 muss insbesondere Schritt 3 konkret lösen und beweisen (kompaktes Journal mit verifizierter Referenz auf vorher gesicherte Bildwerte bzw. externen Rohbestand, inklusive aller Unterbrechungsgrenzen). Die vorstehende Architektur ist ein Vorschlag, noch kein ausführbarer Migrationsalgorithmus. Kein Produktionscommit vor geklärtem Recovery-Vertrag.
+
+## 4. V5 – Sicherungsverwaltung
+
+- Inventar ausschließlich eigener, ausdrücklich definierter Sicherungsschlüssel/-datensätze; Typ, Herkunftsversion, Größe als UTF-16-Textumfang bzw. tatsächliche Blobbytes, Integritätsstatus und ggf. Zeit nur aus verlässlichen Metadaten. Keine willkürliche Datierung alter Schlüssel. Keine Profilinhalte, Schlüssel oder Fotos in Logs.
+- Sicherung exportieren: vollständige Originaldaten mit Manifest, Prüfsummen, Format und ggf. referenzierten Payloads. Download-Klick allein bestätigt keine dauerhafte externe Datei. Wiederleseprüfung durch bewusst ausgewählte exportierte Datei oder geeignete lokale Bridge mit tatsächlichem Readback. Exakte Gleichheit/Prüfsumme und verständlicher Status. Integritätsprüfung ist keine Signatur oder Verschlüsselung.
+- Platzfreigabe erst nach eindeutig bestätigter externer Sicherung, expliziter Einzelfreigabe, aktuellen Referenzen und exklusivem Zugriff; erneut prüfen, unmittelbar vor Löschung. Keine automatischen Sicherungslöschungen, keine Löschung aktiver Primärdaten, defekter/unbekannter Rohstände oder offener Journale. Bei Abweichung abbrechen. Erfolg erst nach Readback der vorgesehenen Operation. Bedienung im bestehenden Profilkontext, keine neue ständig sichtbare Leiste; GUI Deutsch.
+- O1 (weitere Hash-/Serialisierungsoptimierung) erst nach realer V4-Messung, O2/O3 im Vertrag dokumentieren (exakte Schlüssel und Loader-Reihenfolge). Keine Reduktion von Sicherheitsgarantien.
+
+## 5. Etappen und Abnahme
+
+| Etappe | Ergebnis / Gate |
+|---|---|
+| S0 (dieser PR-Stand) | Inventar, Größenbaseline, Architekturvorschlag; Review der Format-/Recovery-Entscheidung; K5-Post-Merge-Gate vor Produktionscode |
+| S1a | Isolierter Payload-/Referenzcodec und Schema, Validierung, Legacy-Roundtrip, keine produktive Einbindung |
+| S1b | Transaktions-/Recovery-Plan, Manifest und Quoten-/Crash-Matrix einschließlich Unterbrechungen bei IDB-Commit, Journalreservierung, Primärcommit und Abschlussmarker; unabhängiges Review vor Freischaltung |
+| S2a | Explizite Migration und geschützter Loader, echte Browserregression mit 0/3/4/12+ Bildern sowie Galerie/Identitätsbild, Bestand und Neustart; produktive Umschaltung erst mit vollständigem Recovery |
+| S2b | Bildanlage/-tausch/-löschung, Dossieranlage, Galerie, Anzeige und verzögerter Zugriffswiderruf; keine globale Vollhydration |
+| S2c | Portabler Import/Export, Alt-ID-Remapping, Wiederholungsimport, Arbeitsstand/Reset/Profil-leeren, Schutz- und Revisionsgrenzen; Sicherungs-/Backup-Kompatibilität |
+| S3 | V5 Inventar, verifizierter Export und gesonderte gezielte Platzfreigabe; kein automatischer Cleanup |
+| S4 | Vergleichsmessungen, vollständiges unabhängiges Review, Geospatial- und Standard-CI, Windows-Abnahme an Testkopien, ausdrückliche Mergefreigabe |
+
+Testpflichten: tatsächliche IDB-Transaktionen und Browserneustart; simulierte dauerhaft gespeicherte Zwischenstände plus echte Browserfälle; Fehler vor/nach Commit, Quote beider Stores, defekte/fehlende Referenz, fremdes Manifest, v1/v2-alt, geschützter Start, Multiwindow und Leasewechsel, stale async Bilddialoge, exakter Export-Reimport mit Galerie und Bildern, mehrere Referenzen auf denselben Inhalt, kein Verlust bestehender Daten. Windows-Edge/echte Bridge und file://-Origin-Wechsel/Profilkopien gesondert. Bestehende 51/162 Auswahlen erhalten und neue Tests hinzufügen. CI-Gate für Produktionscode wie bisher, kein Merge ohne Freigabe.
+
+## 6. Aktuelles Integrationsgate
+
+PR #144 gemergt und Windows-Abnahme positiv. Post-Merge-Standardlauf [47588411252](https://github.com/hinokop/ShadowTerminal/actions/runs/47588411252): in_progress zum Abrufzeitpunkt. Geospatial-CI auf main nicht automatisch konfiguriert; PR-Head 62233a8 bereits 51/51. Keine neue Geospatial-Ausführung auf main behauptet. AKTUELL nach bestätigtem Integrationsgate fortschreiben. Keine Produktionsdatei in S0 verändert, keine Testausführung außer obiger isolierter Größenprobe, kein Merge von #145 oder diesem PR.
