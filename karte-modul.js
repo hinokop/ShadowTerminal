@@ -2618,6 +2618,7 @@ function kartenProtokollErfassen(eintrag, ereignis, typ, profil=PROFIL) {
 }
 /* räumt abgelaufene Einträge auf und speichert, wenn tatsächlich etwas entfernt wurde */
 function kpAufraeumen() {
+  if(PROFIL.v===3)return 0; // expiry will move to a confirmed v3 transaction
   const n = kpVerfall();
   if (n) profilSpeichern();
   return n;
