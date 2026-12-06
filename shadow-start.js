@@ -86,6 +86,12 @@
       try{
         const s=root.localStorage;
         if(s.getItem(BASIS+'.bildmigration')===null&&JSON.parse(s.getItem(BASIS+'.profil'))?.v===3&&root.PROFIL_BILD_START&&root.indexedDB){
+          if(s.getItem(BASIS+'.geometrie-transaktion')!==null){
+            const w=await root.PROFIL_BILD_START.v3Wiederanlauf(s,root.indexedDB,{
+              scenario:typeof SCENARIO==='object'?SCENARIO:null,freigabe:()=>modus==='exklusiv'
+            });
+            if(!w.ok){sperre('Bildmigration oder Profilformat 3 erkannt. v3-Transaktionsjournal nicht bestätigt. Profilordner sichern; keine Daten löschen.');return;}
+          }
           const r=await root.PROFIL_BILD_START.v3Laden(s,root.indexedDB,{
             scenario:typeof SCENARIO==='object'?SCENARIO:null,freigabe:()=>modus==='exklusiv'
           });

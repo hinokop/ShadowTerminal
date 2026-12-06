@@ -2,9 +2,9 @@
    No v3 publication or new migration is enabled here. */
 (function(root,factory){
  'use strict';
- if(typeof module==='object'&&module.exports)module.exports=factory(require('./profil-zustand-validierung'),require('./profil-bild-migration'),require('./profil-bild-koordinator'),require('./profil-bild-idb'),require('./profil-bild-codec'));
- else root.PROFIL_BILD_START=factory(root.PROFIL_ZUSTAND_VALIDIERUNG,root.PROFIL_BILD_MIGRATION,root.PROFIL_BILD_KOORDINATOR,root.PROFIL_BILD_IDB,root.PROFIL_BILD_CODEC);
-})(typeof globalThis==='object'?globalThis:this,function(V,M,K,I,C){
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./profil-zustand-validierung'),require('./profil-bild-migration'),require('./profil-bild-koordinator'),require('./profil-bild-idb'),require('./profil-bild-codec'),require('./karte-geometrie-profil'));
+ else root.PROFIL_BILD_START=factory(root.PROFIL_ZUSTAND_VALIDIERUNG,root.PROFIL_BILD_MIGRATION,root.PROFIL_BILD_KOORDINATOR,root.PROFIL_BILD_IDB,root.PROFIL_BILD_CODEC,root.KARTE_GEOMETRIE_PROFIL);
+})(typeof globalThis==='object'?globalThis:this,function(V,M,K,I,C,P){
  'use strict';
  const own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -54,6 +54,40 @@
   }catch(e){return fail('Bildmigration konnte nicht sicher abgeschlossen werden');}
   finally{if(db)db.close();}
  }
+ // S2a-4: verify both sides of a v3 K5 undo journal, including
+ // references no longer present in the current primary. No migration
+ // journal, no DB creation, no authorization or normal loader.
+ async function v3Wiederanlauf(s,idb,{scenario,freigabe}={}){
+  let db;
+  try{
+   const gate=()=>typeof freigabe==='function'&&freigabe()===true&&s.getItem(k.marker)===null;
+   if(!gate())return fail('Exklusive v3-Wiederanlaufgrenze fehlt');
+   const zustandGueltig=z=>V.gueltig(z,scenario);
+   const p=P.journalVorbereiten(s,k.zustand,{v3:true,zustandGueltig});
+   if(!p.ok||p.status!=='vorbereitet'||p.j.v!==3)return fail('v3-Transaktionsjournal ungültig');
+   for(const paar of [p.j.vor,p.j.nach]){
+    const pr=C.referenzen(paar.profil);
+    if(!pr.ok||!strukturOk(pr.profil))return fail('Journalprofil ungültig');
+   }
+   const aktuell=()=>gate()&&s.getItem(k.k5)===p.raw&&s.getItem(k.zustand)===p.ist.zustand&&s.getItem(k.profil)===p.ist.profil;
+   if(!aktuell())return fail('Journalstand geändert');
+   db=await I.oeffnen(idb,undefined,{nurVorhanden:true});
+   if(!aktuell())return fail('Journalstand während Datenbanköffnung geändert');
+   const x=await I.referenzenPruefen(db,p.referenzen);
+   if(!x.ok||x.anzahl!==p.referenzen.length||!aktuell())return fail('Journalbildbestand nicht bestätigt');
+   // Exact same journal and primary pair, not just equal reference count.
+   // Core reconstructs again and uses the verified union synchronously.
+   const bestaetigt=new Map(p.referenzen.map(r=>[r.id,r.laenge]));
+   const bilderGueltig=refs=>aktuell()&&refs.length===bestaetigt.size&&
+     refs.every(r=>bestaetigt.get(r.id)===r.laenge);
+   const ergebnis=P.wiederanlauf(s,k.zustand,{v3:true,zustandGueltig,bilderGueltig});
+   if(!ergebnis.ok)return ergebnis;
+   if(!gate()||s.getItem(k.k5)!==null||s.getItem(k.zustand)!==p.j.vor.zustand||s.getItem(k.profil)!==p.j.vor.profil)
+    return fail('v3-Rücknahme nicht bestätigt');
+   return {ok:true,status:'zurueckgenommen'};
+  }catch(e){return fail('v3-Transaktionsjournal konnte nicht sicher zurückgenommen werden');}
+  finally{if(db)db.close();}
+ }
  // Protected v3 preloader: only return a detached compact profile.
  // No live publication, no authorization, no legacy loader or writes.
  async function v3Laden(s,idb,{scenario,freigabe}={}){
@@ -74,5 +108,5 @@
   }catch(e){return fail('Referenzprofil nicht vollständig prüfbar');}
   finally{if(db)db.close();}
  }
- return Object.freeze({vorbereiten,wiederanlauf,v3Laden});
+ return Object.freeze({vorbereiten,wiederanlauf,v3Wiederanlauf,v3Laden});
 });
