@@ -221,3 +221,13 @@ S2a-4 auf `0dbfa9f`: [Standard 47664121941](https://github.com/hinokop/ShadowTer
 - Modul als definitions-only Skript eingebunden; keine produktive Instanz, kein v3-Regelbetrieb und keine Änderung bestehender v1/v2-Verbraucher. Pro Abruf eine kurze DB-Verbindung als konservativer Anfang; Verbindungspooling erst nach Verbraucher- und Lastprüfung.
 
 **Nächstes Gate:** S2b-2 produktive Verbraucheradapter für Hauptbild/Identität/Galerie/SVG und terminalseitige Bildmetadaten, mit explizitem Lebenszyklus-Widerruf. Danach Bildstaging und Transaktionsbindung. Migration erst nach vollständiger Integration; kein Merge, keine Windows-Abnahme in diesem Zwischenstand.
+
+
+## 16. S2b-2a – visuelle Verbraucher und Lebenszyklus
+
+S2b-1 auf `9d45f0c`: [Standard 47666861039](https://github.com/hinokop/ShadowTerminal/actions/runs/47666861039) 174/174, [Geospatial 47666861017](https://github.com/hinokop/ShadowTerminal/actions/runs/47666861017) 56/56; tatsächliche Joblogs geprüft.
+
+- GUI-Adapter in index.html für Hauptbild, Identitätsbild (bestehender profil-modul-Aufruf), Galerie-Thumbnail/-Dialog und SVG-Beziehungsansicht. v3-eigene Bindung erzeugt fachlichen Selektor; keine implizite Stringkonvertierung oder statischer Fallback bei defekter Referenz. v1/v2-Pfade unverändert, statische Szenariobilder bleiben Pfade. Kein globaler Payloadcache.
+- Auflösung startet erst nach synchroner DOM-Einfügung. Slots sind pro Element und Bereich main/dialog getrennt. Freigabe erfordert aktives autorisiertes v3-Profil, exklusive Lease, keine Fremd-/Speichersperre oder Journale, zulässige Identität bzw. zugängliches und ungesperrtes Dossier. Galerie-ID muss eindeutig sein. Widerruf bei Modulrender, Dialogwechsel/-schluss, Sperre/Abmeldung, Datenwechsel, Bildaktionen, Dossierlöschung/-sperre, Store-Sperre und fremden Primär-/Journalzugriffen; Wiederfreigabe rendert v3-Ansicht neu. Bereits gesetzte src/href werden entfernt. Keine physische Löschgarantie.
+- Echte file://-Browserregression mit tatsächlich gestagten Bilddaten und **ausschließlich testseitig** eingesetztem Live-v3-Objekt unter exklusiver Lease, HTML/SVG/Identität/Galerie, Sperre/Widerruf/Dialog, exakte unveränderte Primärrohtexte. Kein produktiver v3-Loader, keine Freischaltung von v3-Aktionen. Test verwendet akzeptierte synthetische JPEG-Data-URL-Texte; keine visuelle JPEG-Decodierungsabnahme. Neuer Test in beiden Auswahlen, kein lokaler Lauf.
+- S2b-2 bewusst geteilt: Terminal-Readpfad benötigt eigenen asynchronen Ausgabevertrag mit Terminal-/Sitzungsgeneration und Schutz der bereits gelesenen Ausgabe; folgt in S2b-2b. Vollständige Integration der v3-Schreibgrenzen und dynamische Verbraucherprüfung bleiben offen. Keine produktive Migration, Löschung oder Merge; Windows-Abnahme S4.

@@ -1163,7 +1163,7 @@ const Store = (function () {
     /* Speichern des Zustands für diese Sitzung aussetzen; der gespeicherte Stand bleibt, wie er ist */
     sperrgrund: null, sperrzusatz: null,
     /* Der erste Grund bleibt maßgeblich. zusatz: abweichender Hinweis zum Stand des gespeicherten Zustands (Vorgabe: unverändert). */
-    sperren: function (grund, zusatz) { if (!Store.sperrgrund) { Store.sperrgrund = grund; Store.sperrzusatz = zusatz || null; } ok = false; }
+    sperren: function (grund, zusatz) { if (!Store.sperrgrund) { Store.sperrgrund = grund; Store.sperrzusatz = zusatz || null; } ok = false; try{if(APP_BEREIT&&PROFIL.v===3)bildUiWiderrufen();}catch(e){} }
   };
 })();
 
@@ -2097,9 +2097,84 @@ function dossierBelege(e) {
 
 
 /* Bilder: Pfad aus dem Feld bild oder, bei bilder.automatisch, aus der Kennung. Kein Bild oder Ladefehler: Platzhalter. */
+/* S2b-2a: image consumers remain legacy-compatible; only v3 reference
+   descriptors enter the asynchronous resolver. No productive v3 load yet. */
+let BILD_UI_KONTROLLE=null, BILD_UI_REVISION=0;
+const BILD_UI_SLOTS=new Map();
+function bildUiFreigabe(b){
+  try{
+    if(PROFIL.v!==3||!APP_BEREIT||!STATE||document.body.classList.contains('locked')||Zugang.beendet()||
+       Store.sperrgrund||K5_FREMDSTAND||!K5_SCHREIBZUGRIFF.exklusiv||
+       localStorage.getItem(STORAGE_KEY+'.bildmigration')!==null||localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null)return false;
+    if(b.art==='identitaet')return Object.prototype.hasOwnProperty.call(ARBEITS_IDENTITAETEN,b.id);
+    const e=entitaet(b.id);
+    return !!e&&!dossierGesperrt(e)&&dossierRechercheBestand().some(x=>x.id===b.id);
+  }catch(e){return false;}
+}
+function bildUiBindung(b){
+  const own=(o,k)=>o&&Object.prototype.hasOwnProperty.call(o,k);
+  let ref;
+  if(b.art==='galerie'){
+    const liste=own(PROFIL.galerie,b.id)?PROFIL.galerie[b.id]:null;
+    const hits=Array.isArray(liste)?liste.filter(f=>f&&f.id===b.foto):[];
+    if(hits.length!==1)return null;
+    ref=hits[0].bild;
+  }else{
+    const k=b.art==='identitaet'?'legende-'+b.id:b.id;
+    if(!own(PROFIL.bilder,k))return null;
+    ref=PROFIL.bilder[k];
+  }
+  return {ref,revision:BILD_UI_REVISION};
+}
+function bildUiWiderrufen(bereich){
+  if(!bereich)BILD_UI_REVISION++;
+  for(const [el,b] of BILD_UI_SLOTS){
+    if(bereich&&b.bereich!==bereich)continue;
+    BILD_UI_SLOTS.delete(el);
+    if(BILD_UI_KONTROLLE)BILD_UI_KONTROLLE.entfernen(el);
+    el.removeAttribute(b.attr);
+  }
+  if(!bereich&&BILD_UI_KONTROLLE)BILD_UI_KONTROLLE.widerrufen();
+}
+function bildUiAnfordern(el,b,attr,bereich,leer=()=>{},gesetzt=()=>{}){
+  if(PROFIL.v!==3)return el;
+  const revision=BILD_UI_REVISION,slot={attr,bereich};
+  BILD_UI_SLOTS.set(el,slot);
+  // Renderer builds detached nodes; defer only until synchronous DOM
+  // insertion. A revoked or detached consumer must never start a read.
+  queueMicrotask(()=>{
+    if(BILD_UI_SLOTS.get(el)!==slot||revision!==BILD_UI_REVISION||!el.isConnected||
+       (bereich==='dialog'&&!$('dlg').open)){
+      if(BILD_UI_SLOTS.get(el)===slot)BILD_UI_SLOTS.delete(el);
+      return;
+    }
+    if(!BILD_UI_KONTROLLE)BILD_UI_KONTROLLE=PROFIL_BILD_AUFLOESUNG.erstellen({
+      freigabe:bildUiFreigabe,bindungLesen:bildUiBindung,quelle:PROFIL_BILD_AUFLOESUNG.idbQuelle(window.indexedDB)
+    });
+    const leeren=()=>{el.removeAttribute(attr);leer();};
+    BILD_UI_KONTROLLE.anfordern(el,b,{leeren,setzen:roh=>{
+      if(!el.isConnected||BILD_UI_SLOTS.get(el)!==slot||(bereich==='dialog'&&!$('dlg').open))throw Error('Bildansicht veraltet');
+      el.setAttribute(attr,roh);gesetzt();
+    }}).then(r=>{if(!r.ok&&BILD_UI_SLOTS.get(el)===slot)BILD_UI_SLOTS.delete(el);});
+  });
+  return el;
+}
+function bildUiGalerie(e,f,attrs,bereich){
+  if(PROFIL.v!==3)return h('img',{...attrs,src:f.bild});
+  const el=h('img',attrs);
+  return bildUiAnfordern(el,{art:'galerie',id:e.id,foto:f.id},'src',bereich);
+}
+function bildUiSvg(pfad,attrs){
+  if(!pfad)return null;
+  if(typeof pfad==='string')return s('image',{...attrs,href:pfad});
+  return bildUiAnfordern(s('image',attrs),pfad,'href','main');
+}
+
 function bildPfad(obj, kennung) {
   const B = SCENARIO.bilder || {};
   const eigen = PROFIL.bilder[kennung];
+  if(PROFIL.v===3&&Object.prototype.hasOwnProperty.call(PROFIL.bilder,kennung))
+    return kennung.startsWith('legende-')?{art:'identitaet',id:kennung.slice(8)}:{art:'portrait',id:kennung};
   if (eigen) return eigen;
   return obj.bild || (B.automatisch ? (B.ordner || 'bilder/') + kennung.toLowerCase() + '.' + (B.endung || 'jpg') : null);
 }
@@ -2107,6 +2182,12 @@ function bildFeld(pfad, alt, leerText) {
   const box = h('div', { class: 'foto' });
   const leer = function () { box.replaceChildren(h('span', { class: 'ph' }, leerText)); };
   if (!pfad) { leer(); return box; }
+  if(PROFIL.v===3&&typeof pfad==='object'){
+    const ph=h('span',{class:'ph'},leerText),img=h('img',{alt,hidden:true,onerror:()=>{img.hidden=true;ph.hidden=false;}});
+    box.append(ph,img);
+    bildUiAnfordern(img,pfad,'src','main',()=>{img.hidden=true;ph.hidden=false;},()=>{img.hidden=false;ph.hidden=true;});
+    return box;
+  }
   box.appendChild(h('img', { src: pfad, alt: alt, onerror: leer }));
   return box;
 }
@@ -2961,15 +3042,16 @@ function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(functio
    An exclusive recovery document is isolated from cooperating writers. */
 let K5_FREMDSTAND = false, K5_FREMDSPERRE = false;
 window.addEventListener('storage',function(ev){
-  if(ev.storageArea!==window.localStorage||!(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion'))return;
+  if(ev.storageArea!==window.localStorage||!(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===STORAGE_KEY+'.bildmigration'))return;
   K5_FREMDSTAND=true; // stale editor/commit baseline even in shared v1
+  if(PROFIL.v===3)bildUiWiderrufen();
   let fremdProfil=false;
   if(ev.key===PROFIL_KEY){
     try{fremdProfil=ev.newValue===null||JSON.parse(ev.newValue)?.v!==1;}catch(e){fremdProfil=true;}
   }
   // Routine shared-v1 writes do not revoke the historical live-session
   // read contract. Foreign journal/v2/deletion or exclusive drift does.
-  const hart=K5_SCHREIBZUGRIFF.exklusiv||fremdProfil||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===null;
+  const hart=K5_SCHREIBZUGRIFF.exklusiv||fremdProfil||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===STORAGE_KEY+'.bildmigration'||ev.key===null;
   if(hart){
     K5_FREMDSPERRE=true;
     if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
@@ -3354,6 +3436,7 @@ function dispatch(action, opt) {
   if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','KARTE_BEREINIGEN'].includes(action.type)&&!k5DatenwechselErlaubt())return k5Schreibfehler('Datenwechsel verweigert; Schreibzugriff nicht bestätigt');
   if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN','KARTE_BEREINIGEN'].includes(action.type)&&typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
   if(['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN','KARTE_BEREINIGEN','DOSSIER_SPERREN'].includes(action.type)&&typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
+  if(PROFIL.v===3&&['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN','ARBEITSSTAND_WIEDERHERGESTELLT','MISSION_ANGENOMMEN','KARTE_BEREINIGEN','DOSSIER_SPERREN','DOSSIER_GELOESCHT','DOSSIER_BILD','LEGENDE_BILD','DOSSIER_FOTO_HINZU','DOSSIER_FOTO_ENTFERNT'].includes(action.type))bildUiWiderrufen();
   // Route both directions at the central boundary, including callers
   // other than the file picker. A controlled legacy dispatch cannot
   // bypass the v2 journal; its asynchronous result is explicit.
@@ -4170,7 +4253,7 @@ function graphSvg(zentrum) {
       s('rect', { x: p.x - bw / 2, y: y1 - 11, width: bw, height: 28, class: 'g-lblbg' }),
       mitte ? formRein(e.typ, p.x, p.y, 21, 'g-sel') : null,
       formRein(e.typ, p.x, p.y, 16, 'g-shape' + (elim ? ' elim' : '')),
-      pfad ? s('image', { href: pfad, x: p.x - 15, y: p.y - 15, width: 30, height: 30, preserveAspectRatio: 'xMidYMid slice', 'clip-path': clip, onerror: function (ev) { ev.target.remove(); } }) : null,
+      bildUiSvg(pfad,{x: p.x - 15, y: p.y - 15, width: 30, height: 30, preserveAspectRatio: 'xMidYMid slice', 'clip-path': clip, onerror: function (ev) { ev.target.removeAttribute('href'); if(PROFIL.v!==3)ev.target.remove(); }}),
       s('text', { x: p.x, y: y1, 'text-anchor': 'middle', class: 'g-id' }, kennung),
       s('text', { x: p.x, y: y2, 'text-anchor': 'middle', class: 'g-name' }, name));
     gN.appendChild(g);
@@ -4248,7 +4331,7 @@ function galerieZusammenfuehren(lokal, eingang) {
 }
 function galerieZeigen(e, f) {
   const inhalt = h('div', null,
-    h('img', { class: 'gal-gross', src: f.bild, alt: f.text || ('Aufnahme ' + f.id) }),
+    bildUiGalerie(e,f,{class:'gal-gross',alt:f.text || ('Aufnahme '+f.id)},'dialog'),
     h('p', { class: 'pad' }, f.text || 'Ohne Beschriftung.'),
     h('p', { class: 'note' }, 'Aufnahme ' + f.id + ' zu ' + e.id + ' ' + e.name + ', erfasst ' + fmtZ(f.t) + '.'),
     h('div', { class: 'row' }, h('button', { type: 'button', id: 'gal-x', onclick: function () { $('dlg').close(); dispatch({ type: 'DOSSIER_FOTO_ENTFERNT', id: e.id, foto: f.id }); } }, 'Aufnahme entfernen')));
@@ -4259,7 +4342,7 @@ function galerieBlock(e) {
   const key = 'gal-' + e.id;
   const aufnahmen = liste.length ? h('div', { class: 'gal' }, liste.map(function (f) {
     return h('figure', { class: 'gal-item' },
-      h('button', { type: 'button', class: 'gal-bild', id: 'gal-' + f.id, 'aria-label': 'Aufnahme ' + f.id + ' vergrößern', onclick: function () { galerieZeigen(e, f); } }, h('img', { src: f.bild, alt: f.text || ('Aufnahme ' + f.id) })),
+      h('button', { type: 'button', class: 'gal-bild', id: 'gal-' + f.id, 'aria-label': 'Aufnahme ' + f.id + ' vergrößern', onclick: function () { galerieZeigen(e, f); } }, bildUiGalerie(e,f,{alt:f.text || ('Aufnahme '+f.id)},'main')),
       h('figcaption', null, h('span', { class: 'mono' }, f.id + ' · ' + dtg(f.t)), h('span', null, f.text || 'ohne Beschriftung')));
   })) : h('p', { class: 'note pad' }, 'Keine Aufnahmen zu diesem Dossier.');
   const hinzu = function (ev) {
@@ -4363,6 +4446,7 @@ const RENDER = {
 };
 
 function renderModule() {
+  if(PROFIL.v===3)bildUiWiderrufen('main');
   if (STATE.ui.modul !== 'karte' && VIEW.karte) { if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen(); if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen(); if (VIEW.karte.pick && VIEW.karte.pick.startsWith('X:')) VIEW.karte.pick = null; VIEW.karte.messen = false; VIEW.karte.pinSetzen = false; VIEW.karte.zoneSetzen = false; VIEW.karte.zugriffSetzen = false; VIEW.karte.mehr = []; VIEW.karte.mehrModus = false; VIEW.karte.messPts = []; if (VIEW.karte.spiel) { clearInterval(VIEW.karte.spiel); VIEW.karte.spiel = null; } }
   const m = ARBEITSMODULE.find(function (x) { return x.id === STATE.ui.modul; }) || ARBEITSMODULE[0];   /* Phase 5b8: nur Arbeitsmodule haben Renderer */
   const main = $('main'), act = document.activeElement;
@@ -4477,6 +4561,8 @@ function bestaetigen(titel, inhalt, okLabel, onOk, opt) {
     return;
   }
   const body = $('dlg-body'), ok = $('dlg-ok');
+  // Clear old dialog consumers only, not the new detached content.
+  if(PROFIL.v===3)for(const [el,b] of BILD_UI_SLOTS)if(b.bereich==='dialog'&&body.contains(el)){BILD_UI_SLOTS.delete(el);if(BILD_UI_KONTROLLE)BILD_UI_KONTROLLE.entfernen(el);el.removeAttribute(b.attr);}
   let ta = null, cb = null;
   const pruefen = function () { ok.disabled = !!((ta && ta.value.trim().length < o.text.min) || (cb && !cb.checked) || (o.pruefer && !o.pruefer())); };
   $('dlg-title').textContent = titel;
@@ -4495,6 +4581,7 @@ function bestaetigen(titel, inhalt, okLabel, onOk, opt) {
   ok.onclick = function () { const t = ta ? ta.value.trim() : undefined; dlg.close(); onOk(t); };
   $('dlg-cancel').onclick = function () { dlg.close(); };
   dlg.showModal();
+  if(PROFIL.v===3)dlg.addEventListener('close',()=>{if(!dlg.open)bildUiWiderrufen('dialog');},{once:true});
   (ta || $('dlg-cancel')).focus();
 }
 
@@ -4863,6 +4950,7 @@ const Zugang = (function () {
     if (!APP_BEREIT || document.body.classList.contains('locked')) return;
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
     document.body.classList.add('locked');
+    if(PROFIL.v===3)bildUiWiderrufen();
     if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
     if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
     if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen();
@@ -4962,6 +5050,7 @@ const Zugang = (function () {
   function beenden() {
     if (beendet || !APP_BEREIT) return;
     beendet = true;
+    if(PROFIL.v===3)bildUiWiderrufen();
     clearTimeout(seqTimer);
     autosaveAlle();
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
@@ -5004,7 +5093,7 @@ const Zugang = (function () {
     $('gate-pw').value = ''; $('gate-pw2').value = '';
     letzteAktion = Date.now();
     if (initCb) { const cb = initCb; initCb = null; cb(); }
-    else { if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.mount(); const b = $('btn-lock'); if (b) b.focus(); }
+    else { if(PROFIL.v===3)renderModule(); if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.mount(); const b = $('btn-lock'); if (b) b.focus(); }
   }
 
   function erfolg() {
