@@ -18,11 +18,7 @@
   const hash=P.rohHash(b);
   return {ok:true,ref:{v:1,typ:'jpeg-data-url',id:'B1-'+hash,laenge:b.length,hash}};
  }
- function refOk(r){
-  return keys(r,['v','typ','id','laenge','hash'])&&r.v===1&&r.typ==='jpeg-data-url'&&
-   typeof r.hash==='string'&&/^[a-f0-9]{64}$/.test(r.hash)&&r.id==='B1-'+r.hash&&
-   Number.isSafeInteger(r.laenge)&&r.laenge>=PREFIX.length&&r.laenge<LIMIT;
- }
+ const refOk=P.bildRefOk;
  function datensatzOk(d){
   return keys(d,['ref','roh'])&&refOk(d.ref)&&payloadOk(d.roh)&&
    d.roh.length===d.ref.laenge&&P.rohHash(d.roh)===d.ref.hash;
@@ -98,19 +94,11 @@
    if(typeof roh!=='string')return fail('Referenzprofil fehlt');
    const p=JSON.parse(roh);
    if(!obj(p)||p.v!==3)return fail('Referenzprofilversion ungültig');
-   const g=P.vorbereiten({...p,v:2},{v2:true});
-   if(!g.ok||JSON.stringify(g.profil)!==JSON.stringify({...p,v:2}))return fail('Geometrie nicht kanonisch');
-   const refs=new Map();
-   let bindungen=0;
-   bildfelder(p,r=>{
-    if(!refOk(r))throw 0;
-    const alt=refs.get(r.id);
-    if(alt&&!gleicheRef(alt,r))throw 0;
-    if(!alt)refs.set(r.id,{...r});
-    bindungen++;
-    return r;
-   });
-   return {ok:true,profil:p,referenzen:[...refs.values()],bindungen};
+   const g=P.vorbereiten(p,{v3:true});
+   if(!g.ok||JSON.stringify(g.profil)!==JSON.stringify(p))return fail('Referenzprofil oder Geometrie ungültig');
+   const refs=P.bildReferenzen(p);
+   if(!refs)return fail('Bildreferenzen ungültig');
+   return {ok:true,profil:p,...refs};
   }catch(e){return fail('Bildreferenzen ungültig');}
  }
  return Object.freeze({payloadOk,referenz,refOk,datensatzOk,auslagern,einbetten,referenzen});

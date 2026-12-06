@@ -14,16 +14,43 @@
  const fail=(grund,id)=>({ok:false,grund,...(id?{id}: {})});
  // Reject the whole incoming new-geometry profile before ID remapping,
  // merging or attachment writes. Old circles are not normalized or deleted.
- function vorbereiten(p,{v2=false}={}){
+ // Shared v3 image-reference schema; never access image payloads here.
+ function bildRefOk(r){
+  return object(r)&&Object.keys(r).length===5&&['v','typ','id','laenge','hash'].every(k=>own(r,k))&&
+   r.v===1&&r.typ==='jpeg-data-url'&&typeof r.hash==='string'&&/^[a-f0-9]{64}$/.test(r.hash)&&
+   r.id==='B1-'+r.hash&&Number.isSafeInteger(r.laenge)&&r.laenge>='data:image/jpeg;base64,'.length&&r.laenge<450000;
+ }
+ function bildReferenzen(p){
+  if(!object(p)||p.v!==3)return null;
+  const refs=new Map();let bindungen=0;
+  function add(r){
+   if(!bildRefOk(r)||refs.has(r.id)&&refs.get(r.id).laenge!==r.laenge)throw 0;
+   if(!refs.has(r.id))refs.set(r.id,{...r});
+   bindungen++;
+  }
+  try{
+   if(own(p,'bilder')){if(!object(p.bilder))return null;Object.values(p.bilder).forEach(add);}
+   if(own(p,'galerie')){
+    if(!object(p.galerie))return null;
+    for(const l of Object.values(p.galerie)){
+     if(!Array.isArray(l))return null;
+     for(const f of l){if(!object(f)||!own(f,'bild'))return null;add(f.bild);}
+    }
+   }
+   return {referenzen:[...refs.values()],bindungen};
+  }catch(e){return null;}
+ }
+ function vorbereiten(p,{v2=false,v3=false}={}){
   if(!object(p))return fail('Profil ist kein Objekt');
-  if(p.v!==1&&!(v2&&p.v===2))return fail('Profilversion nicht unterstützt');
+  if(p.v!==1&&!(v2&&p.v===2)&&!(v3&&p.v===3))return fail('Profilversion nicht unterstützt');
+  if(p.v===3&&!bildReferenzen(p))return fail('Bildreferenzen ungültig');
   if(own(p,'zonen')&&!Array.isArray(p.zonen))return fail('Zonenliste ungültig');
   const z=p.zonen||[], counts=new Map();
   for(const x of z)if(object(x)&&typeof x.id==='string')counts.set(x.id,(counts.get(x.id)||0)+1);
   const geos=new Map();
   for(let i=0;i<z.length;i++){
    const x=z[i];if(!neu(x))continue;
-   if(p.v!==2)return fail('Geometrie erfordert Profilversion 2');
+   if(p.v!==2&&p.v!==3)return fail('Geometrie erfordert Profilversion 2 oder 3');
    if(!idOk(x)||counts.get(x.id)!==1)return fail('Geometrie-Kennung ungültig oder mehrfach',idOk(x)?x.id:null);
    const r=G.normalisieren(x);
    if(!r.ok||r.geometrie.typ==='kreis')return fail('Neue Geometrie ungültig',x.id);
@@ -82,19 +109,38 @@
  const lesen=(s,k)=>({zustand:s.getItem(k.zustand),profil:s.getItem(k.profil)});
  const sperre=grund=>({ok:false,grund,sperren:true});
  const schreiben=(s,k,v)=>{if(v===null)s.removeItem(k);else s.setItem(k,v);if(s.getItem(k)!==v)throw Error('Readback');};
- function pruefePaar(vor,nach){
+ function pruefePaar(vor,nach,{v3=false}={}){
   if(!paarOk(vor)||!paarOk(nach)||nach.zustand===null||nach.profil===null)return false;
   try{
    if(vor.zustand!==null&&!object(JSON.parse(vor.zustand)))return false;
    if(!object(JSON.parse(nach.zustand)))return false;
    const a=vor.profil===null?null:JSON.parse(vor.profil), b=JSON.parse(nach.profil);
-   if(vor.profil!==null&&!vorbereiten(a,{v2:true}).ok)return false;
-   const r=vorbereiten(b,{v2:true});
+   if(a?.v===3||b.v===3){
+    if(!v3||a?.v!==3||b.v!==3||vor.zustand===null)return false;
+   }
+   if(vor.profil!==null&&!vorbereiten(a,{v2:true,v3}).ok)return false;
+   const r=vorbereiten(b,{v2:true,v3});
    if(!r.ok||JSON.stringify(r.profil)!==JSON.stringify(b))return false;
    if(a&&a.v===2&&b.v!==2)return false;
    if((!a||a.v===1)&&b.v===2&&r.neueGeometrien===0)return false;
    return true;
   }catch(e){return false;}
+ }
+ // Both journal sides must be recoverable. Caller supplies a synchronous
+ // confirmation of an already verified inventory; no IDB access here.
+ function v3Refs(vor,nach){
+  const a=bildReferenzen(JSON.parse(vor.profil)),b=bildReferenzen(JSON.parse(nach.profil));
+  if(!a||!b)throw Error('Bildreferenzen');
+  const refs=new Map(a.referenzen.map(r=>[r.id,r]));
+  for(const r of b.referenzen){
+   if(refs.has(r.id)&&refs.get(r.id).laenge!==r.laenge)throw Error('Bildreferenzkonflikt');
+   refs.set(r.id,r);
+  }
+  return [...refs.values()];
+ }
+ function v3Grenze(s,k,vor,nach,bilderGueltig){
+  try{return s.getItem(k+'.bildmigration')===null&&typeof bilderGueltig==='function'&&bilderGueltig(v3Refs(vor,nach))===true;}
+  catch(e){return false;}
  }
  // Journal v2, SHA-256 over exact UTF-16LE raw text.
  const SHA_K=[
@@ -267,27 +313,43 @@
    return {ok:true,status:'zurueckgenommen'};
   }catch(e){return sperre('Rücknahme nicht bestätigt; Transaktionsjournal prüfen');}
  }
- function wiederanlauf(s,k,{zustandGueltig}={}){
+ // Read-only reconstruction for asynchronous v3 recovery preflight.
+ function journalVorbereiten(s,k,{zustandGueltig,v3=false}={}){
   const keys=schluessel(k);
   try{
    const raw=s.getItem(keys.journal);
    if(raw===null)return {ok:true,status:'kein-journal'};
    let j=JSON.parse(raw);
    if(!object(j))return sperre('Ungültiges Transaktionsjournal');
-   if(j.v===2){
-    const ist=lesen(s,keys),[a,b]=unpack(j.zustand,ist.zustand),[c,d]=unpack(j.profil,ist.profil);
-    j={v:2,vor:{zustand:a,profil:c},nach:{zustand:b,profil:d},sicherung:j.sicherung};
+   const ist=lesen(s,keys);
+   if(j.v===2||(v3&&j.v===3)){
+    const [a,b]=unpack(j.zustand,ist.zustand),[c,d]=unpack(j.profil,ist.profil);
+    j={v:j.v,vor:{zustand:a,profil:c},nach:{zustand:b,profil:d},sicherung:j.sicherung};
     if(!sicherungOk(j.sicherung,keys,j.vor,j.nach))return sperre('Ungültige Journalsicherung');
    }else if(j.v===1)j={v:1,vor:j.vor,nach:j.nach};
    else return sperre('Ungültiges Transaktionsjournal');
-   if(!pruefePaar(j.vor,j.nach))return sperre('Ungültiges Transaktionsjournal');
+   if(!pruefePaar(j.vor,j.nach,{v3:j.v===3&&v3}))return sperre('Ungültiges Transaktionsjournal');
+   if(j.v===3&&(JSON.parse(j.vor.profil).v!==3||JSON.parse(j.nach.profil).v!==3||j.sicherung!==null||s.getItem(k+'.bildmigration')!==null))return sperre('Ungültige v3-Journalgrenze');
    if(zustandGueltig&&[j.vor.zustand,j.nach.zustand].some(v=>v!==null&&!zustandGueltig(JSON.parse(v))))return sperre('Zustandsformat im Transaktionsjournal ungültig');
-   return ruecknahme(s,keys,raw,j);
+   if(['zustand','profil'].some(f=>ist[f]!==j.vor[f]&&ist[f]!==j.nach[f]))return sperre('Fremder Speicherstand neben Transaktionsjournal');
+   return {ok:true,status:'vorbereitet',raw,j,ist,referenzen:j.v===3?v3Refs(j.vor,j.nach):[]};
   }catch(e){return sperre('Transaktionsjournal nicht lesbar oder Fremdstand');}
  }
- function transaktion(s,k,vor,nach){
+ function wiederanlauf(s,k,{zustandGueltig,v3=false,bilderGueltig}={}){
+  const p=journalVorbereiten(s,k,{zustandGueltig,v3});
+  if(!p.ok||p.status==='kein-journal')return p;
   const keys=schluessel(k);
-  if(!pruefePaar(vor,nach))return fail('Ungültiger Transaktionsstand');
+  try{
+   if(p.j.v===3&&!v3Grenze(s,k,p.j.vor,p.j.nach,bilderGueltig))return sperre('v3-Bildbestand nicht bestätigt');
+   if(s.getItem(keys.journal)!==p.raw||!paarGleich(lesen(s,keys),p.ist))return sperre('Transaktionsjournal oder Rohpaar verändert');
+   return ruecknahme(s,keys,p.raw,p.j);
+  }catch(e){return sperre('Transaktionsjournal nicht bestätigt');}
+ }
+ function transaktion(s,k,vor,nach,{v3=false,bilderGueltig}={}){
+  const keys=schluessel(k);
+  if(!pruefePaar(vor,nach,{v3}))return fail('Ungültiger Transaktionsstand');
+  const version=JSON.parse(nach.profil).v===3?3:2;
+  if(version===3&&!v3Grenze(s,k,vor,nach,bilderGueltig))return sperre('v3-Bildbestand nicht bestätigt');
   let j,raw,reserviert,journalVersucht=false,mehr=0;
   const speicherFehler=e=>schreibFehler(s,e,mehr,j?.sicherung?.neu?vor.profil.length:null);
   try{
@@ -295,14 +357,16 @@
    if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
    if(paarGleich(vor,nach))return {ok:true,status:'unveraendert'};
    const b=sichernPlan(s,keys,vor,nach);
-   j={v:2,vor:{...vor},nach:{...nach},sicherung:b};
+   j={v:version,vor:{...vor},nach:{...nach},sicherung:b};
    const letzter=letzterCommit.get(s);
    const alt=letzter?.basis===k?letzter:null;
    const zs=pack(vor.zustand,nach.zustand,alt?.zustand),ps=pack(vor.profil,nach.profil,alt?.profil);
-   raw=JSON.stringify({v:2,zustand:zs,profil:ps,sicherung:b});
+   raw=JSON.stringify({v:version,zustand:zs,profil:ps,sicherung:b});
    mehr=bedarf(keys,vor,nach,raw,b);
    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
    if(!paarGleich(lesen(s,keys),vor))return fail('Speicherstand wurde zwischenzeitlich geändert');
+   if(version===3&&!v3Grenze(s,k,vor,nach,bilderGueltig))return sperre('v3-Bildbestand nicht bestätigt');
+   if(!paarGleich(lesen(s,keys),vor)||s.getItem(keys.journal)!==null)return sperre('Speicherstand verändert');
    // Reserve the computed peak in the journal itself BEFORE any backup
    // or primary mutation. Trailing JSON whitespace is valid recovery
    // data, so interruption even before shrinking is recoverable. This is
@@ -392,9 +456,9 @@
  }
  // Input shape is only geometry, never a caller-controlled metadata patch.
  // New IDs are allocated from the latest profile; edits never change type.
- function zoneVorbereiten(p,a,{zeit,v2=false}={}){
+ function zoneVorbereiten(p,a,{zeit,v2=false,v3=false}={}){
   if(!object(a)||!['anlegen','bearbeiten'].includes(a.art)||typeof zeit!=='string'||!Number.isFinite(Date.parse(zeit)))return fail('Ungültige Zonenaktion');
-  const b=vorbereiten(p,{v2});if(!b.ok)return b;
+  const b=vorbereiten(p,{v2,v3});if(!b.ok)return b;
   const q=b.profil;
   if(!Array.isArray(q.zonen)||!object(q.seq)||!Array.isArray(q.gesperrt))return fail('Unvollständiger Profilstand');
   const form=a.form;
@@ -402,7 +466,7 @@
   const n=G.normalisieren(form);if(!n.ok)return fail('Geometrie ungültig');
   const typ=n.geometrie.typ;
   if(typ==='kreis'&&n.geometrie.r<1)return fail('Neuer Radius unter einem Meter');
-  if(typ!=='kreis'&&!v2)return fail('Neue Geometrie noch nicht freigegeben');
+  if(typ!=='kreis'&&!v2&&!(v3&&q.v===3))return fail('Neue Geometrie noch nicht freigegeben');
   let z,alt=null;
   if(a.art==='bearbeiten'){
    if(!idOk(a))return fail('Ungültige Zonenkennung');
@@ -431,8 +495,8 @@
   }
   z.ll=n.ll.slice();
   if(typ==='kreis'){delete z.geometrie;z.r=n.geometrie.r;}
-  else{delete z.r;z.geometrie=n.geometrie;q.v=2;}
-  const fertig=vorbereiten(q,{v2});if(!fertig.ok)return fertig;
+  else{delete z.r;z.geometrie=n.geometrie;if(q.v!==3)q.v=2;}
+  const fertig=vorbereiten(q,{v2,v3});if(!fertig.ok)return fertig;
   const aktion=alt?'Zone geändert':'Zone angelegt';
   const formName=typ==='kreis'?'Radius '+z.r+' m':typ==='rechteck'?'Rechteck':'Polygon';
   return {ok:true,status:'vorbereitet',id:z.id,profil:fertig.profil,ereignis:{modul:'Karte',aktion,objekt:z.id,objektName:z.name,zonenSchutz:{id:z.id,dossiers:[z.dossier].filter(Boolean)},detail:z.name+', '+formName}};
@@ -440,13 +504,14 @@
  // Commit only from an explicitly supplied, current raw pair. No live
  // application mutation/rendering; caller must own single-writer lifecycle,
  // live authorization, schema validation and publication after success.
- function zoneTransaktion(s,k,vor,a,{zeit,v2=false,zustandGueltig,logLimit=600}={}){
+ function zoneTransaktion(s,k,vor,a,{zeit,v2=false,v3=false,bilderGueltig,zustandGueltig,logLimit=600}={}){
   if(!paarOk(vor)||vor.zustand===null||vor.profil===null||typeof zustandGueltig!=='function'||!Number.isSafeInteger(logLimit)||logLimit<1)return fail('Unvollständiger Transaktionsauftrag');
   let st,pr,plan;
   try{
    st=JSON.parse(vor.zustand);pr=JSON.parse(vor.profil);
    if(!zustandGueltig(st)||!object(st.seq)||!Number.isSafeInteger(st.seq.log)||st.seq.log<0||st.seq.log>=Number.MAX_SAFE_INTEGER||!Array.isArray(st.log))return fail('Zustand ungültig');
-   plan=zoneVorbereiten(pr,a,{zeit,v2});if(!plan.ok)return plan;
+   plan=zoneVorbereiten(pr,a,{zeit,v2,v3});if(!plan.ok)return plan;
+    if(pr.v===3&&!v3Grenze(s,k,vor,vor,bilderGueltig))return sperre('v3-Bildbestand nicht bestätigt');
    // Check the expected pair even on no-op. No write or log on no-op.
    const keys=schluessel(k);
    if(s.getItem(keys.journal)!==null)return sperre('Offenes Transaktionsjournal');
@@ -461,15 +526,15 @@
    if(P.frist){const grenze=Date.parse(zeit)-P.frist*3600000;P.eintraege=P.eintraege.filter(x=>Date.parse(x.t)>=grenze);}
    if(!zustandGueltig(st))return fail('Zielzustand ungültig');
    const nach={zustand:JSON.stringify(st),profil:JSON.stringify(plan.profil)};
-   const r=transaktion(s,k,vor,nach);
+   const r=transaktion(s,k,vor,nach,{v3,bilderGueltig});
    return r.ok?{...r,id:plan.id,zustand:st,profil:plan.profil}:r;
   }catch(e){return fail('Zonenaktion konnte nicht vorbereitet werden');}
  }
  // Detached zone-only import plan. The full profile import must first
  // resolve dossier and observation IDs, then pass those mappings here.
  // No live globals, no persistence, no mutation of either input.
- function zonenImportPlan(lokal,quelle,{dossierZuordnen=()=>null,unterlageZuordnen=()=>null}={}){
-  const A=vorbereiten(lokal,{v2:true}),B=vorbereiten(quelle,{v2:true});
+ function zonenImportPlan(lokal,quelle,{dossierZuordnen=()=>null,unterlageZuordnen=()=>null,v3=false}={}){
+  const A=vorbereiten(lokal,{v2:true,v3}),B=vorbereiten(quelle,{v2:true});
   if(!A.ok)return A;if(!B.ok)return B;
   if(typeof dossierZuordnen!=='function'||typeof unterlageZuordnen!=='function')return fail('Importabbildung ungültig');
   const q=A.profil,eing=B.profil.zonen||[];
@@ -519,10 +584,10 @@
    }
    q.seq.zone=max;
    // A v2 source with only legacy circles does not force local migration.
-   if(q.zonen.some(neu))q.v=2;
-   const fertig=vorbereiten(q,{v2:true});if(!fertig.ok)return fertig;
+   if(q.v!==3&&q.zonen.some(neu))q.v=2;
+   const fertig=vorbereiten(q,{v2:true,v3});if(!fertig.ok)return fertig;
    return {ok:true,profil:fertig.profil,neu:neuAnzahl,konflikte,doppelt,verworfen,abbildung};
   }catch(e){return fail('Zonenimport konnte nicht vorbereitet werden');}
  }
- return Object.freeze({vorbereiten,laden,v1Sichern,rohHash,transaktion,transaktionGeteilt,wiederanlauf,zoneRevision,zoneVorbereiten,zoneTransaktion,zonenImportPlan});
+ return Object.freeze({vorbereiten,laden,v1Sichern,rohHash,bildRefOk,bildReferenzen,transaktion,transaktionGeteilt,journalVorbereiten,wiederanlauf,zoneRevision,zoneVorbereiten,zoneTransaktion,zonenImportPlan});
 });
