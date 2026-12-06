@@ -2492,34 +2492,35 @@ const ACTIONS = {
     return { modul: 'Dossier', aktion: 'Kartenposition gesetzt', detail: e.id + ' ' + e.name + ': ' + ll[0] + ', ' + ll[1] };
   },
   /* Pins mit Lageblatt: eigene Kartenpunkte im Profil (überstehen das Zurücksetzen), mit Zweck, Umgebungsangaben und Notiz */
-  PIN_ANGELEGT: function (a) {
+  PIN_ANGELEGT: function (a,st=STATE,pr=PROFIL,zeit=nowIso(),karte=VIEW.karte) {
     if (!Array.isArray(a.ll) || !isFinite(a.ll[0]) || !isFinite(a.ll[1])) return null;
-    PROFIL.pins = PROFIL.pins || [];
+    pr.pins = pr.pins || [];
     let nr = 1;                                       /* kleinste freie Nummer: wurde Pin 1 gelöscht, heißt der nächste wieder Pin 1 */
-    while (PROFIL.pins.some(function (y) { return y.name === 'Pin ' + nr; })) nr++;
+    while (pr.pins.some(function (y) { return y.name === 'Pin ' + nr; })) nr++;
     /* Die ID wird nie wiederverwendet (Verweise aus Plänen und Importen); nur die Anzeigenummer darf Lücken füllen */
-    const fall = a.xFall && xFall(a.xFall), vorher = PROFIL.seq.pin;
+    const fall = a.xFall && (pr===PROFIL?xFall(a.xFall):pr.recherche.faelle.find(f=>f.id===a.xFall)), vorher = pr.seq.pin;
     if (a.xFall && !fall) return null;
-    const hoechste = PROFIL.pins.reduce(function (m, y) { const k = /^PIN-(\d+)$/.exec(y.id || ''); return k ? Math.max(m, Number(k[1])) : m; }, 0);
-    PROFIL.seq.pin = Math.max(PROFIL.seq.pin || 0, hoechste) + 1;
-    const id = 'PIN-' + p3(PROFIL.seq.pin);
+    const hoechste = pr.pins.reduce(function (m, y) { const k = /^PIN-(\d+)$/.exec(y.id || ''); return k ? Math.max(m, Number(k[1])) : m; }, 0);
+    if(pr.v===3&&(!Number.isSafeInteger(pr.seq.pin||0)||!Number.isSafeInteger(hoechste)||Math.max(pr.seq.pin||0,hoechste)>=999999999999999))return null;
+    pr.seq.pin = Math.max(pr.seq.pin || 0, hoechste) + 1;
+    const id = 'PIN-' + p3(pr.seq.pin);
     const eigen = typeof a.name === 'string' && a.name.trim() ? a.name.trim().slice(0, 60) : '', de = a.dossier ? entitaet(a.dossier) : null;
-    const px = { id: id, name: eigen || 'Pin ' + nr, ll: [Number(a.ll[0]), Number(a.ll[1])], zwecke: [], umgebung: {}, notiz: typeof a.notiz === 'string' ? a.notiz.slice(0, 1500) : '', t: nowIso() };
+    const px = { id: id, name: eigen || 'Pin ' + nr, ll: [Number(a.ll[0]), Number(a.ll[1])], zwecke: [], umgebung: {}, notiz: typeof a.notiz === 'string' ? a.notiz.slice(0, 1500) : '', t: zeit };
     if (de) px.dossier = de.id;                                   /* Bezug zum Dossier (Sichtungsentwurf) */
-    PROFIL.pins.push(px);
-    if (fall && !xPinUebernehmen(fall, px)) { PROFIL.pins.pop(); PROFIL.seq.pin = vorher; return null; }
-    VIEW.karte.auswahl = id;
+    pr.pins.push(px);
+    if (fall && !(pr===PROFIL?xPinUebernehmen(fall,px):(fall.pins=xPins(fall).concat(px.id),true))) { pr.pins.pop(); pr.seq.pin = vorher; return null; }
+    karte.auswahl = id;
     return { modul: 'Karte', aktion: 'Pin gesetzt', objekt: id, objektName: px.name, detail: px.name + ' bei ' + Number(a.ll[0]).toFixed(4) + ', ' + Number(a.ll[1]).toFixed(4) };
   },
-  PIN_GEAENDERT: function (a) {
-    const x = (PROFIL.pins || []).find(function (y) { return y.id === a.id; });
-    if (!x) return null;
+  PIN_GEAENDERT: function (a,st=STATE,pr=PROFIL,zeit=nowIso(),karte=VIEW.karte) {
+    const x = (pr.pins || []).find(function (y) { return y.id === a.id; });
+    if (!x||(pr.v===3&&pinGesperrt(x))) return null;
     if (typeof a.name === 'string' && a.name.trim()) x.name = a.name.trim().slice(0, 60);
     if (Array.isArray(a.zwecke)) x.zwecke = PIN_ZWECKE.filter(function (z) { return a.zwecke.indexOf(z) >= 0; });
     if (a.umgebung && typeof a.umgebung === 'object') PIN_UMGEBUNG.forEach(function (u) { if (typeof a.umgebung[u[0]] === 'string') { const t = a.umgebung[u[0]].trim().slice(0, 300); if (t) x.umgebung[u[0]] = t; else delete x.umgebung[u[0]]; } });
     if (typeof a.notiz === 'string') x.notiz = a.notiz.slice(0, 1500);
     if ('dossier' in a) { const de = a.dossier ? entitaet(a.dossier) : null; if (de) x.dossier = de.id; else delete x.dossier; }
-    x.stand = nowIso();
+    x.stand = zeit;
     return { modul: 'Karte', aktion: 'Pin geändert', leicht: true, objekt: x.id, objektName: x.name, detail: x.name };
   },
   EXPORT_VERMERKT: function (a) {      /* merkt die zuletzt geschriebene Exportdatei (Name, Prüfsumme), damit ein unveränderter Export später ersetzt werden darf */
@@ -2557,12 +2558,12 @@ const ACTIONS = {
       mehr: [], mehrModus: false, messPts: [], messen: false, kpObjekt: '', popupVersatz: null });
     return { modul: 'Karte', aktion: 'Karte bereinigt', detail: anz + ' entfernt. Vorgegebene Dossierpositionen ausgeblendet.' };
   },
-  PIN_ENTFERNT: function (a) {
-    const i = (PROFIL.pins || []).findIndex(function (y) { return y.id === a.id; });
-    if (i < 0) return null;
-    const x = PROFIL.pins.splice(i, 1)[0];
-    xPinsLoesen(new Set([x.id]));
-    if (VIEW.karte.auswahl === x.id) VIEW.karte.auswahl = null;
+  PIN_ENTFERNT: function (a,st=STATE,pr=PROFIL,zeit=nowIso(),karte=VIEW.karte) {
+    const i = (pr.pins || []).findIndex(function (y) { return y.id === a.id; });
+    if (i < 0||(pr.v===3&&pinGesperrt(pr.pins[i]))) return null;
+    const x = pr.pins.splice(i, 1)[0];
+    if(pr===PROFIL)xPinsLoesen(new Set([x.id]));else pr.recherche.faelle.forEach(f=>{if(xPins(f).includes(x.id))f.pins=xPins(f).filter(id=>id!==x.id);});
+    if (karte.auswahl === x.id) karte.auswahl = null;
     return { modul: 'Karte', aktion: 'Pin entfernt', objekt: x.id, objektName: x.name, detail: x.name };
   },
   /* Eigene Zonen: gehören zum Profil, nicht zum Auftrag. Keine Bewertung, keine Zeitgeber, keine simulierten Meldungen. */
@@ -2702,26 +2703,27 @@ const ACTIONS = {
     if (ids.indexOf(STATE.dossiers.auswahl) >= 0) STATE.dossiers.auswahl = SCENARIO.standard.dossiers[0].id;
     return { modul: 'Dossier', aktion: 'Profil geleert', krit: true, detail: ids.length + ' eigene Dossiers sowie alle Bilder, Aufnahmen, Kartenpositionen, Notizen und Operativen Einschränkungen entfernt' };
   },
-  VERBINDUNG_ANGELEGT: function (a) {
+  VERBINDUNG_ANGELEGT: function (a,st=STATE,pr=PROFIL,zeit=nowIso()) {
     const von = entitaet(a.von), nach = entitaet(a.nach);
     if (!von || !nach || von.id === nach.id || dossierGesperrt(von) || dossierGesperrt(nach)) return null;
     if (SCENARIO.verbindungstypen.indexOf(a.typ) < 0 || !/^[A-F][1-6]$/.test(a.bewertung)) return null;
-    STATE.seq.kante = (STATE.seq.kante || 0) + 1;
-    const id = 'V-E' + STATE.seq.kante;
-    STATE.dossiers.eigeneKanten.push({ id: id, mission: 'STD', von: von.id, nach: nach.id, typ: a.typ, richtung: a.beidseitig ? 'beidseitig' : 'gerichtet', bewertung: a.bewertung, quelle: 'Eigene Angabe', t: nowIso() });
+    if(pr.v===3&&(!Number.isSafeInteger(st.seq.kante||0)||(st.seq.kante||0)>=Number.MAX_SAFE_INTEGER))return null;
+    st.seq.kante = (st.seq.kante || 0) + 1;
+    const id = 'V-E' + st.seq.kante;
+    st.dossiers.eigeneKanten.push({ id: id, mission: 'STD', von: von.id, nach: nach.id, typ: a.typ, richtung: a.beidseitig ? 'beidseitig' : 'gerichtet', bewertung: a.bewertung, quelle: 'Eigene Angabe', t: zeit });
     return { modul: 'Dossier', aktion: 'Verbindung angelegt', detail: id + ': ' + von.id + (a.beidseitig ? ' ↔ ' : ' → ') + nach.id + ', ' + a.typ + ', Bewertung ' + a.bewertung };
   },
-  VERBINDUNG_GELOESCHT: function (a) {
+  VERBINDUNG_GELOESCHT: function (a,st=STATE,pr=PROFIL) {
     const e = entitaet(a.dossier), v = dossierRechercheKanten().find(function (x) { return x.id === a.id; });
     if (!e || !v || dossierGesperrt(e) || (v.von !== e.id && v.nach !== e.id)) return null;
-    const vorher = { eigene: STATE.dossiers.eigeneKanten, ausgeblendet: PROFIL.ausgeblendeteKanten };
-    if (vorher.eigene.includes(v)) STATE.dossiers.eigeneKanten = vorher.eigene.filter(function (x) { return x !== v; });
+    const vorher = { eigene: st.dossiers.eigeneKanten, ausgeblendet: pr.ausgeblendeteKanten };
+    if (vorher.eigene.some(x=>x.id===v.id)) st.dossiers.eigeneKanten = vorher.eigene.filter(function (x) { return x.id !== v.id; });
     else {
       /* Phase 5b6: Ausblenden wirkt unabhängig vom alten Missionsbetrieb (nur Profil, Szenario bleibt unverändert). */
-      PROFIL.ausgeblendeteKanten = (Array.isArray(vorher.ausgeblendet) ? vorher.ausgeblendet : []).concat(v.id);
+      pr.ausgeblendeteKanten = (Array.isArray(vorher.ausgeblendet) ? vorher.ausgeblendet : []).concat(v.id);
     }
-    if (!profilSpeichern()) {
-      STATE.dossiers.eigeneKanten = vorher.eigene; PROFIL.eigeneKanten = vorher.eigene; PROFIL.ausgeblendeteKanten = vorher.ausgeblendet;
+    if (pr===PROFIL&&!profilSpeichern()) {
+      st.dossiers.eigeneKanten = vorher.eigene; pr.eigeneKanten = vorher.eigene; pr.ausgeblendeteKanten = vorher.ausgeblendet;
       meldung('Verbindung konnte nicht gespeichert werden. Sie bleibt erhalten.'); return null;
     }
     return { modul: 'Dossier', aktion: 'Verbindung entfernt', detail: v.id + ': ' + v.von + ' – ' + v.nach + ', ' + v.typ };
@@ -2789,43 +2791,45 @@ const ACTIONS = {
     dossierStempel(STATE.dossiers.entitaeten[e.id], nowIso());
     return { modul: 'Dossier', aktion: 'Dossier auf Original zurückgesetzt', detail: e.id + ' ' + e.name };
   },
-  DOSSIER_NOTIZ: function (a) {
+  DOSSIER_NOTIZ: function (a,st=STATE,pr=PROFIL,zeit=nowIso()) {
     const e = entitaet(a.id), text = String(a.text || '').trim();
     if (!e || !text) return null;
-    const d = STATE.dossiers.entitaeten[e.id];
-    STATE.seq.notiz += 1;
-    const id = 'DN-' + p3(STATE.seq.notiz), t = nowIso();
+    const d = st.dossiers.entitaeten[e.id];
+    if(pr.v===3&&(!Number.isSafeInteger(st.seq.notiz)||st.seq.notiz<0||st.seq.notiz>=Number.MAX_SAFE_INTEGER))return null;
+    st.seq.notiz += 1;
+    const id = 'DN-' + p3(st.seq.notiz), t = zeit;
     d.notizen.push({ id: id, t: t, text: text });
     dossierStempel(d, t);
-    if (a.quelle !== 'Terminal') delete VIEW.draft['dn-' + e.id];   /* eine Notiz aus dem Terminal lässt den Entwurf im Notizfeld der Oberfläche stehen */
-    return { modul: 'Dossier', aktion: 'Dossiernotiz hinzugefügt', detail: e.id + ' ' + e.name + ', ' + id + ': ' + kuerzen(text, 120) + (a.quelle === 'Terminal' ? ' (Terminal)' : '') };
+    if (st===STATE&&a.quelle !== 'Terminal') delete VIEW.draft['dn-' + e.id];   /* eine Notiz aus dem Terminal lässt den Entwurf im Notizfeld der Oberfläche stehen */
+    return { modul: 'Dossier', objekt:id, aktion: 'Dossiernotiz hinzugefügt', detail: e.id + ' ' + e.name + ', ' + id + ': ' + kuerzen(text, 120) + (a.quelle === 'Terminal' ? ' (Terminal)' : '') };
   },
   /* Paket 3 (Ergänzung nach der Windows-Abnahme von Paket 2): eine einzelne Dossiernotiz löschen, gemeinsam für Oberfläche und Terminal
      (notes delete DN-nnn). Protokolliert mit Kennung und Textanfang; die Zählung der Kennungen bleibt (keine Wiederverwendung). */
-  DOSSIER_NOTIZ_GELOESCHT: function (a) {
+  DOSSIER_NOTIZ_GELOESCHT: function (a,st=STATE,pr=PROFIL,zeit=nowIso()) {
     const e = entitaet(a.id);
-    if (!e || !STATE.dossiers.entitaeten[e.id]) return null;
-    const d = STATE.dossiers.entitaeten[e.id], i = d.notizen.findIndex(function (n) { return n.id === a.notiz; });
+    if (!e || !st.dossiers.entitaeten[e.id]) return null;
+    const d = st.dossiers.entitaeten[e.id], i = d.notizen.findIndex(function (n) { return n.id === a.notiz; });
     if (i < 0) return null;
-    const weg = d.notizen.splice(i, 1)[0], t = nowIso();
+    const weg = d.notizen.splice(i, 1)[0], t = zeit;
     dossierStempel(d, t);
-    return { modul: 'Dossier', aktion: 'Dossiernotiz gelöscht', detail: e.id + ' ' + e.name + ', ' + weg.id + ': ' + kuerzen(weg.text, 120) + (a.quelle === 'Terminal' ? ' (Terminal)' : '') };
+    return { modul: 'Dossier', objekt:weg.id, aktion: 'Dossiernotiz gelöscht', detail: e.id + ' ' + e.name + ', ' + weg.id + ': ' + kuerzen(weg.text, 120) + (a.quelle === 'Terminal' ? ' (Terminal)' : '') };
   },
-  SICHTUNG_HINZU: function (a) {
+  SICHTUNG_HINZU: function (a,st=STATE,pr=PROFIL,zeit=nowIso()) {
     const e = entitaet(a.id), ort = String(a.ort || '').trim().slice(0, 160), text = String(a.text || '').trim().slice(0, 400);
     if (!e || (!ort && !text)) return null;
-    const d = STATE.dossiers.entitaeten[e.id];
+    const d = st.dossiers.entitaeten[e.id];
     d.sichtungen = d.sichtungen || [];
     let hoechst = 0;                                              /* Nummern folgen dem vorhandenen Bestand: nach dem Löschen beginnt die Zählung wieder bei 001 */
-    Object.keys(STATE.dossiers.entitaeten).forEach(function (k) { ((STATE.dossiers.entitaeten[k] && STATE.dossiers.entitaeten[k].sichtungen) || []).forEach(function (x) { const m = /^SI-(\d+)$/.exec(x.id || ''); if (m) hoechst = Math.max(hoechst, Number(m[1])); }); });
-    STATE.seq.sichtung = hoechst + 1;
-    const id = 'SI-' + p3(STATE.seq.sichtung), t = nowIso();
+    Object.keys(st.dossiers.entitaeten).forEach(function (k) { ((st.dossiers.entitaeten[k] && st.dossiers.entitaeten[k].sichtungen) || []).forEach(function (x) { const m = /^SI-(\d+)$/.exec(x.id || ''); if (m) hoechst = Math.max(hoechst, Number(m[1])); }); });
+    st.seq.sichtung = hoechst + 1;
+    const id = 'SI-' + p3(st.seq.sichtung), t = zeit;
     const guete = SCENARIO.guete[a.guete] ? a.guete : 'unbewertet';
-    const pinX = a.pin ? (PROFIL.pins || []).find(function (y) { return y.id === a.pin && y.dossier === e.id; }) : null;
+    const pinX = a.pin ? (pr.pins || []).find(function (y) { return y.id === a.pin && y.dossier === e.id; }) : null;
+    if(pr.v===3&&a.pin&&(!pinX||pinX.sichtung))return null;
     d.sichtungen.push({ id: id, uid: sichtungKennung(), t: t, ort: ort, text: text, guete: guete, quelle: a.quelle || 'Eintrag', zone: a.zone || undefined, pin: pinX ? pinX.id : undefined });
     if (pinX) pinX.sichtung = id;                                 /* der Entwurf ist damit als Sichtung eingetragen */
     dossierStempel(d, t);
-    delete VIEW.draft['si-ort-' + e.id]; delete VIEW.draft['si-text-' + e.id];
+    if(st===STATE){delete VIEW.draft['si-ort-' + e.id]; delete VIEW.draft['si-text-' + e.id];}
     return { modul: 'Dossier', aktion: a.quelle === 'Meldung' ? 'Sichtung gemeldet' : 'Sichtung eingetragen', detail: e.id + ' ' + e.name + ', ' + id + (ort ? ' bei ' + kuerzen(ort, 60) : '') + (text ? ': ' + kuerzen(text, 100) : '') };
   },
   ZONE_ANGELEGT: function (a) {
@@ -2875,11 +2879,11 @@ const ACTIONS = {
     }
     return null;
   },
-  SICHTUNG_BEWERTET: function (a) {
-    const e = entitaet(a.id), d = e && STATE.dossiers.entitaeten[e.id], si = d && (d.sichtungen || []).find(function (x) { return x.id === a.sid; });
+  SICHTUNG_BEWERTET: function (a,st=STATE,pr=PROFIL,zeit=nowIso()) {
+    const e = entitaet(a.id), d = e && st.dossiers.entitaeten[e.id], si = d && (d.sichtungen || []).find(function (x) { return x.id === a.sid; });
     if (!si || !SICHTUNG_BEWERTUNGEN.includes(a.guete) || (si.guete || 'unbewertet') === a.guete) return null;
     const alt = si.guete || 'unbewertet';
-    si.guete = a.guete; dossierStempel(d, nowIso());
+    si.guete = a.guete; dossierStempel(d, zeit);
     return { modul: 'Dossier', aktion: 'Sichtung bewertet', detail: e.id + ' ' + e.name + ', ' + a.sid + ': ' + SCENARIO.guete[alt].label + ' → ' + SCENARIO.guete[a.guete].label };
   },
   ARBEITSSTAND_GESPEICHERT: function () {
@@ -2895,20 +2899,20 @@ const ACTIONS = {
   EXPORT_PROTOKOLL: function (a) {    /* Paket 4 M4: verwaltete Exporte (Art und Kennung, kein Inhalt) */
     return { modul: 'Karte', aktion: String(a.aktion), detail: String(a.detail || ''), leicht: true };
   },
-  SICHTUNG_KENNUNG: function (a) {      /* Altbestand ohne Kennung: einmalig vergeben, damit ein Export einer konkreten Sichtung zugeordnet werden kann */
-    const d = STATE.dossiers.entitaeten[a.id], si = d && (d.sichtungen || []).find(function (x) { return x.id === a.sid; });
+  SICHTUNG_KENNUNG: function (a,st=STATE,pr=PROFIL) {      /* Altbestand ohne Kennung: einmalig vergeben, damit ein Export einer konkreten Sichtung zugeordnet werden kann */
+    const d = st.dossiers.entitaeten[a.id], si = d && (d.sichtungen || []).find(function (x) { return x.id === a.sid; });
     if (!si || si.uid) return null;
     si.uid = sichtungKennung();
     return { modul: 'Dossier', aktion: 'Sichtungskennung vergeben', leicht: true, detail: a.id + ', ' + a.sid };
   },
-  SICHTUNG_ENTFERNT: function (a) {
-    const e = entitaet(a.id), d = e && STATE.dossiers.entitaeten[e.id];
+  SICHTUNG_ENTFERNT: function (a,st=STATE,pr=PROFIL) {
+    const e = entitaet(a.id), d = e && st.dossiers.entitaeten[e.id];
     if (!d || !d.sichtungen) return null;
     const i = d.sichtungen.findIndex(function (x) { return x.id === a.sid; });
     if (i < 0) return null;
     const ent = d.sichtungen[i];
     d.sichtungen.splice(i, 1);
-    (PROFIL.pins || []).forEach(function (y) { if (ent.pin && y.id === ent.pin && y.dossier === e.id && y.sichtung === a.sid) delete y.sichtung; });          /* nur die konkrete Paarung lösen; der Entwurf erscheint wieder auf der Karte */
+    (pr.pins || []).forEach(function (y) { if (ent.pin && y.id === ent.pin && y.dossier === e.id && y.sichtung === a.sid) delete y.sichtung; });          /* nur die konkrete Paarung lösen; der Entwurf erscheint wieder auf der Karte */
     return { modul: 'Dossier', aktion: 'Sichtung entfernt', detail: e.id + ' ' + e.name + ', ' + a.sid };
   }
 };
@@ -3307,6 +3311,7 @@ function dossierNotizDauerhaft(id, text, quelle) {
 }
 /* Notiz löschen (Oberfläche und Terminal): dieselbe geprüfte Aktion; { fehler: 'ENOENT' } bei unbekannter Notiz, ohne Änderung */
 function dossierNotizLoeschenDauerhaft(id, notiz, quelle) {
+  if(PROFIL.v===3){const e=entitaet(id),d=STATE.dossiers.entitaeten[id];if(!e||!d||!d.notizen.some(n=>n.id===notiz))return {fehler:'ENOENT'};if(dossierGesperrt(e))return {fehler:'EACCES'};return Promise.resolve(dispatch({type:'DOSSIER_NOTIZ_GELOESCHT',id,notiz,quelle})).then(x=>x?.ok?{ok:true,id:notiz}:{fehler:'EIO'});}
   return dossierAktionDauerhaft(id, function (e) {
     const d = STATE.dossiers.entitaeten[e.id];
     if (!d.notizen.some(function (n) { return n.id === notiz; })) return { fehler: 'ENOENT', vorAktion: true };
@@ -3398,7 +3403,7 @@ function k5ProtokollEintrag(st,pr,e,typ){
   if(e.zonenSchutz)log.zonenSchutz=e.zonenSchutz;
   st.log.push(log);
   if(st.log.length>LOG_LIMIT)st.log.splice(0,st.log.length-LOG_LIMIT);
-  if(K5_ZONEN_AKTIONEN.has(typ)||(pr.v===3&&typ==='DOSSIER_ORT')){
+  if(K5_ZONEN_AKTIONEN.has(typ)||(pr.v===3&&kpArt(typ,e.aktion))){
     const P=pr.kartenProtokoll;
     if(!P||!Number.isSafeInteger(P.seq)||P.seq<0||P.seq>=Number.MAX_SAFE_INTEGER||!Array.isArray(P.eintraege)||![0,24,48,72].includes(P.frist))throw Error('Kartenprotokoll');
     if(!kartenProtokollErfassen(log,e,typ,pr))throw Error('Kartenprotokoll');
@@ -3420,14 +3425,19 @@ function bildAktionsplanV3(vor,action,zeit=nowIso()){
 }
 const V3_DOSSIER_AKTIONEN=new Set(['DOSSIER_ANGELEGT','DOSSIER_GELOESCHT']);
 const V3_ZUSTAND_AKTIONEN=new Set(['NAVIGATION','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT']);
-const V3_META_AKTIONEN=new Set(['DOSSIER_GEOEFFNET','DOSSIER_STATUS','DOSSIER_KURZLAGE','DOSSIER_ORT','DOSSIER_SPERREN',...K5_ZONEN_AKTIONEN]);
+const V3_PIN_AKTIONEN=new Set(['PIN_ANGELEGT','PIN_GEAENDERT','PIN_ENTFERNT']);
+const V3_SICHTUNG_AKTIONEN=new Set(['SICHTUNG_HINZU','SICHTUNG_BEWERTET','SICHTUNG_ENTFERNT']);
+const V3_NOTIZ_AKTIONEN=new Set(['DOSSIER_NOTIZ','DOSSIER_NOTIZ_GELOESCHT']);
+const V3_KANTEN_AKTIONEN=new Set(['VERBINDUNG_ANGELEGT','VERBINDUNG_GELOESCHT']);
+const V3_META_AKTIONEN=new Set(['DOSSIER_GEOEFFNET','DOSSIER_STATUS','DOSSIER_KURZLAGE','DOSSIER_ORT','DOSSIER_SPERREN',...K5_ZONEN_AKTIONEN,...V3_PIN_AKTIONEN,...V3_SICHTUNG_AKTIONEN,...V3_NOTIZ_AKTIONEN,...V3_KANTEN_AKTIONEN]);
 function metaAktionsplanV3(vor,a,zeit=nowIso()){
   try{
     const st=JSON.parse(vor.zustand),r=PROFIL_BILD_CODEC.referenzen(vor.profil);
     if(!r.ok||!bildSchreibValidieren(st,r.profil)||!V3_META_AKTIONEN.has(a.type))return {ok:false,grund:'Metadaten-Ausgangsstand ungültig'};
     const pr=r.profil,zone=K5_ZONEN_AKTIONEN.has(a.type),karte={auswahl:VIEW.karte.auswahl};
-    if(zone&&Object.hasOwn(a,'dossier')&&a.dossier&&(!entitaet(a.dossier)||(pr.gesperrt||[]).includes(a.dossier)))return {ok:false,grund:'Dossierbindung nicht freigegeben'};
-    const x=zone?ACTIONS[a.type](a,pr,karte):ACTIONS[a.type](a,st,pr,zeit);
+    if((zone||V3_PIN_AKTIONEN.has(a.type))&&Object.hasOwn(a,'dossier')&&a.dossier&&(!entitaet(a.dossier)||(pr.gesperrt||[]).includes(a.dossier)))return {ok:false,grund:'Dossierbindung nicht freigegeben'};
+    if(a.type==='PIN_ANGELEGT'&&(!Array.isArray(a.ll)||a.ll.length!==2||!a.ll.every(Number.isFinite)||Math.abs(a.ll[0])>85||Math.abs(a.ll[1])>180))return {ok:false,grund:'Pinposition ungültig'};
+    const x=zone?ACTIONS[a.type](a,pr,karte):ACTIONS[a.type](a,st,pr,zeit,karte);
     if(!x)return {ok:false,grund:'Metadatenaktion nicht zulässig oder unverändert'};
     const liste=Array.isArray(x)?x:[x];
     for(const e of liste)k5ProtokollEintrag(st,pr,{...e,t:e.t||zeit},a.type);
@@ -3512,16 +3522,20 @@ async function bildAktionV3(action){
       modul:action.modul,legende:action.legende,feld:action.feld,wert:action.wert,datei:action.datei,grund:action.grund,
       liste:action.liste===undefined?undefined:JSON.parse(JSON.stringify(action.liste)),
       navigieren:action.navigieren,ueber:action.ueber,status:action.status,inhalt:action.inhalt,
-      ll:action.ll===undefined?undefined:JSON.parse(JSON.stringify(action.ll)),r:action.r,notiz:action.notiz,bemerkung:action.bemerkung,unterlage:action.unterlage,op:action.op};
+      ll:action.ll===undefined?undefined:JSON.parse(JSON.stringify(action.ll)),r:action.r,notiz:action.notiz,bemerkung:action.bemerkung,unterlage:action.unterlage,op:action.op,
+      xFall:action.xFall,zwecke:action.zwecke===undefined?undefined:JSON.parse(JSON.stringify(action.zwecke)),umgebung:action.umgebung===undefined?undefined:JSON.parse(JSON.stringify(action.umgebung)),
+      ort:action.ort,guete:action.guete,quelle:action.quelle,pin:action.pin,zone:action.zone,sid:action.sid,von:action.von,nach:action.nach,bewertung:action.bewertung,beidseitig:action.beidseitig};
     if(Object.hasOwn(action,'dossier'))a.dossier=action.dossier;
     if(!Object.hasOwn(action,'r'))delete a.r;
     const dossier=V3_DOSSIER_AKTIONEN.has(a.type),zustand=V3_ZUSTAND_AKTIONEN.has(a.type),meta=V3_META_AKTIONEN.has(a.type),zone=K5_ZONEN_AKTIONEN.has(a.type);
-    const ziel=()=>zustand||zone||a.type==='DOSSIER_ANGELEGT'||(a.type==='DOSSIER_GEOEFFNET'&&!!entitaet(a.id))||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
+    const pin=V3_PIN_AKTIONEN.has(a.type),sichtung=V3_SICHTUNG_AKTIONEN.has(a.type),notiz=V3_NOTIZ_AKTIONEN.has(a.type),kante=V3_KANTEN_AKTIONEN.has(a.type);
+    const ziel=()=>zustand||zone||pin||kante||a.type==='DOSSIER_ANGELEGT'||(a.type==='DOSSIER_GEOEFFNET'&&!!entitaet(a.id))||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
     const aktuell=()=>{
       const live=bildSchreibPaar();
       return freigabe()&&revision===BILD_UI_REVISION&&ziel()&&live.zustand===vor.zustand&&live.profil===vor.profil;
     };
     if(!aktuell())return {ok:false,grund:'Bildziel nicht freigegeben'};
+    const entwurfVor=notiz?VIEW.draft['dn-'+a.id]:sichtung?[VIEW.draft['si-ort-'+a.id],VIEW.draft['si-text-'+a.id]]:null;
     const plan=meta?metaAktionsplanV3(vor,a):zustand?zustandAktionsplanV3(vor,a):dossier?dossierAktionsplanV3(vor,a):bildAktionsplanV3(vor,a);
     if(!plan.ok||plan.status==='unveraendert')return plan;
     if(!BILD_SCHREIBER){
@@ -3545,7 +3559,13 @@ async function bildAktionV3(action){
           PROFIL.zonen=pr.zonen.map(z=>{const x=alt.get(z.id);if(!x)return z;for(const k of Object.keys(x))if(!Object.hasOwn(z,k))delete x[k];Object.assign(x,z);return x;});
           PROFIL.seq.zone=pr.seq.zone;
         }
-        if(zone||a.type==='DOSSIER_ORT')PROFIL.kartenProtokoll=pr.kartenProtokoll;
+        if(pin||sichtung){
+          const alt=new Map(PROFIL.pins.map(x=>[x.id,x]));PROFIL.pins=pr.pins.map(x=>{const y=alt.get(x.id);if(!y)return x;for(const k of Object.keys(y))if(!Object.hasOwn(x,k))delete y[k];Object.assign(y,x);return y;});
+          if(pin){if(Object.hasOwn(pr.seq,'pin'))PROFIL.seq.pin=pr.seq.pin;for(const f of PROFIL.recherche.faelle){const n=pr.recherche.faelle.find(x=>x.id===f.id);if(n&&JSON.stringify(f.pins)!==JSON.stringify(n.pins))f.pins=n.pins;}}
+        }
+        if(sichtung||notiz){STATE.dossiers.entitaeten[a.id]=st.dossiers.entitaeten[a.id];if(sichtung&&Object.hasOwn(st.seq,'sichtung'))STATE.seq.sichtung=st.seq.sichtung;if(notiz)STATE.seq.notiz=st.seq.notiz;}
+        if(kante){STATE.dossiers.eigeneKanten=st.dossiers.eigeneKanten;STATE.seq.kante=st.seq.kante;PROFIL.ausgeblendeteKanten=pr.ausgeblendeteKanten;}
+        if(kpArt(a.type,''))PROFIL.kartenProtokoll=pr.kartenProtokoll;
       }
       if(zustand){
         if(a.type==='NAVIGATION')STATE.ui.modul=st.ui.modul;
@@ -3576,7 +3596,9 @@ async function bildAktionV3(action){
     // A successful publication invalidates all prior image bindings,
     // but does not discard the verified current writer inventory.
     if(!zustand||a.type==='NAVIGATION'||a.type==='LEGENDE_GEWECHSELT')bildUiWiderrufen();
-    if(zone)VIEW.karte.auswahl=plan.karte.auswahl;
+    if(zone||pin)VIEW.karte.auswahl=plan.karte.auswahl;
+    if(a.type==='DOSSIER_NOTIZ'&&a.quelle!=='Terminal'&&VIEW.draft['dn-'+a.id]===entwurfVor)delete VIEW.draft['dn-'+a.id];
+    if(a.type==='SICHTUNG_HINZU'){for(const [i,k] of ['si-ort-','si-text-'].entries())if(VIEW.draft[k+a.id]===entwurfVor[i])delete VIEW.draft[k+a.id];}
     if(a.type==='DOSSIER_SPERREN'){
       if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
       if(typeof terminalPinSperreAktualisieren==='function')terminalPinSperreAktualisieren();
@@ -3584,7 +3606,7 @@ async function bildAktionV3(action){
     if(JSON.parse(vor.zustand).ui.modul==='karte'&&STATE.ui.modul!=='karte'&&typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.modulVerlassen();
     if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
     if(freigabe())render((zustand||meta)&&plan.leicht&&a.type!=='DOSSIER_SPERREN');
-    return {...result,...(dossier||zone?{id:plan.id}:{})};
+    return {...result,...(dossier||zone||pin||notiz?{id:plan.id}:{})};
   }catch(e){bildSchreibWiderrufen();return k5Schreibfehler('Bildschreibausgang nicht bestätigt',true);}
   finally{BILD_SCHREIB_AKTIV=false;}
 }
@@ -4387,8 +4409,8 @@ function dossierAnsicht(e) {
     h('h3', null, 'Notizen (' + st.notizen.length + ')'),
     tabelle(['Zeit (UTC)', 'ID', 'Notiz', ''], st.notizen.slice().reverse().map(function (n) {
       return [td('nw', fmtZ(n.t)), td('nw', n.id), td('txt', n.text), td('nw', h('button', { type: 'button', class: 'dn-loeschen', 'data-notiz': n.id, 'aria-label': 'Notiz ' + n.id + ' löschen', onclick: function () {
-        bestaetigen('Dossiernotiz löschen', n.id + ' zu ' + e.id + ' wird gelöscht: "' + kuerzen(n.text, 160) + '". Die Löschung wird protokolliert.', 'Notiz löschen', function () {
-          const r = dossierNotizLoeschenDauerhaft(e.id, n.id, 'Oberfläche');
+        bestaetigen('Dossiernotiz löschen', n.id + ' zu ' + e.id + ' wird gelöscht: "' + kuerzen(n.text, 160) + '". Die Löschung wird protokolliert.', 'Notiz löschen', async function () {
+          const r = await dossierNotizLoeschenDauerhaft(e.id, n.id, 'Oberfläche');
           if (r.fehler === 'EACCES') meldung('Dossier gesperrt: Notiz nicht gelöscht.');
           else if (r.fehler === 'EAGAIN') meldung('Speichern derzeit nicht möglich: Notiz nicht gelöscht.');
           else if (r.fehler === 'ENOENT') meldung('Notiz ' + n.id + ' nicht mehr vorhanden.');

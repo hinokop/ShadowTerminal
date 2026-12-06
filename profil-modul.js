@@ -3926,13 +3926,13 @@ const TERMINAL_TABELLE = [
   { name: 'readlink', hilfe: [[0, 6.975, 'readlink <link>']], tab: { art: 'pfad' }, aus: TERMINAL_DATEI('readlink') },
   /* Dossiernotiz löschen (Paket 3, Ergänzung): nur im Verzeichnis eines Dossiers unter /intel, gezielt nach Kennung; dieselbe geprüfte Aktion wie
      in der Oberfläche (Sperre, dauerhafte Speicherung mit Rücknahme, Protokoll). Die Datei notes bleibt schreibgeschützt (außer Anhängen). */
-  { name: 'notes', hilfe: [[0, 6.976, 'notes delete <DN-nnn>']], tab: { art: 'fest', werte: ['delete DN-'] }, aus: function (args) {
+  { name: 'notes', hilfe: [[0, 6.976, 'notes delete <DN-nnn>']], tab: { art: 'fest', werte: ['delete DN-'] }, aus: async function (args) {
     if (args.length !== 2 || args[0] !== 'delete' || !/^DN-\d{3,}$/.test(args[1])) return terminalUsage('notes delete <DN-nnn>');
     const seg = terminalArbeitsverzeichnis().split('/').filter(Boolean), dn = args[1];
     const o = seg[0] === 'intel' && seg[1] === 'dossiers' && seg.length >= 4 ? INTEL.objekt(seg.slice(1)) : null;
     if (o && o.fehler) { terminalAusgabe('notes: ' + dn + ': Permission denied'); return 1; }
     if (!o || !o.objekt || o.objekt.art !== 'dossier') { terminalAusgabe('notes: not in a dossier directory (cd /intel/dossiers/<type>/<ID>)'); return 1; }
-    const r = dossierNotizLoeschenDauerhaft(o.objekt.id, dn, 'Terminal');
+    const r = await dossierNotizLoeschenDauerhaft(o.objekt.id, dn, 'Terminal');
     if (!r.fehler) return 0;
     terminalAusgabe(r.inkonsistent ? 'notes: ' + dn + ': Input/output error (storage could not be restored; the saved state may be inconsistent)'
       : 'notes: ' + dn + ': ' + (r.fehler === 'ENOENT' ? 'No such note' : TERMINAL_VFS.fehlerText(r.fehler)));
