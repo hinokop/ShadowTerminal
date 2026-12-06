@@ -2280,11 +2280,11 @@ const ACTIONS = {
     profilSpeichern();
     return out;
   },
-  NAVIGATION: function (a) {
+  NAVIGATION: function (a,st=STATE) {
     /* Phase 5b8: nur die Arbeitsmodule sind ansteuerbar; die alten Missionsmodule bleiben nur als Registrierung für gespeicherte Stände. */
     const m = ARBEITSMODULE.find(function (x) { return x.id === a.modul; });
-    if (!m || STATE.ui.modul === m.id) return null;
-    arbeitsmodulWechseln(m.id);
+    if (!m || st.ui.modul === m.id) return null;
+    if(st===STATE)arbeitsmodulWechseln(m.id);else st.ui.modul=m.id;
     return { modul: m.log, aktion: 'Modul geöffnet', detail: m.titel };
   },
   EXPORT: function (a) { return { modul: 'System', aktion: 'Zustand exportiert', detail: a.datei }; },
@@ -2302,10 +2302,10 @@ const ACTIONS = {
   // RESET is routed through the checked detached reset in dispatch.
   RESET: function () { return null; },
 
-  LEGENDE_GEWECHSELT: function (a) {
-    const neu = legende(a.legende), alt = legende(aktiveLegendeId());
+  LEGENDE_GEWECHSELT: function (a,st=STATE,pr=PROFIL) {
+    const neu = legende(a.legende), alt = legende(pr.identitaet&&legende(pr.identitaet)?pr.identitaet:st.agent.legende);
     if (!neu || (alt && neu.id === alt.id)) return null;
-    PROFIL.identitaet = neu.id; STATE.agent.legende = neu.id;
+    pr.identitaet = neu.id; st.agent.legende = neu.id;
     const bezeichnung = function (l) { const k = ARBEITS_IDENTITAETEN[l.id] || l; return k.bezeichnung + ' (' + k.name + ', ' + k.land + ')'; };
     return { modul: 'Profil', aktion: 'Aktive Identität gewechselt',
              detail: (alt ? bezeichnung(alt) + ' → ' : '') + bezeichnung(neu) };
@@ -2322,12 +2322,12 @@ const ACTIONS = {
     STATE.dossiers.kantenStand[v.id] = nowIso();
     return { modul: 'Dossier', aktion: 'Verbindung bestätigt', detail: v.id + ' ' + v.von + ' → ' + v.nach + ': Stand erneuert (zuvor ' + vor.fr.text + ', ' + vor.fr.stufe + ')' };
   },
-  TEXT_GEAENDERT: function (a) {
+  TEXT_GEAENDERT: function (a,st=STATE,pr=PROFIL,t=nowIso()) {
     if (PROFILTEXT_FELDER.indexOf(a.feld) < 0 || typeof a.wert !== 'string') return null;
-    const x = PROFIL.profiltexte[a.feld];
+    const x = pr.profiltexte[a.feld];
     if (x.text === a.wert) return null;
-    x.text = a.wert; x.t = nowIso();                        /* Phase 5c1a: primär im Profil; auch ein geleertes Feld trägt den Zeitpunkt */
-    profiltexteSpiegeln(STATE);
+    x.text = a.wert; x.t = t;                        /* Phase 5c1a: primär im Profil; auch ein geleertes Feld trägt den Zeitpunkt */
+    profiltexteSpiegeln(st,pr);
     /* leicht: Das Eingabefeld zeigt den Wert bereits; der Modulbereich wird nicht neu aufgebaut,
        damit ein gleichzeitiger Klick auf eine Schaltfläche nicht verloren geht. */
     return { modul: 'Profil', aktion: a.feld === 'notizen' ? 'Notizen geändert' : 'Operative Einschränkungen geändert',
@@ -3418,6 +3418,25 @@ function bildAktionsplanV3(vor,action,zeit=nowIso()){
   });
 }
 const V3_DOSSIER_AKTIONEN=new Set(['DOSSIER_ANGELEGT','DOSSIER_GELOESCHT']);
+const V3_ZUSTAND_AKTIONEN=new Set(['NAVIGATION','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT']);
+function zustandAktionsplanV3(vor,a,zeit=nowIso()){
+  try{
+    const st=JSON.parse(vor.zustand),r=PROFIL_BILD_CODEC.referenzen(vor.profil);
+    if(!r.ok||!bildSchreibValidieren(st,r.profil)||!V3_ZUSTAND_AKTIONEN.has(a.type))return {ok:false,grund:'Zustands-Ausgangsstand ungültig'};
+    const pr=r.profil;
+    if(a.type==='AUTH_EREIGNIS'&&(!Array.isArray(a.liste)||!a.liste.every(e=>e&&e.modul==='System'&&
+      typeof e.aktion==='string'&&typeof e.detail==='string'&&typeof e.t==='string'&&Number.isFinite(Date.parse(e.t)))))
+      return {ok:false,grund:'Zugangsprotokoll ungültig'};
+    const x=ACTIONS[a.type](a,st,pr,zeit);
+    if(!x)return {ok:true,status:'unveraendert'};
+    const liste=Array.isArray(x)?x:[x];
+    for(const e of liste)k5ProtokollEintrag(st,pr,{...e,t:e.t||zeit},a.type);
+    profilSpiegeln(st,pr);
+    const nach={zustand:JSON.stringify(st),profil:JSON.stringify(pr)};
+    if(!bildSchreibValidieren(st,pr)||!PROFIL_BILD_CODEC.referenzen(nach.profil).ok)return {ok:false,grund:'Zustands-Zielbestand ungültig'};
+    return {ok:true,status:'vorbereitet',nach,datensaetze:[],foto:null,leicht:liste.every(e=>e.leicht)};
+  }catch(e){return {ok:false,grund:'Zustandsaktion konnte nicht vorbereitet werden: '+(e.message||'')};}
+}
 function dossierAktionsplanV3(vor,a,zeit=nowIso()){
   try{
     const st=JSON.parse(vor.zustand),r=PROFIL_BILD_CODEC.referenzen(vor.profil);
@@ -3471,15 +3490,17 @@ async function bildAktionV3(action){
     vor=bildSchreibPaar();
     if(!bildSchreibRohGleich(vor))return k5Schreibfehler('Bild-Ausgangsstand nicht bestätigt',true);
     const a={type:action.type,id:action.id,bild:action.bild,foto:action.foto,text:action.text,
-      typ:action.typ,name:action.name,land:action.land,aliase:action.aliase,rolle:action.rolle,eckdaten:action.eckdaten,koord:action.koord,stufe:action.stufe};
-    const dossier=V3_DOSSIER_AKTIONEN.has(a.type);
-    const ziel=()=>a.type==='DOSSIER_ANGELEGT'||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
+      typ:action.typ,name:action.name,land:action.land,aliase:action.aliase,rolle:action.rolle,eckdaten:action.eckdaten,koord:action.koord,stufe:action.stufe,
+      modul:action.modul,legende:action.legende,feld:action.feld,wert:action.wert,datei:action.datei,grund:action.grund,
+      liste:action.liste===undefined?undefined:JSON.parse(JSON.stringify(action.liste))};
+    const dossier=V3_DOSSIER_AKTIONEN.has(a.type),zustand=V3_ZUSTAND_AKTIONEN.has(a.type);
+    const ziel=()=>zustand||a.type==='DOSSIER_ANGELEGT'||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
     const aktuell=()=>{
       const live=bildSchreibPaar();
       return freigabe()&&revision===BILD_UI_REVISION&&ziel()&&live.zustand===vor.zustand&&live.profil===vor.profil;
     };
     if(!aktuell())return {ok:false,grund:'Bildziel nicht freigegeben'};
-    const plan=dossier?dossierAktionsplanV3(vor,a):bildAktionsplanV3(vor,a);
+    const plan=zustand?zustandAktionsplanV3(vor,a):dossier?dossierAktionsplanV3(vor,a):bildAktionsplanV3(vor,a);
     if(!plan.ok||plan.status==='unveraendert')return plan;
     if(!BILD_SCHREIBER){
       const w=await PROFIL_BILD_SCHREIBEN.erstellen(localStorage,indexedDB,{vor,freigabe,validieren:bildSchreibValidieren});
@@ -3491,7 +3512,12 @@ async function bildAktionV3(action){
       if(!aktuell()||!bildSchreibRohGleich(neu))return false;
       const st=JSON.parse(neu.zustand),pr=JSON.parse(neu.profil);
       // Preserve unrelated live aliases and only publish planned fields.
-      PROFIL.bilder=pr.bilder;PROFIL.galerie=pr.galerie;
+      if(!zustand){PROFIL.bilder=pr.bilder;PROFIL.galerie=pr.galerie;}
+      if(zustand){
+        if(a.type==='NAVIGATION')STATE.ui.modul=st.ui.modul;
+        if(a.type==='LEGENDE_GEWECHSELT'){PROFIL.identitaet=pr.identitaet;STATE.agent.legende=st.agent.legende;}
+        if(a.type==='TEXT_GEAENDERT'){PROFIL.profiltexte=pr.profiltexte;profiltexteSpiegeln(STATE,PROFIL);}
+      }
       if(dossier){
         STATE.dossiers.eigene=st.dossiers.eigene;STATE.dossiers.eigeneKanten=st.dossiers.eigeneKanten;
         STATE.dossiers.entitaeten=st.dossiers.entitaeten;STATE.dossiers.auswahl=st.dossiers.auswahl;
@@ -3515,9 +3541,10 @@ async function bildAktionV3(action){
     }
     // A successful publication invalidates all prior image bindings,
     // but does not discard the verified current writer inventory.
-    bildUiWiderrufen();
+    if(!zustand||a.type==='NAVIGATION'||a.type==='LEGENDE_GEWECHSELT')bildUiWiderrufen();
+    if(a.type==='NAVIGATION'&&JSON.parse(vor.zustand).ui.modul==='karte'&&typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.modulVerlassen();
     if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
-    if(freigabe())render();
+    if(freigabe())render(zustand&&plan.leicht);
     return {...result,...(dossier?{id:plan.id}:{})};
   }catch(e){bildSchreibWiderrufen();return k5Schreibfehler('Bildschreibausgang nicht bestätigt',true);}
   finally{BILD_SCHREIB_AKTIV=false;}
@@ -3584,7 +3611,7 @@ function k5Reset(){
 }
 function dispatch(action, opt) {
   if(PROFIL.v===3){
-    if(PROFIL_BILD_AKTION.TYPEN.includes(action?.type)||V3_DOSSIER_AKTIONEN.has(action?.type))return bildAktionV3(action);
+    if(PROFIL_BILD_AKTION.TYPEN.includes(action?.type)||V3_DOSSIER_AKTIONEN.has(action?.type)||V3_ZUSTAND_AKTIONEN.has(action?.type))return bildAktionV3(action);
     return {ok:false,grund:'Produktive v3-Aktionsgrenze noch nicht freigegeben'};
   }
   // An ordinary action must not mutate live state while its writes are
@@ -3730,12 +3757,21 @@ function entwurf(tag, id, key, attrs) {
   return h(tag, a);
 }
 /* Freitextfeld mit automatischem Speichern (Notizen, Einschränkungen) */
-const saveTimer = {};
+const saveTimer = {},BILD_TEXT_AKTIV=new Set();
 function autosaveFlush(id, feld) {
   if (RENDERING) return;
   clearTimeout(saveTimer[id]);
   const d = VIEW.draft[id];
   if (d === undefined) return;
+  if(PROFIL.v===3){
+    if(BILD_TEXT_AKTIV.has(id))return;
+    BILD_TEXT_AKTIV.add(id);
+    return Promise.resolve(dispatch({type:'TEXT_GEAENDERT',feld,wert:d})).then(x=>{
+      if(x?.ok){if(VIEW.draft[id]===d)delete VIEW.draft[id];}
+      else meldung('Text nicht gespeichert; Entwurf bleibt erhalten. '+(x?.grund||''));
+      return x;
+    }).finally(()=>BILD_TEXT_AKTIV.delete(id));
+  }
   delete VIEW.draft[id];
   dispatch({ type: 'TEXT_GEAENDERT', feld: feld, wert: d });
 }
@@ -4552,6 +4588,7 @@ function profilPanel() {
       } }, 'Profil leeren')));
 }
 function profilExportieren() {
+  if(PROFIL.v===3){meldung('Portabler Profilexport für Format 3 noch nicht freigegeben.');return;}
   profilSpeichern();
   const datei = 'fieldterminal-profil-' + dtg(new Date()) + '.json';
   try {
@@ -4761,6 +4798,7 @@ function bestaetigen(titel, inhalt, okLabel, onOk, opt) {
 }
 
 function exportState() {
+  if(PROFIL.v===3){meldung('Zustandsexport für Format 3 noch nicht freigegeben.');return;}
   autosaveAlle();
   const datei = 'fieldterminal-' + SCENARIO.agent.id + '-' + dtg(new Date()) + '.json';
   dispatch({ type: 'EXPORT', datei: datei });              /* Eintrag ist Teil des Exports */
