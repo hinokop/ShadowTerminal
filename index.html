@@ -812,6 +812,12 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 <script src="kartenschluessel.js"></script>
 <script src="karte-geometrie.js"></script>
 <script src="karte-geometrie-profil.js"></script>
+<script src="profil-zustand-validierung.js"></script>
+<script src="profil-bild-codec.js"></script>
+<script src="profil-bild-migration.js"></script>
+<script src="profil-bild-idb.js"></script>
+<script src="profil-bild-koordinator.js"></script>
+<script src="profil-bild-start.js"></script>
 <script src="karte-geometrie-entwurf.js"></script>
 <script src="karte-messung.js"></script>
 <script type="application/x-shadow-start">
@@ -1560,26 +1566,7 @@ function buildInitialState(t0, profil=PROFIL) {
 }
 
 /* Prüfung im Format 5: ohne Bezug auf Missionsstrukturen, streng für die produktiven Strukturen */
-function isValidState(x) {
-  try {
-    const iso = function (t) { return typeof t === 'string' && !isNaN(Date.parse(t)); };
-    const obj = function (o) { return !!o && typeof o === 'object' && !Array.isArray(o); };
-    const D = x && x.dossiers;
-    return !!x && x.version === STATE_VERSION && iso(x.t0) &&
-      obj(x.ui) && MODULES.some(function (m) { return m.id === x.ui.modul; }) &&
-      obj(x.seq) && typeof x.seq.log === 'number' &&
-      obj(x.agent) && STATUS_LISTE.indexOf(x.agent.status) >= 0 && !!legende(x.agent.legende) &&
-      obj(x.agent.checkin) && iso(x.agent.checkin.t) && obj(x.agent.dokumente) &&
-      typeof x.agent.notizen === 'string' && typeof x.agent.einschraenkungen === 'string' &&
-      obj(D) && obj(D.entitaeten) && Array.isArray(D.eigene) && Array.isArray(D.eigeneKanten) &&
-      D.eigene.every(function (e) { return obj(e) && typeof e.id === 'string'; }) &&
-      /* Nur der zu prüfende Snapshot zählt; STATE ist beim Journal-Wiederanlauf noch nicht initialisiert. */
-      (SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers, D.eigene).some(function (e) { return e.id === D.auswahl; })) &&
-      SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers).every(function (e) { return obj(D.entitaeten[e.id]) && Array.isArray(D.entitaeten[e.id].notizen); }) &&
-      Array.isArray(x.log) && (x.alterung === undefined || obj(x.alterung)) &&
-      (x.altbestand === undefined || obj(x.altbestand));
-  } catch (e) { return false; }
-}
+function isValidState(x) { return PROFIL_ZUSTAND_VALIDIERUNG.gueltig(x,SCENARIO); }
 
 /* Prüfung im Format 4 (Missionsstruktur): nur noch Eingangsprüfung der Überführung nach Format 5 */
 function isValidStateV4(x) {

@@ -7,7 +7,7 @@ function eq(a,b,label){n++;assert.deepStrictEqual(a,b,label);}
 const prefix='data:image/jpeg;base64,',id='a'.repeat(32);
 function paar(v=2,count=2){
  const bilder={};for(let i=0;i<count;i++)bilder['P-'+i]=prefix+String(i).padStart(3,'0')+'A'.repeat(439970);
- return {zustand:'{ "v":5, "test":1 }',profil:JSON.stringify({v,bilder,galerie:{},zonen:[]},null,1)};
+ return {zustand:'{ "version":5, "test":1 }',profil:JSON.stringify({v,bilder,galerie:{},zonen:[]},null,1)};
 }
 for(const v of [1,2])for(const count of [0,3,4,12]){
  const vor=paar(v,count),p=M.vorbereiten(vor,id);
@@ -20,11 +20,12 @@ for(const v of [1,2])for(const count of [0,3,4,12]){
  eq(M.entscheiden({...args,ist:nach}).status,'neu','interrupted after primary');
  eq(M.entscheiden({...args,journal:null}).status,'alt-ohne-marker','no marker before stage');
  eq(M.entscheiden({...args,journal:null,ist:nach}).status,'v3-gesondert-pruefen','no marker is not a v3 write grant');
- for(const patch of [{exklusiv:false},{k5Journal:'old'},{journal:'{}'},{manifest:null},{ist:{...nach,zustand:'{}'}},{ist:{...nach,profil:'{}'}},{manifest:{...p.manifest,nach:'{}'}},{manifest:{...p.manifest,vor:{...vor,zustand:'{"v":5}'}}}]){
+ for(const patch of [{exklusiv:false},{k5Journal:'old'},{journal:'{}'},{manifest:null},{ist:{...nach,zustand:'{}'}},{ist:{...nach,profil:'{}'}},{manifest:{...p.manifest,nach:'{}'}},{manifest:{...p.manifest,vor:{...vor,zustand:'{"version":5}'}}}]){
   check(M.entscheiden({...args,...patch}).sperren,'foreign or unconfirmed state');
  }
  if(count)check(!M.pruefen(p.manifest,p.journal,p.datensaetze.slice(1)).ok,'missing image');
 }
-for(const vor of [null,{zustand:null,profil:'{}'},{zustand:'{"v":4}',profil:'{"v":1}'},{zustand:'{"v":5}',profil:'{"v":2,"x":1e999}'},{zustand:'{"v":5}',profil:'{"v":1,"x":-0}'},{zustand:'{"v":5}',profil:'{"v":3}'}])check(!M.vorbereiten(vor,id).ok,'invalid legacy pair');
+for(const vor of [null,{zustand:null,profil:'{}'},{zustand:'{"version":4}',profil:'{"v":1}'},{zustand:'{"version":5}',profil:'{"v":2,"x":1e999}'},{zustand:'{"version":5}',profil:'{"v":1,"x":-0}'},{zustand:'{"version":5}',profil:'{"v":3}'}])check(!M.vorbereiten(vor,id).ok,'invalid legacy pair');
+check(!M.vorbereiten({...paar(),zustand:'{"v":5}'},id).ok,'wrong state field rejected');
 check(!M.vorbereiten(paar(), 'bad').ok,'bad attempt id');
 console.log('S1b Migrationsplan: '+n+' Prüfungen grün');

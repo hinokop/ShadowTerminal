@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const K=require('../profil-bild-koordinator'),M=require('../profil-bild-migration');
 const k=K.schluessel,id='a'.repeat(32);
 let n=0;function check(x,l){n++;assert.ok(x,l);}function eq(a,b,l){n++;assert.deepStrictEqual(a,b,l);}
-const vor={zustand:'{ "v":5 }',profil:JSON.stringify({v:2,bilder:{P:'data:image/jpeg;base64,'+'A'.repeat(10000)}})};
+const vor={zustand:'{ "version":5 }',profil:JSON.stringify({v:2,bilder:{P:'data:image/jpeg;base64,'+'A'.repeat(10000)}})};
 const plan=M.vorbereiten(vor,id),neu=plan.manifest.nach;
 function env(fault=()=>{}){
  const m=new Map([[k.zustand,vor.zustand],[k.profil,vor.profil]]),events=[],stages=new Map(),ends=new Map();

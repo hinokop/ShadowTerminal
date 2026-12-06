@@ -23,7 +23,7 @@
   try{
    if(!idOk(id)||!pairOk(vor))return fail('Migrationsauftrag ungültig');
    const z=JSON.parse(vor.zustand),p=JSON.parse(vor.profil);
-   if(!obj(z)||z.v!==5||!jsonOk(z)||!jsonOk(p))return fail('Rohstand ungültig');
+   if(!obj(z)||z.version!==5||!jsonOk(z)||!jsonOk(p))return fail('Rohstand ungültig');
    const valid=P.vorbereiten(p,{v2:true});
    if(!valid.ok||JSON.stringify(valid.profil)!==JSON.stringify(p))return fail('Altprofil nicht kanonisch');
    const x=C.auslagern(vor.profil);

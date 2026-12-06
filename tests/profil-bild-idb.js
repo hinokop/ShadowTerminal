@@ -13,7 +13,7 @@ const assert=require('node:assert/strict');
    for(const f of ['karte-geometrie.js','karte-geometrie-profil.js','profil-bild-codec.js','profil-bild-migration.js','profil-bild-idb.js'])await page.addScriptTag({path:path.join(__dirname,'..',f)});
   }
   await laden();
-  const vor={zustand:'{ "v":5 }',profil:JSON.stringify({v:1,bilder:{P:'data:image/jpeg;base64,YWJj'},galerie:{P:[{id:'G-001',bild:'data:image/jpeg;base64,YWJj'}]}})};
+  const vor={zustand:'{ "version":5 }',profil:JSON.stringify({v:1,bilder:{P:'data:image/jpeg;base64,YWJj'},galerie:{P:[{id:'G-001',bild:'data:image/jpeg;base64,YWJj'}]}})};
   const id='a'.repeat(32),id2='b'.repeat(32),name='s1b-isoliert';
   const a=await page.evaluate(async({vor,id,id2,name})=>{
    const M=PROFIL_BILD_MIGRATION,I=PROFIL_BILD_IDB;

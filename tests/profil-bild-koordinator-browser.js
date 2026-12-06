@@ -7,7 +7,7 @@ const {chromium}=require('playwright'),path=require('node:path'),assert=require(
   await p.route('https://bildkoordinator.invalid/**',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>Test</title>'}));
   async function load(){await p.goto('https://bildkoordinator.invalid/');for(const f of ['karte-geometrie.js','karte-geometrie-profil.js','profil-bild-codec.js','profil-bild-migration.js','profil-bild-idb.js','profil-bild-koordinator.js'])await p.addScriptTag({path:path.join(__dirname,'..',f)});}
   await load();
-  const vor={zustand:'{ "v":5 }',profil:JSON.stringify({v:1,bilder:{P:'data:image/jpeg;base64,'+'A'.repeat(440000-23)}})},id='a'.repeat(32);
+  const vor={zustand:'{ "version":5 }',profil:JSON.stringify({v:1,bilder:{P:'data:image/jpeg;base64,'+'A'.repeat(440000-23)}})},id='a'.repeat(32);
   const a=await p.evaluate(async({vor,id})=>{
    const K=PROFIL_BILD_KOORDINATOR,I=PROFIL_BILD_IDB,k=K.schluessel;
    // Exercise upgrade from the isolated S1b-1 v1 schema.

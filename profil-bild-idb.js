@@ -6,13 +6,15 @@
 })(typeof globalThis==='object'?globalThis:this,function(M,C){
  'use strict';
  const NAME='fieldterminal.bilder',STORES=['bilder','migrationen'],ALLE=[...STORES,'abschluesse'];
- function oeffnen(idb,name=NAME){
+ function oeffnen(idb,name=NAME,{nurVorhanden=false}={}){
   return new Promise((ok,no)=>{
    const q=idb.open(name,2);
    let abgelehnt=false;
    q.onupgradeneeded=e=>{
     const db=q.result,t=q.transaction;
     try{
+     // Recovery must not create an empty store or upgrade an unknown one.
+     if(nurVorhanden)throw 0;
      if(e.oldVersion===0){
       db.createObjectStore('bilder',{keyPath:'ref.id'});
       db.createObjectStore('migrationen',{keyPath:'id'});

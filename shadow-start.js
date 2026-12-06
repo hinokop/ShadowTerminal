@@ -67,7 +67,24 @@
   }
   async function halten(m){
     modus=m;
-    if(bildmigrationSperre())return;
+    if(bildmigrationBlockiert()){
+      // Recovery is the only allowed operation before the normal loader.
+      // Keep the exclusive Web Lock continuously throughout all awaits.
+      if(m!=='exklusiv'){bildmigrationSperre();return;}
+      try{
+        const s=root.localStorage,marker=s.getItem(BASIS+'.bildmigration');
+        if(marker!==null&&root.PROFIL_BILD_START&&root.indexedDB){
+          const r=await root.PROFIL_BILD_START.wiederanlauf(s,root.indexedDB,{
+            scenario:typeof SCENARIO==='object'?SCENARIO:null,
+            freigabe:()=>modus==='exklusiv'
+          });
+          // Only a verified OLD pair may enter the legacy loaders.
+          // A verified v3 stays blocked until its own consumers exist.
+          if(!r.ok||r.status!=='alt'){sperre('Bildmigration oder Profilformat 3 erkannt. '+(r.ok?'Migration bestätigt; v3-Anwendung noch nicht freigegeben.':'Wiederanlauf nicht bestätigt. Profilordner sichern; keine Daten löschen.'));return;}
+        }
+      }catch(e){bildmigrationSperre();return;}
+      if(bildmigrationSperre())return;
+    }
     try{await laden();}catch(e){sperre('Start fehlgeschlagen. Alle Anwendungsdateien prüfen und neu laden.');return;}
     // Browser releases the lock on document destruction, not on logout.
     // Only the explicit upgrade may release an ordinary shared lease.
