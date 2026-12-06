@@ -336,3 +336,14 @@ S2b-4b2 auf `eabee0d`: [Standard 47695044803](https://github.com/hinokop/ShadowT
 - Notiz-Anhängen über terminalIntelNotizUmleitung wartet auf transaktionalen v3-Notizschreiber; Terminal-Generation nach Rücklauf geprüft. Alte synchron kontrollierte Rücknahme bleibt für v1/v2. Keine Erfolgsmeldung bei abgelehntem Auftrag.
 - Neue file://-Regression in beiden Auswahlen: direkte/gefälschte Entsperrung, falsches Kennwort, fremder und wiederverwendeter Token, veränderter Ausgangsstand, Quotenrücknahme, tatsächlicher sudo-Kennwortdialog-Handler und bestätigte Notiz-Anhängegrenze. Test ruft die Handler direkt auf, kein vollständiger Shell-Pipeline-/GUI-Klicktest. Kein lokaler Lauf.
 - S2b-4b3 bewusst unterteilt: b komplexe Dossierbearbeitung/Geometrieeditor, Exportkennungen sowie übrige Kartenaufrufer; danach direkte Profil-/Fall-/Recherche-/XMPP-Pfade und Lifecycle. Produktiver v3-Start, portable Formate und V5 offen. Kein Merge, keine Migration oder physische Löschung.
+
+
+## 26. S2b-4b3b – Dossierbearbeitung und Geometrieeditor
+
+S2b-4b3a auf `a48c257`: [Standard 47700838300](https://github.com/hinokop/ShadowTerminal/actions/runs/47700838300) 184/184, [Geospatial 47700838242](https://github.com/hinokop/ShadowTerminal/actions/runs/47700838242) 66/66; tatsächliche Joblogs geprüft.
+
+- Dossierbearbeitung/-rücksetzung parametrisiert: eigene Entitäten detached, Standard-/Missionsentitäten als detached Kopie plus Profiländerungen; Registervergabe, Erkenntnislage, Stempel und Namensnachführung in vorhandenen Gegenstellen-/Systemnachrichten in Zielpaar. Szenarioobjekte und Live-Nachrichten erst nach Commit aktualisiert, Originaldaten und eigene Nachrichten unverändert. Gesperrte Ziele verweigert; Legacy-Handler behalten Standardparameter.
+- Geometrieeditor v3 über vorhandene zoneVorbereiten-Fachlogik und gemeinsamen Bildschreibkoordinator, exklusive Lease, aktiver Kartenmodus, Editorfreigabe und exakte Zonenrevision. Keine zweite Schreibinstanz, v3 bleibt erhalten, Karten-/Systemprotokoll in derselben Transaktion. Direkter V3_GEOMETRIE-dispatch verweigert. Ansichtsübernahme erst nach Commit.
+- Sichtungskennungen über gemeinsame v3-Grenze; vorhandene gültige UID als No-op, Export-/Terminal-Aufrufer warten auf bestätigte Vergabe. Kein vollständiger Export-/Versandpfad damit freigegeben.
+- Neuer file://-Browserfall in beiden Auswahlen mit Test-v3-Paar, Standard-/eigener Dossierbearbeitung, Rücksetzung, Rechteckanlage/-änderung über Editoradapter, Quotenfehler, veralteter Revision, Widerruf, gesperrtem Direktdispatch und unveränderten Bildbindungen. Keine echte Editor-Gesten-/Export-/Shell-End-to-End-Abnahme, kein lokaler Lauf.
+- Nächste Bündelung: verbleibende Kartenaktionen (Ausgangsorte, Protokollverwaltung, Exportvermerke, Kartenbereinigung) und direkte Profil-/Fall-/Recherche-/XMPP-Pfade. Vollständige Profilsemantik, portable Formate, produktiver v3-Start, V5 und Windows-Abnahme offen. Keine Migration/Löschung, kein Merge.

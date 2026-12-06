@@ -1154,7 +1154,7 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
     h('p', { class: 'note' }, 'Der Exportspeicher wird nicht gesichert (nicht in Profilexport, Fallpaket und home-backup) und bleibt im Browserprofil dieses Rechners.'),
     bereinigen],
     'TXT speichern', async function () {
-      if (art === 'sichtung') dispatch({ type: 'SICHTUNG_KENNUNG', id: entId, sid: id });          /* Altbestand: Kennung einmalig vergeben; ein vorhandener Vermerk ohne Kennung kann nie passen */
+      if (art === 'sichtung') {const r=await dispatch({type:'SICHTUNG_KENNUNG',id:entId,sid:id});if(PROFIL.v===3&&!r?.ok){meldung('Sichtungskennung nicht bestätigt; Export abgebrochen.');return;}}          /* Altbestand: Kennung einmalig vergeben; ein vorhandener Vermerk ohne Kennung kann nie passen */
       if(art==='zone'&&(!karteArchivSitzungAktuell(generation)||Store.sperrgrund)){meldung('TXT-Export abgebrochen. Sitzung oder Speicherstand geändert.');return;}
       const aktuell = pruefen();
       if (!aktuell) return;

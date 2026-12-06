@@ -2715,7 +2715,7 @@ async function terminalSendQuelle(pfad) {
     let r = INTEL.versand(seg.slice(1), p.deps);
     /* Sichtung ohne dauerhafte Kennung (Altbestand): Kennung einmalig vergeben wie beim Kartenexport (SICHTUNG_KENNUNG), dann neu darstellen */
     const ohne = r.bindung ? r.bindung.filter(function (x) { return x.art === 'sichtung' && !x.uid; }) : [];
-    if (ohne.length) { ohne.forEach(function (x) { dispatch({ type: 'SICHTUNG_KENNUNG', id: x.dossier, sid: x.id }); }); r = INTEL.versand(seg.slice(1), p.deps); }
+    if (ohne.length) { for(const x of ohne){const erg=await dispatch({type:'SICHTUNG_KENNUNG',id:x.dossier,sid:x.id});if(PROFIL.v===3&&!erg?.ok)return fehlt;} r = INTEL.versand(seg.slice(1), p.deps); }
     if (r.fehler === 'EISDIR') return keineDatei;
     if (r.fehler || p.endeVerzeichnis) return fehlt;
     /* fehlende oder mehrdeutige Identität: kein Versand (fail closed) */
