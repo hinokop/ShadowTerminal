@@ -1217,6 +1217,23 @@ function idNaechste(praefix, belegt) {
   belegt.add(id);
   return id;
 }
+// v3 retains high-water marks and reserves extant structured dossier
+// references, including dangling references in imported/legacy data.
+function dossierKennungenV3(st,pr){
+  const ids=new Set(),muster=/^[POL]-\d{4}$/;
+  function sammeln(x){
+    if(typeof x==='string'){if(muster.test(x))ids.add(x);return;}
+    if(x&&typeof x==='object')for(const k of Object.keys(x)){if(muster.test(k))ids.add(k);sammeln(x[k]);}
+  }
+  sammeln(st);sammeln(pr);
+  for(const p of ['P','O','L']){
+    const n=pr.seq['dossier'+p];
+    if(n===undefined)continue;
+    if(!Number.isSafeInteger(n)||n<0||n>=9000)throw Error('Dossierkennungsreserve ungültig');
+    ids.add(p+'-'+String(n).padStart(4,'0'));
+  }
+  return ids;
+}
 function idBelegtLokal(lokalListe) {
   const b = new Set(Object.keys(ID_STD).map(function (k) { return ID_STD[k]; }));
   (lokalListe || []).forEach(function (e) { if (e && typeof e.id === 'string') b.add(e.id); });
@@ -1964,9 +1981,9 @@ function dossierRegisternummer(e, d) {
   return [e.reg, d && d.reg].map(function (x) { return typeof x === 'string' ? x.trim() : ''; })
     .find(function (x) { return x && !/^(ohne|–|-)$/i.test(x); }) || '';
 }
-function dossierRegisterBeiSpeichern(e, d) {
+function dossierRegisterBeiSpeichern(e, d, st=STATE, bestand=alleEntitaeten()) {
   if (dossierRegisternummer(e, d)) return false;
-  const belegt = new Set(alleEntitaeten().map(function (x) { return dossierRegisternummer(x, STATE.dossiers.entitaeten[x.id]); }));
+  const belegt = new Set(bestand.map(function (x) { return dossierRegisternummer(x, st.dossiers.entitaeten[x.id]); }));
   const zufall = new Uint32Array(2);
   if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(zufall);
   else for (let i = 0; i < zufall.length; i++) zufall[i] = Math.floor(Math.random() * 0x100000000);
@@ -2368,37 +2385,50 @@ const ACTIONS = {
     return out.length ? out : null;
   },
   /* Eigene Dossiers und Verbindungen im Standard-Dossier */
-  DOSSIER_ANGELEGT: function (a) {
+  DOSSIER_ANGELEGT: function (a, st=STATE, pr=PROFIL, t=nowIso()) {
     const name = String(a.name || '').trim();
     if (!name) return null;
     const typ = ['Person', 'Organisation', 'Ort'].indexOf(a.typ) >= 0 ? a.typ : 'Person';
-    const stufe = Math.min(5, Math.max(1, Number(a.stufe) || 2)), t = nowIso(), bildbereit = bildGueltig(a.bild);
+    const stufe = Math.min(5, Math.max(1, Number(a.stufe) || 2)), bildbereit = pr.v===3?PROFIL_BILD_CODEC.refOk(a.bild):bildGueltig(a.bild);
     const zeilen = function (txt, trenner) { return String(txt || '').split(trenner).map(function (x) { return x.trim(); }).filter(Boolean); };
-    STATE.seq.eigen = (STATE.seq.eigen || 0) + 1;
+    if(pr.v===3&&(!Number.isSafeInteger(st.seq.eigen||0)||(st.seq.eigen||0)>=Number.MAX_SAFE_INTEGER))throw Error('Dossierzähler ungültig');
+    st.seq.eigen = (st.seq.eigen || 0) + 1;
     const praefix = typ === 'Person' ? 'P' : typ === 'Organisation' ? 'O' : 'L';
-    const id = idNaechste(praefix, idBelegtLokal(alleEntitaeten().concat(PROFIL.eigene || [])));   /* je Typ durchlaufend, kollisionsfrei */
+    const bestand=SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers,st.dossiers.eigene);
+    const belegt=idBelegtLokal(bestand.concat(pr.eigene||[]));
+    if(pr.v===3)dossierKennungenV3(st,pr).forEach(id=>belegt.add(id));
+    const id=idNaechste(praefix,belegt);
+    if(pr.v===3){
+      if(Number(id.slice(2))>=9000||st.dossiers.entitaeten[id])throw Error('Dossierkennungen erschöpft oder belegt');
+      pr.seq['dossier'+praefix]=Number(id.slice(2));
+    }
     const land = SCENARIO.laender[a.land] ? a.land : 'DE';
-    STATE.dossiers.eigene.push({ id: id, typ: typ, land: land, mission: 'STD', name: name, bild: null, aliase: zeilen(a.aliase, ','), reg: 'ohne',
+    st.dossiers.eigene.push({ id: id, typ: typ, land: land, mission: 'STD', name: name, bild: null, aliase: zeilen(a.aliase, ','), reg: 'ohne',
       verteiler: 'Eigener Eintrag', rolle: String(a.rolle || '').trim() || 'Keine Beschreibung.', eckdaten: zeilen(a.eckdaten, '\n'),
       bedrohung: { stufe: stufe, begruendung: 'Eigene Einschätzung.' }, nachtraege: [], eigen: true });
-    const d = STATE.dossiers.entitaeten[id] = { status: null, statusAm: null, notizen: [] };
-    dossierRegisterBeiSpeichern(entitaet(id), d);
+    const d = st.dossiers.entitaeten[id] = { status: null, statusAm: null, notizen: [] };
+    dossierRegisterBeiSpeichern(st.dossiers.eigene.at(-1),d,st,bestand.concat(st.dossiers.eigene.at(-1)));
     dossierStempel(d, t);
-    if (bildbereit) PROFIL.bilder[id] = a.bild;
-    const ll = parseKoord(a.koord); if (ll) PROFIL.koord[id] = ll;
-    STATE.dossiers.auswahl = id;
-    return { modul: 'Dossier', aktion: 'Eigenes Dossier angelegt', detail: id + ' ' + name + ' (' + typ + ', ' + land + ', Stufe ' + stufe + (bildbereit ? ', mit Lichtbild' : '') + (ll ? ', mit Kartenposition' : '') + ')' };
+    if (bildbereit) pr.bilder[id] = a.bild;
+    const ll = parseKoord(a.koord); if (ll) pr.koord[id] = ll;
+    st.dossiers.auswahl = id;
+    return { modul: 'Dossier', objekt:id, aktion: 'Eigenes Dossier angelegt', detail: id + ' ' + name + ' (' + typ + ', ' + land + ', Stufe ' + stufe + (bildbereit ? ', mit Lichtbild' : '') + (ll ? ', mit Kartenposition' : '') + ')' };
   },
-  DOSSIER_GELOESCHT: function (a) {
-    const e = eigeneDossiers().find(function (x) { return x.id === a.id; });
-    if (!e) return null;
-    STATE.dossiers.eigene = STATE.dossiers.eigene.filter(function (x) { return x.id !== e.id; });
-    STATE.dossiers.eigeneKanten = STATE.dossiers.eigeneKanten.filter(function (v) { return v.von !== e.id && v.nach !== e.id; });
-    delete STATE.dossiers.entitaeten[e.id];
-    delete PROFIL.bilder[e.id]; delete PROFIL.galerie[e.id]; delete PROFIL.koord[e.id];
-    PROFIL.recherche.faelle.forEach(function (f) { if (xDossiers(f).includes(e.id)) f.dossiers = xDossiers(f).filter(function (id) { return id !== e.id; }); });
-    if (STATE.dossiers.auswahl === e.id) STATE.dossiers.auswahl = SCENARIO.standard.dossiers[0].id;
-    return { modul: 'Dossier', aktion: 'Eigenes Dossier gelöscht', detail: e.id + ' ' + e.name + ' mit allen Verbindungen entfernt' };
+  DOSSIER_GELOESCHT: function (a,st=STATE,pr=PROFIL) {
+    const e = st.dossiers.eigene.find(function (x) { return x.id === a.id; });
+    if (!e||(pr.v===3&&(pr.gesperrt||[]).includes(e.id))) return null;
+    if(pr.v===3){
+      const nr=Number(e.id.slice(2)),k='dossier'+e.id[0];
+      if(!/^[POL]-\d{4}$/.test(e.id)||nr>=9000)throw Error('Dossierkennung ungültig');
+      pr.seq[k]=Math.max(pr.seq[k]||0,nr);
+    }
+    st.dossiers.eigene = st.dossiers.eigene.filter(function (x) { return x.id !== e.id; });
+    st.dossiers.eigeneKanten = st.dossiers.eigeneKanten.filter(function (v) { return v.von !== e.id && v.nach !== e.id; });
+    delete st.dossiers.entitaeten[e.id];
+    delete pr.bilder[e.id]; delete pr.galerie[e.id]; delete pr.koord[e.id];
+    pr.recherche.faelle.forEach(function (f) { if (xDossiers(f).includes(e.id)) f.dossiers = xDossiers(f).filter(function (id) { return id !== e.id; }); });
+    if (st.dossiers.auswahl === e.id) st.dossiers.auswahl = SCENARIO.standard.dossiers[0].id;
+    return { modul: 'Dossier', objekt:e.id, aktion: 'Eigenes Dossier gelöscht', detail: e.id + ' ' + e.name + ' mit allen Verbindungen entfernt' };
   },
   LEGENDE_BILD: function (a) {
     const L = legende(a.id), k = 'legende-' + a.id;
@@ -3387,7 +3417,26 @@ function bildAktionsplanV3(vor,action,zeit=nowIso()){
     validieren:(st,pr)=>isValidState(st)&&pr.v===3&&pr.idv===2&&Array.isArray(pr.eigene)&&Array.isArray(pr.eigeneKanten)
   });
 }
-// Single in-session writer for the admitted v3 image actions.
+const V3_DOSSIER_AKTIONEN=new Set(['DOSSIER_ANGELEGT','DOSSIER_GELOESCHT']);
+function dossierAktionsplanV3(vor,a,zeit=nowIso()){
+  try{
+    const st=JSON.parse(vor.zustand),r=PROFIL_BILD_CODEC.referenzen(vor.profil);
+    if(!r.ok||!bildSchreibValidieren(st,r.profil)||!V3_DOSSIER_AKTIONEN.has(a.type))return {ok:false,grund:'Dossier-Ausgangsstand ungültig'};
+    const pr=r.profil,datensaetze=[],auftrag={...a};
+    if(a.type==='DOSSIER_ANGELEGT'&&a.bild!=null){
+      const x=PROFIL_BILD_CODEC.referenz(a.bild);
+      if(!x.ok)return {ok:false,grund:'Lichtbild ungültig'};
+      datensaetze.push({ref:x.ref,roh:a.bild});auftrag.bild={...x.ref};
+    }
+    const e=ACTIONS[a.type](auftrag,st,pr,zeit);
+    if(!e)return {ok:false,grund:'Dossieraktion nicht zulässig'};
+    e.t=zeit;k5ProtokollEintrag(st,pr,e,a.type);profilSpiegeln(st,pr);
+    const nach={zustand:JSON.stringify(st),profil:JSON.stringify(pr)};
+    if(!bildSchreibValidieren(st,pr)||!PROFIL_BILD_CODEC.referenzen(nach.profil).ok)return {ok:false,grund:'Dossier-Zielbestand ungültig'};
+    return {ok:true,status:'vorbereitet',nach,datensaetze,ereignis:e,id:e.objekt,foto:null};
+  }catch(e){return {ok:false,grund:'Dossieraktion konnte nicht vorbereitet werden: '+(e.message||'')};}
+}
+// Single in-session writer for admitted v3 image and dossier actions.
 // Other v3 dispatch and legacy persistence routes remain closed.
 let BILD_SCHREIBER=null,BILD_SCHREIB_AKTIV=false,BILD_SCHREIB_EPOCHE=0;
 function bildSchreibWiderrufen(){
@@ -3421,14 +3470,16 @@ async function bildAktionV3(action){
   try{
     vor=bildSchreibPaar();
     if(!bildSchreibRohGleich(vor))return k5Schreibfehler('Bild-Ausgangsstand nicht bestätigt',true);
-    const a={type:action.type,id:action.id,bild:action.bild,foto:action.foto,text:action.text};
-    const ziel=()=>bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
+    const a={type:action.type,id:action.id,bild:action.bild,foto:action.foto,text:action.text,
+      typ:action.typ,name:action.name,land:action.land,aliase:action.aliase,rolle:action.rolle,eckdaten:action.eckdaten,koord:action.koord,stufe:action.stufe};
+    const dossier=V3_DOSSIER_AKTIONEN.has(a.type);
+    const ziel=()=>a.type==='DOSSIER_ANGELEGT'||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
     const aktuell=()=>{
       const live=bildSchreibPaar();
       return freigabe()&&revision===BILD_UI_REVISION&&ziel()&&live.zustand===vor.zustand&&live.profil===vor.profil;
     };
     if(!aktuell())return {ok:false,grund:'Bildziel nicht freigegeben'};
-    const plan=bildAktionsplanV3(vor,a);
+    const plan=dossier?dossierAktionsplanV3(vor,a):bildAktionsplanV3(vor,a);
     if(!plan.ok||plan.status==='unveraendert')return plan;
     if(!BILD_SCHREIBER){
       const w=await PROFIL_BILD_SCHREIBEN.erstellen(localStorage,indexedDB,{vor,freigabe,validieren:bildSchreibValidieren});
@@ -3441,6 +3492,17 @@ async function bildAktionV3(action){
       const st=JSON.parse(neu.zustand),pr=JSON.parse(neu.profil);
       // Preserve unrelated live aliases and only publish planned fields.
       PROFIL.bilder=pr.bilder;PROFIL.galerie=pr.galerie;
+      if(dossier){
+        STATE.dossiers.eigene=st.dossiers.eigene;STATE.dossiers.eigeneKanten=st.dossiers.eigeneKanten;
+        STATE.dossiers.entitaeten=st.dossiers.entitaeten;STATE.dossiers.auswahl=st.dossiers.auswahl;
+        STATE.seq.eigen=st.seq.eigen;
+        PROFIL.koord=pr.koord;PROFIL.seq=pr.seq;
+        // Only case dossier bindings change; preserve unrelated aliases.
+        for(const f of PROFIL.recherche.faelle){
+          const n=pr.recherche.faelle.find(x=>x.id===f.id);
+          if(n&&JSON.stringify(f.dossiers)!==JSON.stringify(n.dossiers))f.dossiers=n.dossiers;
+        }
+      }
       STATE.seq.log=st.seq.log;STATE.log=st.log;profilSpiegeln(STATE,PROFIL);
       const live=bildSchreibPaar();
       if(live.zustand!==neu.zustand||live.profil!==neu.profil)return false;
@@ -3456,7 +3518,7 @@ async function bildAktionV3(action){
     bildUiWiderrufen();
     if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
     if(freigabe())render();
-    return result;
+    return {...result,...(dossier?{id:plan.id}:{})};
   }catch(e){bildSchreibWiderrufen();return k5Schreibfehler('Bildschreibausgang nicht bestätigt',true);}
   finally{BILD_SCHREIB_AKTIV=false;}
 }
@@ -3522,7 +3584,7 @@ function k5Reset(){
 }
 function dispatch(action, opt) {
   if(PROFIL.v===3){
-    if(PROFIL_BILD_AKTION.TYPEN.includes(action?.type))return bildAktionV3(action);
+    if(PROFIL_BILD_AKTION.TYPEN.includes(action?.type)||V3_DOSSIER_AKTIONEN.has(action?.type))return bildAktionV3(action);
     return {ok:false,grund:'Produktive v3-Aktionsgrenze noch nicht freigegeben'};
   }
   // An ordinary action must not mutate live state while its writes are
@@ -3889,8 +3951,9 @@ function neuesDossier() {
         h('div', { style: 'padding-top:6px' }, h('button', { type: 'button', id: 'nd-entf', disabled: true, onclick: function () { bild = null; $('nd-bild').value = ''; zeigen(); } }, 'Foto entfernen')),
         h('p', { class: 'note', style: 'margin:6px 0 0' }, 'Optional. Wird auf 4:5 zugeschnitten und nur lokal im Zustand gespeichert.')))));
   bestaetigen('Neues Dossier anlegen', form, 'Dossier anlegen', function () {
-    dispatch({ type: 'DOSSIER_ANGELEGT', typ: $('nd-typ').value, name: $('nd-name').value, land: $('nd-land').value, aliase: $('nd-alias').value,
+    const r=dispatch({ type: 'DOSSIER_ANGELEGT', typ: $('nd-typ').value, name: $('nd-name').value, land: $('nd-land').value, aliase: $('nd-alias').value,
                rolle: $('nd-rolle').value, eckdaten: $('nd-eck').value, bild: bild, koord: $('nd-koord').value });
+    if(PROFIL.v===3)Promise.resolve(r).then(x=>{if(!x?.ok)meldung(x?.grund||'Dossier nicht angelegt');});
   }, { pruefer: function () { return $('nd-name').value.trim().length > 0; }, klartext: 'Neues Dossier anlegen?' });
 }
 function eigenesPanel(e) {
@@ -3922,7 +3985,7 @@ function eigenesPanel(e) {
       } }, 'Verbindung anlegen')),
     e.eigen ? h('div', { class: 'row top' }, h('button', { type: 'button', id: 'btn-dx', onclick: function () {
       bestaetigen('Eigenes Dossier löschen', e.id + ' ' + e.name + ' wird mit allen Notizen und Verbindungen entfernt. Die Löschung wird protokolliert.', 'Dossier löschen',
-        function () { dispatch({ type: 'DOSSIER_GELOESCHT', id: e.id }); }, { pflicht: e.id + ' endgültig löschen.' });
+        function () { const r=dispatch({ type: 'DOSSIER_GELOESCHT', id: e.id });if(PROFIL.v===3)Promise.resolve(r).then(x=>{if(!x?.ok)meldung(x?.grund||'Dossier nicht gelöscht');}); }, { pflicht: e.id + ' endgültig löschen.' });
     } }, 'Dossier löschen')) : null
   ];
 }

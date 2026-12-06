@@ -281,3 +281,16 @@ S2b-3b auf `e200d62`: [Standard 47678402986](https://github.com/hinokop/ShadowTe
 - Noch offen: alle sonstigen v3-Aktionen und direkten Schreibstellen, insbesondere Dossieranlage/-löschung, allgemeine Metadaten, Auth-Protokoll, Reset/Import/Export, vollständige Profilsemantik und dynamische Terminalparität. Die begrenzte Grenze ist absichtlich nicht als vollständig nutzbarer v3-Modus freigegeben.
 
 **Nächstes Gate:** S2b-3d Dossieranlage/-löschung und gemeinsame detached Mutationsgrenze; danach übrige Schreibpfade und S2c. Kein Merge oder physische Löschung.
+
+
+## 21. S2b-3d – Dossieranlage und -löschung
+
+S2b-3c auf `82bbf05`: [Standard 47681097716](https://github.com/hinokop/ShadowTerminal/actions/runs/47681097716) 179/179, [Geospatial 47681097667](https://github.com/hinokop/ShadowTerminal/actions/runs/47681097667) 61/61; tatsächliche Joblogs geprüft.
+
+- Bestehende DOSSIER_ANGELEGT/-GELOESCHT-Kerne auf expliziten Zustand/Profil parametrisiert, gemeinsame Registervergabe mit detached Bestand und Stempel. Legacy-Default bleibt Live-Objekt; v3-Plan konvertiert optionales Lichtbild in Datensatz plus Referenz vor dem Handler, prüft Zielprofil und Zustand und verwendet dieselbe transaktionale Publikationsgrenze wie Bildaktionen. Kein Live-Schreibzugriff vor Commit.
+- Dossierlöschung entfernt eigene Entität, eigene Kanten, Bilder-/Galerie-/Koordinatenbindungen und Fall-Dossier-Zuordnungen wie zuvor; gesperrte v3-Dossiers nicht löschbar. Physische Bilddaten bleiben erhalten. Bestehende sonstige Verweise (z.B. Pin/Zone) werden nicht eigenmächtig gelöscht oder umgehängt.
+- Bewusste v3-Erweiterung: profilinterne `seq.dossierP/O/L` als Höchststand neuer/verlorener Kennungen; zusätzliche Reservierung vorhandener strukturierter Kennungen aus Zustand/Profil (exakte Schlüssel und Stringwerte). Neue Dossiers dürfen nicht unbemerkt frühere Kennungen übernehmen und dadurch alte Referenzen reaktivieren. Grenze <9000; Altbestand ohne erhaltene Kennung oder nur eingebettete Freitextreferenz ist dadurch nicht vollständig abgedeckt. Export/Import muss diese Sequenzwerte erhalten bzw. zusammenführen (S2c). v1/v2-Kennungsvergabe bleibt unverändert.
+- Echter file://-Browserfall in beiden Auswahlen mit testseitig installiertem v3-Paar, realer IDB/LocalStorage, Dossieranlage mit Bild/Register/Koordinate, Galerie, ungültigem Bild, simuliertem Quotenfehler bei Löschung, unverändertem Paar nach Rücknahme, Löschung der Bindungen, erhaltenen Payloads, Kennungsreserve und verweigerter Standarddossierlöschung. Kein lokaler Lauf.
+- Produktiver v3-Start weiterhin geschlossen. Allgemeine Aktionen, direkte Schreibstellen, vollständige Profilsemantik, Referenzbereinigung und Terminalparität bleiben offen. Keine automatische physische Löschung, keine Migration, kein Merge.
+
+**Nächstes Gate:** S2b-4 Bestandsaufnahme und Umstellung der übrigen v3-Mutationen auf die gemeinsame Grenze, einschließlich Auth-/Navigationszustand, Karten-/Metadaten und direkten Speicherzugriffen; danach S2c portable Formate.
