@@ -3427,7 +3427,7 @@ function bildAktionsplanV3(vor,action,zeit=nowIso()){
       return e&&!dossierGesperrt(e)&&dossierRechercheBestand().some(x=>x.id===id)?{id:e.id,name:e.name}:null;
     },
     protokoll:k5ProtokollEintrag,spiegeln:profilSpiegeln,
-    validieren:(st,pr)=>isValidState(st)&&pr.v===3&&pr.idv===2&&Array.isArray(pr.eigene)&&Array.isArray(pr.eigeneKanten)
+    validieren:bildSchreibValidieren
   });
 }
 const V3_DOSSIER_AKTIONEN=new Set(['DOSSIER_ANGELEGT','DOSSIER_GELOESCHT']);
@@ -4869,8 +4869,9 @@ function profilPanel() {
       h('label', { for: 'file-profil' }, 'Profil laden'),
       h('input', { type: 'file', id: 'file-profil', accept: 'application/json,.json', onchange: function (ev) { const fl = ev.target.files && ev.target.files[0]; ev.target.value = ''; if (fl) profilImportieren(fl); } }),
       h('button', { type: 'button', id: 'btn-profil-leer', onclick: function () {
+        if(PROFIL.v===3){meldung('Profil leeren für Format 3 noch nicht freigegeben.');return;}
         bestaetigen('Profil leeren', 'Alle eigenen Dossiers, Verbindungen, Bilder, Aufnahmen und Kartenpositionen sowie die Notizen und Operativen Einschränkungen werden endgültig entfernt. Der Vorgang wird protokolliert.', 'Profil leeren',
-          function () { dispatch({ type: 'PROFIL_LEEREN' }); }, { pflicht: 'Das gesamte Profil endgültig leeren.' });
+          function () { const r=dispatch({ type: 'PROFIL_LEEREN' });if(r?.ok===false)meldung(r.grund||'Profil nicht geleert.'); }, { pflicht: 'Das gesamte Profil endgültig leeren.' });
       } }, 'Profil leeren')));
 }
 function profilExportieren() {
@@ -4886,9 +4887,11 @@ function profilExportieren() {
   } catch (e) { meldung('Export nicht möglich: ' + e.message); }
 }
 function profilImportieren(file) {
+  if(PROFIL.v===3){meldung('Profilimport für Format 3 noch nicht freigegeben.');return;}
   const r = new FileReader();
   r.onerror = function () { meldung('Profil nicht lesbar.'); };
   r.onload = async function () {
+    if(PROFIL.v===3){meldung('Profilimport für Format 3 noch nicht freigegeben.');return;}
     let o = null;
     try { o = JSON.parse(String(r.result)); } catch (e) { /* ungültig */ }
     if (!o || ![1,2].includes(o.v)) { meldung('Profil abgelehnt: kein gültiges Profil.'); return; }
@@ -5099,9 +5102,11 @@ function exportState() {
 }
 
 function importFile(file) {
+  if(PROFIL.v===3){meldung('Zustandsimport für Format 3 noch nicht freigegeben.');return;}
   const reader = new FileReader();
   reader.onerror = function () { dispatch({ type: 'IMPORT_ABGELEHNT', datei: file.name, grund: 'Datei nicht lesbar' }); meldung('Import abgelehnt: Datei nicht lesbar.'); };
   reader.onload = function () {
+    if(PROFIL.v===3){meldung('Zustandsimport für Format 3 noch nicht freigegeben.');return;}
     let obj = null, grund = '';
     try { obj = migrate(JSON.parse(String(reader.result))); } catch (e) { grund = 'kein gültiges JSON'; }
     if (!grund && !isValidState(obj)) grund = 'entspricht nicht dem Zustandsformat Version ' + STATE_VERSION;
@@ -5113,7 +5118,7 @@ function importFile(file) {
     bestaetigen('Zustand importieren',
       'Der aktuelle Zustand wird durch den Inhalt von "' + file.name + '" ersetzt (Stand T0 ' + fmtZ(obj.t0) + ', ' + obj.log.length + ' Protokolleinträge).',
       'Importieren',
-      function () { const r=dispatch({ type: 'IMPORT', state: obj, datei: file.name }); if(r?.ok!==false)meldung('Import übernommen: ' + file.name); });
+      function () { const r=dispatch({ type: 'IMPORT', state: obj, datei: file.name }); if(r?.ok!==false)meldung('Import übernommen: ' + file.name);else meldung(r.grund||'Import nicht bestätigt.'); });
   };
   reader.readAsText(file);
 }
@@ -5858,10 +5863,11 @@ function init() {
     ev.target.value = '';
   });
   $('btn-reset').addEventListener('click', function () {
+    if(PROFIL.v===3){meldung('Zustand zurücksetzen für Format 3 noch nicht freigegeben.');return;}
     bestaetigen('Zustand zurücksetzen',
       'Der Ausgangszustand wird hergestellt. Das Protokoll dieser Sitzung geht verloren. Im Profil erhalten bleiben: eigene Dossiers, Notizen und Sichtungen an Dossiers, Bilder, Aufnahmen, Kartenpositionen sowie die Notizen und Operativen Einschränkungen. Ein vorheriger Export wird empfohlen.',
       'Zurücksetzen',
-      function () { dispatch({ type: 'RESET' }); });
+      function () { const r=dispatch({ type: 'RESET' });if(r?.ok===false)meldung(r.grund||'Zustand nicht zurückgesetzt.'); });
   });
   window.addEventListener('pagehide', function(){if(PROFIL.v!==3)autosaveAlle();});
   // Asynchronous IDB/paired commits cannot be guaranteed during pagehide.

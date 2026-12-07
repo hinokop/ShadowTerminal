@@ -511,3 +511,30 @@ Der auf `069e0cc` dokumentierte Reviewbefund wird behoben: Nach exakt bestätigt
 - Dateiauswahl und Entfernen unter v3 wieder angebunden, Anzeige nach Commit; Download liest aktuelle Bindung neu und prüft Sitzung/Origin/Hash nach asynchronem Lesen. Legacy-Fallback ohne historischen Hash bleibt als solcher erhalten; keine nachträgliche Echtheitsbehauptung. Bereits heruntergeladene Dateien nicht widerrufbar.
 - Neue file://-Regression: Legacy-Lesen, Direktdispatch/ungültiger Slot, Staging/Hash, Quotenrücknahme, Ersatz mit erhaltenem Vorgänger, beschädigter Blob ohne Fallback, Widerruf, Tombstone/idempotente Entfernung und tatsächlicher Dateiauswahldialog über Playwright. Syntax vor Commit kompiliert. Neue Auswahl 194 (Geo 76, Rest 118). Kein lokaler Browserlauf.
 - S2c muss portable Export-/Import-, Sicherungs-/Wiederherstellungs- und produktiven Startvertrag einschließlich separater RIDB-Daten und Tombstones definieren; frühe Recovery prüft bisher primär Bild-/Geometrievertrag, kein vollständiger Datei-Bestandsvalidator. Keine physische Bereinigung, keine Migration, kein Merge. Bei Grün S2b-Abschlussinventur mit verbleibenden Verbrauchern und Übergabe an S2c.
+
+
+## 37. S2b-Abschlussinventur und Übergabe an S2c
+
+[CI 47916191922](https://github.com/hinokop/ShadowTerminal/actions/runs/47916191922) auf `aebf16d`: 194/194 (Geo 76, Rest 118), Syntax/Python/Partition und Abschlussgate bestätigt, Identitätsanlagen-Regression grün. Quellsichtung auf diesem Head: index.html, profil-modul.js, karte-modul.js, recherche-modul.js, akten-modul.js, fall-modul.js, arbeitsstand-modul.js, terminal-intel.js, terminal-exporte.js, terminal-dateibefehle.js, shadow-start.js, profil-bild-start.js und zugehörige ausgewählte Regressionen. Ergänzt die Inventur §33.1; kein vollständiger dynamischer Aufrufgraph oder unabhängiges Abschlussreview.
+
+| Bereich | Befund / Übergabestatus |
+|---|---|
+| Haupt-/Identitätsbilder, Galerie, SVG/Map, Dossiers | Referenzauflösung an Ansichtsgrenzen; bestätigte Bild-/Dossieraktionen, Schutz- und Revisionsprüfungen in S2b vorhanden. Kein Vollhydrieren. |
+| Geometrie, Pins, Sichtungen, Verbindungen, Notizen | Detached Metadatenplan, Primärpaar und Protokoll; v3-Regressionen vorhanden. |
+| Arbeitsprofil, Arbeitsstand, Fälle, Briefing, Recherche, Eingang | Normale Anwendungsoperationen angebunden; eigene RIDB-/Eingangsgrenzen erhalten, keine vorgezogene physische Dateibereinigung. |
+| Identitätsanlagen | Aktive Slots mit versionierten Dateireferenzen und expliziten Tombstones; Altdateien und Vorgänger erhalten. |
+| Auth/Lifecycle | Separater dauerhafter Ereignis-Zwischenspeicher mit Quittung im Primärstand; Sperrung sofortig. Ausstehende Textentwürfe weiterhin RAM; vor Start-/Datenwechselvertrag kein Anspruch auf vollständige Neustartparität. |
+| Terminal /intel/images | Asynchroner Metadatenleser mit widerrufbaren Abhängigkeiten; synchroner Zugriff und Versand ausdrücklich verweigert, Dateigröße in ls -l unbekannt. Kein behaupteter vollständiger Shell-/Versandvertrag; S2c klärt stabile Exportprovenienz. |
+| Export/Import, Reset, Profil leeren, Fallpakete | Weiterhin nicht freigegeben; keine produktive v3-Umschaltung. |
+| Altformate und separate Bestände | v1/v2-Pfade bleiben; AUTH_KEY, VFS, Dokument-IDB, Recherche-IDB, Exportarchiv, Kartenwahl/-cache und weitere Nebenbestände haben eigene Verträge. Vollständiges Backup darf ihren Umfang nicht stillschweigend behaupten. |
+
+**Abschlusskorrekturen:** Bildplaner auf denselben Live-Strukturvalidator wie Metadaten-/Zustands-/Dossierplaner umgestellt (einschließlich Identitätsanlagen). Noch nicht freigegebene Profil-/Zustandsimporte melden die Grenze bereits vor FileReader, erneut bei verspätetem Callback; Reset und Profil-leeren vor Bestätigungsdialog verweigert, verspätete Ablehnung mit Meldung. Direkter Dispatch bleibt geschlossen. Bestehende Modulregression erweitert um unverändertes Rohpaar bei abgewiesenen Datenwechseln, explizite Importmeldungen und Abweisung eines ungültigen Anlagenprofils durch den Bildplaner. Kein neuer Test entfernt oder hinzugefügt. Syntax vor Commit kompiliert.
+
+**S2c-Reihenfolge (Arbeitsauftrag, kein Produktionsrelease):**
+1. S2c-0: vollständiger Datenwechsel-/Austauschvertrag, getrennte Reichweite von portablem Profilexport und Sicherung, Referenzinventar und Entscheidung für eingebettete Bilder vs. nicht verlustfrei v2-darstellbare Dateibindungen. Keine bloßen lokalen Referenzen als selbstenthaltende Datei.
+2. S2c-1: isolierter Exportplan mit exaktem Payloadreadback, stabilem Snapshot und klarer Scope-Angabe; Legacy v1/v2 bleiben lesbar. Verlustfreie portable Ausgabe bzw. explizite Ablehnung unvollständiger Bestände.
+3. S2c-2: Importplan, Identitäts-/Galerie-/Dossier-ID-Remapping, Wiederholungsimport, Referenzprüfung und Staging; Fehler-/Quotenmatrix.
+4. S2c-3: Reset/Profil-leeren und Start-/Recovery-Vertrag einschließlich Auth-Nachweis/Queue, RIDB-Bestand, Nebenbeständen und widerrufenen Sitzungen. Explizite Migration und produktive Umschaltung erst bei vollständigem Vertrag und bestätigten Tests.
+5. S2c-4: echte Browser-Neustart-/Roundtrip-/Datenwechselregressionen, Vergleichsmessungen und Übergabe S3 (V5). S4: unabhängiges Gesamt-review und Windows-Abnahme.
+
+S2b-Arbeitspaket kann nach grünem Abschlussgate beendet werden; verbleibende Punkte sind keine Freigabe der Produktivmigration. Kein lokaler Browserlauf, keine Löschung, keine Migration, kein Merge.
