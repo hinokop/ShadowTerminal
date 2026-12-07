@@ -40,17 +40,17 @@ const {APP_STANDARD}=require('./_pfad');
    const beforeSave=snapshot(),rawSet=Storage.prototype.setItem;let fail=true;
    Storage.prototype.setItem=function(k,v){if(fail&&k===PROFIL_KEY){fail=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
    let quota;try{quota=await asSpeichern();}finally{Storage.prototype.setItem=rawSet;}
-   const saveRollback=!quota.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeSave);
+   const saveRollback=!fail&&!quota.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeSave);
    const saved=await asSpeichern(),stand=JSON.stringify(PROFIL.arbeitsstand);
    const savedOk=saved.ok&&exact()&&PROFIL.arbeitsstand.dossier===dos&&PROFIL.arbeitsstand.karte.auswahl===pin.id;
    await call({type:'NAVIGATION',modul:'akten'});
    Object.assign(VIEW.karte,{lat:40,lon:5,zoom:6,auswahl:null});
    const beforeRestore=snapshot();fail=true;
-   Storage.prototype.setItem=function(k,v){if(fail&&k===PROFIL_KEY){fail=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
+   Storage.prototype.setItem=function(k,v){if(fail&&k===STORAGE_KEY){fail=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
    let restore;try{restore=await asWiederherstellen();}finally{Storage.prototype.setItem=rawSet;}
-   const restoreRollback=!restore.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeRestore)&&VIEW.karte.zoom===6;
+   const restoreRollback=!fail&&!restore.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeRestore)&&VIEW.karte.zoom===6;
    const loaded=await asWiederherstellen();
-   const restored=loaded.ok&&exact()&&STATE.ui.modul==='dossier'&&VIEW.karte.zoom===11&&JSON.stringify(PROFIL.arbeitsstand)===stand;
+   const restored=loaded.ok&&exact()&&snapshot().profil===beforeRestore.profil&&STATE.ui.modul==='dossier'&&VIEW.karte.zoom===11&&JSON.stringify(PROFIL.arbeitsstand)===stand;
    await call({type:'PIN_ENTFERNT',id:pin.id});
    await call({type:'DOSSIER_SPERREN',id:dos});
    const skipped=await asWiederherstellen();
@@ -61,11 +61,11 @@ const {APP_STANDARD}=require('./_pfad');
    const blocked=!(await authNachfuehrenV3()).ok&&AUTH_PENDING.length===2&&JSON.stringify(snapshot())===JSON.stringify(beforeAuth);
    document.body.classList.remove('locked');
    const authBefore=snapshot();fail=true;
-   Storage.prototype.setItem=function(k,v){if(fail&&k===PROFIL_KEY){fail=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
+   Storage.prototype.setItem=function(k,v){if(fail&&k===STORAGE_KEY){fail=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
    let authQuota;try{authQuota=await authNachfuehrenV3();}finally{Storage.prototype.setItem=rawSet;}
-   const authRollback=!authQuota.ok&&AUTH_PENDING.length===2&&exact()&&JSON.stringify(snapshot())===JSON.stringify(authBefore);
+   const authRollback=!fail&&!authQuota.ok&&AUTH_PENDING.length===2&&exact()&&JSON.stringify(snapshot())===JSON.stringify(authBefore);
    const log=await authNachfuehrenV3(),again=await authNachfuehrenV3();
-   const authOk=log.ok&&!again.ok&&AUTH_PENDING.length===0&&exact()&&STATE.log.filter(x=>x.detail==='Fixture'&&x.aktion==='Sitzung gesperrt').length===1;
+   const authOk=log.ok&&!again.ok&&AUTH_PENDING.length===0&&exact()&&snapshot().profil===authBefore.profil&&STATE.log.filter(x=>x.detail==='Fixture'&&x.aktion==='Sitzung gesperrt').length===1&&STATE.log.filter(x=>x.detail==='Fixture'&&x.aktion==='Authentifizierung fehlgeschlagen').length===1;
    return {saveRollback,savedOk,restoreRollback,restored,skips,blocked,authRollback,authOk,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
   });
   assert.deepEqual(result,{saveRollback:true,savedOk:true,restoreRollback:true,restored:true,skips:true,blocked:true,authRollback:true,authOk:true,bindings:true});
