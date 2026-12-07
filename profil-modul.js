@@ -4943,21 +4943,92 @@ new MutationObserver(function () {
 }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
 function identitaetDateiSchluessel(id, nr) { return 'identitaet:' + id + ':' + nr; }
+// v3: absent binding means the legacy immutable fallback remains visible;
+// false is an explicit removal. Never fall back on a damaged new binding.
+function identitaetAnlageZielV3(d){
+  return !!d&&typeof d.id==='string'&&typeof d.nr==='string'&&Object.hasOwn(ARBEITS_IDENTITAETEN,d.id)&&ARBEITS_IDENTITAETEN[d.id].anlagen.some(a=>a[0]===d.nr);
+}
+function identitaetAnlageRefV3(f){
+  return !!f&&typeof f==='object'&&!Array.isArray(f)&&Object.keys(f).length===5&&
+    ['anhang','dateiname','groesse','typ','hash'].every(k=>Object.hasOwn(f,k))&&
+    typeof f.anhang==='string'&&/^ANH-ID-[a-f0-9]{32}$/.test(f.anhang)&&typeof f.dateiname==='string'&&f.dateiname.length<=1024&&
+    Number.isSafeInteger(f.groesse)&&f.groesse>=0&&f.groesse<=RCH_MAX&&typeof f.typ==='string'&&f.typ.length<=1024&&
+    typeof f.hash==='string'&&/^[a-f0-9]{64}$/.test(f.hash);
+}
+function identitaetAnlagenGueltigV3(pr){
+  if(!Object.hasOwn(pr,'identitaetAnlagen'))return true;
+  const m=pr.identitaetAnlagen;
+  if(!m||typeof m!=='object'||Array.isArray(m))return false;
+  const keys=new Set(Object.entries(ARBEITS_IDENTITAETEN).flatMap(([id,x])=>x.anlagen.map(d=>identitaetDateiSchluessel(id,d[0])))),refs=new Set();
+  for(const [k,f] of Object.entries(m)){
+    if(!keys.has(k))return false;
+    if(f===false)continue;
+    if(!identitaetAnlageRefV3(f)||refs.has(f.anhang))return false;
+    refs.add(f.anhang);
+  }
+  return true;
+}
+async function identitaetAnlageVorbereitenV3(a,action,gate){
+  const d=a.modulDaten;
+  if(!identitaetAnlageZielV3(d)||!identitaetAnlagenGueltigV3(PROFIL)||gate()!==true)throw Error('Anlagenziel ungültig');
+  if(d.op==='entfernen'&&action.dateiBlob==null){d.ref=false;return;}
+  if(d.op!=='setzen'||!(action.dateiBlob instanceof File)||action.dateiBlob.name.length>1024||rchDateiTyp(action.dateiBlob).length>1024)throw Error('Datei fehlt oder ungültig');
+  d.ref=await rchDateiStagingV3(action.dateiBlob,gate,'ANH-ID-');
+  if(!identitaetAnlageRefV3(d.ref)||gate()!==true)throw Error('Anlagenversion nicht bestätigt');
+}
+function identitaetAnlagenPlanV3(pr,a){
+  const d=a.modulDaten;
+  if(!identitaetAnlageZielV3(d)||!identitaetAnlagenGueltigV3(pr)||
+     !(d.op==='entfernen'&&d.ref===false||d.op==='setzen'&&identitaetAnlageRefV3(d.ref)))return null;
+  const k=identitaetDateiSchluessel(d.id,d.nr);
+  if(d.ref===false&&pr.identitaetAnlagen?.[k]===false)return {unveraendert:true};
+  if(!pr.identitaetAnlagen)pr.identitaetAnlagen={};
+  pr.identitaetAnlagen[k]=d.ref;
+  if(!identitaetAnlagenGueltigV3(pr))return null;
+  return {modul:'Profil',aktion:d.ref===false?'Identitätsanlage entfernt':'Identitätsanlage gespeichert',detail:d.nr,objekt:d.nr};
+}
+function identitaetAnlageAktionV3(id,nr,op,datei,gate){
+  if(typeof gate!=='function'||!gate())return Promise.resolve({ok:false,grund:'Anlagenauftrag nicht freigegeben'});
+  return bildAktionV3({type:'V3_IDENTITAET_ANLAGE',modulDaten:{id,nr,op},dateiBlob:datei},gate);
+}
+async function identitaetDateiLesenV3(id,nr,gate){
+  const aktuell=()=>gate()===true&&bildSchreibRohGleich(bildSchreibPaar());
+  if(!identitaetAnlageZielV3({id,nr})||!identitaetAnlagenGueltigV3(PROFIL)||!aktuell())throw Error('Anlage nicht freigegeben');
+  const key=identitaetDateiSchluessel(id,nr),m=PROFIL.identitaetAnlagen;
+  if(m&&Object.hasOwn(m,key)){
+    const f=m[key];if(f===false)return null;
+    const x=await rchDateiPruefenV3(f,aktuell);
+    if(!(x.blob instanceof File)||x.blob.name!==f.dateiname||!aktuell())throw Error('Anlagendatei nicht bestätigt');
+    return x.blob;
+  }
+  const b=await RIDB.get(key);
+  if(!aktuell()||(b!=null&&!(b instanceof Blob)))throw Error('Altanlage nicht bestätigt');
+  return b||null;
+}
 function identitaetDateiZeile(id, d) {
   const nr = d[0], key = identitaetDateiSchluessel(id, nr);
   const name = h('span', { class: 'dim', 'aria-live': 'polite' }, 'Wird geladen …');
   let datei;
-  const v3=PROFIL.v===3,freigabe=v3?rchKontextV3():()=>true;
-  const laden = h('button', { type: 'button', hidden: true, onclick: function () {
-    if (!datei||!freigabe()||!name.isConnected) return;
-    const url = URL.createObjectURL(datei);
-    const a = h('a', { href: url, download: datei.name || nr });
+  const v3=PROFIL.v===3;
+  const kontext=()=>{const aktuell=rchKontextV3();return ()=>name.isConnected&&aktuell();};
+  const laden = h('button', { type: 'button', hidden: true, onclick: async function () {
+    let f=datei;
+    if(v3){
+      const gate=kontext();
+      try{f=await identitaetDateiLesenV3(id,nr,gate);if(!gate())return;}
+      catch(e){if(name.isConnected)meldung('Anlage nicht lesbar: '+(e.message||''));return;}
+    }
+    if (!f||!name.isConnected) return;
+    const url = URL.createObjectURL(f);
+    const a = h('a', { href: url, download: f.name || nr });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
   } }, 'Herunterladen');
   const entfernen = h('button', { type: 'button', hidden: true, class: 'link', onclick: function () {
-    bestaetigen('Anlage entfernen', 'Die lokale Datei zu ' + nr + ' wird entfernt.', 'Entfernen', function () {
-      aendern(function () { return RIDB.del(key).then(function () { anzeigen(null); }); });
+    const gate=v3?kontext():()=>true;
+    bestaetigen('Anlage entfernen', v3?'Die aktive Zuordnung zu '+nr+' wird entfernt. Der bisherige Dateibestand bleibt für die Sicherungsprüfung erhalten.':'Die lokale Datei zu '+nr+' wird entfernt.', 'Entfernen', function () {
+      if(v3)aendernV3('entfernen',null,gate);
+      else aendern(function () { return RIDB.del(key).then(function () { anzeigen(null); }); });
     });
   } }, 'Entfernen');
   const input = h('input', { type: 'file', hidden: true, id: 'id-datei-' + nr, onchange: function () {
@@ -4965,22 +5036,37 @@ function identitaetDateiZeile(id, d) {
     input.value = '';
     if (!f) return;
     if (f.size > 20 * 1024 * 1024) { meldung('Die Anlage darf höchstens 20 MB groß sein.'); return; }
-    aendern(function () { return RIDB.put(key, f).then(function () { anzeigen(f); }); });
+    if(v3)aendernV3('setzen',f,kontext());
+    else aendern(function () { return RIDB.put(key, f).then(function () { anzeigen(f); }); });
   } });
   const nrKnopf = h('button', { type: 'button', id: 'id-nr-' + nr, class: 'link mono', disabled: true,
     title: 'Datei für ' + nr + ' auswählen oder ersetzen', onclick: function () { input.click(); } }, nr);
   function anzeigen(f) {
     datei = f || null;
     name.textContent = datei ? (datei.name || 'Datei vorhanden') : 'Keine Datei';
-    laden.hidden = !datei;entfernen.hidden = !datei||v3;
+    laden.hidden = entfernen.hidden = !datei;
   }
   function aendern(fn) {
-    if(PROFIL.v===3){meldung('Anlagenänderung für Format 3 noch nicht freigegeben.');return;}
+    if(PROFIL.v===3)return;
     nrKnopf.disabled = entfernen.disabled = true;
     fn().catch(function () { meldung('Anlage konnte nicht geändert werden.'); })
       .finally(function () { nrKnopf.disabled = entfernen.disabled = false; });
   }
-  RIDB.get(key).then(function (f) { if(!freigabe()||v3&&!name.isConnected)return;anzeigen(f); nrKnopf.disabled = v3; })
+  async function aendernV3(op,f,gate){
+    nrKnopf.disabled=entfernen.disabled=laden.disabled=true;
+    try{
+      const r=await identitaetAnlageAktionV3(id,nr,op,f,gate);
+      if(!r?.ok)meldung(r?.grund||'Anlage konnte nicht bestätigt werden.');
+      // The confirmed transaction renders the new row. Do not publish into
+      // the detached old row after a successful commit.
+    }finally{if(name.isConnected){nrKnopf.disabled=entfernen.disabled=laden.disabled=false;}}
+  }
+  if(v3)queueMicrotask(async()=>{
+    const gate=kontext();
+    try{const f=await identitaetDateiLesenV3(id,nr,gate);if(!gate())return;anzeigen(f);nrKnopf.disabled=false;}
+    catch(e){if(gate())name.textContent='Lokale Anlage nicht bestätigt';}
+  });
+  else RIDB.get(key).then(function (f) { anzeigen(f); nrKnopf.disabled = false; })
     .catch(function () { name.textContent = 'Lokaler Dateispeicher nicht verfügbar'; });
   return [td('nw', [nrKnopf, input]), d[1], td('txt', name), h('div', { class: 'profil-datei-aktionen' }, laden, entfernen)];
 }
