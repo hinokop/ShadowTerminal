@@ -4947,8 +4947,9 @@ function identitaetDateiZeile(id, d) {
   const nr = d[0], key = identitaetDateiSchluessel(id, nr);
   const name = h('span', { class: 'dim', 'aria-live': 'polite' }, 'Wird geladen …');
   let datei;
+  const v3=PROFIL.v===3,freigabe=v3?rchKontextV3():()=>true;
   const laden = h('button', { type: 'button', hidden: true, onclick: function () {
-    if (!datei) return;
+    if (!datei||!freigabe()||!name.isConnected) return;
     const url = URL.createObjectURL(datei);
     const a = h('a', { href: url, download: datei.name || nr });
     document.body.appendChild(a); a.click(); a.remove();
@@ -4971,14 +4972,15 @@ function identitaetDateiZeile(id, d) {
   function anzeigen(f) {
     datei = f || null;
     name.textContent = datei ? (datei.name || 'Datei vorhanden') : 'Keine Datei';
-    laden.hidden = entfernen.hidden = !datei;
+    laden.hidden = !datei;entfernen.hidden = !datei||v3;
   }
   function aendern(fn) {
+    if(PROFIL.v===3){meldung('Anlagenänderung für Format 3 noch nicht freigegeben.');return;}
     nrKnopf.disabled = entfernen.disabled = true;
     fn().catch(function () { meldung('Anlage konnte nicht geändert werden.'); })
       .finally(function () { nrKnopf.disabled = entfernen.disabled = false; });
   }
-  RIDB.get(key).then(function (f) { anzeigen(f); nrKnopf.disabled = false; })
+  RIDB.get(key).then(function (f) { if(!freigabe()||v3&&!name.isConnected)return;anzeigen(f); nrKnopf.disabled = v3; })
     .catch(function () { name.textContent = 'Lokaler Dateispeicher nicht verfügbar'; });
   return [td('nw', [nrKnopf, input]), d[1], td('txt', name), h('div', { class: 'profil-datei-aktionen' }, laden, entfernen)];
 }

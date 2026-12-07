@@ -3430,7 +3430,7 @@ function bildAktionsplanV3(vor,action,zeit=nowIso()){
   });
 }
 const V3_DOSSIER_AKTIONEN=new Set(['DOSSIER_ANGELEGT','DOSSIER_GELOESCHT']);
-const V3_ZUSTAND_AKTIONEN=new Set(['NAVIGATION','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT']);
+const V3_ZUSTAND_AKTIONEN=new Set(['V3_DOKFRISTEN','NAVIGATION','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT','ARBEITSSTAND_GESPEICHERT','ARBEITSSTAND_WIEDERHERGESTELLT']);
 const V3_PIN_AKTIONEN=new Set(['PIN_ANGELEGT','PIN_GEAENDERT','PIN_ENTFERNT']);
 const V3_SICHTUNG_AKTIONEN=new Set(['SICHTUNG_HINZU','SICHTUNG_BEWERTET','SICHTUNG_ENTFERNT','SICHTUNG_KENNUNG']);
 const V3_NOTIZ_AKTIONEN=new Set(['DOSSIER_NOTIZ','DOSSIER_NOTIZ_GELOESCHT']);
@@ -3489,14 +3489,16 @@ function zustandAktionsplanV3(vor,a,zeit=nowIso()){
     if(a.type==='AUTH_EREIGNIS'&&(!Array.isArray(a.liste)||!a.liste.every(e=>e&&e.modul==='System'&&
       typeof e.aktion==='string'&&typeof e.detail==='string'&&typeof e.t==='string'&&Number.isFinite(Date.parse(e.t)))))
       return {ok:false,grund:'Zugangsprotokoll ungültig'};
-    const x=ACTIONS[a.type](a,st,pr,zeit);
+    const stand=a.type.startsWith('ARBEITSSTAND_')?asPlanV3(st,pr,a,zeit):null;
+    if(a.type.startsWith('ARBEITSSTAND_')&&!stand)return {ok:false,grund:'Kein gültiger Arbeitsstand verfügbar'};
+    const x=stand?stand.ereignis:a.type==='V3_DOKFRISTEN'?dokFristenPlanV3(st,pr,zeit):ACTIONS[a.type](a,st,pr,zeit);
     if(!x)return {ok:true,status:'unveraendert'};
     const liste=Array.isArray(x)?x:[x];
     for(const e of liste)k5ProtokollEintrag(st,pr,{...e,t:e.t||zeit},a.type);
     profilSpiegeln(st,pr);
     const nach={zustand:JSON.stringify(st),profil:JSON.stringify(pr)};
     if(!bildSchreibValidieren(st,pr)||!PROFIL_BILD_CODEC.referenzen(nach.profil).ok)return {ok:false,grund:'Zustands-Zielbestand ungültig'};
-    return {ok:true,status:'vorbereitet',nach,datensaetze:[],foto:null,leicht:liste.every(e=>e.leicht)};
+    return {ok:true,status:'vorbereitet',nach,datensaetze:[],foto:null,stand,leicht:liste.every(e=>e.leicht)};
   }catch(e){return {ok:false,grund:'Zustandsaktion konnte nicht vorbereitet werden: '+(e.message||'')};}
 }
 function dossierAktionsplanV3(vor,a,zeit=nowIso()){
@@ -3696,6 +3698,9 @@ async function bildAktionV3(action,nochAktuell=()=>true){
       }
       if(zustand){
         if(a.type==='NAVIGATION')STATE.ui.modul=st.ui.modul;
+        if(a.type==='V3_DOKFRISTEN')PROFIL.dokFristen=pr.dokFristen;
+        if(a.type==='ARBEITSSTAND_GESPEICHERT')PROFIL.arbeitsstand=pr.arbeitsstand;
+        if(a.type==='ARBEITSSTAND_WIEDERHERGESTELLT'){STATE.ui.modul=st.ui.modul;STATE.dossiers.auswahl=st.dossiers.auswahl;}
         if(a.type==='LEGENDE_GEWECHSELT'){PROFIL.identitaet=pr.identitaet;STATE.agent.legende=st.agent.legende;}
         if(a.type==='TEXT_GEAENDERT'){PROFIL.profiltexte=pr.profiltexte;profiltexteSpiegeln(STATE,PROFIL);}
       }
@@ -3722,7 +3727,8 @@ async function bildAktionV3(action,nochAktuell=()=>true){
     }
     // A successful publication invalidates all prior image bindings,
     // but does not discard the verified current writer inventory.
-    if(!zustand||a.type==='NAVIGATION'||a.type==='LEGENDE_GEWECHSELT')bildUiWiderrufen();
+    if(!zustand||a.type==='NAVIGATION'||a.type==='LEGENDE_GEWECHSELT'||a.type==='ARBEITSSTAND_WIEDERHERGESTELLT')bildUiWiderrufen();
+    if(a.type==='ARBEITSSTAND_WIEDERHERGESTELLT'&&freigabe())asPublizierenV3(plan.stand);
     if(zone||pin)VIEW.karte.auswahl=plan.karte.auswahl;
     if((a.type==='V3_FALL_LOESCHEN'||a.type==='RECHERCHE_UNTERLAGE_ENTFERNT')&&typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
     if(bereinigen){
@@ -3999,15 +4005,35 @@ function autosaveAlle() { autosaveFlush('ta-notizen', 'notizen'); autosaveFlush(
 /* =====================================================================
    MODUL 1: AGENTENPROFIL
    ===================================================================== */
+let DOK_V3_GEPLANT=false;
+const DOK_V3_KATALOG=new Map();
+function dokFristenPlanV3(st,pr,zeit){
+  let n=0;
+  if(!pr.dokFristen||typeof pr.dokFristen!=='object'||Array.isArray(pr.dokFristen))return null;
+  for(const [id,d] of DOK_V3_KATALOG){
+    if(Object.hasOwn(pr.dokFristen,id))continue;
+    const alt=st.agent.dokumente[id],g=alt?alt.gueltigBis:(d.gueltigTage==null?null:new Date(Date.parse(zeit)+d.gueltigTage*86400000).toISOString());
+    if(g!=null&&(typeof g!=='string'||!Number.isFinite(Date.parse(g))))continue;
+    Object.defineProperty(pr.dokFristen,id,{value:g??null,writable:true,enumerable:true,configurable:true});n++;
+  }
+  return n?{modul:'Profil',aktion:'Dokumentenfristen initialisiert',detail:n+' Fristen'}:null;
+}
+function dokFristenPlanenV3(d){
+  DOK_V3_KATALOG.set(d.id,{gueltigTage:d.gueltigTage});
+  if(DOK_V3_GEPLANT||!bildSchreibFreigabe()||BILD_SCHREIB_AKTIV)return;
+  DOK_V3_GEPLANT=true;const epoche=BILD_SCHREIB_EPOCHE;
+  queueMicrotask(async()=>{try{if(epoche===BILD_SCHREIB_EPOCHE&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV)await dispatch({type:'V3_DOKFRISTEN'});}finally{DOK_V3_GEPLANT=false;}});
+}
 function dokZeile(d, now) {
   /* Fristen liegen im Profil: sie überstehen Neustart und Zurücksetzen. Erster Wert aus dem Altstand, sonst ab heute gerechnet. */
-  if (!(d.id in PROFIL.dokFristen)) {
+  if(PROFIL.v===3&&!Object.hasOwn(PROFIL.dokFristen,d.id))dokFristenPlanenV3(d);
+  else if (!(d.id in PROFIL.dokFristen)) {
     const alt = STATE.agent.dokumente[d.id];
     PROFIL.dokFristen[d.id] = alt ? alt.gueltigBis : (d.gueltigTage == null ? null : new Date(Date.now() + d.gueltigTage * 86400000).toISOString());
     profilSpeichern();
   }
   const g = PROFIL.dokFristen[d.id];
-  let frist = 'unbefristet', cls = '';
+  let frist = PROFIL.v===3&&!Object.hasOwn(PROFIL.dokFristen,d.id)?'noch nicht bestätigt':'unbefristet', cls = '';
   if (g) {
     const rest = Date.parse(g) - now, tage = Math.ceil(rest / 86400000);
     frist = fmtDatum(g) + ' (' + (rest < 0 ? 'abgelaufen' : tage + (tage === 1 ? ' Tag' : ' Tage')) + ')';
@@ -5123,8 +5149,24 @@ function authSpeichern(o) {
   AUTH_MEM = o;
   try { localStorage.setItem(AUTH_KEY, JSON.stringify(o)); return true; } catch (e) { return false; }
 }
+let AUTH_V3_AKTIV=false;
+async function authNachfuehrenV3(){
+  if(AUTH_V3_AKTIV||BILD_SCHREIB_AKTIV||!AUTH_PENDING.length||!bildSchreibFreigabe())return {ok:false,grund:'Zugangsprotokoll ausstehend'};
+  AUTH_V3_AKTIV=true;
+  const liste=AUTH_PENDING.slice();
+  try{
+    const r=await dispatch({type:'AUTH_EREIGNIS',liste});
+    if(r?.ok)AUTH_PENDING.splice(0,liste.length);
+    else if(r?.gespeichert){ // Commit confirmed but live publication uncertain: do not replay automatically.
+      AUTH_PENDING.splice(0,liste.length);
+      meldung('Zugangsprotokoll gespeichert; Sitzungsübernahme nicht bestätigt.');
+    }
+    return r;
+  }finally{AUTH_V3_AKTIV=false;}
+}
 function authLog(aktion, detail) {
   const e = { modul: 'System', aktion: aktion, detail: detail || '', t: nowIso() };
+  if(PROFIL.v===3){AUTH_PENDING.push(e);return;}
   if (APP_BEREIT) dispatch({ type: 'AUTH_EREIGNIS', liste: [e] }); else AUTH_PENDING.push(e);
 }
 
@@ -5471,9 +5513,12 @@ const Zugang = (function () {
     beendet = true;
     if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
     clearTimeout(seqTimer);
-    autosaveAlle();
+    const v3=PROFIL.v===3;
+    const v3Entwuerfe=v3&&['ta-notizen','ta-einschr'].some(k=>VIEW.draft[k]!==undefined);
+    if(!v3)autosaveAlle();
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
-    dispatch({ type: 'AUTH_EREIGNIS', liste: [{ modul: 'System', aktion: 'Sitzung beendet', detail: 'Abmeldung durch Benutzer', t: nowIso() }] });
+    if(v3)authLog('Sitzung beendet','Abmeldung durch Benutzer');
+    else dispatch({ type: 'AUTH_EREIGNIS', liste: [{ modul: 'System', aktion: 'Sitzung beendet', detail: 'Abmeldung durch Benutzer', t: nowIso() }] });
     document.body.classList.add('locked');
     if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.unmount();
     $('gate-box').hidden = true; $('gate-boot').hidden = true;
@@ -5487,7 +5532,8 @@ const Zugang = (function () {
          bleibt dann offen, damit die Meldung sichtbar ist. */
       const fsFehler = typeof TERMINAL_ZUSTAND !== 'undefined' && TERMINAL_ZUSTAND.abmeldeFehler;
       if (fsFehler) liste.appendChild(h('p', { class: 'warn', id: 'gate-end-fehler', role: 'alert' }, 'Abschluss des Terminal-Heimverzeichnisses fehlgeschlagen (' + fsFehler + '). Die letzten Änderungen liegen nur im Browser.'));
-      else { try { window.close(); } catch (e) { /* nicht erlaubt */ } }
+      if(v3&&(AUTH_PENDING.length||v3Entwuerfe))liste.appendChild(h('p',{class:'warn',id:'gate-end-v3-offen',role:'alert'},'Nicht bestätigte Zugangsereignisse oder Textentwürfe verbleiben nur in dieser Sitzung. Sie werden bei einem Neustart nicht übernommen.'));
+      else if(!fsFehler){ try { window.close(); } catch (e) { /* nicht erlaubt */ } }
       setTimeout(function () {
         const mitBruecke = typeof terminalBrueckenAdresse === 'function' && !!terminalBrueckenAdresse();
         $('gate-reconnect').hidden = mitBruecke;
@@ -5512,7 +5558,7 @@ const Zugang = (function () {
     $('gate-pw').value = ''; $('gate-pw2').value = '';
     letzteAktion = Date.now();
     if (initCb) { const cb = initCb; initCb = null; cb(); }
-    else { if(PROFIL.v===3)renderModule(); if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.mount(); const b = $('btn-lock'); if (b) b.focus(); }
+    else { if(PROFIL.v===3){renderModule();void authNachfuehrenV3();} if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.mount(); const b = $('btn-lock'); if (b) b.focus(); }
   }
 
   function erfolg() {
@@ -5578,7 +5624,7 @@ const Zugang = (function () {
       Leiste.init(x && typeof x.kontext === 'string' ? x.kontext : (x && x.altbestand && typeof x.altbestand.kontext === 'string' ? x.altbestand.kontext : null));
       hintergrund();
       $('gate-form').addEventListener('submit', abschicken);
-      const aktiv = function () { letzteAktion = Date.now(); };
+      const aktiv = function (ev) { letzteAktion = Date.now(); if(PROFIL.v===3&&AUTH_PENDING.length&&['pointerdown','keydown'].includes(ev.type)&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV&&!AUTH_V3_AKTIV){setTimeout(()=>{if(bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV)void authNachfuehrenV3();},0);} };
       ['pointerdown', 'keydown', 'wheel', 'touchstart', 'pointermove'].forEach(function (n) { document.addEventListener(n, aktiv, { passive: true }); });
       ansicht();
       $('gate-box').hidden = true;
@@ -5712,7 +5758,8 @@ function init() {
   else if (K5_WIEDERANLAUF.status === 'zurueckgenommen') meldung('Eine nicht bestätigte Geometrietransaktion wurde zurückgenommen. Der vorherige Speicherstand wurde bestätigt.');
   else if (ueberfuehrt) meldung('Gespeicherter Zustand in das Format ' + STATE_VERSION + ' überführt. Der bisherige Stand liegt unverändert unter "' + sicherung + '" im Browserspeicher.');
   if (Store.defektGesichert) meldung('Der gespeicherte Spielstand war nicht lesbar. Der alte Inhalt liegt unter "' + STORAGE_KEY + '.defekt" im Browserspeicher, ein neuer Zustand wurde angelegt.');
-  if (AUTH_PENDING.length) dispatch({ type: 'AUTH_EREIGNIS', liste: AUTH_PENDING.splice(0) });
+  if(PROFIL.v===3)void authNachfuehrenV3();
+  else if (AUTH_PENDING.length) dispatch({ type: 'AUTH_EREIGNIS', liste: AUTH_PENDING.splice(0) });
   tick();
   setInterval(tick, 1000);
 }
