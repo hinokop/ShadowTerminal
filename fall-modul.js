@@ -13,13 +13,13 @@ function xDossierLesbar(e) { return !!(e && dossierRechercheBestand().some(funct
 function xPins(f) { return Array.isArray(f.pins) ? f.pins : []; }
 function xDossiers(f) { return Array.isArray(f.dossiers) ? f.dossiers : []; }
 
-function xAnlegen(daten, dossier, R=PROFIL.recherche,zeit=nowIso()) {
+function xAnlegen(daten, dossier, R=PROFIL.recherche,zeit=nowIso(),reserve=false) {
   const titel = String(daten.titel || '').trim().slice(0, 120);
   if (!titel) return null;
   /* Nur vorhandene Fälle belegen Nummern. Der Import verwendet weiterhin seine eigene Reservierung. */
   R.seq.fall = R.faelle.reduce(function (max, f) {
     return /^F-\d+$/.test(f.id) ? Math.max(max, Number(f.id.slice(2))) : max;
-  }, 0);
+  }, reserve?R.seq.fall:0);
   const f = { id: rchNr('fall',R), titel: titel, frage: String(daten.frage || '').trim().slice(0, 300), zustand: 'sammlung', erfasst: zeit };
   if (dossier) f.dossiers = [dossier];
   R.faelle.push(f);
@@ -34,10 +34,62 @@ function xFallPlanV3(pr,a,zeit){
     if(typeof d.titel!=='string'||!d.titel.trim()||d.titel.trim().length>120||
        (d.dossier&&!xDossierLesbar(entitaet(d.dossier))))return null;
     if(R.faelle.some(f=>!/^F-\d+$/.test(f.id)||!Number.isSafeInteger(Number(f.id.slice(2)))||Number(f.id.slice(2))>=Number.MAX_SAFE_INTEGER))return null;
-    const f=xAnlegen(d,d.dossier,R,zeit);return f?{modul:'Recherche',aktion:'Fall angelegt',objekt:f.id,detail:f.id+' '+f.titel}:null;
+    if(!Number.isSafeInteger(R.seq.fall)||R.seq.fall<0||R.seq.fall>=Number.MAX_SAFE_INTEGER)return null;
+    const f=xAnlegen(d,d.dossier,R,zeit,true);return f?{modul:'Recherche',aktion:'Fall angelegt',objekt:f.id,detail:f.id+' '+f.titel}:null;
+  }
+  if(a.type==='V3_FALL_ALTSCHRITT'){
+    let n=0;
+    for(const f of R.faelle){
+      const s=f.naechsterSchritt;if(!s||typeof s!=='object'||typeof s.text!=='string')continue;
+      if(f.eintraege!==undefined&&(!Array.isArray(f.eintraege)||xEintraege(f).length!==f.eintraege.length))continue;
+      const klar=s.text.trim();
+      // Keep ambiguous or oversized legacy data intact for explicit review.
+      if(klar.length>X_EINTRAG_MAX)continue;
+      const text=xTextKanon(xTextAusKlartext(klar)),alt=xEintraege(f).find(e=>e.uid===X_ALT_SCHRITT_UID);
+      if(alt&&(alt.art!=='schritt'||alt.text!==text))continue;
+      if(klar&&!alt){
+        if(xEintraege(f).length>=X_EINTRAEGE_MAX)continue;
+        const am=typeof s.am==='string'&&s.am?s.am:typeof f.erfasst==='string'&&f.erfasst?f.erfasst:zeit;
+        f.eintraege=xEintraege(f).concat([{uid:X_ALT_SCHRITT_UID,art:'schritt',text,erfasst:am}]);
+      }
+      delete f.naechsterSchritt;n++;
+    }
+    return n?{modul:'Recherche',aktion:'Frühere Fallschritte übernommen',detail:n+' Fall/Fälle'}:{unveraendert:true};
   }
   const hits=R.faelle.filter(f=>f.id===d.id);if(hits.length!==1)return null;
   const f=hits[0],vor=JSON.stringify(f);
+  if(a.type==='V3_FALL_LOESCHEN'){
+    if(AK_EINGANG.arbeit||!Number.isSafeInteger(R.seq.fall)||R.seq.fall<0)return null;
+    const nr=Number(f.id.slice(2));if(!/^F-\d+$/.test(f.id)||!Number.isSafeInteger(nr)||nr<1)return null;
+    R.seq.fall=Math.max(R.seq.fall,nr);
+    const m=xFallMaterial(f,R),bIds=new Set(m.unterlagen.map(b=>b.id));
+    xFallEntfernenKern(pr,f,m,bIds);
+    return {modul:'Recherche',aktion:'Fall gelöscht',objekt:f.id,detail:f.id+' · '+bIds.size+' Unterlagen; Dateikopien erhalten'};
+  }
+  if(a.type==='V3_FALL_EINTRAG'){
+    if(f.eintraege!==undefined&&(!Array.isArray(f.eintraege)||xEintraege(f).length!==f.eintraege.length))return null;
+    const E=xEintraege(f);
+    if(d.op==='anlegen'){
+      if(!Object.hasOwn(X_EINTRAG_ARTEN,d.art)||E.length>=X_EINTRAEGE_MAX)return null;
+      const text=xEintragTextV3(d.text);if(text===null)return null;
+      const uid=sichtungKennung();if(E.some(e=>e.uid===uid))return null;
+      f.eintraege=E.concat([{uid,art:d.art,text,erfasst:zeit}]);
+      return {modul:'Recherche',aktion:'Falleintrag angelegt',objekt:uid,detail:f.id+' · '+d.art};
+    }
+    const e=E.find(e=>e.uid===d.uid);if(!e)return null;
+    if(d.op==='bearbeiten'){
+      const text=xEintragTextV3(d.text);if(text===null)return null;
+      if(e.text===text)return {unveraendert:true,objekt:e.uid};
+      e.text=text;e.geaendert=zeit;
+    }else if(d.op==='erledigt'){
+      if(e.art!=='frage'||typeof d.wert!=='boolean')return null;
+      if(!!e.erledigt===d.wert)return {unveraendert:true,objekt:e.uid};
+      if(d.wert)e.erledigt=true;else delete e.erledigt;
+    }else if(d.op==='loeschen'){
+      const n=E.filter(x=>x.uid!==e.uid);if(n.length)f.eintraege=n;else delete f.eintraege;
+    }else return null;
+    return {modul:'Recherche',aktion:'Falleintrag '+({bearbeiten:'bearbeitet',erledigt:'aktualisiert',loeschen:'gelöscht'}[d.op]),objekt:e.uid,detail:f.id+' · '+e.art};
+  }
   if(a.type==='V3_FALL_BEZUG'){
     if(!['dossiers','pins'].includes(d.art)||typeof d.ziel!=='string'||typeof d.loesen!=='boolean')return null;
     const alt=d.art==='dossiers'?xDossiers(f):xPins(f);
@@ -71,20 +123,13 @@ function xOeffnen(id) {
   if (STATE.ui.modul === 'x') renderModule();
   else dispatch({ type: 'NAVIGATION', modul: 'x' });
 }
-function xFallMaterial(f) {
-  const R = PROFIL.recherche;
+function xFallMaterial(f,R=PROFIL.recherche) {
   const quellen = new Set(R.quellen.filter(function (q) { return q.fall === f.id; }).map(function (q) { return q.id; }));
   const fassungen = new Set(R.fassungen.filter(function (v) { return quellen.has(v.quelle); }).map(function (v) { return v.id; }));
   return { quellen: quellen, fassungen: fassungen, unterlagen: R.beobachtungen.filter(function (b) { return fassungen.has(b.fassung); }) };
 }
-async function xLoeschen(id) {
-  const R = PROFIL.recherche, f = xFall(id);
-  if (!f || AK_EINGANG.arbeit) { meldung('Fall kann gerade nicht gelöscht werden.'); return; }
-  const m = xFallMaterial(f), bIds = new Set(m.unterlagen.map(function (b) { return b.id; }));
-  const keys = new Set(R.fassungen.filter(function (v) { return m.fassungen.has(v.id) && v.anhang; }).map(function (v) { return v.anhang; }));
-  const zonen = (PROFIL.zonen || []).filter(function (z) { return Array.isArray(z.unterlagen) && z.unterlagen.some(function (b) { return bIds.has(b); }); });
-  const alt = zonen.map(function (z) { return z.unterlagen; });
-  if (!xSchreiben(function () {
+function xFallEntfernenKern(pr,f,m,bIds){
+  const R=pr.recherche,id=f.id;
     R.faelle = R.faelle.filter(function (x) { return x !== f; });
     R.quellen = R.quellen.filter(function (x) { return !m.quellen.has(x.id); });
     R.fassungen = R.fassungen.filter(function (x) { return !m.fassungen.has(x.id); });
@@ -95,7 +140,20 @@ async function xLoeschen(id) {
         if (Array.isArray(x[k])) x[k] = x[k].filter(function (v) { return !bIds.has(v.beob); });
       });
     });
-    zonen.forEach(function (z) { z.unterlagen = z.unterlagen.filter(function (b) { return !bIds.has(b); }); });
+    (pr.zonen||[]).filter(z=>Array.isArray(z.unterlagen)&&z.unterlagen.some(b=>bIds.has(b))).forEach(function (z) { z.unterlagen = z.unterlagen.filter(function (b) { return !bIds.has(b); }); });
+
+}
+async function xLoeschen(id) {
+  const R = PROFIL.recherche, f = xFall(id);
+  if (!f || AK_EINGANG.arbeit) { meldung('Fall kann gerade nicht gelöscht werden.'); return; }
+  const m = xFallMaterial(f), bIds = new Set(m.unterlagen.map(function (b) { return b.id; }));
+  const keys = new Set(R.fassungen.filter(function (v) { return m.fassungen.has(v.id) && v.anhang; }).map(function (v) { return v.anhang; }));
+  const zonen = (PROFIL.zonen || []).filter(function (z) { return Array.isArray(z.unterlagen) && z.unterlagen.some(function (b) { return bIds.has(b); }); });
+  const alt = zonen.map(function (z) { return z.unterlagen; });
+  const v3=PROFIL.v===3;
+  if(v3){const r=await dispatch({type:'V3_FALL_LOESCHEN',modulDaten:{id}});if(!r?.ok){meldung(r?.grund||'Fall nicht gelöscht');return;}}
+  else if (!xSchreiben(function () {
+    xFallEntfernenKern(PROFIL,f,m,bIds);
     return true;
   })) { zonen.forEach(function (z, i) { z.unterlagen = alt[i]; }); return; }
   if (VIEW.recherche.fall === id) { VIEW.recherche.fall = ''; VIEW.recherche.fallDossier = null; }
@@ -105,6 +163,7 @@ async function xLoeschen(id) {
   delete VIEW.draft['x-form-' + id]; ['x-bf-text-', 'x-bf-art-', 'x-bf-bearb-', 'x-bf-bearb-text-'].forEach(function (k) { delete VIEW.draft[k + id]; });
   X_VIEW.id = null; X_VIEW.vorschau = null; X_VIEW.keine = false;
   if (STATE.ui.modul === 'x') renderModule();
+  if(v3){meldung(id+' gelöscht. Dossiers, Kartenpins und Belegdateikopien bleiben erhalten.');return;}
   try {
     for (const k of keys) {
       if (!PROFIL.recherche.fassungen.some(function (v) { return v.anhang === k; }) &&
@@ -350,6 +409,16 @@ function xEintraege(f) {
     if (ok) gesehen[e.uid] = 1; return ok;
   });
 }
+function xEintragTextV3(text){
+  if(typeof text!=='string'||text.length>24000)return null;
+  const html=xTextKanon(text),klar=xTextPlain(html);
+  return klar.trim()&&klar.length<=X_EINTRAG_MAX?html:null;
+}
+async function xEintragBefehlV3(id,daten,okText){
+  const r=await dispatch({type:'V3_FALL_EINTRAG',modulDaten:{id,...daten}});
+  if(r?.ok){if(okText)meldung(okText);return true;}
+  meldung(r?.grund||'Eintrag nicht gespeichert');return false;
+}
 function xEintragAendern(fallId, aenderung, okText) {
   const akt = xFall(fallId); if (!akt) return false;
   const ok = xSchreiben(function () { return aenderung(akt); });
@@ -362,14 +431,15 @@ function xEintragZeile(f, e) {
   if (bearb) {
     const ed = xTextEditor('x-bf-bearb-text-' + e.uid, dr !== undefined ? dr : e.text, function (html) { VIEW.draft['x-bf-bearb-text-' + f.id] = html; });
     return h('li', { id: 'x-bf-' + e.uid, 'data-eintrag': e.uid }, h('div', { class: 'x-bf-inhalt' }, kopf, ed.knoten, h('div', { class: 'row' },
-      xBtn('x-bf-bearb-ok-' + e.uid, 'Speichern', function () {
+      xBtn('x-bf-bearb-ok-' + e.uid, 'Speichern', async function () {
         const text = ed.wert();
         if (!xTextPlain(text)) { meldung('Der Text des Eintrags darf nicht leer sein.'); return; }
         if (xTextPlain(text).length > X_EINTRAG_MAX) { meldung('Höchstens ' + X_EINTRAG_MAX + ' Zeichen je Eintrag.'); return; }
+        const v3=PROFIL.v===3,k='x-bf-bearb-text-'+f.id,vor=VIEW.draft[k];
         let ok = true;
-        if (text !== e.text) ok = xEintragAendern(f.id, function (akt) { const z = xEintraege(akt).find(function (x) { return x.uid === e.uid; }); if (!z) return false; z.text = text; z.geaendert = nowIso(); return true; }, 'Eintrag gespeichert.');
-        if (ok) { delete VIEW.draft['x-bf-bearb-' + f.id]; delete VIEW.draft['x-bf-bearb-text-' + f.id]; }
-        else VIEW.draft['x-bf-bearb-text-' + f.id] = text;
+        if(v3&&text!==e.text)ok=await xEintragBefehlV3(f.id,{op:'bearbeiten',uid:e.uid,text},'Eintrag gespeichert.');
+        else if (text !== e.text) ok = xEintragAendern(f.id, function (akt) { const z = xEintraege(akt).find(function (x) { return x.uid === e.uid; }); if (!z) return false; z.text = text; z.geaendert = nowIso(); return true; }, 'Eintrag gespeichert.');
+        if(!v3||VIEW.draft[k]===vor){if(ok){delete VIEW.draft['x-bf-bearb-'+f.id];delete VIEW.draft[k];}else VIEW.draft[k]=text;}
         renderModule();
       }),
       xBtn('x-bf-bearb-abbr-' + e.uid, 'Abbrechen', function () { delete VIEW.draft['x-bf-bearb-' + f.id]; delete VIEW.draft['x-bf-bearb-text-' + f.id]; renderModule(); }))));
@@ -377,15 +447,15 @@ function xEintragZeile(f, e) {
   return h('li', { id: 'x-bf-' + e.uid, 'data-eintrag': e.uid, class: e.erledigt ? 'x-erledigt' : '' }, h('div', { class: 'x-bf-inhalt' }, kopf,
     h('div', { class: e.erledigt ? 'x-bf-text x-erledigt-text' : 'x-bf-text' }, xTextAnzeige(e.text)),
     h('div', { class: 'row' },
-      e.art === 'frage' ? h('label', null, h('input', { type: 'checkbox', id: 'x-bf-erledigt-' + e.uid, checked: !!e.erledigt, onchange: function (ev) {
+      e.art === 'frage' ? h('label', null, h('input', { type: 'checkbox', id: 'x-bf-erledigt-' + e.uid, checked: !!e.erledigt, onchange: async function (ev) {
         const wert = ev.target.checked;
-        xEintragAendern(f.id, function (akt) { const z = xEintraege(akt).find(function (x) { return x.uid === e.uid; }); if (!z) return false; if (wert) z.erledigt = true; else delete z.erledigt; return true; });
+        if(PROFIL.v===3)await xEintragBefehlV3(f.id,{op:'erledigt',uid:e.uid,wert});else xEintragAendern(f.id, function (akt) { const z = xEintraege(akt).find(function (x) { return x.uid === e.uid; }); if (!z) return false; if (wert) z.erledigt = true; else delete z.erledigt; return true; });
         renderModule();
       } }), ' erledigt') : null,
       xBtn('x-bf-bearb-' + e.uid, 'Bearbeiten', function () { VIEW.draft['x-bf-bearb-' + f.id] = e.uid; delete VIEW.draft['x-bf-bearb-text-' + f.id]; renderModule(); }),
       xBtn('x-bf-loesch-' + e.uid, 'Löschen', function () {
-        bestaetigen('Eintrag löschen?', '„' + xTextPlain(e.text).slice(0, 120) + (xTextPlain(e.text).length > 120 ? ' …' : '') + '“ wird gelöscht.', 'Eintrag löschen', function () {
-          xEintragAendern(f.id, function (akt) { const n = xEintraege(akt).filter(function (x) { return x.uid !== e.uid; }); if (n.length === xEintraege(akt).length) return false; if (n.length) akt.eintraege = n; else delete akt.eintraege; return true; }, 'Eintrag gelöscht.');
+        bestaetigen('Eintrag löschen?', '„' + xTextPlain(e.text).slice(0, 120) + (xTextPlain(e.text).length > 120 ? ' …' : '') + '“ wird gelöscht.', 'Eintrag löschen', async function () {
+          if(PROFIL.v===3)await xEintragBefehlV3(f.id,{op:'loeschen',uid:e.uid},'Eintrag gelöscht.');else xEintragAendern(f.id, function (akt) { const n = xEintraege(akt).filter(function (x) { return x.uid !== e.uid; }); if (n.length === xEintraege(akt).length) return false; if (n.length) akt.eintraege = n; else delete akt.eintraege; return true; }, 'Eintrag gelöscht.');
           renderModule();
         });
       }))));
@@ -398,13 +468,14 @@ function xEintraegeBlock(f) {
   return h('div', null,
     h('p', { class: 'dim' }, 'Einträge'),
     h('div', { class: 'row' }, art), ed.knoten,
-    h('div', { class: 'row' }, xBtn('x-bf-neu', 'Eintrag hinzufügen', function () {
+    h('div', { class: 'row' }, xBtn('x-bf-neu', 'Eintrag hinzufügen', async function () {
       const t = ed.wert();
       if (!xTextPlain(t)) { meldung('Bitte einen Text für den Eintrag eingeben.'); return; }
       if (xTextPlain(t).length > X_EINTRAG_MAX) { meldung('Höchstens ' + X_EINTRAG_MAX + ' Zeichen je Eintrag.'); return; }
       if (xEintraege(xFall(f.id) || f).length >= X_EINTRAEGE_MAX) { meldung('Höchstens ' + X_EINTRAEGE_MAX + ' Einträge je Fall.'); return; }
       const wahl = art.value in X_EINTRAG_ARTEN ? art.value : 'lage';
-      if (xEintragAendern(f.id, function (akt) { akt.eintraege = xEintraege(akt).concat([{ uid: sichtungKennung(), art: wahl, text: t, erfasst: nowIso() }]); return true; }, 'Eintrag gespeichert.')) delete VIEW.draft['x-bf-text-' + f.id];
+      if(PROFIL.v===3){const k='x-bf-text-'+f.id,vor=VIEW.draft[k];if(await xEintragBefehlV3(f.id,{op:'anlegen',art:wahl,text:t},'Eintrag gespeichert.')&&VIEW.draft[k]===vor)delete VIEW.draft[k];}
+      else if (xEintragAendern(f.id, function (akt) { akt.eintraege = xEintraege(akt).concat([{ uid: sichtungKennung(), art: wahl, text: t, erfasst: nowIso() }]); return true; }, 'Eintrag gespeichert.')) delete VIEW.draft['x-bf-text-' + f.id];
       renderModule();
     })),
     E.length ? h('ul', { class: 'x-items' }, E.map(function (x) { return xEintragZeile(f, x.e); })) : h('p', { class: 'note' }, 'Noch keine Einträge.'));
@@ -445,8 +516,14 @@ let X_ALT_SCHRITT_FEHLER = false;
 function xAltSchrittKandidaten() {
   return PROFIL.recherche.faelle.filter(function (f) { return f && f.naechsterSchritt && typeof f.naechsterSchritt === 'object' && typeof f.naechsterSchritt.text === 'string'; });
 }
+let X_ALT_V3_GEPLANT=false;
 function xAltSchrittUebernehmen() {
-  if(PROFIL.v===3)return; // startup migration of historical entries is separate
+  if(PROFIL.v===3){
+    if(X_ALT_V3_GEPLANT||BILD_SCHREIB_AKTIV||!bildSchreibFreigabe()||!xAltSchrittKandidaten().length)return;
+    X_ALT_V3_GEPLANT=true;const epoche=BILD_SCHREIB_EPOCHE;
+    queueMicrotask(async()=>{try{if(epoche===BILD_SCHREIB_EPOCHE&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV)await dispatch({type:'V3_FALL_ALTSCHRITT',modulDaten:{}});}finally{X_ALT_V3_GEPLANT=false;}});
+    return;
+  }
   const K = xAltSchrittKandidaten();
   if (!K.length) { X_ALT_SCHRITT_FEHLER = false; return; }
   if (X_ALT_SCHRITT_FEHLER) return;
