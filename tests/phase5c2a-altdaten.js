@@ -40,6 +40,10 @@ async function anmeldenMit(p) {
     await p.route(/^https?:/, r => r.abort());
     const anmelden = () => anmeldenMit(p);
     await p.goto(APP);
+    // shadow-start loads the application scripts asynchronously under its lease.
+    // Wait for the completed script loading before seeding the legacy fixture.
+    await p.waitForFunction(() => typeof STORAGE_KEY === 'string' && typeof PROFIL_KEY === 'string' &&
+      typeof shadowAnwendungStarten === 'function' && !document.getElementById('gate-form').hidden);
     await p.evaluate(a => { localStorage.setItem(STORAGE_KEY, a.state); localStorage.setItem(PROFIL_KEY, a.profil); }, eingang());
     await p.goto(APP);
     await anmelden();
