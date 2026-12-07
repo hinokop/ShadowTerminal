@@ -66,10 +66,10 @@ function rchDateiTyp(b){return b.type||'application/octet-stream';}
 function rchDateiSchluesselV3(prefix='ANH-V3-'){
   return prefix+Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16).padStart(8,'0')).join('');
 }
-async function rchDateiPruefenV3(f,gate){
+async function rchDateiPruefenV3(f,gate,lesen=k=>RIDB.get(k)){
   if(!f||typeof f.anhang!=='string'||!f.anhang.startsWith('ANH-')||!Number.isSafeInteger(f.groesse)||f.groesse<0||f.groesse>RCH_MAX||
      typeof f.dateiname!=='string'||typeof f.typ!=='string'||(f.hash!==null&&!/^[a-f0-9]{64}$/.test(f.hash||''))||gate()!==true)throw Error('Dateibindung ungültig');
-  const b=await RIDB.get(f.anhang);
+  const b=await lesen(f.anhang);
   if(gate()!==true||!(b instanceof Blob)||b.size!==f.groesse||rchDateiTyp(b)!==f.typ)throw Error('Dateibestand nicht bestätigt');
   const hash=await rchHash(b);
   if(gate()!==true||!hash||(f.hash!==null&&hash!==f.hash))throw Error('Dateiprüfsumme nicht bestätigt');

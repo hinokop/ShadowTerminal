@@ -3083,7 +3083,41 @@ function profilImportVorbereiten(vor,quelle,datei,{v2=false,zeit=nowIso(),opaque
 // S2c-2a: detached legacy import planning. No production dispatch, staging,
 // storage mutation, live hydration or publication. The later adapter owns
 // authorization, confirmation, commit and revocation of old consumers.
-async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso()}={}){
+// S2c-2b: only a previously bound local file with a known verified
+// digest can be reused by an explicitly scoped legacy import.
+// Never open a missing RIDB by a read that creates a new database.
+async function profilImportDateiLesenV3(key,gate){
+  let db;
+  try{
+    if(gate()!==true)throw Error('Dateiprüfung widerrufen');
+    db=await new Promise((ok,no)=>{
+      const q=indexedDB.open('fieldterminal.recherche',1);let block=false;
+      q.onupgradeneeded=()=>q.transaction.abort();
+      q.onblocked=()=>{block=true;no(Error('Dateispeicher belegt'));};
+      q.onerror=()=>no(q.error||Error('Dateispeicher fehlt'));
+      q.onsuccess=()=>{const d=q.result;if(block)d.close();else ok(d);};
+    });
+    if(gate()!==true||db.objectStoreNames.length!==1||!db.objectStoreNames.contains('dateien'))throw Error('Dateispeicher nicht bestätigt');
+    const blob=await new Promise((ok,no)=>{
+      const t=db.transaction('dateien','readonly'),q=t.objectStore('dateien').get(key);
+      t.oncomplete=()=>ok(q.result);t.onabort=t.onerror=()=>no(t.error||Error('Dateilesung fehlgeschlagen'));
+    });
+    if(gate()!==true)throw Error('Dateiprüfung widerrufen');
+    return blob;
+  }finally{if(db)db.close();}
+}
+function profilImportDateibindungV3(f){
+  return [f.anhang,f.dateiname,f.groesse,f.typ,f.hash];
+}
+function profilImportDateirefsV3(vor,nach,zugelassen){
+  const externe=p=>(p.recherche?.fassungen||[]).filter(f=>f.anhang!==false&&f.anhang!==null&&f.anhang!==undefined);
+  const sign=f=>JSON.stringify(profilImportDateibindungV3(f));
+  const alt=externe(vor),neu=externe(nach),ids=new Map(neu.map(f=>[f.id,sign(f)]));
+  if(ids.size!==neu.length||alt.some(f=>ids.get(f.id)!==sign(f)))return false;
+  const altIds=new Set(alt.map(f=>f.id));
+  return neu.every(f=>altIds.has(f.id)||zugelassen.has(sign(f)));
+}
+async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lokaleDateien=false}={}){
   const fail=grund=>({ok:false,grund});
   const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -3106,9 +3140,22 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso()}={
     const pr=r.profil;
     if(pr.gesperrt.length||q.gesperrt!==undefined&&(!Array.isArray(q.gesperrt)||q.gesperrt.length))return fail('Import mit gesperrten Dossiers noch nicht freigegeben');
     if(q.identitaetAnlagen!==undefined&&(!obj(q.identitaetAnlagen)||Object.keys(q.identitaetAnlagen).length))return fail('Anlagenimport erfordert eigenen Dateivertrag');
+    const zugelassen=new Set();
     if(q.recherche!==undefined){
       if(!obj(q.recherche)||!['faelle','quellen','fassungen','beobachtungen','aussagen'].every(k=>q.recherche[k]===undefined||Array.isArray(q.recherche[k])))return fail('Recherchebestand ungültig');
-      if((q.recherche.fassungen||[]).some(f=>!obj(f)||![false,null,undefined].includes(f.anhang)))return fail('Externe Belegdateien erfordern eigenen Importvertrag');
+      for(const f of q.recherche.fassungen||[]){
+        if(!obj(f))return fail('Fassung ungültig');
+        if([false,null,undefined].includes(f.anhang))continue;
+        if(lokaleDateien!==true||typeof f.hash!=='string'||!/^[a-f0-9]{64}$/.test(f.hash)||
+          !(pr.recherche?.fassungen||[]).some(x=>same(profilImportDateibindungV3(x),profilImportDateibindungV3(f))))
+          return fail('Externe Belegdateien erfordern eigenen Importvertrag');
+        const sign=JSON.stringify(profilImportDateibindungV3(f));
+        if(!zugelassen.has(sign)){
+          await rchDateiPruefenV3(f,gate,k=>profilImportDateiLesenV3(k,gate));
+          if(!gate())return fail('Import widerrufen');
+          zugelassen.add(sign);
+        }
+      }
     }
     const C=PROFIL_BILD_CODEC,I=PROFIL_BILD_IDB;
     const eing=C.auslagern(quelltext);
@@ -3138,7 +3185,14 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso()}={
     if(!z.ok)return fail('Importziel nicht verlustfrei auslagerbar');
     const ziel=z.profil,nach={zustand:x.nach.zustand,profil:JSON.stringify(ziel)};
     if(!bildSchreibValidieren(x.zustand,ziel)||!C.referenzen(nach.profil).ok||
-      !same(pr.identitaetAnlagen,ziel.identitaetAnlagen)||!same(st.authNachweis,x.zustand.authNachweis))return fail('Importziel ungültig');
+      !same(pr.identitaetAnlagen,ziel.identitaetAnlagen)||!same(st.authNachweis,x.zustand.authNachweis)||
+      !profilImportDateirefsV3(pr,ziel,zugelassen))return fail('Importziel ungültig');
+    for(const e of SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers)){
+      const b=ziel.aenderungen[e.id]||e._orig;
+      if(!b||typeof b.name!=='string'||typeof b.land!=='string'||typeof b.rolle!=='string'||
+        !Array.isArray(b.aliase)||!b.aliase.every(x=>typeof x==='string')||!Array.isArray(b.eckdaten)||!b.eckdaten.every(x=>typeof x==='string')||
+        !b.bedrohung||!Number.isFinite(b.bedrohung.stufe)||typeof b.bedrohung.begruendung!=='string')return fail('Dossieränderung im Importziel ungültig');
+    }
     const datensaetze=[];
     for(const d of z.datensaetze){
       const src=alleDaten.get(d.ref.id);
@@ -3151,7 +3205,7 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso()}={
     const nichtZusammengefuehrt=Object.keys(q).filter(k=>!verarbeitet.has(k));
     if(!gate())return fail('Import widerrufen');
     return {ok:true,status:'vorbereitet',nach,datensaetze,ereignis:x.ereignis,
-      umfang:{art:'legacy-profil',vollsicherung:false,nichtZusammengefuehrt,bilddatensaetze:datensaetze.length}};
+      umfang:{art:'legacy-profil',vollsicherung:false,nichtZusammengefuehrt,bilddatensaetze:datensaetze.length,lokaleDateibindungen:zugelassen.size}};
   }catch(e){return fail('Profilimport nicht vollständig bestätigt');}
   finally{if(db)db.close();}
 }

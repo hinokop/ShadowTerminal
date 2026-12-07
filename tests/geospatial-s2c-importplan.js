@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {chromium}=require('playwright');
+const {chromium}=require('playwright'),path=require('node:path');
 const {APP_STANDARD}=require('./_pfad');
 (async()=>{
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
@@ -9,10 +9,14 @@ const {APP_STANDARD}=require('./_pfad');
   p.on('pageerror',e=>errors.push(e.message));await p.route(/^https?:/,r=>r.abort());
   await p.goto(APP_STANDARD);await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
   await p.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
+  await p.addScriptTag({path:path.join(__dirname,'..','profil-bild-import.js')});
   const result=await p.evaluate(async()=>{
    dispatch({type:'OZONE_ANGELEGT',ll:[52,13],name:'S2b Schreibgrenze'});
    const lock=await K5_SCHREIBZUGRIFF.exklusivWechseln(()=>true);
    if(!lock.ok)throw Error('Fixture lease unavailable');
+   const localFile=new File(['Lokaler Beleg'],'lokal.txt',{type:'text/plain'}),localKey='ANH-import-local';
+   await RIDB.put(localKey,localFile);
+   dispatch({type:'RECHERCHE_BELEG',dossier:'P-0003',neuerFall:{titel:'Lokaler Fall'},art:'Datei',fassung:{dateiname:localFile.name,groesse:localFile.size,typ:localFile.type,hash:await rchHash(localFile),anhang:localKey}});
    const old=bildSchreibPaar(),M=PROFIL_BILD_MIGRATION,I=PROFIL_BILD_IDB,C=PROFIL_BILD_CODEC;
    const a='data:image/jpeg;base64,YQ==',b='data:image/jpeg;base64,YWI=',d='data:image/jpeg;base64,YWJj',e='data:image/jpeg;base64,YWJjZA==';
    const q=JSON.parse(old.profil);q.bilder={'P-0003':a};q.galerie={'P-0003':[{id:'G-001',t:'2026-01-01T00:00:00Z',bild:a,text:'Lokal'}]};
@@ -65,17 +69,45 @@ const {APP_STANDARD}=require('./_pfad');
    IDBObjectStore.prototype.get=function(k){if(this.name==='bilder')n++;return get.call(this,k);};
    let revoked;try{revoked=await prepare(orig,raw,{freigabe:()=>n===0});}finally{IDBObjectStore.prototype.get=get;}
    const denied=refusals.every(noPartial)&&noPartial(revoked)&&n===1&&exact();
-   // Only the fixture installs a planned target; production commit follows
-   // in the next package. Replan from that exact pair to test idempotence.
-   const db2=await I.oeffnen(indexedDB);await I.bilderStaging(db2,one.datensaetze);db2.close();
-   localStorage.setItem(STORAGE_KEY,one.nach.zustand);localStorage.setItem(PROFIL_KEY,one.nach.profil);
-   const two=await prepare(one.nach);
+   const localResearch=pr.recherche,localBinding=localResearch.fassungen.find(x=>x.anhang===localKey);
+   if(!localBinding)throw Error('Lokale Belegfixture fehlt');
+   const fileSource=JSON.stringify({...source,recherche:localResearch});
+   const defaultDenied=noPartial(await prepare(orig,fileSource));
+   const verified=await prepare(orig,fileSource,{lokaleDateien:true});
+   const matched=verified.ok&&verified.umfang.lokaleDateibindungen===1&&JSON.stringify(JSON.parse(verified.nach.profil).recherche.fassungen.find(x=>x.id===localBinding.id))===JSON.stringify(localBinding);
+   const falseHash=JSON.stringify({...source,recherche:{...localResearch,fassungen:localResearch.fassungen.map(x=>({...x,hash:'0'.repeat(64)}))}});
+   const unknown=JSON.stringify({...source,recherche:{...localResearch,fassungen:localResearch.fassungen.map(x=>({...x,anhang:'ANH-foreign'}))}});
+   const noForeign=noPartial(await prepare(orig,falseHash,{lokaleDateien:true}))&&noPartial(await prepare(orig,unknown,{lokaleDateien:true}));
+   await RIDB.put(localKey,new File(['Falscher Beleg'],'lokal.txt',{type:'text/plain'}));
+   const badBlob=noPartial(await prepare(orig,fileSource,{lokaleDateien:true}));
+   await RIDB.put(localKey,localFile);
+   // The adapter is only loaded by this test. No production publication.
+   const execute=(confirm=()=>true,freigabe=()=>true)=>PROFIL_BILD_IMPORT.ausfuehren(localStorage,indexedDB,{
+     vor:orig,freigabe,validieren:bildSchreibValidieren,bestaetigen:confirm,
+     planen:(vor,gate)=>prepare(vor,raw,{freigabe:gate})
+   });
+   const notConfirmed=await execute(()=>false);
+   const noConfirm=!notConfirmed.ok&&exact();
+   let quotaCount=0,allRollback=true;
+   for(const failKey of [STORAGE_KEY+'.geometrie-transaktion',STORAGE_KEY,PROFIL_KEY]){
+     let fault=true;
+     Storage.prototype.setItem=function(k,v){if(fault&&k===failKey){fault=false;quotaCount++;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
+     let result;try{result=await execute();}finally{Storage.prototype.setItem=rawSet;}
+     allRollback=allRollback&&!fault&&!result.ok&&exact()&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
+   }
+   const retainedDB=await I.oeffnen(indexedDB);
+   const retained=(await I.bildLesen(retainedDB,C.referenz(d).ref)).roh===d;retainedDB.close();
+   const commit=await execute();
+   if(!commit.ok)throw Error(commit.grund);
+   const persisted={zustand:localStorage.getItem(STORAGE_KEY),profil:localStorage.getItem(PROFIL_KEY)};
+   const committed=commit.paar.zustand===persisted.zustand&&commit.paar.profil===persisted.profil&&JSON.stringify(JSON.parse(persisted.profil))===JSON.stringify(target)&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
+   const two=await prepare(persisted);
    const t2=two.ok?JSON.parse(two.nach.profil):null;
    const repeat=two.ok&&two.datensaetze.length===0&&JSON.stringify(t2.bilder)===JSON.stringify(target.bilder)&&JSON.stringify(t2.galerie)===JSON.stringify(target.galerie)&&t2.eigene.length===target.eigene.length&&t2.zonen.length===target.zonen.length;
    localStorage.setItem(STORAGE_KEY,orig.zustand);localStorage.setItem(PROFIL_KEY,orig.profil);
-   return {noWrite,images:!!images,gallery,links,scope,denied,repeat,restored:exact()};
+   return {noWrite,images:!!images,gallery,links,scope,denied,repeat,restored:exact(),defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
-  assert.deepEqual(result,{noWrite:true,images:true,gallery:true,links:true,scope:true,denied:true,repeat:true,restored:true});
+  assert.deepEqual(result,{noWrite:true,images:true,gallery:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
   assert.deepEqual(errors,[]);
   console.log('S2c-2a: detached legacy import, opaque payload, remapping, gallery conflicts and repeat planning');
  }finally{await b.close();}
