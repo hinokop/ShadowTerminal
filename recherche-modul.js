@@ -270,6 +270,7 @@ function rchLesefreigabeV3(z,dossier=null){
 function rchOeffnen(z,dossier=null) {
   const gate=PROFIL.v===3?rchLesefreigabeV3({b:z.b,f:z.f,q:z.q},dossier):()=>true;
   if(!gate())return;
+  if(z.f.dateiAusstehend){meldung('Belegdatei nicht mitgeliefert; nur Metadaten vorhanden.');return;}
   RIDB.get(z.f.anhang).then(function (blob) {
     if(!gate())return null;
     if (!blob) { meldung('Datei nicht mehr vorhanden (Browserspeicher geleert?).'); return null; }
@@ -387,6 +388,7 @@ function rchUnterlageZeile(e, z) {
   const sprung = VIEW.recherche.sprungziel.get(e.id) === b.id;
   return h('div', { class: 'pad' + (sprung ? ' rch-sprungziel' : ''), id: 'rch-u-' + b.id, tabindex: '-1', style: 'border-top:1px dashed #33425a;min-width:0;overflow-wrap:anywhere' },
     h('div', null, h('strong', null, titel), sprung ? h('span', { class: 'rch-sprungmarke' }, 'Verweis aus Kurzlage') : null, ' ', ok ? h('span', { class: 'label s-accent' }, 'geprüft und nützlich') : null, fremd ? h('span', { class: 'label s-dim' }, ' anderes Dossier: ' + (b.dossiers || []).join(', ')) : null),
+    z.f.dateiAusstehend?h('p',{class:'note'},'Belegdatei nicht mitgeliefert; Metadaten und ursprüngliche Prüfsumme sind erhalten.'):null,
     rchZonenVerweise(b.id,'rch-karte-'),
     h('div', { class: 'note' }, 'Quelle: ' + (z.q.herkunft || 'nicht angegeben') + (b.fundstelle && b.fundstelle.typ ? ' · Fundstelle: ' + rchFundstelleText(b.fundstelle) : '')),
     z.b.zitat && z.f.dateiname ? h('details', { id: 'rch-z-' + b.id }, h('summary', null, 'Textauszug'), h('div', { class: 'note', style: 'white-space:pre-wrap', 'data-vollstaendig': '1' }, b.zitat))

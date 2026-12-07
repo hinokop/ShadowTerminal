@@ -221,7 +221,7 @@ const INTEL = (function () {
   }
   function fassungText(v) {
     return { text: felder([['ID', v.id], ['Source', v.quelle], ['Recorded', zeit(v.erfasst)], ['File name', v.dateiname], ['Size', v.groesse], ['Media type', v.typ],
-      ['SHA-256', v.hash], ['Published', v.veroeffentlicht ? zeit(v.veroeffentlicht) : null], ['Attachment', v.anhang ? 'stored in the application (open the case to view)' : 'none']]) };
+      ['SHA-256', v.hash], ['Published', v.veroeffentlicht ? zeit(v.veroeffentlicht) : null], ['Attachment', v.dateiAusstehend ? 'not supplied (metadata only)' : v.anhang ? 'stored in the application (open the case to view)' : 'none']]) };
   }
   function ortText(o) { return !o ? null : typeof o === 'string' ? o : o.roh || o.text || o.name || (Array.isArray(o.ll) ? o.ll[0] + ', ' + o.ll[1] : null); }
   function ereignisText(x) { return !x ? null : typeof x === 'string' ? zeit(x) : (x.von || x.bis) ? zeit(x.von) + ' to ' + zeit(x.bis) : null; }

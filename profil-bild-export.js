@@ -34,6 +34,7 @@
     if(!obj(pr.recherche)||!Array.isArray(pr.recherche.fassungen))return fail('Recherchebestand ungültig');
     for(const f of pr.recherche.fassungen){
      if(!obj(f)||!(f.anhang===false||f.anhang===null||f.anhang===undefined||typeof f.anhang==='string'&&f.anhang.length>0))return fail('Dateibindung ungültig');
+     if(own(f,'dateiAusstehend'))return fail('Fehlende Belegdateien erfordern einen erweiterten Austauschvertrag');
      if(typeof f.anhang==='string')externeFassungen++;
     }
    }

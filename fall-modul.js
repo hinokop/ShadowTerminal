@@ -327,6 +327,7 @@ function xUnterlagen(f) {
       if (vorschau) setTimeout(function () { if (vorschau.isConnected) void akDateivorschau(z.f, vorschau,b.id); }, 0);
       return h('li', { id: 'x-eintrag-' + b.id, tabindex: '-1' }, h('div', { class: 'x-unterlage' }, h('strong', null, zeige),
         h('span', { class: 'dim' }, b.id + ' · ' + rchFundstelleText(b.fundstelle) + ' · ' + (b.pruefung && b.pruefung.nuetzlich ? 'geprüft und nützlich' : 'nicht als geprüft markiert')),
+        z.f.dateiAusstehend?h('p',{class:'note'},'Belegdatei nicht mitgeliefert; nur Metadaten vorhanden.'):null,
         b.zitat ? h('p', { class: 'x-kurztext' }, b.zitat) : null,
         rchZonenVerweise(b.id,'x-karte-')),
         z.f.anhang ? xBtn('x-vorschau-' + b.id, auswahl ? 'Vorschau schließen' : 'Vorschau', function () { X_VIEW.vorschau = auswahl ? null : b.id; renderModule(); }) : null,

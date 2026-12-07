@@ -17,6 +17,7 @@ const {APP_STANDARD}=require('./_pfad');
    const localFile=new File(['Lokaler Beleg'],'lokal.txt',{type:'text/plain'}),localKey='ANH-import-local';
    await RIDB.put(localKey,localFile);
    dispatch({type:'RECHERCHE_BELEG',dossier:'P-0003',neuerFall:{titel:'Lokaler Fall'},art:'Datei',fassung:{dateiname:localFile.name,groesse:localFile.size,typ:localFile.type,hash:await rchHash(localFile),anhang:localKey}});
+   dispatch({type:'PIN_ANGELEGT',ll:[52,13],name:'Lokaler Pin',dossier:'P-0003'});
    const old=bildSchreibPaar(),M=PROFIL_BILD_MIGRATION,I=PROFIL_BILD_IDB,C=PROFIL_BILD_CODEC;
    const a='data:image/jpeg;base64,YQ==',b='data:image/jpeg;base64,YWI=',d='data:image/jpeg;base64,YWJj',e='data:image/jpeg;base64,YWJjZA==';
    const q=JSON.parse(old.profil);q.bilder={'P-0003':a};q.galerie={'P-0003':[{id:'G-001',t:'2026-01-01T00:00:00Z',bild:a,text:'Lokal'}]};
@@ -79,8 +80,31 @@ const {APP_STANDARD}=require('./_pfad');
    const unknown=JSON.stringify({...source,recherche:{...localResearch,fassungen:localResearch.fassungen.map(x=>({...x,anhang:'ANH-foreign'}))}});
    const noForeign=noPartial(await prepare(orig,falseHash,{lokaleDateien:true}))&&noPartial(await prepare(orig,unknown,{lokaleDateien:true}));
    await RIDB.put(localKey,new File(['Falscher Beleg'],'lokal.txt',{type:'text/plain'}));
-   const badBlob=noPartial(await prepare(orig,fileSource,{lokaleDateien:true}));
+   const badBlob=noPartial(await prepare(orig,fileSource,{lokaleDateien:true}))&&noPartial(await prepare(orig,fileSource,{lokaleDateien:true,fehlendeDateien:true}));
    await RIDB.put(localKey,localFile);
+   const remote=JSON.parse(JSON.stringify(localResearch)),foreign='ANH-foreign-P-9101',pin0=pr.pins[0];
+   remote.faelle[0].titel='Import Fall';remote.faelle[0].dossiers=[key];remote.faelle[0].pins=[pin0.id];
+   remote.fassungen[0].anhang=foreign;
+   remote.beobachtungen[0].dossiers=[key];
+   const remoteSource={...source,recherche:remote,pins:[{...pin0,name:'Import Pin',ll:[53,14],dossier:key}],
+     zonen:[{...zone,unterlagen:[remote.beobachtungen[0].id]}]};
+   const remoteText=JSON.stringify(remoteSource);
+   let fileReads=0;const nativeGet=IDBObjectStore.prototype.get;
+   IDBObjectStore.prototype.get=function(k){if(this.name==='dateien')fileReads++;return nativeGet.call(this,k);};
+   let meta;try{meta=await prepare(orig,remoteText,{fehlendeDateien:true});}finally{IDBObjectStore.prototype.get=nativeGet;}
+   if(!meta.ok)throw Error(meta.grund);
+   const metaProfile=JSON.parse(meta.nach.profil),R=metaProfile.recherche,
+     rf=R.faelle.find(x=>x.titel==='Import Fall'),rq=R.quellen.find(x=>x.fall===rf?.id),rv=R.fassungen.find(x=>x.quelle===rq?.id),
+     rb=R.beobachtungen.find(x=>x.fassung===rv?.id),ip=metaProfile.pins.find(x=>x.importVon===pin0.id&&x.importName==='Import Pin'),
+     iz=metaProfile.zonen.find(x=>x.importVon===zone.id&&x.importName==='Import Zone');
+   const missingMeta=!!rv&&rv.anhang===false&&rv.dateiAusstehend?.quellschluessel===foreign&&rv.hash===localBinding.hash&&
+     rv.dateiname===localBinding.dateiname&&meta.umfang.fehlendeDateibindungen===1&&fileReads===0&&exact();
+   const graph=!!(rf&&rq&&rv&&rb&&ip&&iz&&rf.id!==remote.faelle[0].id&&rf.pins.includes(ip.id)&&
+     rq.aktuelleFassung===rv.id&&rb.dossiers.includes(imported.id)&&iz.unterlagen.includes(rb.id)&&iz.dossier===imported.id);
+   const localKept=JSON.stringify(R.fassungen.find(x=>x.id===localBinding.id))===JSON.stringify(localBinding);
+   const brokenGraph=JSON.stringify({...remoteSource,recherche:{...remote,beobachtungen:[{...remote.beobachtungen[0],fassung:'V-99999'}]}});
+   const duplicateGraph=JSON.stringify({...remoteSource,recherche:{...remote,quellen:[...remote.quellen,remote.quellen[0]]}});
+   const rejectedGraph=noPartial(await prepare(orig,brokenGraph,{fehlendeDateien:true}))&&noPartial(await prepare(orig,duplicateGraph,{fehlendeDateien:true}));
    // The adapter is only loaded by this test. No production publication.
    const execute=(confirm=()=>true,freigabe=()=>true)=>PROFIL_BILD_IMPORT.ausfuehren(localStorage,indexedDB,{
      vor:orig,freigabe,validieren:bildSchreibValidieren,bestaetigen:confirm,
@@ -104,10 +128,16 @@ const {APP_STANDARD}=require('./_pfad');
    const two=await prepare(persisted);
    const t2=two.ok?JSON.parse(two.nach.profil):null;
    const repeat=two.ok&&two.datensaetze.length===0&&JSON.stringify(t2.bilder)===JSON.stringify(target.bilder)&&JSON.stringify(t2.galerie)===JSON.stringify(target.galerie)&&t2.eigene.length===target.eigene.length&&t2.zonen.length===target.zonen.length;
+   const remoteAfter=await prepare(persisted,remoteText,{fehlendeDateien:true});
+   if(!remoteAfter.ok)throw Error(remoteAfter.grund);
+   localStorage.setItem(STORAGE_KEY,remoteAfter.nach.zustand);localStorage.setItem(PROFIL_KEY,remoteAfter.nach.profil);
+   const remoteRepeat=await prepare(remoteAfter.nach,remoteText,{fehlendeDateien:true});
+   const m1=JSON.parse(remoteAfter.nach.profil),m2=remoteRepeat.ok?JSON.parse(remoteRepeat.nach.profil):null;
+   const metaRepeat=remoteRepeat.ok&&remoteRepeat.datensaetze.length===0&&JSON.stringify(m1.recherche)===JSON.stringify(m2.recherche)&&JSON.stringify(m1.pins)===JSON.stringify(m2.pins)&&JSON.stringify(m1.zonen)===JSON.stringify(m2.zonen);
    localStorage.setItem(STORAGE_KEY,orig.zustand);localStorage.setItem(PROFIL_KEY,orig.profil);
-   return {noWrite,images:!!images,gallery,links,scope,denied,repeat,restored:exact(),defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
+   return {missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,links,scope,denied,repeat,restored:exact(),defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
-  assert.deepEqual(result,{noWrite:true,images:true,gallery:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
+  assert.deepEqual(result,{missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
   assert.deepEqual(errors,[]);
   console.log('S2c-2a: detached legacy import, opaque payload, remapping, gallery conflicts and repeat planning');
  }finally{await b.close();}

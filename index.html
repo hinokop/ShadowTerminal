@@ -1265,7 +1265,7 @@ function idMigrieren(obj, karte, opaque=false) {
       let v = p[2];
       // Only the isolated v3 import opts in: rewrite image dictionary keys,
       // never the opaque bytes, hashes, filenames or file keys themselves.
-      if(!opaque||!(bildwerte||['bild','hash','anhang','dateiname'].includes(p[0]))){
+      if(!opaque||!(bildwerte||['bild','hash','anhang','dateiname','dateiAusstehend'].includes(p[0]))){
         if (typeof v === 'string') v = ersetzen(v); else if (v && typeof v === 'object') gehen(v,opaque&&p[0]==='bilder');
       }
       x[p[1]] = v;
@@ -3117,7 +3117,66 @@ function profilImportDateirefsV3(vor,nach,zugelassen){
   const altIds=new Set(alt.map(f=>f.id));
   return neu.every(f=>altIds.has(f.id)||zugelassen.has(sign(f)));
 }
-async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lokaleDateien=false}={}){
+// S2c-2c: a missing attachment is provenance, never an active RIDB key.
+function profilImportDateimetadatenV3(f){
+  return !!f&&typeof f.dateiname==='string'&&f.dateiname.length<=1024&&
+    typeof f.typ==='string'&&f.typ.length<=1024&&Number.isSafeInteger(f.groesse)&&
+    f.groesse>=0&&f.groesse<=RCH_MAX&&(f.hash===null||typeof f.hash==='string'&&/^[a-f0-9]{64}$/.test(f.hash));
+}
+function profilImportFehlendeDateiV3(f){
+  const m=f?.dateiAusstehend;
+  return !!m&&typeof m==='object'&&!Array.isArray(m)&&Object.keys(m).length===3&&
+    m.v===1&&m.grund==='nicht-mitgeliefert'&&typeof m.quellschluessel==='string'&&
+    m.quellschluessel.length>0&&m.quellschluessel.length<=1024&&f.anhang===false&&profilImportDateimetadatenV3(f);
+}
+function profilImportFehlendeGueltigV3(p){
+  return !Array.isArray(p.recherche?.fassungen)||p.recherche.fassungen.every(f=>!f||!Object.hasOwn(f,'dateiAusstehend')||profilImportFehlendeDateiV3(f));
+}
+function profilImportRechercheGraphV3(R){
+  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  if(!obj(R))return false;
+  const maps={};
+  for(const [art,[prefix,counter]] of Object.entries(RCH_ID)){
+    const list=R[RCH_PLURAL[art]]||[];
+    if(!Array.isArray(list))return false;
+    const seq=R.seq?.[counter];
+    if(seq!==undefined&&(!Number.isSafeInteger(seq)||seq<0||seq>=Number.MAX_SAFE_INTEGER-list.length-1))return false;
+    const m=new Map();maps[art]=m;
+    for(const x of list){
+      if(!obj(x)||typeof x.id!=='string'||!x.id.startsWith(prefix)||!/^\d+$/.test(x.id.slice(prefix.length))||
+        !Number.isSafeInteger(Number(x.id.slice(prefix.length)))||Number(x.id.slice(prefix.length))<1||
+        Number(x.id.slice(prefix.length))>=Number.MAX_SAFE_INTEGER-list.length-1||m.has(x.id))return false;
+      m.set(x.id,x);
+    }
+  }
+  for(const q of maps.quelle.values()){
+    if(!maps.fall.has(q.fall)||q.aktuelleFassung!=null&&maps.fassung.get(q.aktuelleFassung)?.quelle!==q.id)return false;
+  }
+  for(const f of maps.fassung.values())if(!maps.quelle.has(f.quelle))return false;
+  for(const b of maps.beobachtung.values())if(!maps.fassung.has(b.fassung))return false;
+  for(const x of maps.aussage.values()){
+    if(!maps.fall.has(x.fall))return false;
+    for(const k of ['stuetzend','widersprechend'])if(x[k]!==undefined&&(!Array.isArray(x[k])||x[k].some(l=>!l||!maps.beobachtung.has(l.beob))))return false;
+  }
+  return true;
+}
+function profilImportPinsGueltigV3(p){
+  const l=p.pins===undefined?[]:p.pins;
+  return Array.isArray(l)&&new Set(l.map(x=>x?.id)).size===l.length&&
+    l.every(x=>x&&typeof x.id==='string'&&/^PIN-\d+$/.test(x.id)&&Number.isSafeInteger(Number(x.id.slice(4)))&&
+      Number(x.id.slice(4))>0&&Number(x.id.slice(4))<Number.MAX_SAFE_INTEGER-l.length-1&&
+      Array.isArray(x.ll)&&x.ll.length===2&&x.ll.every(Number.isFinite))&&
+    (p.seq?.pin===undefined||Number.isSafeInteger(p.seq.pin)&&p.seq.pin>=0&&p.seq.pin<Number.MAX_SAFE_INTEGER-l.length-1);
+}
+function profilImportFehlendeErhaltenV3(vor,nach,zugelassen){
+  const sig=f=>JSON.stringify([f.dateiAusstehend,...profilImportDateibindungV3(f)]);
+  const alt=(vor.recherche?.fassungen||[]).filter(f=>Object.hasOwn(f,'dateiAusstehend'));
+  const neu=(nach.recherche?.fassungen||[]).filter(f=>Object.hasOwn(f,'dateiAusstehend'));
+  const ids=new Map(alt.map(f=>[f.id,sig(f)])),ziel=new Map(neu.map(f=>[f.id,sig(f)]));
+  return neu.every(profilImportFehlendeDateiV3)&&alt.every(f=>ziel.get(f.id)===sig(f))&&
+    neu.every(f=>ids.has(f.id)?ids.get(f.id)===sig(f):zugelassen.has(sig(f)));
+}
+async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lokaleDateien=false,fehlendeDateien=false}={}){
   const fail=grund=>({ok:false,grund});
   const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -3140,15 +3199,23 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
     const pr=r.profil;
     if(pr.gesperrt.length||q.gesperrt!==undefined&&(!Array.isArray(q.gesperrt)||q.gesperrt.length))return fail('Import mit gesperrten Dossiers noch nicht freigegeben');
     if(q.identitaetAnlagen!==undefined&&(!obj(q.identitaetAnlagen)||Object.keys(q.identitaetAnlagen).length))return fail('Anlagenimport erfordert eigenen Dateivertrag');
-    const zugelassen=new Set();
+    if(!profilImportPinsGueltigV3(pr)||!profilImportPinsGueltigV3(q)||!profilImportRechercheGraphV3(pr.recherche))return fail('Lokaler oder eingehender Bezugsbestand ungültig');
+    const zugelassen=new Set(),fehlend=new Set();
     if(q.recherche!==undefined){
       if(!obj(q.recherche)||!['faelle','quellen','fassungen','beobachtungen','aussagen'].every(k=>q.recherche[k]===undefined||Array.isArray(q.recherche[k])))return fail('Recherchebestand ungültig');
+      if(!profilImportRechercheGraphV3(q.recherche))return fail('Recherchebezüge ungültig oder mehrdeutig');
       for(const f of q.recherche.fassungen||[]){
-        if(!obj(f))return fail('Fassung ungültig');
+        if(!obj(f)||Object.hasOwn(f,'dateiAusstehend'))return fail('Fassung ungültig oder nicht im Legacy-Format');
         if([false,null,undefined].includes(f.anhang))continue;
-        if(lokaleDateien!==true||typeof f.hash!=='string'||!/^[a-f0-9]{64}$/.test(f.hash)||
-          !(pr.recherche?.fassungen||[]).some(x=>same(profilImportDateibindungV3(x),profilImportDateibindungV3(f))))
-          return fail('Externe Belegdateien erfordern eigenen Importvertrag');
+        const lokal=lokaleDateien===true&&typeof f.hash==='string'&&/^[a-f0-9]{64}$/.test(f.hash)&&
+          (pr.recherche?.fassungen||[]).some(x=>same(profilImportDateibindungV3(x),profilImportDateibindungV3(f)));
+        if(!lokal){
+          if(fehlendeDateien!==true||!profilImportDateimetadatenV3(f)||typeof f.anhang!=='string'||!f.anhang.length||f.anhang.length>1024)
+            return fail('Externe Belegdateien erfordern eigenen Importvertrag');
+          f.dateiAusstehend={v:1,grund:'nicht-mitgeliefert',quellschluessel:f.anhang};f.anhang=false;
+          fehlend.add(JSON.stringify([f.dateiAusstehend,...profilImportDateibindungV3(f)]));
+          continue;
+        }
         const sign=JSON.stringify(profilImportDateibindungV3(f));
         if(!zugelassen.has(sign)){
           await rchDateiPruefenV3(f,gate,k=>profilImportDateiLesenV3(k,gate));
@@ -3186,7 +3253,8 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
     const ziel=z.profil,nach={zustand:x.nach.zustand,profil:JSON.stringify(ziel)};
     if(!bildSchreibValidieren(x.zustand,ziel)||!C.referenzen(nach.profil).ok||
       !same(pr.identitaetAnlagen,ziel.identitaetAnlagen)||!same(st.authNachweis,x.zustand.authNachweis)||
-      !profilImportDateirefsV3(pr,ziel,zugelassen))return fail('Importziel ungültig');
+      !profilImportDateirefsV3(pr,ziel,zugelassen)||!profilImportFehlendeErhaltenV3(pr,ziel,fehlend)||
+      !profilImportRechercheGraphV3(ziel.recherche)||!profilImportPinsGueltigV3(ziel))return fail('Importziel ungültig');
     for(const e of SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers)){
       const b=ziel.aenderungen[e.id]||e._orig;
       if(!b||typeof b.name!=='string'||typeof b.land!=='string'||typeof b.rolle!=='string'||
@@ -3205,7 +3273,7 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
     const nichtZusammengefuehrt=Object.keys(q).filter(k=>!verarbeitet.has(k));
     if(!gate())return fail('Import widerrufen');
     return {ok:true,status:'vorbereitet',nach,datensaetze,ereignis:x.ereignis,
-      umfang:{art:'legacy-profil',vollsicherung:false,nichtZusammengefuehrt,bilddatensaetze:datensaetze.length,lokaleDateibindungen:zugelassen.size}};
+      umfang:{art:'legacy-profil',vollsicherung:false,nichtZusammengefuehrt,bilddatensaetze:datensaetze.length,lokaleDateibindungen:zugelassen.size,fehlendeDateibindungen:fehlend.size}};
   }catch(e){return fail('Profilimport nicht vollständig bestätigt');}
   finally{if(db)db.close();}
 }
@@ -3732,7 +3800,7 @@ function bildSchreibRohGleich(p){
 }
 function bildSchreibValidieren(st,pr){
   return isValidState(st)&&pr.v===3&&pr.idv===2&&Array.isArray(pr.eigene)&&Array.isArray(pr.eigeneKanten)&&
-    !!pr.bilder&&!!pr.galerie&&Array.isArray(pr.gesperrt)&&!!pr.seq&&identitaetAnlagenGueltigV3(pr);
+    !!pr.bilder&&!!pr.galerie&&Array.isArray(pr.gesperrt)&&!!pr.seq&&identitaetAnlagenGueltigV3(pr)&&profilImportFehlendeGueltigV3(pr);
 }
 async function bildAktionV3(action,nochAktuell=()=>true){
   if(BILD_SCHREIB_AKTIV)return {ok:false,grund:'Bildspeicherung läuft; Aktion erneut ausführen'};
