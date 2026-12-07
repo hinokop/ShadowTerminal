@@ -3431,7 +3431,7 @@ function bildAktionsplanV3(vor,action,zeit=nowIso()){
   });
 }
 const V3_DOSSIER_AKTIONEN=new Set(['DOSSIER_ANGELEGT','DOSSIER_GELOESCHT']);
-const V3_ZUSTAND_AKTIONEN=new Set(['V3_TEXT_BATCH','V3_DOKFRISTEN','NAVIGATION','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT','ARBEITSSTAND_GESPEICHERT','ARBEITSSTAND_WIEDERHERGESTELLT']);
+const V3_ZUSTAND_AKTIONEN=new Set(['V3_AUTH_NACHFUEHRUNG','V3_TEXT_BATCH','V3_DOKFRISTEN','NAVIGATION','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT','ARBEITSSTAND_GESPEICHERT','ARBEITSSTAND_WIEDERHERGESTELLT']);
 const V3_PIN_AKTIONEN=new Set(['PIN_ANGELEGT','PIN_GEAENDERT','PIN_ENTFERNT']);
 const V3_SICHTUNG_AKTIONEN=new Set(['SICHTUNG_HINZU','SICHTUNG_BEWERTET','SICHTUNG_ENTFERNT','SICHTUNG_KENNUNG']);
 const V3_NOTIZ_AKTIONEN=new Set(['DOSSIER_NOTIZ','DOSSIER_NOTIZ_GELOESCHT']);
@@ -3493,7 +3493,14 @@ function zustandAktionsplanV3(vor,a,zeit=nowIso()){
     const stand=a.type.startsWith('ARBEITSSTAND_')?asPlanV3(st,pr,a,zeit):null;
     if(a.type.startsWith('ARBEITSSTAND_')&&!stand)return {ok:false,grund:'Kein gültiger Arbeitsstand verfügbar'};
     let x;
-    if(a.type==='V3_TEXT_BATCH'){
+    if(a.type==='V3_AUTH_NACHFUEHRUNG'){
+      const d=a.modulDaten,box=authOutboxPruefenV3(d?.roh,st);
+      if(!box||!box.eintraege.length)return {ok:false,grund:'Zugangs-Zwischenspeicher ungültig'};
+      const nr=st.authNachweis?.nr||0;
+      x=box.eintraege.filter(e=>e.nr>nr).map(e=>({...e,leicht:true}));
+      if(!x.length)return {ok:true,status:'unveraendert'};
+      st.authNachweis={strom:box.strom,nr:box.seq};
+    }else if(a.type==='V3_TEXT_BATCH'){
       const l=a.liste;
       if(!Array.isArray(l)||!l.length||l.length>PROFILTEXT_FELDER.length||new Set(l.map(e=>e?.feld)).size!==l.length||
         !l.every(e=>e&&PROFILTEXT_FELDER.includes(e.feld)&&typeof e.wert==='string'))return {ok:false,grund:'Textbatch ungültig'};
@@ -3626,7 +3633,7 @@ async function bildAktionV3(action,nochAktuell=()=>true){
     const entsperren=a.type==='DOSSIER_ENTSPERREN';
     const entsperrGate=entsperren?DOSSIER_ENTSPERR_AUTH_V3.verbrauchen(action.freigabe,a.id):null;
     if(entsperren&&!entsperrGate)return {ok:false,grund:'Entsperrfreigabe fehlt oder ist veraltet'};
-    const ziel=()=>geometrie?STATE.ui.modul==='karte'&&nochAktuell()===true&&(a.auftrag?.art==='anlegen'||(a.auftrag?.art==='bearbeiten'&&(()=>{const z=zielZugang(a.auftrag.id);return z?.art==='zone'&&!z.gesperrt&&(!z.dossier||!!entitaet(z.dossier))&&KARTE_GEOMETRIE_PROFIL.zoneRevision(z.objekt)===a.auftrag.revision;})())):entsperren?entsperrGate():a.type==='V3_XMPP'?nochAktuell()===true:recherche?rchZielV3(a)&&nochAktuell()===true&&(eingangRoh===undefined||localStorage.getItem(AK_EINGANG_KEY)===eingangRoh):zustand||zone||pin||kante||karteAktion||modulAktion||a.type==='DOSSIER_ANGELEGT'||(a.type==='DOSSIER_GEOEFFNET'&&!!entitaet(a.id))||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
+    const ziel=()=>geometrie?STATE.ui.modul==='karte'&&nochAktuell()===true&&(a.auftrag?.art==='anlegen'||(a.auftrag?.art==='bearbeiten'&&(()=>{const z=zielZugang(a.auftrag.id);return z?.art==='zone'&&!z.gesperrt&&(!z.dossier||!!entitaet(z.dossier))&&KARTE_GEOMETRIE_PROFIL.zoneRevision(z.objekt)===a.auftrag.revision;})())):entsperren?entsperrGate():['V3_XMPP','V3_AUTH_NACHFUEHRUNG'].includes(a.type)?nochAktuell()===true:recherche?rchZielV3(a)&&nochAktuell()===true&&(eingangRoh===undefined||localStorage.getItem(AK_EINGANG_KEY)===eingangRoh):zustand||zone||pin||kante||karteAktion||modulAktion||a.type==='DOSSIER_ANGELEGT'||(a.type==='DOSSIER_GEOEFFNET'&&!!entitaet(a.id))||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
     const aktuell=()=>{
       const live=bildSchreibPaar();
       return freigabe()&&revision===BILD_UI_REVISION&&ziel()&&(a.type!=='V3_FALL_LOESCHEN'||!AK_EINGANG.arbeit)&&live.zustand===vor.zustand&&live.profil===vor.profil;
@@ -3705,6 +3712,7 @@ async function bildAktionV3(action,nochAktuell=()=>true){
         if(geometrie||kpArt(a.type,'')||a.type.startsWith('KARTENPROTOKOLL_'))PROFIL.kartenProtokoll=pr.kartenProtokoll;
       }
       if(zustand){
+        if(a.type==='V3_AUTH_NACHFUEHRUNG')STATE.authNachweis=st.authNachweis;
         if(a.type==='NAVIGATION')STATE.ui.modul=st.ui.modul;
         if(a.type==='V3_DOKFRISTEN')PROFIL.dokFristen=pr.dokFristen;
         if(a.type==='ARBEITSSTAND_GESPEICHERT')PROFIL.arbeitsstand=pr.arbeitsstand;
@@ -3821,6 +3829,7 @@ function k5Reset(){
 }
 function dispatch(action, opt) {
   if(PROFIL.v===3){
+    if(action?.type==='V3_AUTH_NACHFUEHRUNG')return {ok:false,grund:'Zugangsauftrag nur über Zwischenspeichergrenze'};
     if(action?.type==='V3_XMPP')return {ok:false,grund:'XMPP-Auftrag nur über Sitzungsgrenze'};
     if(action?.type==='V3_GEOMETRIE')return {ok:false,grund:'Geometrieauftrag nur über Editorgrenze'};
     if(PROFIL_BILD_AKTION.TYPEN.includes(action?.type)||V3_DOSSIER_AKTIONEN.has(action?.type)||V3_ZUSTAND_AKTIONEN.has(action?.type)||V3_META_AKTIONEN.has(action?.type))return bildAktionV3(action);
@@ -5187,24 +5196,108 @@ function authSpeichern(o) {
   AUTH_MEM = o;
   try { localStorage.setItem(AUTH_KEY, JSON.stringify(o)); return true; } catch (e) { return false; }
 }
+// Separate durable outbox, writable under the document-lifetime exclusive
+// lease even when the ordinary session is locked. No credential material.
+const AUTH_V3_OUTBOX_KEY=STORAGE_KEY+'.auth-ausstehend';
 let AUTH_V3_AKTIV=false;
-async function authNachfuehrenV3(){
-  if(AUTH_V3_AKTIV||BILD_SCHREIB_AKTIV||!AUTH_PENDING.length||!bildSchreibFreigabe())return {ok:false,grund:'Zugangsprotokoll ausstehend'};
-  AUTH_V3_AKTIV=true;
-  const liste=AUTH_PENDING.slice();
+function authOutboxPruefenV3(roh,st){
   try{
-    const r=await dispatch({type:'AUTH_EREIGNIS',liste});
-    if(r?.ok)AUTH_PENDING.splice(0,liste.length);
-    else if(r?.gespeichert){ // Commit confirmed but live publication uncertain: do not replay automatically.
-      AUTH_PENDING.splice(0,liste.length);
-      meldung('Zugangsprotokoll gespeichert; Sitzungsübernahme nicht bestätigt.');
+    const n=st?.authNachweis;
+    if(n!==undefined&&(!n||!/^[a-f0-9]{32}$/.test(n.strom||'')||!Number.isSafeInteger(n.nr)||n.nr<1))return null;
+    if(roh===null)return n===undefined?{v:1,strom:null,seq:0,eintraege:[]}:null;
+    const q=JSON.parse(roh),l=q?.eintraege;
+    if(q?.v!==1||!/^[a-f0-9]{32}$/.test(q.strom||'')||!Number.isSafeInteger(q.seq)||q.seq<0||
+       !Array.isArray(l)||l.length>1024||l.length>q.seq||(n&&n.strom!==q.strom))return null;
+    const nr=n?.nr||0;
+    if(nr>q.seq||q.seq-l.length>nr)return null;
+    const ids=new Set();
+    for(let i=0;i<l.length;i++){
+      const e=l[i];
+      if(!e||e.nr!==q.seq-l.length+i+1||!/^[a-f0-9]{32}$/.test(e.uid||'')||ids.has(e.uid)||
+        e.modul!=='System'||typeof e.aktion!=='string'||e.aktion.length>120||typeof e.detail!=='string'||e.detail.length>1000||
+        typeof e.t!=='string'||!Number.isFinite(Date.parse(e.t)))return null;
+      ids.add(e.uid);
     }
+    return q;
+  }catch(e){return null;}
+}
+function authOutboxLeaseV3(){
+  // Does not grant access to the primary pair or to images.
+  return PROFIL.v===3&&K5_SCHREIBZUGRIFF.exklusiv&&!K5_FREMDSTAND&&!!STATE;
+}
+function authOutboxLesenV3(){
+  if(!authOutboxLeaseV3())throw Error('Zugangs-Zwischenspeicher nicht freigegeben');
+  const roh=localStorage.getItem(AUTH_V3_OUTBOX_KEY),box=authOutboxPruefenV3(roh,STATE);
+  if(!box)throw Error('Zugangs-Zwischenspeicher widersprüchlich');
+  return {roh,box};
+}
+function authOutboxSchreibenV3(vor,box){
+  if(!authOutboxLeaseV3()||localStorage.getItem(AUTH_V3_OUTBOX_KEY)!==vor)throw Error('Zugangs-Zwischenspeicher verändert');
+  const roh=JSON.stringify(box);
+  if(!authOutboxPruefenV3(roh,STATE))throw Error('Zugangs-Zielbestand ungültig');
+  if(roh!==vor)localStorage.setItem(AUTH_V3_OUTBOX_KEY,roh);
+  if(localStorage.getItem(AUTH_V3_OUTBOX_KEY)!==roh)throw Error('Zugangs-Zwischenspeicher nicht bestätigt');
+  return roh;
+}
+function authOutboxSichernV3(){
+  const {roh,box}=authOutboxLesenV3();
+  if(!AUTH_PENDING.length)return {roh,box};
+  if(!box.strom)box.strom=zufallHex(16);
+  const bekannt=new Set(box.eintraege.map(e=>e.uid));
+  for(const e of AUTH_PENDING){
+    if(!e.uid)e.uid=zufallHex(16);
+    if(bekannt.has(e.uid))continue;
+    if(box.eintraege.length>=1024||box.seq>=Number.MAX_SAFE_INTEGER)throw Error('Zugangs-Zwischenspeicher voll');
+    box.eintraege.push({nr:++box.seq,uid:e.uid,modul:e.modul,aktion:e.aktion,detail:e.detail,t:e.t});
+    bekannt.add(e.uid);
+  }
+  return {roh:authOutboxSchreibenV3(roh,box),box};
+}
+function authOutboxOffenV3(){
+  try{return AUTH_PENDING.length>0||authOutboxLesenV3().box.eintraege.length>0;}catch(e){return true;}
+}
+function authOutboxRAMOffenV3(){
+  try{
+    const ids=new Set(authOutboxLesenV3().box.eintraege.map(e=>e.uid));
+    return AUTH_PENDING.some(e=>!ids.has(e.uid));
+  }catch(e){return true;}
+}
+function authOutboxQuittierenV3(){
+  const {roh,box}=authOutboxLesenV3(),n=STATE.authNachweis;
+  if(!n||n.strom!==box.strom)return false;
+  // Only an exact persisted receipt may authorize queue truncation.
+  const gespeichert=JSON.parse(localStorage.getItem(STORAGE_KEY));
+  if(!gespeichert||JSON.stringify(gespeichert.authNachweis)!==JSON.stringify(n))return false;
+  const ids=new Set(box.eintraege.filter(e=>e.nr<=n.nr).map(e=>e.uid));
+  box.eintraege=box.eintraege.filter(e=>e.nr>n.nr);
+  authOutboxSchreibenV3(roh,box);
+  for(let i=AUTH_PENDING.length-1;i>=0;i--)if(ids.has(AUTH_PENDING[i].uid))AUTH_PENDING.splice(i,1);
+  return true;
+}
+async function authNachfuehrenV3(){
+  if(AUTH_V3_AKTIV||BILD_SCHREIB_AKTIV||!bildSchreibFreigabe())return {ok:false,grund:'Zugangsprotokoll ausstehend'};
+  AUTH_V3_AKTIV=true;
+  try{
+    const {roh,box}=authOutboxSichernV3();
+    if(!box.eintraege.length)return {ok:false,grund:'Kein Zugangsprotokoll ausstehend'};
+    const gate=()=>localStorage.getItem(AUTH_V3_OUTBOX_KEY)===roh;
+    const r=await bildAktionV3({type:'V3_AUTH_NACHFUEHRUNG',modulDaten:{roh}},gate);
+    if(r?.ok){
+      // A failure here leaves the receipt and queue for idempotent retry.
+      try{if(!authOutboxQuittierenV3())throw Error('Quittierung fehlt');}
+      catch(e){meldung('Zugangsprotokoll gespeichert; Nachführung der Warteschlange ausstehend.');}
+    }else if(r?.gespeichert)meldung('Zugangsprotokoll gespeichert; Sitzungsübernahme nicht bestätigt. Warteschlange bleibt erhalten.');
     return r;
-  }finally{AUTH_V3_AKTIV=false;}
+  }catch(e){meldung('Zugangsprotokoll nicht nachgeführt: '+(e.message||''));return {ok:false,grund:e.message||'Zugangsprotokoll nicht bestätigt'};}
+  finally{AUTH_V3_AKTIV=false;}
 }
 function authLog(aktion, detail) {
   const e = { modul: 'System', aktion: aktion, detail: detail || '', t: nowIso() };
-  if(PROFIL.v===3){AUTH_PENDING.push(e);return;}
+  if(PROFIL.v===3){
+    e.uid=zufallHex(16);AUTH_PENDING.push(e);
+    try{authOutboxSichernV3();}catch(err){meldung('Zugangsereignis nur im Arbeitsspeicher: '+(err.message||''));}
+    return;
+  }
   if (APP_BEREIT) dispatch({ type: 'AUTH_EREIGNIS', liste: [e] }); else AUTH_PENDING.push(e);
 }
 
@@ -5570,7 +5663,7 @@ const Zugang = (function () {
          bleibt dann offen, damit die Meldung sichtbar ist. */
       const fsFehler = typeof TERMINAL_ZUSTAND !== 'undefined' && TERMINAL_ZUSTAND.abmeldeFehler;
       if (fsFehler) liste.appendChild(h('p', { class: 'warn', id: 'gate-end-fehler', role: 'alert' }, 'Abschluss des Terminal-Heimverzeichnisses fehlgeschlagen (' + fsFehler + '). Die letzten Änderungen liegen nur im Browser.'));
-      if(v3&&(AUTH_PENDING.length||(v3Entwuerfe&&autosaveEntwuerfeV3().length)))liste.appendChild(h('p',{class:'warn',id:'gate-end-v3-offen',role:'alert'},'Nicht bestätigte Zugangsereignisse oder Textentwürfe verbleiben nur in dieser Sitzung. Sie werden bei einem Neustart nicht übernommen.'));
+      if(v3&&(authOutboxRAMOffenV3()||(v3Entwuerfe&&autosaveEntwuerfeV3().length)))liste.appendChild(h('p',{class:'warn',id:'gate-end-v3-offen',role:'alert'},'Nicht dauerhaft bestätigte Zugangsereignisse oder Textentwürfe verbleiben nur in dieser Sitzung. Sie werden bei einem Neustart nicht übernommen.'));
       else if(!fsFehler){ try { window.close(); } catch (e) { /* nicht erlaubt */ } }
       setTimeout(function () {
         const mitBruecke = typeof terminalBrueckenAdresse === 'function' && !!terminalBrueckenAdresse();
@@ -5662,7 +5755,7 @@ const Zugang = (function () {
       Leiste.init(x && typeof x.kontext === 'string' ? x.kontext : (x && x.altbestand && typeof x.altbestand.kontext === 'string' ? x.altbestand.kontext : null));
       hintergrund();
       $('gate-form').addEventListener('submit', abschicken);
-      const aktiv = function (ev) { letzteAktion = Date.now(); if(PROFIL.v===3&&AUTH_PENDING.length&&['pointerdown','keydown'].includes(ev.type)&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV&&!AUTH_V3_AKTIV){setTimeout(()=>{if(bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV)void authNachfuehrenV3();},0);} };
+      const aktiv = function (ev) { letzteAktion = Date.now(); if(PROFIL.v===3&&['pointerdown','keydown'].includes(ev.type)&&authOutboxOffenV3()&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV&&!AUTH_V3_AKTIV){setTimeout(()=>{if(bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV)void authNachfuehrenV3();},0);} };
       ['pointerdown', 'keydown', 'wheel', 'touchstart', 'pointermove'].forEach(function (n) { document.addEventListener(n, aktiv, { passive: true }); });
       ansicht();
       $('gate-box').hidden = true;
@@ -5764,7 +5857,7 @@ function init() {
   // Asynchronous IDB/paired commits cannot be guaranteed during pagehide.
   // Ask the browser to warn before abandoning outstanding v3 changes.
   window.addEventListener('beforeunload',function(ev){
-    if(PROFIL.v===3&&(BILD_SCHREIB_AKTIV||AUTH_PENDING.length||autosaveEntwuerfeV3().length)){ev.preventDefault();ev.returnValue='';}
+    if(PROFIL.v===3&&(BILD_SCHREIB_AKTIV||authOutboxRAMOffenV3()||autosaveEntwuerfeV3().length)){ev.preventDefault();ev.returnValue='';}
   });
 
   /* Tastaturkürzel: 1–5 Modulwechsel, P Protokoll, L Sperren, X Beenden, F1 Arbeitsstand sichern, F2 laden. */

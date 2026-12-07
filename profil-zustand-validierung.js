@@ -24,7 +24,7 @@
       /* Nur der zu prüfende Snapshot zählt; STATE ist beim Journal-Wiederanlauf noch nicht initialisiert. */
       (S.entitaeten.concat(S.standard.dossiers, D.eigene).some(function (e) { return e.id === D.auswahl; })) &&
       S.entitaeten.concat(S.standard.dossiers).every(function (e) { return obj(D.entitaeten[e.id]) && Array.isArray(D.entitaeten[e.id].notizen); }) &&
-      Array.isArray(x.log) && (x.alterung === undefined || obj(x.alterung)) &&
+      Array.isArray(x.log) && (x.authNachweis === undefined || (obj(x.authNachweis) && typeof x.authNachweis.strom==='string' && /^[a-f0-9]{32}$/.test(x.authNachweis.strom) && Number.isSafeInteger(x.authNachweis.nr) && x.authNachweis.nr>0)) && (x.alterung === undefined || obj(x.alterung)) &&
       (x.altbestand === undefined || obj(x.altbestand));
   } catch (e) { return false; }
 }
