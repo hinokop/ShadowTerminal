@@ -59,10 +59,27 @@ const {APP_STANDARD}=require('./_pfad');
    try{authLog('Sitzung beendet','Outbox Regression 2');}finally{Storage.prototype.setItem=rawSet;}
    const volatile=!fail&&authOutboxRAMOffenV3()&&AUTH_PENDING.length===1;
    const retry=await authNachfuehrenV3(),done=retry.ok&&exact()&&!authOutboxOffenV3()&&STATE.authNachweis.nr===saved.box.seq+1;
+   // A storage read can fail after the queue update itself succeeded.
+   authLog('Sitzung beendet','Outbox Readback Regression');
+   const prior=STATE.authNachweis.nr,rawGet=Storage.prototype.getItem;
+   let written=false,readFailed=false;
+   Storage.prototype.setItem=function(k,v){
+     const result=rawSet.call(this,k,v);
+     if(k===AUTH_V3_OUTBOX_KEY&&JSON.parse(v).eintraege.length===0)written=true;
+     return result;
+   };
+   Storage.prototype.getItem=function(k){
+     if(k===AUTH_V3_OUTBOX_KEY&&written&&!readFailed){readFailed=true;throw new Error('simulated readback failure');}
+     return rawGet.call(this,k);
+   };
+   let late;
+   try{late=await authNachfuehrenV3();}finally{Storage.prototype.setItem=rawSet;Storage.prototype.getItem=rawGet;}
+   const second=await authNachfuehrenV3();
+   const lateAck=written&&readFailed&&late.ok&&!second.ok&&exact()&&!authOutboxOffenV3()&&STATE.authNachweis.nr===prior+1&&STATE.log.filter(e=>e.detail==='Outbox Readback Regression').length===1;
    const denied=!(await dispatch({type:'V3_AUTH_NACHFUEHRUNG',modulDaten:{roh:saved.roh}})).ok;
-   return {durable,locked,recovered,rollback,ackFailure,once,corrupt,volatile,done,denied,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
+   return {durable,locked,recovered,rollback,ackFailure,once,corrupt,volatile,done,lateAck,denied,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
   });
-  assert.deepEqual(result,{durable:true,locked:true,recovered:true,rollback:true,ackFailure:true,once:true,corrupt:true,volatile:true,done:true,denied:true,bindings:true});
+  assert.deepEqual(result,{durable:true,locked:true,recovered:true,rollback:true,ackFailure:true,once:true,corrupt:true,volatile:true,done:true,lateAck:true,denied:true,bindings:true});
   assert.deepEqual(errors,[]);
   console.log('S2b-4c5c: durable auth outbox, volatile loss, quota rollback, idempotent ack and corruption refusal');
  }finally{await b.close();}

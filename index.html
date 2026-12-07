@@ -5270,8 +5270,11 @@ function authOutboxQuittierenV3(){
   if(!gespeichert||JSON.stringify(gespeichert.authNachweis)!==JSON.stringify(n))return false;
   const ids=new Set(box.eintraege.filter(e=>e.nr<=n.nr).map(e=>e.uid));
   box.eintraege=box.eintraege.filter(e=>e.nr>n.nr);
-  authOutboxSchreibenV3(roh,box);
+  // The confirmed primary receipt is sufficient to retire these RAM events.
+  // Retire them before truncation: a successful truncation followed by a
+  // failed readback must not allow the same events to be enqueued again.
   for(let i=AUTH_PENDING.length-1;i>=0;i--)if(ids.has(AUTH_PENDING[i].uid))AUTH_PENDING.splice(i,1);
+  authOutboxSchreibenV3(roh,box);
   return true;
 }
 async function authNachfuehrenV3(){
