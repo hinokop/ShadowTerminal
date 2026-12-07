@@ -1,5 +1,6 @@
 /* S2c-2b: isolated import transaction adapter.
-   Not loaded by the production application. Caller owns exclusive lease,
+   Loaded for guarded live integration; GUI entry points remain disabled.
+   Caller owns exclusive lease,
    session/epoch/revision, semantic planner and publication of confirmed pair.
    No live mutation or independent compensation; retained staged orphans. */
 (function(root,factory){

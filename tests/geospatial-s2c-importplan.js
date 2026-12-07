@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {chromium}=require('playwright'),path=require('node:path');
+const {chromium}=require('playwright');
 const {APP_STANDARD}=require('./_pfad');
 (async()=>{
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
@@ -9,7 +9,6 @@ const {APP_STANDARD}=require('./_pfad');
   p.on('pageerror',e=>errors.push(e.message));await p.route(/^https?:/,r=>r.abort());
   await p.goto(APP_STANDARD);await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
   await p.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
-  await p.addScriptTag({path:path.join(__dirname,'..','profil-bild-import.js')});
   const result=await p.evaluate(async()=>{
    dispatch({type:'OZONE_ANGELEGT',ll:[52,13],name:'S2b Schreibgrenze'});
    const lock=await K5_SCHREIBZUGRIFF.exklusivWechseln(()=>true);
@@ -135,9 +134,34 @@ const {APP_STANDARD}=require('./_pfad');
    const m1=JSON.parse(remoteAfter.nach.profil),m2=remoteRepeat.ok?JSON.parse(remoteRepeat.nach.profil):null;
    const metaRepeat=remoteRepeat.ok&&remoteRepeat.datensaetze.length===0&&JSON.stringify(m1.recherche)===JSON.stringify(m2.recherche)&&JSON.stringify(m1.pins)===JSON.stringify(m2.pins)&&JSON.stringify(m1.zonen)===JSON.stringify(m2.zonen);
    localStorage.setItem(STORAGE_KEY,orig.zustand);localStorage.setItem(PROFIL_KEY,orig.profil);
-   return {missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,links,scope,denied,repeat,restored:exact(),defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
+   const restored=exact(),beforeLive=snapshot(),epoch=BILD_SCHREIB_EPOCHE,revision=BILD_UI_REVISION;
+   let scopeSeen=false,output=null;
+   const ex=await profilExportLiveV3(s=>{scopeSeen=s.art==='legacy-profil-v2'&&s.externeFassungen===1&&!s.vollsicherung;return true;},t=>{output=t;return true;});
+   const liveExport=ex.ok&&scopeSeen&&JSON.parse(output).v===2&&JSON.parse(output).bilder['P-0003']===a&&exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeLive);
+   let forbiddenOutput=false;
+   const cancelledExport=await profilExportLiveV3(()=>false,()=>{forbiddenOutput=true;return true;});
+   const staleExport=await profilExportLiveV3(()=>{bildUiWiderrufen();return true;},()=>{forbiddenOutput=true;return true;});
+   const exportDenied=!cancelledExport.ok&&!staleExport.ok&&!forbiddenOutput&&exact();
+   VIEW.draft['s2c-fixture']='Nicht verlieren';
+   const draftDenied=!(await profilImportLiveV3(raw,'Alt.json',{bestaetigen:()=>true})).ok&&
+     !(await profilExportLiveV3(()=>true,()=>true)).ok&&VIEW.draft['s2c-fixture']==='Nicht verlieren'&&exact();
+   delete VIEW.draft['s2c-fixture'];
+   const cancelledImport=await profilImportLiveV3(raw,'Alt.json',{bestaetigen:()=>false});
+   const importDenied=!cancelledImport.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeLive);
+   let fault=true;
+   Storage.prototype.setItem=function(k,v){if(fault&&k===PROFIL_KEY){fault=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
+   let failedLive;try{failedLive=await profilImportLiveV3(raw,'Alt.json',{bestaetigen:()=>true});}finally{Storage.prototype.setItem=rawSet;}
+   const liveRollback=!fault&&!failedLive.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeLive);
+   const live=await profilImportLiveV3(raw,'Alt.json',{bestaetigen:s=>s.nichtZusammengefuehrt.includes('unbekannt')});
+   if(!live.ok)throw Error(live.grund);
+   const installed=PROFIL.eigene.find(x=>x.name==='Import Dossier');
+   const liveCommit=exact()&&!!installed&&entitaet(installed.id)===STATE.dossiers.eigene.find(x=>x.id===installed.id)&&
+     PROFIL.bilder[installed.id].id===C.referenz(opaque).ref.id&&BILD_SCHREIB_EPOCHE>epoch&&BILD_UI_REVISION>revision;
+   const post=await dispatch({type:'PIN_ANGELEGT',ll:[54,15],name:'Nach Import'});
+   const writerRebuilt=post.ok&&exact();
+   return {liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
-  assert.deepEqual(result,{missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
+  assert.deepEqual(result,{liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
   assert.deepEqual(errors,[]);
   console.log('S2c-2a: detached legacy import, opaque payload, remapping, gallery conflicts and repeat planning');
  }finally{await b.close();}

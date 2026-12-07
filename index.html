@@ -821,6 +821,8 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 <script src="profil-bild-aktion.js"></script>
 <script src="profil-bild-koordinator.js"></script>
 <script src="profil-bild-start.js"></script>
+<script src="profil-bild-export.js"></script>
+<script src="profil-bild-import.js"></script>
 <script src="karte-geometrie-entwurf.js"></script>
 <script src="karte-messung.js"></script>
 <script type="application/x-shadow-start">
@@ -3276,6 +3278,90 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
       umfang:{art:'legacy-profil',vollsicherung:false,nichtZusammengefuehrt,bilddatensaetze:datensaetze.length,lokaleDateibindungen:zugelassen.size,fehlendeDateibindungen:fehlend.size}};
   }catch(e){return fail('Profilimport nicht vollständig bestätigt');}
   finally{if(db)db.close();}
+}
+
+// S2c-2d1: live adapters for an already confirmed v3 session.
+// The GUI entry points and production v3 starter remain disabled until
+// the data-change and exchange-scope contract is fully accepted.
+function profilAustauschKontextV3(){
+  try{
+    const ruhig=()=>!BILD_TEXT_AKTIV&&!AUTH_V3_AKTIV&&!AK_EINGANG.arbeit&&
+      !Object.keys(VIEW.draft).length&&!VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert&&
+      !$('dlg').open&&!authOutboxRAMOffenV3();
+    if(BILD_SCHREIB_AKTIV||!bildSchreibFreigabe()||!ruhig())return null;
+    const vor=Object.freeze(bildSchreibPaar()),ep=BILD_SCHREIB_EPOCHE,rev=BILD_UI_REVISION,
+      auth=localStorage.getItem(AUTH_KEY),outbox=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
+    if(!bildSchreibRohGleich(vor))return null;
+    const freigabe=()=>{try{
+      const p=bildSchreibPaar();
+      return bildSchreibFreigabe()&&ruhig()&&ep===BILD_SCHREIB_EPOCHE&&rev===BILD_UI_REVISION&&
+        localStorage.getItem(AUTH_KEY)===auth&&localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outbox&&
+        p.zustand===vor.zustand&&p.profil===vor.profil;
+    }catch(e){return false;}};
+    return Object.freeze({vor,freigabe});
+  }catch(e){return null;}
+}
+async function profilExportLiveV3(bestaetigen,ausgeben){
+  const k=profilAustauschKontextV3();
+  if(!k||typeof bestaetigen!=='function'||typeof ausgeben!=='function')return {ok:false,grund:'Austausch nicht freigegeben; offene Eingaben zuerst abschließen'};
+  BILD_SCHREIB_AKTIV=true;
+  const aktuell=()=>k.freigabe()&&bildSchreibRohGleich(k.vor);
+  try{
+    const r=await PROFIL_BILD_EXPORT.planen(localStorage,indexedDB,{vor:k.vor,freigabe:k.freigabe,validieren:bildSchreibValidieren,umfang:'legacy-profil-v2'});
+    if(!r.ok)return r;
+    if(!aktuell()||bestaetigen(JSON.parse(JSON.stringify(r.umfang)))!==true||!aktuell())
+      return {ok:false,grund:'Export nicht bestätigt'};
+    // The output boundary must be synchronous; no bytes after revocation.
+    if(ausgeben(r.text,JSON.parse(JSON.stringify(r.umfang)))!==true)return {ok:false,grund:'Exportausgabe nicht bestätigt'};
+    return {ok:true,status:'ausgegeben',umfang:r.umfang};
+  }catch(e){return {ok:false,grund:'Exportausgabe nicht bestätigt'};}
+  finally{BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
+}
+async function profilImportLiveV3(quelltext,datei,{bestaetigen,lokaleDateien=false,fehlendeDateien=false}={}){
+  const k=profilAustauschKontextV3();
+  if(!k||typeof bestaetigen!=='function'||typeof quelltext!=='string'||typeof datei!=='string')
+    return {ok:false,grund:'Austausch nicht freigegeben; offene Eingaben zuerst abschließen'};
+  BILD_SCHREIB_AKTIV=true;
+  let committed=false;
+  try{
+    const r=await PROFIL_BILD_IMPORT.ausfuehren(localStorage,indexedDB,{
+      vor:k.vor,freigabe:k.freigabe,validieren:bildSchreibValidieren,bestaetigen,
+      planen:(vor,gate)=>profilImportPlanV3(vor,quelltext,datei,{freigabe:gate,lokaleDateien:lokaleDateien===true,fehlendeDateien:fehlendeDateien===true})
+    });
+    if(!r.ok){
+      if(r.sperren||r.gespeichert){k5Schreibfehler(r.grund,true);return r;}
+      if(!bildSchreibRohGleich(k.vor)){k5Schreibfehler('Importausgang nicht bestätigt',true);return {...r,sperren:true};}
+      return r;
+    }
+    committed=true;
+    if(!k.freigabe()||!bildSchreibRohGleich(r.paar))throw Error('Importstand nicht bestätigt');
+    const st=JSON.parse(r.paar.zustand),pr=JSON.parse(r.paar.profil);
+    // Retire the old writer/inventory and every asynchronous consumer
+    // before installing the confirmed target. No independent rollback.
+    bildSchreibWiderrufen();bildUiWiderrufen();
+    if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
+    if(typeof akVorschauFreigeben==='function')akVorschauFreigeben();
+    const uebernehmen=(ziel,neu,auslassen)=>{
+      for(const f of Object.keys(ziel))if(f!==auslassen&&!Object.hasOwn(neu,f))delete ziel[f];
+      for(const f of Object.keys(neu))if(JSON.stringify(ziel[f])!==JSON.stringify(neu[f]))ziel[f]=neu[f];
+    };
+    uebernehmen(STATE,st);uebernehmen(PROFIL,pr,'leer');
+    profilSpiegeln(STATE,PROFIL);
+    const p=bildSchreibPaar();
+    if(p.zustand!==r.paar.zustand||p.profil!==r.paar.profil||!bildSchreibRohGleich(p))throw Error('Live readback');
+    aenderungenAnwenden();SPERRE_MASKE.stand='';
+    Store.geometrieBestaetigt();
+    if(typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.parkVerwerfen(true);
+    if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
+    render();
+    if(!bildSchreibRohGleich(bildSchreibPaar()))throw Error('Live readback after render');
+    return {ok:true,status:r.status,umfang:r.umfang};
+  }catch(e){
+    if(committed){k5Schreibfehler('Profilimport gespeichert; Sitzungsübernahme nicht bestätigt',true);return {ok:false,gespeichert:true,sperren:true,grund:Store.sperrgrund};}
+    // Unknown transaction outcome must never authorize blind retry.
+    try{if(!bildSchreibRohGleich(k.vor)){k5Schreibfehler('Importausgang nicht bestätigt',true);return {ok:false,sperren:true,grund:Store.sperrgrund};}}catch(x){k5Schreibfehler('Importausgang nicht lesbar',true);return {ok:false,sperren:true,grund:Store.sperrgrund};}
+    return {ok:false,grund:'Import nicht bestätigt'};
+  }finally{BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
 }
 
 function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(function (k) { if (k !== 'leer') o[k] = PROFIL[k]; }); return JSON.stringify(o); }
