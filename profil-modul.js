@@ -2288,6 +2288,12 @@ async function terminalPppShell(befehl, arg, args = []) {
     if (arg) { terminalAusgabe('usage: profanity'); return 2; }
     if (!t.modem?.bereit || !t.wgSat?.bereit || link?.modus !== 'ppp' || !terminalSatLinkAktiv(link)) { terminalAusgabe('profanity: Network unreachable'); return 1; }
     {
+      if(PROFIL.v===3){
+        const version=t.version,kette=t.kette;
+        const gate=()=>t.version===version&&t.kette===kette&&!kette?.abgebrochen&&!t.kanal&&t.satLink===link&&Date.now()<link.bis&&!!t.modem?.bereit&&!!t.wgSat?.bereit;
+        const x=await terminalXmppAktionV3({op:'init'},gate);
+        if(!x.ok||!gate()){if(t.version===version&&!kette?.abgebrochen)terminalAusgabe('profanity: Local profile storage unavailable');return 1;}
+      }
       const domain = TERMINAL_XMPP_DOMAIN;
       // Konto wie /account add: Ressource "profanity." + 4 Zeichen (jid_random_resource), danach in accounts gespeichert;
       // hier aus dem Konto abgeleitet, damit sie über Neustarts gleich bleibt.
@@ -2459,7 +2465,70 @@ function terminalPppFensterNr(i) { return i === 9 ? 0 : i + 1; }
    omemo: OMEMO je Kontakt gemerkt (accounts_add_omemo_state, true nach /omemo start, false nach /omemo end);
    sitzungen: Kontakte mit aufgebauter OMEMO-Sitzung (session_store): "ready" erscheint nur beim ersten Aufbau;
    ausstehend: Nachrichten des Kontakts beim Server (XEP-0160), je { kontakt, text, zeit (Sendezeit), omemo }. */
+// Simulation-only persistence. The planner works on the detached profile;
+// no general-purpose profile write or network/crypto session is created.
+function terminalXmppJidV3(jid){
+  return typeof jid==='string'&&jid.length>0&&jid.length<=1024&&!/\s/.test(jid)&&!['__proto__','constructor','prototype'].includes(jid);
+}
+function terminalXmppStandV3(x){
+  return !!x&&typeof x==='object'&&!Array.isArray(x)&&/^[a-z]{14}$/.test(x.kontakt||'')&&
+    !!x.omemo&&typeof x.omemo==='object'&&!Array.isArray(x.omemo)&&Object.keys(x.omemo).every(k=>terminalXmppJidV3(k)&&typeof x.omemo[k]==='boolean')&&
+    Array.isArray(x.sitzungen)&&new Set(x.sitzungen).size===x.sitzungen.length&&x.sitzungen.every(terminalXmppJidV3)&&
+    Array.isArray(x.ausstehend)&&x.ausstehend.every(n=>n&&terminalXmppJidV3(n.kontakt)&&typeof n.text==='string'&&Number.isSafeInteger(n.zeit)&&n.zeit>=0&&typeof n.omemo==='boolean');
+}
+function terminalXmppPlanV3(pr,a){
+  const d=a.modulDaten;if(!d||typeof d!=='object')return null;
+  let x=pr.xmpp;
+  if(d.op==='init'){
+    if(terminalXmppStandV3(x))return {unveraendert:true};
+    // Only a genuinely absent/empty record can be initialized. Do not
+    // silently discard malformed historical state or offline messages.
+    if(x!=null&&(typeof x!=='object'||Array.isArray(x)||Object.keys(x).length))return null;
+    if(typeof d.kontakt!=='string'||!/^[a-z]{14}$/.test(d.kontakt))return null;
+    pr.xmpp={kontakt:d.kontakt,omemo:{},sitzungen:[],ausstehend:[]};
+  }else{
+    if(!terminalXmppStandV3(x))return null;
+    if(d.op==='omemo'||d.op==='session'||d.op==='queue'){
+      if(!terminalXmppJidV3(d.jid))return null;
+      if(d.op==='omemo'){
+        if(typeof d.an!=='boolean')return null;
+        if(Object.hasOwn(x.omemo,d.jid)&&x.omemo[d.jid]===d.an)return {unveraendert:true};
+        Object.defineProperty(x.omemo,d.jid,{value:d.an,enumerable:true,writable:true,configurable:true});
+      }else if(d.op==='session'){
+        if(x.omemo[d.jid]!==true)return null;
+        if(x.sitzungen.includes(d.jid))return {unveraendert:true};
+        x.sitzungen.push(d.jid);
+      }else{
+        if(!Number.isSafeInteger(d.zeit)||d.zeit<0||typeof d.omemo!=='boolean')return null;
+        if(d.omemo&&!x.sitzungen.includes(d.jid))return null;
+        x.ausstehend.push({kontakt:d.jid,text:'Verstanden.',zeit:d.zeit,omemo:d.omemo});
+      }
+    }else if(d.op==='deliver'){
+      if(!Number.isSafeInteger(d.zeit)||d.zeit<0||d.zeit>Date.now())return null;
+      const rest=x.ausstehend.filter(n=>n.zeit>d.zeit);
+      if(rest.length===x.ausstehend.length)return {unveraendert:true};
+      x.ausstehend=rest;
+    }else return null;
+  }
+  if(!terminalXmppStandV3(pr.xmpp))return null;
+  // Do not copy contact identifiers or message contents into the general log.
+  return {modul:'System',aktion:'XMPP-Simulationsstand gespeichert',detail:d.op,leicht:true};
+}
+function terminalXmppChatAktuellV3(chat){
+  const t=TERMINAL_ZUSTAND;
+  return !!chat&&t.kanal===chat&&chat.phase==='eingabe'&&t.satLink===chat.link&&!!chat.link&&Date.now()<chat.link.bis;
+}
+function terminalXmppAktionV3(d,gate){
+  if(typeof gate!=='function'||!gate())return Promise.resolve({ok:false,grund:'XMPP-Sitzung nicht freigegeben'});
+  const daten={...d};
+  if(daten.op==='init')daten.kontakt=terminalKanalZeichen('abcdefghijklmnopqrstuvwxyz',14);
+  return bildAktionV3({type:'V3_XMPP',modulDaten:daten},gate);
+}
+function terminalXmppFehlerV3(chat,fenster){
+  if(terminalXmppChatAktuellV3(chat))terminalPppChatLog(chat,'Local profile storage unavailable; operation not confirmed.',fenster,{stumm:true,zeichen:'!'});
+}
 function terminalXmppProfil() {
+  if(PROFIL.v===3)return terminalXmppStandV3(PROFIL.xmpp)?PROFIL.xmpp:Object.freeze({kontakt:null,omemo:Object.freeze({}),sitzungen:Object.freeze([]),ausstehend:Object.freeze([])});
   if (!PROFIL.xmpp || typeof PROFIL.xmpp !== 'object') PROFIL.xmpp = {};
   const x = PROFIL.xmpp;
   const neu = typeof x.kontakt !== 'string' || !/^[a-z]{14}$/.test(x.kontakt);
@@ -2471,20 +2540,25 @@ function terminalXmppProfil() {
   if (neu) terminalXmppSpeichern();
   return x;
 }
-function terminalXmppSpeichern() { if (typeof profilSpeichern === 'function') profilSpeichern(); }
+function terminalXmppSpeichern() { if(PROFIL.v===3)return false; if (typeof profilSpeichern === 'function') return profilSpeichern(); }
 const TERMINAL_OMEMO_SITZUNGEN = {
   has: function (jid) { return terminalXmppProfil().sitzungen.includes(jid); },
-  add: function (jid) { const x = terminalXmppProfil(); if (!x.sitzungen.includes(jid)) { x.sitzungen.push(jid); terminalXmppSpeichern(); } }
+  add: function (jid) { if(PROFIL.v===3)return false;const x = terminalXmppProfil(); if (!x.sitzungen.includes(jid)) { x.sitzungen.push(jid); terminalXmppSpeichern(); } }
 };
-function terminalOmemoMerken(jid, an) { terminalXmppProfil().omemo[jid] = an; terminalXmppSpeichern(); }
+function terminalOmemoMerken(jid, an,chat,fenster) { if(PROFIL.v===3)return terminalXmppAktionV3({op:'omemo',jid,an},()=>terminalXmppChatAktuellV3(chat)&&chat.fenster.includes(fenster)&&fenster.kontakt===jid);terminalXmppProfil().omemo[jid] = an; terminalXmppSpeichern(); }
 // omemo_start_session: Bundle des Kontakts über den Link holen; "ready" nur, wenn dabei eine neue Sitzung entsteht.
 function terminalPppOmemoAufbau(chat, fenster) {
   const t = TERMINAL_ZUSTAND, kontakt = fenster.kontakt;
   if (TERMINAL_OMEMO_SITZUNGEN.has(kontakt)) return;
-  fenster.omemoAufbau = setTimeout(function () {
+  fenster.omemoAufbau = setTimeout(async function () {
     fenster.omemoAufbau = null;
     if (t.kanal !== chat || chat.phase === 'offline' || !terminalSatLinkAktiv(chat.link)) return;
-    TERMINAL_OMEMO_SITZUNGEN.add(kontakt);
+    if(PROFIL.v===3){
+      const gate=()=>terminalXmppChatAktuellV3(chat)&&chat.fenster.includes(fenster)&&fenster.kontakt===kontakt&&fenster.omemo===true;
+      const r=await terminalXmppAktionV3({op:'session',jid:kontakt},gate);
+      if(!r.ok){terminalXmppFehlerV3(chat,fenster);return;}
+      if(!gate()||r.status==='unveraendert')return;
+    }else TERMINAL_OMEMO_SITZUNGEN.add(kontakt);
     terminalPppChatLog(chat, 'OMEMO session with ' + kontakt + ' (device ' + terminalPppGeraet(kontakt) + ') ready.', fenster, { stumm: true, zeichen: '!' });
   }, 3000);
 }
@@ -2522,7 +2596,7 @@ async function terminalPppChatMeldung(zeile, chat) {
         if (omemo) terminalPppOmemoAufbau(chat, chat.fenster[i]);
       }
       terminalPppFensterWechsel(chat, i);
-      if (m[2]) terminalPppNachricht(chat, chat.fenster[i], m[2]);
+      if (m[2]) {const r=terminalPppNachricht(chat,chat.fenster[i],m[2]);if(PROFIL.v===3)await r;}
       return;
     }
     if (befehl === 'omemo') {
@@ -2546,14 +2620,25 @@ async function terminalPppChatMeldung(zeile, chat) {
         terminalPppChatLog(chat, 'You must be in a regular chat window to start an OMEMO session.', fenster, still);
       } else if (unter === 'end') {
         if (!fenster.omemo) terminalPppChatLog(chat, 'You are not currently in an OMEMO session.', fenster, hinweis);
-        else { fenster.omemo = false; clearTimeout(fenster.omemoAufbau); fenster.omemoAufbau = null; terminalOmemoMerken(fenster.kontakt, false); terminalPppAnzeige(); }
+        else {
+          if(PROFIL.v===3){
+            const r=await terminalOmemoMerken(fenster.kontakt,false,chat,fenster);
+            if(!r.ok){terminalXmppFehlerV3(chat,fenster);return;}
+            if(!terminalXmppChatAktuellV3(chat))return;
+          }else terminalOmemoMerken(fenster.kontakt,false);
+          fenster.omemo=false;clearTimeout(fenster.omemoAufbau);fenster.omemoAufbau=null;terminalPppAnzeige();
+        }
       } else if (fenster.omemo) {
         terminalPppChatLog(chat, 'You are already in an OMEMO session.', fenster, hinweis);
       } else {
         // is_omemo gilt sofort (Titel [OMEMO]); die Sitzung steht, sobald das Bundle des Kontakts über den Link da ist.
         const kontakt = fenster.kontakt;
+        if(PROFIL.v===3){
+          const r=await terminalOmemoMerken(kontakt,true,chat,fenster);
+          if(!r.ok){terminalXmppFehlerV3(chat,fenster);return;}
+          if(!terminalXmppChatAktuellV3(chat))return;
+        }else terminalOmemoMerken(kontakt,true);
         fenster.omemo = true;
-        terminalOmemoMerken(kontakt, true);
         terminalPppChatLog(chat, 'Initiating OMEMO session with ' + kontakt + '...', fenster, hinweis);
         terminalPppOmemoAufbau(chat, fenster);
       }
@@ -2572,7 +2657,7 @@ async function terminalPppChatMeldung(zeile, chat) {
   const text = zeile.startsWith('//') ? zeile.slice(1) : zeile;
   if (!fenster.kontakt) { terminalPppChatLog(chat, 'Unknown command: ' + text, konsole); return; }
   if (!verbunden) { terminalPppChatLog(chat, 'You are not currently connected.', fenster, still); return; }
-  terminalPppNachricht(chat, fenster, text);
+  const r=terminalPppNachricht(chat,fenster,text);if(PROFIL.v===3)await r;
 }
 // ui_invalid_command_usage: Leerzeile und Hinweis in der Konsole; steht man im Gespräch, dort zusätzlich der Hinweis.
 function terminalPppFalscheNutzung(chat, fenster, befehl) {
@@ -2592,6 +2677,15 @@ function terminalPppNachricht(chat, fenster, text, schutz) {
     return false;
   }
   const zeichen = fenster.omemo ? '~' : '-';
+  if(PROFIL.v===3&&/^auftrag (erledigt|gescheitert)\.?$/i.test(text)){
+    const omemo=fenster.omemo===true,jid=fenster.kontakt,zeit=Date.now()+7000;
+    const gate=()=>terminalXmppChatAktuellV3(chat)&&chat.fenster.includes(fenster)&&fenster.kontakt===jid&&fenster.omemo===omemo;
+    return terminalXmppAktionV3({op:'queue',jid,zeit,omemo},gate).then(r=>{
+      if(!r.ok){terminalXmppFehlerV3(chat,fenster);return false;}
+      if(gate()){terminalPppChatLog(chat,'me: '+text,fenster,{stumm:true,zeichen,schutz});terminalXmppZustellungPlanen(chat);}
+      return true;
+    });
+  }
   terminalPppChatLog(chat, 'me: ' + text, fenster, { stumm: true, zeichen, schutz });
   if (/^auftrag (erledigt|gescheitert)\.?$/i.test(text)) {
     // Die Nachricht ist beim Server; der Kontakt antwortet nach 7 s, gleich ob wir dann noch verbunden sind. Die Antwort
@@ -2613,16 +2707,41 @@ function terminalXmppZustellungPlanen(chat, mindestens = 0) {
   const offen = terminalXmppProfil().ausstehend;
   if (!offen.length || chat.phase !== 'eingabe') return;
   const naechste = Math.min.apply(null, offen.map(function (n) { return n.zeit; }));
-  chat.zustellung = setTimeout(function () {
+  chat.zustellung = setTimeout(async function () {
     chat.zustellung = null;
     if (t.kanal !== chat || chat.phase !== 'eingabe' || !terminalSatLinkAktiv(chat.link)) return;
     const x = terminalXmppProfil(), jetzt = Date.now();
     const faellig = x.ausstehend.filter(function (n) { return n.zeit <= jetzt; }).sort(function (a, b) { return a.zeit - b.zeit; });
-    x.ausstehend = x.ausstehend.filter(function (n) { return n.zeit > jetzt; });
-    terminalXmppSpeichern();
-    faellig.forEach(function (n) { terminalXmppEingang(chat, n); });
-    terminalXmppZustellungPlanen(chat);
+    if(PROFIL.v===3){
+      if(!faellig.length){terminalXmppZustellungPlanen(chat);return;}
+      const r=await terminalXmppFaelligeV3(chat,jetzt);
+      if(!r.ok){
+        // Busy is transient; a real persistence failure leaves the server
+        // queue intact and waits for another login or new queued message.
+        if(terminalXmppChatAktuellV3(chat)){
+          if(BILD_SCHREIB_AKTIV||/läuft/.test(r.grund||''))terminalXmppZustellungPlanen(chat,1000);
+          else terminalXmppFehlerV3(chat,chat.fenster[0]);
+        }
+        return;
+      }
+    }else{
+      x.ausstehend=x.ausstehend.filter(n=>n.zeit>jetzt);
+      terminalXmppSpeichern();
+      faellig.forEach(n=>terminalXmppEingang(chat,n));
+    }
+    if(t.kanal===chat&&chat.phase==='eingabe')terminalXmppZustellungPlanen(chat);
   }, Math.max(mindestens, naechste - Date.now()));
+}
+// Commit dequeue before exposing incoming lines. A crash between commit
+// and volatile UI publication can lose the display, not duplicate delivery.
+async function terminalXmppFaelligeV3(chat,jetzt=Date.now()){
+  const gate=()=>terminalXmppChatAktuellV3(chat);
+  if(!gate())return {ok:false,grund:'XMPP offline'};
+  const faellig=terminalXmppProfil().ausstehend.filter(n=>n.zeit<=jetzt).sort((a,b)=>a.zeit-b.zeit);
+  if(!faellig.length)return {ok:true,status:'unveraendert'};
+  const r=await terminalXmppAktionV3({op:'deliver',zeit:jetzt},gate);
+  if(r.ok&&r.status!=='unveraendert'&&gate())faellig.forEach(n=>terminalXmppEingang(chat,n));
+  return r;
 }
 /* sv_ev_incoming_message: ohne Fenster für den Kontakt öffnet chatwin_new eines (ohne Fokus; OMEMO still, falls gemerkt);
    die Zeile trägt die Sendezeit (stanza_get_oldest_delay); steht man nicht im Fenster, meldet die Konsole die Nachricht

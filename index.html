@@ -3438,7 +3438,7 @@ const V3_KANTEN_AKTIONEN=new Set(['VERBINDUNG_ANGELEGT','VERBINDUNG_GELOESCHT'])
 const V3_DOSSIER_EDIT=new Set(['DOSSIER_BEARBEITET','DOSSIER_ZURUECKGESETZT']);
 const V3_KARTE_AKTIONEN=new Set(['AUSGANG_ANGELEGT','AUSGANG_GELOESCHT','AUSGANG_ORT','KARTENPROTOKOLL_FRIST','KARTENPROTOKOLL_LEEREN','KARTENPROTOKOLL_VERFALL','EXPORT_VERMERKT','EXPORT_PROTOKOLL','KARTE_BEREINIGEN']);
 const V3_RECHERCHE_AKTIONEN=new Set(['RECHERCHE_BELEG','RECHERCHE_UNTERLAGE_MARKIERT','RECHERCHE_UNTERLAGE_ENTFERNT']);
-const V3_MODUL_AKTIONEN=new Set([...V3_RECHERCHE_AKTIONEN,'V3_ARBEITSPROFIL','V3_FALL_ANLEGEN','V3_FALL_BEARBEITEN','V3_FALL_BEZUG','V3_FALL_EINTRAG','V3_FALL_LOESCHEN','V3_FALL_ALTSCHRITT']);
+const V3_MODUL_AKTIONEN=new Set(['V3_XMPP',...V3_RECHERCHE_AKTIONEN,'V3_ARBEITSPROFIL','V3_FALL_ANLEGEN','V3_FALL_BEARBEITEN','V3_FALL_BEZUG','V3_FALL_EINTRAG','V3_FALL_LOESCHEN','V3_FALL_ALTSCHRITT']);
 const V3_META_AKTIONEN=new Set([...V3_MODUL_AKTIONEN,'DOSSIER_GEOEFFNET','DOSSIER_STATUS','DOSSIER_KURZLAGE','DOSSIER_ORT','DOSSIER_SPERREN','DOSSIER_ENTSPERREN','V3_GEOMETRIE',...V3_KARTE_AKTIONEN,...V3_DOSSIER_EDIT,...K5_ZONEN_AKTIONEN,...V3_PIN_AKTIONEN,...V3_SICHTUNG_AKTIONEN,...V3_NOTIZ_AKTIONEN,...V3_KANTEN_AKTIONEN]);
 function metaAktionsplanV3(vor,a,zeit=nowIso()){
   try{
@@ -3460,7 +3460,7 @@ function metaAktionsplanV3(vor,a,zeit=nowIso()){
     }
     if(a.type==='KARTENPROTOKOLL_VERFALL'&&!kpVerfall(undefined,true,pr,Date.parse(zeit)))return {ok:true,status:'unveraendert'};
     if(V3_MODUL_AKTIONEN.has(a.type)){
-      x=V3_RECHERCHE_AKTIONEN.has(a.type)?rchPlanV3(pr,a,zeit):a.type==='V3_ARBEITSPROFIL'?arbeitsProfilPlanV3(pr,a):xFallPlanV3(pr,a,zeit);
+      x=a.type==='V3_XMPP'?terminalXmppPlanV3(pr,a):V3_RECHERCHE_AKTIONEN.has(a.type)?rchPlanV3(pr,a,zeit):a.type==='V3_ARBEITSPROFIL'?arbeitsProfilPlanV3(pr,a):xFallPlanV3(pr,a,zeit);
       if(!x)return {ok:false,grund:'Moduländerung ungültig oder nicht zulässig'};
       if(x.unveraendert)return {ok:true,status:'unveraendert',id:x.objekt};
     }else if(a.type==='V3_GEOMETRIE'){
@@ -3616,7 +3616,7 @@ async function bildAktionV3(action,nochAktuell=()=>true){
     const entsperren=a.type==='DOSSIER_ENTSPERREN';
     const entsperrGate=entsperren?DOSSIER_ENTSPERR_AUTH_V3.verbrauchen(action.freigabe,a.id):null;
     if(entsperren&&!entsperrGate)return {ok:false,grund:'Entsperrfreigabe fehlt oder ist veraltet'};
-    const ziel=()=>geometrie?STATE.ui.modul==='karte'&&nochAktuell()===true&&(a.auftrag?.art==='anlegen'||(a.auftrag?.art==='bearbeiten'&&(()=>{const z=zielZugang(a.auftrag.id);return z?.art==='zone'&&!z.gesperrt&&(!z.dossier||!!entitaet(z.dossier))&&KARTE_GEOMETRIE_PROFIL.zoneRevision(z.objekt)===a.auftrag.revision;})())):entsperren?entsperrGate():recherche?rchZielV3(a)&&nochAktuell()===true&&(eingangRoh===undefined||localStorage.getItem(AK_EINGANG_KEY)===eingangRoh):zustand||zone||pin||kante||karteAktion||modulAktion||a.type==='DOSSIER_ANGELEGT'||(a.type==='DOSSIER_GEOEFFNET'&&!!entitaet(a.id))||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
+    const ziel=()=>geometrie?STATE.ui.modul==='karte'&&nochAktuell()===true&&(a.auftrag?.art==='anlegen'||(a.auftrag?.art==='bearbeiten'&&(()=>{const z=zielZugang(a.auftrag.id);return z?.art==='zone'&&!z.gesperrt&&(!z.dossier||!!entitaet(z.dossier))&&KARTE_GEOMETRIE_PROFIL.zoneRevision(z.objekt)===a.auftrag.revision;})())):entsperren?entsperrGate():a.type==='V3_XMPP'?nochAktuell()===true:recherche?rchZielV3(a)&&nochAktuell()===true&&(eingangRoh===undefined||localStorage.getItem(AK_EINGANG_KEY)===eingangRoh):zustand||zone||pin||kante||karteAktion||modulAktion||a.type==='DOSSIER_ANGELEGT'||(a.type==='DOSSIER_GEOEFFNET'&&!!entitaet(a.id))||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
     const aktuell=()=>{
       const live=bildSchreibPaar();
       return freigabe()&&revision===BILD_UI_REVISION&&ziel()&&(a.type!=='V3_FALL_LOESCHEN'||!AK_EINGANG.arbeit)&&live.zustand===vor.zustand&&live.profil===vor.profil;
@@ -3665,7 +3665,8 @@ async function bildAktionV3(action,nochAktuell=()=>true){
         if(sichtung||notiz){STATE.dossiers.entitaeten[a.id]=st.dossiers.entitaeten[a.id];if(sichtung&&Object.hasOwn(st.seq,'sichtung'))STATE.seq.sichtung=st.seq.sichtung;if(notiz)STATE.seq.notiz=st.seq.notiz;}
         if(kante){STATE.dossiers.eigeneKanten=st.dossiers.eigeneKanten;STATE.seq.kante=st.seq.kante;PROFIL.ausgeblendeteKanten=pr.ausgeblendeteKanten;}
         if(modulAktion){
-          if(a.type==='V3_ARBEITSPROFIL')PROFIL[a.modulDaten.feld]=pr[a.modulDaten.feld];
+          if(a.type==='V3_XMPP')PROFIL.xmpp=pr.xmpp;
+          else if(a.type==='V3_ARBEITSPROFIL')PROFIL[a.modulDaten.feld]=pr[a.modulDaten.feld];
           else{
             const alt=new Map(PROFIL.recherche.faelle.map(f=>[f.id,f]));
             PROFIL.recherche.faelle=pr.recherche.faelle.map(f=>{const x=alt.get(f.id);if(!x)return f;for(const k of Object.keys(x))if(!Object.hasOwn(f,k))delete x[k];Object.assign(x,f);return x;});
@@ -3806,6 +3807,7 @@ function k5Reset(){
 }
 function dispatch(action, opt) {
   if(PROFIL.v===3){
+    if(action?.type==='V3_XMPP')return {ok:false,grund:'XMPP-Auftrag nur über Sitzungsgrenze'};
     if(action?.type==='V3_GEOMETRIE')return {ok:false,grund:'Geometrieauftrag nur über Editorgrenze'};
     if(PROFIL_BILD_AKTION.TYPEN.includes(action?.type)||V3_DOSSIER_AKTIONEN.has(action?.type)||V3_ZUSTAND_AKTIONEN.has(action?.type)||V3_META_AKTIONEN.has(action?.type))return bildAktionV3(action);
     return {ok:false,grund:'Produktive v3-Aktionsgrenze noch nicht freigegeben'};
