@@ -1144,6 +1144,7 @@ const Store = (function () {
     },
     /* Rückschreibversuch des Originaltexts nach unbestätigtem Speichern. Ergebnis: true nur, wenn das Original zeichengleich zurückgelesen wird. */
     wiederherstellen: function (raw) {
+      if(typeof PROFIL!=='undefined'&&PROFIL.v===3)return false; // no independent primary rollback in v3
       if(!Store.schreibenErlaubt())return false;
       try { window.localStorage.setItem(STORAGE_KEY, raw); return window.localStorage.getItem(STORAGE_KEY) === raw; } catch (e) { return false; }
     },
@@ -3430,7 +3431,7 @@ function bildAktionsplanV3(vor,action,zeit=nowIso()){
   });
 }
 const V3_DOSSIER_AKTIONEN=new Set(['DOSSIER_ANGELEGT','DOSSIER_GELOESCHT']);
-const V3_ZUSTAND_AKTIONEN=new Set(['V3_DOKFRISTEN','NAVIGATION','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT','ARBEITSSTAND_GESPEICHERT','ARBEITSSTAND_WIEDERHERGESTELLT']);
+const V3_ZUSTAND_AKTIONEN=new Set(['V3_TEXT_BATCH','V3_DOKFRISTEN','NAVIGATION','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT','ARBEITSSTAND_GESPEICHERT','ARBEITSSTAND_WIEDERHERGESTELLT']);
 const V3_PIN_AKTIONEN=new Set(['PIN_ANGELEGT','PIN_GEAENDERT','PIN_ENTFERNT']);
 const V3_SICHTUNG_AKTIONEN=new Set(['SICHTUNG_HINZU','SICHTUNG_BEWERTET','SICHTUNG_ENTFERNT','SICHTUNG_KENNUNG']);
 const V3_NOTIZ_AKTIONEN=new Set(['DOSSIER_NOTIZ','DOSSIER_NOTIZ_GELOESCHT']);
@@ -3491,7 +3492,14 @@ function zustandAktionsplanV3(vor,a,zeit=nowIso()){
       return {ok:false,grund:'Zugangsprotokoll ungültig'};
     const stand=a.type.startsWith('ARBEITSSTAND_')?asPlanV3(st,pr,a,zeit):null;
     if(a.type.startsWith('ARBEITSSTAND_')&&!stand)return {ok:false,grund:'Kein gültiger Arbeitsstand verfügbar'};
-    const x=stand?stand.ereignis:a.type==='V3_DOKFRISTEN'?dokFristenPlanV3(st,pr,zeit):ACTIONS[a.type](a,st,pr,zeit);
+    let x;
+    if(a.type==='V3_TEXT_BATCH'){
+      const l=a.liste;
+      if(!Array.isArray(l)||!l.length||l.length>PROFILTEXT_FELDER.length||new Set(l.map(e=>e?.feld)).size!==l.length||
+        !l.every(e=>e&&PROFILTEXT_FELDER.includes(e.feld)&&typeof e.wert==='string'))return {ok:false,grund:'Textbatch ungültig'};
+      x=l.map(e=>ACTIONS.TEXT_GEAENDERT(e,st,pr,zeit)).filter(Boolean);
+      if(!x.length)return {ok:true,status:'unveraendert'};
+    }else x=stand?stand.ereignis:a.type==='V3_DOKFRISTEN'?dokFristenPlanV3(st,pr,zeit):ACTIONS[a.type](a,st,pr,zeit);
     if(!x)return {ok:true,status:'unveraendert'};
     const liste=Array.isArray(x)?x:[x];
     for(const e of liste)k5ProtokollEintrag(st,pr,{...e,t:e.t||zeit},a.type);
@@ -3702,7 +3710,7 @@ async function bildAktionV3(action,nochAktuell=()=>true){
         if(a.type==='ARBEITSSTAND_GESPEICHERT')PROFIL.arbeitsstand=pr.arbeitsstand;
         if(a.type==='ARBEITSSTAND_WIEDERHERGESTELLT'){STATE.ui.modul=st.ui.modul;STATE.dossiers.auswahl=st.dossiers.auswahl;}
         if(a.type==='LEGENDE_GEWECHSELT'){PROFIL.identitaet=pr.identitaet;STATE.agent.legende=st.agent.legende;}
-        if(a.type==='TEXT_GEAENDERT'){PROFIL.profiltexte=pr.profiltexte;profiltexteSpiegeln(STATE,PROFIL);}
+        if(a.type==='TEXT_GEAENDERT'||a.type==='V3_TEXT_BATCH'){PROFIL.profiltexte=pr.profiltexte;profiltexteSpiegeln(STATE,PROFIL);}
       }
       if(dossier){
         STATE.dossiers.eigene=st.dossiers.eigene;STATE.dossiers.eigeneKanten=st.dossiers.eigeneKanten;
@@ -3749,7 +3757,7 @@ async function bildAktionV3(action,nochAktuell=()=>true){
     if(freigabe())render((zustand||meta)&&plan.leicht&&a.type!=='DOSSIER_SPERREN');
     return {...result,...(dossier||zone||pin||notiz||karteAktion||modulAktion?{id:plan.id}:{})};
   }catch(e){bildSchreibWiderrufen();return k5Schreibfehler('Bildschreibausgang nicht bestätigt',true);}
-  finally{BILD_SCHREIB_AKTIV=false;}
+  finally{BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
 }
 function k5ZoneAktion(action,opt){
   let vor,st,pr,e,ergebnis;
@@ -3961,21 +3969,51 @@ function entwurf(tag, id, key, attrs) {
   return h(tag, a);
 }
 /* Freitextfeld mit automatischem Speichern (Notizen, Einschränkungen) */
-const saveTimer = {},BILD_TEXT_AKTIV=new Set();
+const saveTimer = {};
+const BILD_TEXT_FELDER=[['ta-notizen','notizen'],['ta-einschr','einschraenkungen']];
+let BILD_TEXT_AKTIV=null,BILD_TEXT_NACHLAUF=false,BILD_TEXT_TIMER=null;
+function autosaveEntwuerfeV3(){
+  return BILD_TEXT_FELDER.filter(([id])=>VIEW.draft[id]!==undefined).map(([id,feld])=>({id,feld,wert:VIEW.draft[id]}));
+}
+function autosaveNachlaufPlanenV3(){
+  if(BILD_TEXT_TIMER!==null)return;
+  const epoche=BILD_SCHREIB_EPOCHE;
+  BILD_TEXT_TIMER=setTimeout(()=>{
+    BILD_TEXT_TIMER=null;
+    if(epoche!==BILD_SCHREIB_EPOCHE||!bildSchreibFreigabe())return;
+    if(BILD_SCHREIB_AKTIV||BILD_TEXT_AKTIV)return; // active writer/finally will reschedule
+    if(BILD_TEXT_NACHLAUF)void autosaveBatchV3();
+  },0);
+}
+function autosaveBatchV3(){
+  if(RENDERING)return Promise.resolve({ok:false,grund:'Ansicht wird aufgebaut'});
+  const liste=autosaveEntwuerfeV3();
+  if(!liste.length){BILD_TEXT_NACHLAUF=false;return Promise.resolve({ok:true,status:'unveraendert'});}
+  if(!bildSchreibFreigabe())return Promise.resolve({ok:false,grund:'Textentwürfe nicht freigegeben'});
+  if(BILD_TEXT_AKTIV||BILD_SCHREIB_AKTIV){
+    BILD_TEXT_NACHLAUF=true;
+    return BILD_TEXT_AKTIV||Promise.resolve({ok:false,grund:'Textspeicherung vorgemerkt'});
+  }
+  BILD_TEXT_NACHLAUF=false;
+  for(const [id] of BILD_TEXT_FELDER)clearTimeout(saveTimer[id]);
+  const epoche=BILD_SCHREIB_EPOCHE;
+  BILD_TEXT_AKTIV=Promise.resolve(dispatch({type:'V3_TEXT_BATCH',liste:liste.map(({feld,wert})=>({feld,wert}))})).then(x=>{
+    if(x?.ok){for(const {id,wert} of liste)if(VIEW.draft[id]===wert)delete VIEW.draft[id];}
+    else meldung('Text nicht gespeichert; Entwurf bleibt erhalten. '+(x?.grund||''));
+    return x;
+  }).finally(()=>{
+    BILD_TEXT_AKTIV=null;
+    // Do not loop on a failed write; only retry a distinct, explicit flush.
+    if(BILD_TEXT_NACHLAUF&&epoche===BILD_SCHREIB_EPOCHE&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();
+  });
+  return BILD_TEXT_AKTIV;
+}
 function autosaveFlush(id, feld) {
   if (RENDERING) return;
+  if(PROFIL.v===3)return autosaveBatchV3();
   clearTimeout(saveTimer[id]);
   const d = VIEW.draft[id];
   if (d === undefined) return;
-  if(PROFIL.v===3){
-    if(BILD_TEXT_AKTIV.has(id))return;
-    BILD_TEXT_AKTIV.add(id);
-    return Promise.resolve(dispatch({type:'TEXT_GEAENDERT',feld,wert:d})).then(x=>{
-      if(x?.ok){if(VIEW.draft[id]===d)delete VIEW.draft[id];}
-      else meldung('Text nicht gespeichert; Entwurf bleibt erhalten. '+(x?.grund||''));
-      return x;
-    }).finally(()=>BILD_TEXT_AKTIV.delete(id));
-  }
   delete VIEW.draft[id];
   dispatch({ type: 'TEXT_GEAENDERT', feld: feld, wert: d });
 }
@@ -4000,7 +4038,7 @@ function profiltextAufbewahrt(feld) {
         h('textarea', { id: 'pt-alt-' + feld + '-' + i, rows: '3', readonly: true, 'aria-label': 'Aufbewahrter Text ' + (i + 1), spellcheck: 'false', value: x.text }));
     }));
 }
-function autosaveAlle() { autosaveFlush('ta-notizen', 'notizen'); autosaveFlush('ta-einschr', 'einschraenkungen'); }
+function autosaveAlle() { if(PROFIL.v===3)return autosaveBatchV3();autosaveFlush('ta-notizen', 'notizen'); autosaveFlush('ta-einschr', 'einschraenkungen'); }
 
 /* =====================================================================
    MODUL 1: AGENTENPROFIL
@@ -5514,7 +5552,7 @@ const Zugang = (function () {
     if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
     clearTimeout(seqTimer);
     const v3=PROFIL.v===3;
-    const v3Entwuerfe=v3&&['ta-notizen','ta-einschr'].some(k=>VIEW.draft[k]!==undefined);
+    const v3Entwuerfe=v3&&autosaveEntwuerfeV3().length>0;
     if(!v3)autosaveAlle();
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
     if(v3)authLog('Sitzung beendet','Abmeldung durch Benutzer');
@@ -5532,7 +5570,7 @@ const Zugang = (function () {
          bleibt dann offen, damit die Meldung sichtbar ist. */
       const fsFehler = typeof TERMINAL_ZUSTAND !== 'undefined' && TERMINAL_ZUSTAND.abmeldeFehler;
       if (fsFehler) liste.appendChild(h('p', { class: 'warn', id: 'gate-end-fehler', role: 'alert' }, 'Abschluss des Terminal-Heimverzeichnisses fehlgeschlagen (' + fsFehler + '). Die letzten Änderungen liegen nur im Browser.'));
-      if(v3&&(AUTH_PENDING.length||v3Entwuerfe))liste.appendChild(h('p',{class:'warn',id:'gate-end-v3-offen',role:'alert'},'Nicht bestätigte Zugangsereignisse oder Textentwürfe verbleiben nur in dieser Sitzung. Sie werden bei einem Neustart nicht übernommen.'));
+      if(v3&&(AUTH_PENDING.length||(v3Entwuerfe&&autosaveEntwuerfeV3().length)))liste.appendChild(h('p',{class:'warn',id:'gate-end-v3-offen',role:'alert'},'Nicht bestätigte Zugangsereignisse oder Textentwürfe verbleiben nur in dieser Sitzung. Sie werden bei einem Neustart nicht übernommen.'));
       else if(!fsFehler){ try { window.close(); } catch (e) { /* nicht erlaubt */ } }
       setTimeout(function () {
         const mitBruecke = typeof terminalBrueckenAdresse === 'function' && !!terminalBrueckenAdresse();
@@ -5558,7 +5596,7 @@ const Zugang = (function () {
     $('gate-pw').value = ''; $('gate-pw2').value = '';
     letzteAktion = Date.now();
     if (initCb) { const cb = initCb; initCb = null; cb(); }
-    else { if(PROFIL.v===3){renderModule();void authNachfuehrenV3();} if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.mount(); const b = $('btn-lock'); if (b) b.focus(); }
+    else { if(PROFIL.v===3){renderModule();void authNachfuehrenV3().then(()=>{if(bildSchreibFreigabe()&&autosaveEntwuerfeV3().length)void autosaveBatchV3();});} if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.mount(); const b = $('btn-lock'); if (b) b.focus(); }
   }
 
   function erfolg() {
@@ -5722,7 +5760,12 @@ function init() {
       'Zurücksetzen',
       function () { dispatch({ type: 'RESET' }); });
   });
-  window.addEventListener('pagehide', autosaveAlle);
+  window.addEventListener('pagehide', function(){if(PROFIL.v!==3)autosaveAlle();});
+  // Asynchronous IDB/paired commits cannot be guaranteed during pagehide.
+  // Ask the browser to warn before abandoning outstanding v3 changes.
+  window.addEventListener('beforeunload',function(ev){
+    if(PROFIL.v===3&&(BILD_SCHREIB_AKTIV||AUTH_PENDING.length||autosaveEntwuerfeV3().length)){ev.preventDefault();ev.returnValue='';}
+  });
 
   /* Tastaturkürzel: 1–5 Modulwechsel, P Protokoll, L Sperren, X Beenden, F1 Arbeitsstand sichern, F2 laden. */
   document.addEventListener('keydown', function (ev) {

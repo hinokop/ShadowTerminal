@@ -78,7 +78,7 @@
       gate()&&refs.length===u.size&&refs.every(r=>has(u,r)&&(has(inventar,r)||neuDaten.has(r.id)))});
     if(!ergebnis.ok){if(ergebnis.sperren)widerrufen();return ergebnis;}
     if(geschlossen||freigabe()!==true||aktion()!==true||!exakt(s,neu,freigabe)){
-     widerrufen();return fail('Transaktionsausgang nicht bestätigt',true);
+     widerrufen();return {...fail('Transaktionsausgang nicht bestätigt',true),gespeichert:true};
     }
     stand=neu;inventar=ziel;
     return {...ergebnis,paar:{...stand}};

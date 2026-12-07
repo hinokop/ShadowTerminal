@@ -60,10 +60,17 @@ const {chromium}=require('playwright');
     const bad=await W.erstellen(s,indexedDB,{vor,freigabe:()=>true,validieren:()=>true});
     db.close();w.widerrufen();
     const blocked=!(await write(next(vor,{}))).ok;
-    return {noWrite,noUnbound,committed,noPayloadRead,removed,reuseDenied,rollback,revokedSafe,retained,collision,atomic,bad:!bad.ok,blocked};
+    const empty={zustand:vor.zustand,profil:JSON.stringify({...JSON.parse(vor.profil),bilder:{}})};
+    const m2=new Map([[k,empty.zustand],[pk,empty.profil]]);let access=true;
+    const s2={getItem:x=>m2.get(x)??null,setItem(x,v){m2.set(x,v);},removeItem(x){m2.delete(x);if(x===jk)access=false;}};
+    const w2=await W.erstellen(s2,indexedDB,{vor:empty,freigabe:()=>access,validieren:(z,p)=>z.version===5&&p.v===3});
+    if(!w2.ok)throw Error(w2.grund);
+    const target=next(empty,{}),late=await w2.schreiben({vor:empty,nach:target,freigabe:()=>true});
+    const postCommit=!late.ok&&late.sperren&&late.gespeichert&&m2.get(k)===target.zustand&&m2.get(pk)===target.profil&&!m2.has(jk);
+    return {postCommit,noWrite,noUnbound,committed,noPayloadRead,removed,reuseDenied,rollback,revokedSafe,retained,collision,atomic,bad:!bad.ok,blocked};
    }finally{IDBObjectStore.prototype.get=original;}
   });
-  assert.deepEqual(result,{noWrite:true,noUnbound:true,committed:true,noPayloadRead:true,removed:true,reuseDenied:true,rollback:true,revokedSafe:true,retained:true,collision:true,atomic:true,bad:true,blocked:true});
+  assert.deepEqual(result,{postCommit:true,noWrite:true,noUnbound:true,committed:true,noPayloadRead:true,removed:true,reuseDenied:true,rollback:true,revokedSafe:true,retained:true,collision:true,atomic:true,bad:true,blocked:true});
   console.log('S2b-3a: immutable batch, verified current inventory, exact K5 commit, no payload reads on metadata/removal, rollback, revocation and collision atomicity');
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -427,3 +427,30 @@ Auf `cc69b54` sind [Standard-CI 47869286987](https://github.com/hinokop/ShadowTe
 Ursache: `KARTE_GEOMETRIE_PROFIL.transaktion` schreibt nur Primärschlüssel mit verändertem Rohtext. Arbeitsstandanlage ändert Profil und Zustand; Wiederherstellung und Auth-Batch ändern in dieser Fixture ausschließlich Zustand (einschließlich Log). Die bisher auf PROFIL_KEY gerichtete Fehlersimulation wurde bei letzteren beiden nie ausgelöst. Der Auth-Batch wurde deshalb bereits beim vermeintlichen Fehlerlauf erfolgreich konsumiert; nachfolgender Retry hatte nichts mehr zu schreiben.
 
 Korrektur ausschließlich im Regressionstest: Anlage weiter auf PROFIL_KEY, Wiederherstellung und Auth-Batch auf STORAGE_KEY. Alle drei Rücknahmeassertionen prüfen zusätzlich den tatsächlichen Verbrauch der einmaligen Fehlersimulation. Erfolgspfad prüft unveränderten Profilrohtext bei reinen Zustandsaktionen und genau einen Eintrag je Auth-Ereignis. Keine Reduktion der bisherigen Assertions, keine Änderung der Anwendungslogik. Syntax vor Commit kompiliert. Kein lokaler Browserlauf; funktionale Bestätigung auf neuem Head offen. Kein Merge, keine Migration.
+
+
+## 33. S2b-4c5b – Textentwürfe, Lifecycle und Integrationsinventur
+
+S2b-4c5a auf `80fddf3`: [Standard 47876151095](https://github.com/hinokop/ShadowTerminal/actions/runs/47876151095) 191/191, [Geospatial 47876150799](https://github.com/hinokop/ShadowTerminal/actions/runs/47876150799) 73/73; tatsächliche Joblogs einschließlich korrigierter Arbeitsstand-Regression geprüft.
+
+- Textentwürfe beider Profilfelder in einer expliziten v3-Aktion bündeln, gleiche Änderungszeit, je geändertem Feld Logeintrag, kein paralleles Schreiben. Doppelte/ungültige Feldangaben abweisen. Erst nach Commit exakt unveränderte Entwürfe konsumieren. Während aktivem Schreiber vorgemerkter Flush wird nach dessen Abschluss einmal nachgeführt; keine automatische Endlosschleife bei Speicherfehler. Nach echter Entsperrung erst Auth-Batch, dann Textentwürfe. Legacy-Textpfad bleibt synchron.
+- Kein vermeintlich zuverlässiger asynchroner v3-Flush bei pagehide. Browser-Warnung bei ausstehenden Text-/Auth-Operationen oder aktivem Schreiber; Browser können beforeunload unterdrücken. Abmeldung bleibt sofort wirksam und zeigt weiterhin nicht bestätigte Änderungen. Noch keine absturzfeste Auth-/Entwurfswiederaufnahme nach Neustart.
+- Store.wiederherstellen verweigert v3 wie Store.save und profilSpeichern. Gemeinsamer Schreiber kennzeichnet nach bestätigtem Commit eintretenden Widerruf als gespeichert, aber nicht publizierbar; kein automatisches Wiederholen eines solchen Auth-Batches. Test im isolierten Schreiber simuliert Widerruf nach Journalentfernung und prüft das bestätigte Zielpaar.
+- Neue file://-Regression: zwei Textentwürfe gemeinsam gespeichert, Quotenrücknahme beider, ungültiger Batch, direkter Rollback verweigert, tatsächlicher Zugangssperrpfad und Kennwort-Wiederfreigabe mit Auth-/Textnachführung. Kein lokaler Browserlauf.
+
+### 33.1 Inventur der noch nicht abgeschlossenen Grenzen
+
+Quellsichtung: index.html, profil-modul.js, karte-modul.js, fall-modul.js, recherche-modul.js, akten-modul.js, arbeitsstand-modul.js, profil-bild-schreiben.js, shadow-start.js, zugehörige Regressionen. Schwerpunkt direkte Schreibstellen, nicht vollständiges unabhängiges Review aller Verbraucher.
+
+| Grenze | Status / verbleibender Vertrag |
+|---|---|
+| Primärpaar (STATE/PROFIL) | Normalaktionen detached; Store.save, profilSpeichern, unabhängiger Store.wiederherstellen v3 blockiert. Reset, Profil leeren, Import, Startup/Normalisierung noch nicht freigegeben; explizite S2c-Planer einschließlich Sicherungs-/Referenzerhalt erforderlich. |
+| Auth | AUTH_KEY separater Credential-/Fehlversuchsspeicher, keine Erweiterung des Primärjournals ohne eigenen Vertrag. AUTH_PENDING nur RAM, Abmeldung und Neustart noch nicht absturzfest. |
+| Textentwürfe | Gemeinsamer bestätigter Flush; neue Entwürfe bleiben im RAM, bei Logout/Abbruch noch kein dauerhafter Wiederaufnahmevertrag. |
+| Recherche-IDB / Eingang | Add/Readback für neue Belege, keine physische v3-Löschung; Eingang separater Schlüssel; Nachführung kann scheitern, alte Einträge können wieder sichtbar werden. Fallpaket I/O in S2c. |
+| Identitätsanlagen | RIDB-Altbestand lesbar, put/del für v3 gesperrt. Vor Freigabe eigene versionsgebundene Datei-/Sicherungsstrategie und Regression erforderlich. |
+| Kartenwahl / Dienstadresse / ERK | Separate Bestände, keine Bildreferenzen im Primärjournal; Lifecycle- und Sicherungsumfang prüfen, keine pauschale Migration/Löschung. |
+| Terminal / VFS / Dokument-IDB | Eigenständige Speicher-/Sicherungsverträge bleiben unverändert; vollständige v3 Shell-/Upload-/Exportparität und Datenwechselprüfung offen. |
+| Start / Schema | Produktiver v3-Loader bewusst gesperrt; vollständige semantische Prüfung und portable Ein-/Ausgabe vor Freigabe. |
+
+S2b ist noch nicht abgenommen. Nächstes gezieltes Paket: persistenter Auth-Nachführvertrag mit idempotenter Übernahme, Identitätsanlagen-Vertrag und verbleibende konkrete Verbraucherbefunde; anschließend S2c. Keine produktive Migration, physische Löschung oder Merge.
