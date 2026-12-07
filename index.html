@@ -3437,7 +3437,8 @@ const V3_NOTIZ_AKTIONEN=new Set(['DOSSIER_NOTIZ','DOSSIER_NOTIZ_GELOESCHT']);
 const V3_KANTEN_AKTIONEN=new Set(['VERBINDUNG_ANGELEGT','VERBINDUNG_GELOESCHT']);
 const V3_DOSSIER_EDIT=new Set(['DOSSIER_BEARBEITET','DOSSIER_ZURUECKGESETZT']);
 const V3_KARTE_AKTIONEN=new Set(['AUSGANG_ANGELEGT','AUSGANG_GELOESCHT','AUSGANG_ORT','KARTENPROTOKOLL_FRIST','KARTENPROTOKOLL_LEEREN','KARTENPROTOKOLL_VERFALL','EXPORT_VERMERKT','EXPORT_PROTOKOLL','KARTE_BEREINIGEN']);
-const V3_MODUL_AKTIONEN=new Set(['V3_ARBEITSPROFIL','V3_FALL_ANLEGEN','V3_FALL_BEARBEITEN','V3_FALL_BEZUG','V3_FALL_EINTRAG','V3_FALL_LOESCHEN','V3_FALL_ALTSCHRITT']);
+const V3_RECHERCHE_AKTIONEN=new Set(['RECHERCHE_BELEG','RECHERCHE_UNTERLAGE_MARKIERT','RECHERCHE_UNTERLAGE_ENTFERNT']);
+const V3_MODUL_AKTIONEN=new Set([...V3_RECHERCHE_AKTIONEN,'V3_ARBEITSPROFIL','V3_FALL_ANLEGEN','V3_FALL_BEARBEITEN','V3_FALL_BEZUG','V3_FALL_EINTRAG','V3_FALL_LOESCHEN','V3_FALL_ALTSCHRITT']);
 const V3_META_AKTIONEN=new Set([...V3_MODUL_AKTIONEN,'DOSSIER_GEOEFFNET','DOSSIER_STATUS','DOSSIER_KURZLAGE','DOSSIER_ORT','DOSSIER_SPERREN','DOSSIER_ENTSPERREN','V3_GEOMETRIE',...V3_KARTE_AKTIONEN,...V3_DOSSIER_EDIT,...K5_ZONEN_AKTIONEN,...V3_PIN_AKTIONEN,...V3_SICHTUNG_AKTIONEN,...V3_NOTIZ_AKTIONEN,...V3_KANTEN_AKTIONEN]);
 function metaAktionsplanV3(vor,a,zeit=nowIso()){
   try{
@@ -3459,7 +3460,7 @@ function metaAktionsplanV3(vor,a,zeit=nowIso()){
     }
     if(a.type==='KARTENPROTOKOLL_VERFALL'&&!kpVerfall(undefined,true,pr,Date.parse(zeit)))return {ok:true,status:'unveraendert'};
     if(V3_MODUL_AKTIONEN.has(a.type)){
-      x=a.type==='V3_ARBEITSPROFIL'?arbeitsProfilPlanV3(pr,a):xFallPlanV3(pr,a,zeit);
+      x=V3_RECHERCHE_AKTIONEN.has(a.type)?rchPlanV3(pr,a,zeit):a.type==='V3_ARBEITSPROFIL'?arbeitsProfilPlanV3(pr,a):xFallPlanV3(pr,a,zeit);
       if(!x)return {ok:false,grund:'Moduländerung ungültig oder nicht zulässig'};
       if(x.unveraendert)return {ok:true,status:'unveraendert',id:x.objekt};
     }else if(a.type==='V3_GEOMETRIE'){
@@ -3603,6 +3604,9 @@ async function bildAktionV3(action,nochAktuell=()=>true){
       modulDaten:action.modulDaten===undefined?undefined:JSON.parse(JSON.stringify(action.modulDaten)),
       art:action.art,adresse:action.adresse,stunden:action.stunden,schluessel:action.schluessel,sha:action.sha,aktion:action.aktion,detail:action.detail,
       erkenntnis:action.erkenntnis,begruendung:action.begruendung,auftrag:action.auftrag===undefined?undefined:JSON.parse(JSON.stringify(action.auftrag))};
+    const recherche=V3_RECHERCHE_AKTIONEN.has(a.type);
+    if(recherche)a.modulDaten=JSON.parse(JSON.stringify({dossier:action.dossier,beob:action.beob,fall:action.fall,neuerFall:action.neuerFall,art:action.art,herkunft:action.herkunft,notiz:action.notiz,fundstelle:action.fundstelle,zitat:action.zitat,geprueft:action.geprueft}));
+    const eingangRoh=recherche&&typeof action.eingang==='string'?localStorage.getItem(AK_EINGANG_KEY):undefined;
     if(Object.hasOwn(action,'dossier'))a.dossier=action.dossier;
     if(!Object.hasOwn(action,'r'))delete a.r;
     const dossier=V3_DOSSIER_AKTIONEN.has(a.type),zustand=V3_ZUSTAND_AKTIONEN.has(a.type),meta=V3_META_AKTIONEN.has(a.type),geometrie=a.type==='V3_GEOMETRIE',zone=geometrie||K5_ZONEN_AKTIONEN.has(a.type),edit=V3_DOSSIER_EDIT.has(a.type);
@@ -3612,12 +3616,16 @@ async function bildAktionV3(action,nochAktuell=()=>true){
     const entsperren=a.type==='DOSSIER_ENTSPERREN';
     const entsperrGate=entsperren?DOSSIER_ENTSPERR_AUTH_V3.verbrauchen(action.freigabe,a.id):null;
     if(entsperren&&!entsperrGate)return {ok:false,grund:'Entsperrfreigabe fehlt oder ist veraltet'};
-    const ziel=()=>geometrie?STATE.ui.modul==='karte'&&nochAktuell()===true&&(a.auftrag?.art==='anlegen'||(a.auftrag?.art==='bearbeiten'&&(()=>{const z=zielZugang(a.auftrag.id);return z?.art==='zone'&&!z.gesperrt&&(!z.dossier||!!entitaet(z.dossier))&&KARTE_GEOMETRIE_PROFIL.zoneRevision(z.objekt)===a.auftrag.revision;})())):entsperren?entsperrGate():zustand||zone||pin||kante||karteAktion||modulAktion||a.type==='DOSSIER_ANGELEGT'||(a.type==='DOSSIER_GEOEFFNET'&&!!entitaet(a.id))||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
+    const ziel=()=>geometrie?STATE.ui.modul==='karte'&&nochAktuell()===true&&(a.auftrag?.art==='anlegen'||(a.auftrag?.art==='bearbeiten'&&(()=>{const z=zielZugang(a.auftrag.id);return z?.art==='zone'&&!z.gesperrt&&(!z.dossier||!!entitaet(z.dossier))&&KARTE_GEOMETRIE_PROFIL.zoneRevision(z.objekt)===a.auftrag.revision;})())):entsperren?entsperrGate():recherche?rchZielV3(a)&&nochAktuell()===true&&(eingangRoh===undefined||localStorage.getItem(AK_EINGANG_KEY)===eingangRoh):zustand||zone||pin||kante||karteAktion||modulAktion||a.type==='DOSSIER_ANGELEGT'||(a.type==='DOSSIER_GEOEFFNET'&&!!entitaet(a.id))||bildUiFreigabe({art:a.type==='LEGENDE_BILD'?'identitaet':'portrait',id:a.id});
     const aktuell=()=>{
       const live=bildSchreibPaar();
       return freigabe()&&revision===BILD_UI_REVISION&&ziel()&&(a.type!=='V3_FALL_LOESCHEN'||!AK_EINGANG.arbeit)&&live.zustand===vor.zustand&&live.profil===vor.profil;
     };
     if(!aktuell())return {ok:false,grund:'Bildziel nicht freigegeben'};
+    if(a.type==='RECHERCHE_BELEG'){
+      try{await rchBelegDateiV3(a,action,aktuell);}catch(e){return {ok:false,grund:'Unterlage nicht bestätigt: '+(e.message||'')};}
+      if(!aktuell())return {ok:false,grund:'Unterlagenauftrag widerrufen'};
+    }
     const kartenEntwuerfe=bereinigen?Object.entries(VIEW.draft).filter(([k])=>/^(ko-|si-ort-|si-text-|oz-bem-)/.test(k)):[];
     const entwurfVor=notiz?VIEW.draft['dn-'+a.id]:sichtung?[VIEW.draft['si-ort-'+a.id],VIEW.draft['si-text-'+a.id]]:null;
     const plan=meta?metaAktionsplanV3(vor,a):zustand?zustandAktionsplanV3(vor,a):dossier?dossierAktionsplanV3(vor,a):bildAktionsplanV3(vor,a);
@@ -3662,7 +3670,7 @@ async function bildAktionV3(action,nochAktuell=()=>true){
             const alt=new Map(PROFIL.recherche.faelle.map(f=>[f.id,f]));
             PROFIL.recherche.faelle=pr.recherche.faelle.map(f=>{const x=alt.get(f.id);if(!x)return f;for(const k of Object.keys(x))if(!Object.hasOwn(f,k))delete x[k];Object.assign(x,f);return x;});
             PROFIL.recherche.seq=pr.recherche.seq;
-            if(a.type==='V3_FALL_LOESCHEN'){
+            if(a.type==='V3_FALL_LOESCHEN'||recherche){
               for(const k of ['quellen','fassungen','beobachtungen','aussagen']){
                 const alt=new Map(PROFIL.recherche[k].map(x=>[x.id,x]));
                 PROFIL.recherche[k]=pr.recherche[k].map(x=>{const y=alt.get(x.id);if(!y)return x;if(JSON.stringify(x)!==JSON.stringify(y)){for(const k of Object.keys(y))if(!Object.hasOwn(x,k))delete y[k];Object.assign(y,x);}return y;});
@@ -3715,7 +3723,7 @@ async function bildAktionV3(action,nochAktuell=()=>true){
     // but does not discard the verified current writer inventory.
     if(!zustand||a.type==='NAVIGATION'||a.type==='LEGENDE_GEWECHSELT')bildUiWiderrufen();
     if(zone||pin)VIEW.karte.auswahl=plan.karte.auswahl;
-    if(a.type==='V3_FALL_LOESCHEN'&&typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
+    if((a.type==='V3_FALL_LOESCHEN'||a.type==='RECHERCHE_UNTERLAGE_ENTFERNT')&&typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
     if(bereinigen){
       if(typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
       if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();

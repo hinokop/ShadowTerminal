@@ -39,15 +39,16 @@ const RIDB = {
       r.onerror = function () { nein(r.error); };
     });
   },
-  tun: function (modus, f) {
+  tun: function (modus, f, streng=false) {
     return RIDB.oeffnen().then(function (db) {
       return new Promise(function (ok, nein) {
-        const tx = db.transaction('dateien', modus), req = f(tx.objectStore('dateien'));
+        const tx = streng ? db.transaction('dateien',modus,{durability:'strict'}) : db.transaction('dateien', modus), req = f(tx.objectStore('dateien'));
         tx.oncomplete = function () { ok(req ? req.result : null); };
         tx.onerror = tx.onabort = function () { nein(tx.error); };
       });
     });
   },
+  add: function (k,blob) { return RIDB.tun('readwrite',st=>st.add(blob,k),true); },
   put: function (k, blob) { return RIDB.tun('readwrite', function (st) { return st.put(blob, k); }); },
   get: function (k) { return RIDB.tun('readonly', function (st) { return st.get(k); }); },
   del: function (k) { return RIDB.tun('readwrite', function (st) { return st.delete(k); }); },
@@ -59,6 +60,61 @@ function rchHash(blob) {
   return blob.arrayBuffer().then(function (b) { return crypto.subtle.digest('SHA-256', b); }).then(function (d) {
     return Array.prototype.map.call(new Uint8Array(d), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
   }).catch(function () { return null; });
+}
+// V3 file admission. No overwrite or compensating physical delete.
+function rchDateiTyp(b){return b.type||'application/octet-stream';}
+function rchDateiSchluesselV3(prefix='ANH-V3-'){
+  return prefix+Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16).padStart(8,'0')).join('');
+}
+async function rchDateiPruefenV3(f,gate){
+  if(!f||typeof f.anhang!=='string'||!f.anhang.startsWith('ANH-')||!Number.isSafeInteger(f.groesse)||f.groesse<0||f.groesse>RCH_MAX||
+     typeof f.dateiname!=='string'||typeof f.typ!=='string'||(f.hash!==null&&!/^[a-f0-9]{64}$/.test(f.hash||''))||gate()!==true)throw Error('Dateibindung ungültig');
+  const b=await RIDB.get(f.anhang);
+  if(gate()!==true||!(b instanceof Blob)||b.size!==f.groesse||rchDateiTyp(b)!==f.typ)throw Error('Dateibestand nicht bestätigt');
+  const hash=await rchHash(b);
+  if(gate()!==true||!hash||(f.hash!==null&&hash!==f.hash))throw Error('Dateiprüfsumme nicht bestätigt');
+  return {blob:b,hash};
+}
+async function rchDateiStagingV3(blob,gate,prefix='ANH-V3-'){
+  if(!(blob instanceof Blob)||blob.size>RCH_MAX||gate()!==true)throw Error('Dateiauftrag ungültig');
+  const hash=await rchHash(blob);
+  if(!hash||gate()!==true)throw Error('Dateiauftrag widerrufen oder Prüfsumme fehlt');
+  const f={anhang:rchDateiSchluesselV3(prefix),dateiname:typeof blob.name==='string'?blob.name:'Unterlage',groesse:blob.size,typ:rchDateiTyp(blob),hash};
+  await RIDB.add(f.anhang,blob);
+  const x=await rchDateiPruefenV3(f,gate);
+  const [a,b]=await Promise.all([blob.arrayBuffer(),x.blob.arrayBuffer()]);
+  if(gate()!==true||a.byteLength!==b.byteLength||!rchBytesGleich(a,b))throw Error('Dateireadback nicht bestätigt');
+  return f;
+}
+function rchBytesGleich(a,b){const x=new Uint8Array(a),y=new Uint8Array(b);return x.length===y.length&&x.every((v,i)=>v===y[i]);}
+// Guard exact live origin and session across external file operations.
+function rchKontextV3(){
+  if(!bildSchreibFreigabe())return ()=>false;
+  const ep=BILD_SCHREIB_EPOCHE,rev=BILD_UI_REVISION,vor=bildSchreibPaar();
+  return ()=>{try{const p=bildSchreibPaar();return bildSchreibFreigabe()&&ep===BILD_SCHREIB_EPOCHE&&rev===BILD_UI_REVISION&&p.zustand===vor.zustand&&p.profil===vor.profil;}catch(e){return false;}};
+}
+function rchZielV3(a,pr=PROFIL){
+  const d=a.modulDaten;
+  if(!d||!xDossierLesbar(entitaet(d.dossier))||(pr.gesperrt||[]).includes(d.dossier))return false;
+  if(a.type==='RECHERCHE_BELEG')return true;
+  const b=pr.recherche.beobachtungen.filter(x=>x.id===d.beob);
+  return b.length===1&&Array.isArray(b[0].dossiers)&&b[0].dossiers.includes(d.dossier);
+}
+async function rchBelegDateiV3(a,action,gate){
+  const d=a.modulDaten;
+  if(d.art==='Text'){
+    if(action.dateiBlob!=null||action.eingang!=null||!String(d.zitat||'').trim())throw Error('Textbeleg ungültig');
+    d.fassung={dateiname:null,groesse:String(d.zitat).length,typ:'text/plain',hash:null,anhang:false};return;
+  }
+  if(d.art!=='Datei')throw Error('Belegart ungültig');
+  if(action.dateiBlob!=null&&action.eingang==null)d.fassung=await rchDateiStagingV3(action.dateiBlob,gate);
+  else if(action.dateiBlob==null&&typeof action.eingang==='string'){
+    const liste=akEingangSichtbar(akEingangLesen()).filter(x=>x.anhang===action.eingang);
+    if(liste.length!==1)throw Error('Eingangsdatei nicht verfügbar');
+    const f=liste[0],x=await rchDateiPruefenV3(f,gate);
+    d.fassung={anhang:f.anhang,dateiname:f.dateiname,groesse:f.groesse,typ:f.typ,hash:x.hash};
+  }else throw Error('Bestätigte Dateiquelle fehlt');
+  if(gate()!==true)throw Error('Dateiauftrag widerrufen');
 }
 function rchNr(art, R=PROFIL.recherche) { R.seq[RCH_ID[art][1]] += 1; return RCH_ID[art][0] + p3(R.seq[RCH_ID[art][1]]); }
 
@@ -72,6 +128,10 @@ function rchWiederherstellen(sicher) {
 /* Führt eine Aktion aus und nimmt sie samt Protokolleintrag zurück, wenn sie das Profil ändert, dieses aber nicht gespeichert werden kann. Liefert true bei Erfolg. */
 function rchSchreiben(aktion, aktionsName, zurueck) {
   rchSchreiben.fehler = false;
+  if(PROFIL.v===3){
+    if(!['RECHERCHE_BELEG','RECHERCHE_UNTERLAGE_MARKIERT','RECHERCHE_UNTERLAGE_ENTFERNT'].includes(aktion.type))return false;
+    return Promise.resolve(dispatch(aktion)).then(r=>{rchSchreiben.fehler=!r?.ok;if(!r?.ok)meldung(r?.grund||'Nicht gespeichert. Die Eingabe bleibt erhalten.');return !!r?.ok;});
+  }
   const R = PROFIL.recherche, sicher = JSON.stringify(R), logN = STATE.log.length;
   dispatch(aktion);
   if (JSON.stringify(R) === sicher && !(typeof zurueck === 'function' && zurueck.geaendert && zurueck.geaendert())) return false;   /* nichts geändert (abgelehnt) */
@@ -85,30 +145,30 @@ function rchSchreiben(aktion, aktionsName, zurueck) {
 }
 
 /* ---------- Aktion ---------- */
-ACTIONS.RECHERCHE_BELEG = function (a) {
-  const R = PROFIL.recherche, e = entitaet(a.dossier);
+ACTIONS.RECHERCHE_BELEG = function (a,st=STATE,pr=PROFIL,zeit=nowIso()) {
+  const R = pr.recherche, e = entitaet(a.dossier);
   if (!e || dossierGesperrt(e) || !a.fassung) return null;
   const ft = a.fundstelle && a.fundstelle.typ ? { typ: String(a.fundstelle.typ).slice(0, 40), wert: String(a.fundstelle.wert || '').slice(0, 120) } : null;      /* Fundstelle ist optional */
   let fall = a.fall ? R.faelle.find(function (f) { return f.id === a.fall; }) : null, neuerFall = false;
   if (!fall && a.neuerFall && a.neuerFall.titel) {
-    fall = xAnlegen(a.neuerFall); neuerFall = !!fall;
+    fall = xAnlegen(a.neuerFall,undefined,R,zeit,pr.v===3); neuerFall = !!fall;
   }
   if (!fall) return null;                                    /* kein stiller Standardfall */
-  const t = nowIso(), q = { id: rchNr('quelle'), fall: fall.id, art: a.art, herkunft: String(a.herkunft || '').slice(0, 300), erfasst: t, aktuelleFassung: null, notiz: String(a.notiz || '').slice(0, 300) };
-  const f = Object.assign({ id: rchNr('fassung'), quelle: q.id, erfasst: t }, a.fassung);
+  const t = zeit, q = { id: rchNr('quelle',R), fall: fall.id, art: a.art, herkunft: String(a.herkunft || '').slice(0, 300), erfasst: t, aktuelleFassung: null, notiz: String(a.notiz || '').slice(0, 300) };
+  const f = Object.assign({ id: rchNr('fassung',R), quelle: q.id, erfasst: t }, a.fassung);
   q.aktuelleFassung = f.id;
-  const b = { id: rchNr('beobachtung'), fassung: f.id, fundstelle: ft, zitat: String(a.zitat || '').slice(0, 2000), ereignis: null, dossiers: [e.id], erfasst: t };
+  const b = { id: rchNr('beobachtung',R), fassung: f.id, fundstelle: ft, zitat: String(a.zitat || '').slice(0, 2000), ereignis: null, dossiers: [e.id], erfasst: t };
   R.quellen.push(q); R.fassungen.push(f); R.beobachtungen.push(b);
-  return { modul: 'Dossier', aktion: 'Unterlage erfasst', detail: e.id + ' ' + e.name + ': ' + q.id + ' (' + q.art + ') im Fall ' + fall.id + (neuerFall ? ' (neu angelegt)' : '') + (ft ? ', Fundstelle ' + ft.typ + (ft.wert ? ' ' + ft.wert : '') : ', ohne Fundstelle') };
+  return { modul: 'Dossier', objekt:b.id, aktion: 'Unterlage erfasst', detail: e.id + ' ' + e.name + ': ' + q.id + ' (' + q.art + ') im Fall ' + fall.id + (neuerFall ? ' (neu angelegt)' : '') + (ft ? ', Fundstelle ' + ft.typ + (ft.wert ? ' ' + ft.wert : '') : ', ohne Fundstelle') };
 };
 
 /* ---------- Markierung einer Unterlage ---------- */
 /* Die Markierung gilt der Unterlage selbst: geprüft und nützlich. Sie bestätigt keine daraus abgeleitete Behauptung. */
-ACTIONS.RECHERCHE_UNTERLAGE_MARKIERT = function (a) {
-  const R = PROFIL.recherche, b = R.beobachtungen.find(function (x) { return x.id === a.beob; });
+ACTIONS.RECHERCHE_UNTERLAGE_MARKIERT = function (a,st=STATE,pr=PROFIL,zeit=nowIso()) {
+  const R = pr.recherche, b = R.beobachtungen.find(function (x) { return x.id === a.beob; });
   if (!b) return null;
   const p = b.pruefung = b.pruefung || { nuetzlich: false, am: null, notiz: '' }, teile = [];
-  if (typeof a.geprueft === 'boolean' && a.geprueft !== !!p.nuetzlich) { p.nuetzlich = a.geprueft; p.am = a.geprueft ? nowIso() : null; teile.push(a.geprueft ? 'als geprüft und nützlich markiert' : 'Markierung zurückgenommen'); }
+  if (typeof a.geprueft === 'boolean' && a.geprueft !== !!p.nuetzlich) { p.nuetzlich = a.geprueft; p.am = a.geprueft ? zeit : null; teile.push(a.geprueft ? 'als geprüft und nützlich markiert' : 'Markierung zurückgenommen'); }
   if (typeof a.notiz === 'string' && a.notiz.trim().slice(0, 500) !== (p.notiz || '')) { p.notiz = a.notiz.trim().slice(0, 500); teile.push(p.notiz ? 'Notiz gesetzt' : 'Notiz entfernt'); }
   if (!teile.length) { if (!b.pruefung.nuetzlich && !b.pruefung.notiz && !b.pruefung.am) delete b.pruefung; return null; }
   const f = R.fassungen.find(function (y) { return y.id === b.fassung; }) || {};
@@ -117,20 +177,20 @@ ACTIONS.RECHERCHE_UNTERLAGE_MARKIERT = function (a) {
 PROFIL_AKTIONEN.RECHERCHE_UNTERLAGE_MARKIERT = 1;
 
 /* Gemeinsam genutzte Unterlagen bleiben im Fall erhalten. Nur die Dossierzuordnung wird gelöst. */
-function rchUnterlageTeiltBezug(b, dossier) {
+function rchUnterlageTeiltBezug(b, dossier,pr=PROFIL) {
   return (b.dossiers || []).some(function (id) { return id !== dossier; }) ||
-    (PROFIL.zonen || []).some(function (z) { return (z.unterlagen || []).includes(b.id); }) ||
-    PROFIL.recherche.aussagen.some(function (x) {
+    (pr.zonen || []).some(function (z) { return (z.unterlagen || []).includes(b.id); }) ||
+    pr.recherche.aussagen.some(function (x) {
       return (x.stuetzend || []).concat(x.widersprechend || []).some(function (v) { return v.beob === b.id; });
     });
 }
-ACTIONS.RECHERCHE_UNTERLAGE_ENTFERNT = function (a) {
-  const e = entitaet(a.dossier), R = PROFIL.recherche;
+ACTIONS.RECHERCHE_UNTERLAGE_ENTFERNT = function (a,st=STATE,pr=PROFIL) {
+  const e = entitaet(a.dossier), R = pr.recherche;
   const b = R.beobachtungen.find(function (x) { return x.id === a.beob && (x.dossiers || []).includes(a.dossier); });
   /* Löschen einer Unterlagen-Zuordnung ist nur durch manuelle Sperren begrenzt. */
   if (!e || !b || dossierGesperrt(e)) return null;
 
-  const geteilt = rchUnterlageTeiltBezug(b, e.id), sicher = JSON.stringify(R);
+  const geteilt = rchUnterlageTeiltBezug(b, e.id,pr), sicher = JSON.stringify(R);
   let datei = null;
   if (geteilt) b.dossiers = b.dossiers.filter(function (id) { return id !== e.id; });
   else {
@@ -145,6 +205,7 @@ ACTIONS.RECHERCHE_UNTERLAGE_ENTFERNT = function (a) {
       if (f.anhang && !R.fassungen.some(function (x) { return x.anhang === f.anhang; })) datei = f.anhang;
     }
   }
+  if(pr!==PROFIL)return {modul:'Dossier',objekt:b.id,aktion:geteilt?'Unterlage vom Dossier gelöst':'Unterlage gelöscht',detail:b.id+' · '+e.id};
   if (!profilSpeichern()) {
     rchWiederherstellen(sicher);
     meldung('Unterlage konnte nicht gespeichert werden. Sie bleibt erhalten.'); return null;
@@ -155,6 +216,32 @@ ACTIONS.RECHERCHE_UNTERLAGE_ENTFERNT = function (a) {
   return { modul: 'Dossier', aktion: geteilt ? 'Unterlage vom Dossier gelöst' : 'Unterlage gelöscht', detail: b.id + ' · ' + e.id };
 };
 
+// Only explicit source commands operate on the detached profile.
+function rchPlanV3(pr,a,zeit){
+  const R=pr.recherche,d=a.modulDaten;
+  if(!rchZielV3(a,pr)||!RCH_LISTEN.every(k=>Array.isArray(R[k])))return null;
+  if(a.type==='RECHERCHE_BELEG'){
+    if(!['Text','Datei'].includes(d.art)||!d.fassung||
+      !Number.isSafeInteger(d.fassung.groesse)||d.fassung.groesse<0||
+      (d.art==='Datei'&&(!/^[a-f0-9]{64}$/.test(d.fassung.hash||'')||typeof d.fassung.anhang!=='string')))return null;
+    if(d.fall){
+      if(d.neuerFall||R.faelle.filter(f=>f.id===d.fall).length!==1)return null;
+    }else if(!d.neuerFall||typeof d.neuerFall.titel!=='string'||!d.neuerFall.titel.trim())return null;
+    // Keep counters monotone and refuse malformed/ambiguous IDs.
+    for(const art of ['fall','quelle','fassung','beobachtung']){
+      const [prefix,k]=RCH_ID[art],list=R[{fall:'faelle',quelle:'quellen',fassung:'fassungen',beobachtung:'beobachtungen'}[art]],ids=new Set();
+      let n=R.seq[k];
+      if(!Number.isSafeInteger(n)||n<0)return null;
+      for(const x of list){
+        if(typeof x.id!=='string'||!x.id.startsWith(prefix)||!/^\d+$/.test(x.id.slice(prefix.length))||ids.has(x.id))return null;
+        const nr=Number(x.id.slice(prefix.length));if(!Number.isSafeInteger(nr)||nr<1)return null;ids.add(x.id);n=Math.max(n,nr);
+      }
+      if(n>=Number.MAX_SAFE_INTEGER)return null;R.seq[k]=n;
+    }
+  }
+  const x=ACTIONS[a.type]({...d,type:a.type},null,pr,zeit);
+  return x;
+}
 /* ---------- Aussagen (Altdaten) ----------
    Das Aussagenregister ist entfernt: keine Oberfläche, keine Bearbeitung. Vorhandene Aussagen in PROFIL.recherche.aussagen bleiben unverändert
    erhalten und reisen im Fallpaket mit (Export, Import, Zusammenführung). */
@@ -173,10 +260,21 @@ function rchZuBeobachtung(id) {
   return { b: b, f: f, q: q, fall: R.faelle.find(function (x) { return x.id === q.fall; }) || null };
 }
 function rchFundstelleText(ft) { return ft && ft.typ ? ft.typ + (ft.wert ? ' ' + ft.wert : '') : 'keine Angabe'; }
-function rchOeffnen(z) {
+function rchLesefreigabeV3(z,dossier=null){
+  const k=rchKontextV3(),stand=JSON.stringify(z);
+  return ()=>{if(!k())return false;const n=rchZuBeobachtung(z.b.id);
+    return !!n&&JSON.stringify({b:n.b,f:n.f,q:n.q})===stand&&
+      (dossier?xDossierLesbar(entitaet(dossier))&&n.b.dossiers.includes(dossier):!!n.fall&&(n.b.dossiers||[]).every(id=>xDossierLesbar(entitaet(id))));
+  };
+}
+function rchOeffnen(z,dossier=null) {
+  const gate=PROFIL.v===3?rchLesefreigabeV3({b:z.b,f:z.f,q:z.q},dossier):()=>true;
+  if(!gate())return;
   RIDB.get(z.f.anhang).then(function (blob) {
+    if(!gate())return null;
     if (!blob) { meldung('Datei nicht mehr vorhanden (Browserspeicher geleert?).'); return null; }
     return rchHash(blob).then(function (hash) {
+      if(!gate())return;
       const stand = !z.f.hash ? 'ohne gespeicherte Prüfsumme' : !hash ? 'Prüfsumme nicht berechenbar' : hash === z.f.hash ? 'Prüfsumme stimmt' : 'ABWEICHENDE PRÜFSUMME: Datei wurde verändert';
       const seite = z.b.fundstelle && z.b.fundstelle.typ === 'Seite' && /^\d{1,5}$/.test(z.b.fundstelle.wert || '') && z.f.typ === 'application/pdf' ? '#page=' + z.b.fundstelle.wert : '';
       const u = URL.createObjectURL(blob), a = h('a', { href: u + seite, target: '_blank', rel: 'noopener' });
@@ -211,6 +309,20 @@ function rchErfassen(e) {
   if (datei && datei.size > RCH_MAX) { meldung('Datei über 20 MB, nicht angenommen.'); return; }
   /* Fundstelle ist optional: ohne Wert (außer "ganze Datei") wird keine gespeichert */
   const fundstelle = eing.ftTyp === 'ganze Datei' ? { typ: 'ganze Datei', wert: '' } : (eing.ftTyp && eing.ftWert ? { typ: eing.ftTyp, wert: eing.ftWert } : null);
+  if(PROFIL.v===3){
+    const gate=rchKontextV3(),offen=K.offen;
+    const aktuell=()=>gate()&&entitaet(e.id)===e&&K.offen===offen;
+    const auftrag={type:'RECHERCHE_BELEG',dossier:e.id,fall:neu?null:eing.fall,neuerFall:neu?{titel:eing.titel,frage:eing.frage}:null,
+      art:datei?'Datei':'Text',herkunft:eing.herkunft,notiz:eing.notiz,fundstelle,zitat:eing.text,dateiBlob:datei};
+    return bildAktionV3(auftrag,aktuell).then(r=>{
+      if(!r?.ok){meldung(r?.grund||'Unterlage nicht gespeichert. Die Eingabe bleibt erhalten.');return r;}
+      if(!bildSchreibFreigabe())return r;
+      const z=rchZuBeobachtung(r.id);
+      if(!z)return r;
+      Object.keys(gesendet).forEach(k=>{if(VIEW.draft['rch-'+k]===gesendet[k])delete VIEW.draft['rch-'+k];});
+      K.fall=z.q.fall;K.fallDossier=e.id;if(K.datei===datei){K.datei=null;K.offen=false;}renderModule();return r;
+    });
+  }
   const fertig = function (fassung) {
     const sicher = JSON.stringify(R);                                  /* Stand vor dem Anlegen, für die Rücknahme */
     dispatch({ type: 'RECHERCHE_BELEG', dossier: e.id, fall: neu ? null : eing.fall, neuerFall: neu ? { titel: eing.titel, frage: eing.frage } : null,
@@ -269,7 +381,7 @@ function rchUnterlageZeile(e, z) {
   const b = z.b, p = b.pruefung || null, ok = !!(p && p.nuetzlich), nk = 'rch-n-' + b.id;
   const titel = z.f.dateiname || kuerzen(String(b.zitat || '').replace(/\s+/g, ' '), 90) || z.q.id;
   const fremd = (b.dossiers || []).indexOf(e.id) < 0;
-  const speichern = function (d) { if (rchSchreiben(Object.assign({ type: 'RECHERCHE_UNTERLAGE_MARKIERT', beob: b.id }, d), 'Unterlage geprüft')) { delete VIEW.draft[nk]; renderModule(); } };
+  const speichern = async function (d) { const vorher=VIEW.draft[nk];if (await rchSchreiben(Object.assign({ type: 'RECHERCHE_UNTERLAGE_MARKIERT', dossier:e.id, beob: b.id }, d), 'Unterlage geprüft')) { if(VIEW.draft[nk]===vorher)delete VIEW.draft[nk]; renderModule(); } };
   const notizText = function () { return VIEW.draft[nk] != null ? VIEW.draft[nk] : (p && p.notiz) || ''; };
   const zeile = function (k, v) { return h('div', null, h('span', { class: 'dim' }, k + ': '), v); };
   const sprung = VIEW.recherche.sprungziel.get(e.id) === b.id;
@@ -280,7 +392,7 @@ function rchUnterlageZeile(e, z) {
     z.b.zitat && z.f.dateiname ? h('details', { id: 'rch-z-' + b.id }, h('summary', null, 'Textauszug'), h('div', { class: 'note', style: 'white-space:pre-wrap', 'data-vollstaendig': '1' }, b.zitat))
       : (b.zitat ? h('details', { id: 'rch-z-' + b.id }, h('summary', null, 'Vollständigen Textauszug anzeigen'), h('div', { class: 'note', style: 'white-space:pre-wrap', 'data-vollstaendig': '1' }, b.zitat)) : null),
     h('div', { class: 'row' },
-      z.f.anhang ? h('button', { type: 'button', id: 'rch-o-' + b.id, onclick: function () { rchOeffnen({ b: b, f: z.f, q: z.q }); } }, 'Öffnen') : null,
+      z.f.anhang ? h('button', { type: 'button', id: 'rch-o-' + b.id, onclick: function () { rchOeffnen({ b: b, f: z.f, q: z.q },e.id); } }, 'Öffnen') : null,
       h('button', { type: 'button', id: 'rch-m-' + b.id, onclick: function () { speichern({ geprueft: !ok, notiz: notizText() }); } }, ok ? 'Markierung zurücknehmen' : 'Als geprüft und nützlich markieren'),
       h('label', { for: nk }, 'Notiz'),
       entwurf('input', nk, nk, { autocomplete: 'off', type: 'text', 'aria-label': 'Notiz zu ' + b.id, maxlength: '500', value: notizText(), style: 'flex:1 1 220px;min-width:0' }),
@@ -290,7 +402,7 @@ function rchUnterlageZeile(e, z) {
         bestaetigen(aktion, b.id + ' · ' + titel + '. ' + (geteilt
           ? 'Andere Dossiers, Zonen und frühere Aussagen behalten ihren Bezug.'
           : 'Die Unterlage wird gelöscht. Der Fall und andere Unterlagen bleiben erhalten.'),
-          aktion, function () { dispatch({ type: 'RECHERCHE_UNTERLAGE_ENTFERNT', dossier: e.id, beob: b.id }); });
+          aktion, async function () { const vor=VIEW.draft[nk],r=await dispatch({type:'RECHERCHE_UNTERLAGE_ENTFERNT',dossier:e.id,beob:b.id});if(PROFIL.v===3){if(!r?.ok){meldung(r?.grund||'Unterlage nicht entfernt.');return;}if(VIEW.draft[nk]===vor)delete VIEW.draft[nk];if(VIEW.recherche.sprungziel.get(e.id)===b.id)VIEW.recherche.sprungziel.delete(e.id);renderModule();} });
       } }, rchUnterlageTeiltBezug(b, e.id) ? 'Vom Dossier lösen' : 'Unterlage löschen')),
     h('details', { id: 'rch-d-' + b.id }, h('summary', null, 'Details'),
       h('div', { class: 'note', style: 'overflow-wrap:anywhere' },
@@ -430,6 +542,7 @@ function rchPaketBauen(fallId) {
   });
 }
 function rchPaketSichern(fallId) {
+  if(PROFIL.v===3){meldung('Fallpaketexport für Format 3 noch nicht freigegeben.');return;}
   if (!fallId) { meldung('Bitte zuerst einen Fall wählen.'); return; }
   rchPaketBauen(fallId).then(function (p) {
     const datei = 'fallpaket-' + fallId + '-' + dtg(new Date()) + '.json';
@@ -580,6 +693,7 @@ ACTIONS.RECHERCHE_PAKET_IMPORT = function (a) {
   return { modul: 'Dossier', aktion: 'Fallpaket geladen', detail: a.datei + ': Fall ' + i.fall.id + ' ' + kuerzen(String(i.fall.titel || ''), 60) + ': ' + rchZusammenfassung(z) + (neueDossiers.length ? '; ' + neueDossiers.length + ' Dossier(s) neu angelegt' : '') };
 };
 function rchPaketLaden(file) {
+  if(PROFIL.v===3){meldung('Fallpaketimport für Format 3 noch nicht freigegeben.');return;}
   const r = new FileReader();
   r.onerror = function () { meldung('Fallpaket nicht lesbar.'); };
   r.onload = function () {

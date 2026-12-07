@@ -1,0 +1,80 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const {APP_STANDARD}=require('./_pfad');
+(async()=>{
+ const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+ try{
+  const c=await b.newContext({viewport:{width:1400,height:1000},reducedMotion:'reduce'}),p=await c.newPage(),errors=[];
+  p.on('pageerror',e=>errors.push(e.message));await p.route(/^https?:/,r=>r.abort());
+  await p.goto(APP_STANDARD);await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
+  await p.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
+  const result=await p.evaluate(async()=>{
+   dispatch({type:'OZONE_ANGELEGT',ll:[52,13],name:'S2b Schreibgrenze'});
+   const lock=await K5_SCHREIBZUGRIFF.exklusivWechseln(()=>true);
+   if(!lock.ok)throw Error('Fixture lease unavailable');
+   const dateiKey='s2b-fall-fixture';await RIDB.put(dateiKey,new Blob(['Beleg'],{type:'text/plain'}));
+   dispatch({type:'RECHERCHE_BELEG',dossier:'P-0003',neuerFall:{titel:'Fall mit Beleg'},art:'Datei',fassung:{dateiname:'beleg.txt',groesse:5,typ:'text/plain',hash:null,anhang:dateiKey}});
+   const fixtureFall=PROFIL.recherche.faelle.at(-1),fixtureBeob=PROFIL.recherche.beobachtungen.at(-1);
+   if(!fixtureFall||!fixtureBeob)throw Error('Belegfixture fehlt');
+   fixtureFall.naechsterSchritt={text:'Alter Schritt',am:'2026-01-01T00:00:00Z'};
+   PROFIL.zonen[0].unterlagen=[fixtureBeob.id];if(!profilSpeichern())throw Error('Fixture nicht gespeichert');
+   const old=bildSchreibPaar(),M=PROFIL_BILD_MIGRATION,I=PROFIL_BILD_IDB,C=PROFIL_BILD_CODEC;
+   const a='data:image/jpeg;base64,YQ==',b='data:image/jpeg;base64,YWI=',d='data:image/jpeg;base64,YWJj',e='data:image/jpeg;base64,YWJjZA==';
+   const q=JSON.parse(old.profil);q.bilder={'P-0003':a};q.galerie={};
+   const plan=PROFIL_BILD_START.vorbereiten({zustand:old.zustand,profil:JSON.stringify(q)},'f'.repeat(32),SCENARIO);
+   if(!plan.ok)throw Error(plan.grund);
+   const db=await I.oeffnen(indexedDB);await I.staging(db,plan);db.close();
+   // Only the test installs the v3 live pair; starter is still disabled.
+   const initial=JSON.parse(plan.manifest.nach);
+   PROFIL.v=3;PROFIL.bilder=initial.bilder;PROFIL.galerie=initial.galerie;
+   localStorage.setItem(PROFIL_KEY,dossierProfilText());localStorage.setItem(STORAGE_KEY,JSON.stringify(STATE));
+   const snapshot=()=>bildSchreibPaar(),exact=()=>bildSchreibRohGleich(snapshot());
+   const id=fixtureFall.id,dos='P-0003',orig=snapshot();
+   const call=async a=>{const r=await dispatch(a);if(!r?.ok)throw Error(r?.grund||a.type);if(!exact())throw Error('Rohpaar '+a.type);return r;};
+   const text=await call({type:'RECHERCHE_BELEG',dossier:dos,fall:id,art:'Text',zitat:'Textbeleg'});
+   const t=rchZuBeobachtung(text.id),textOk=t.b.zitat==='Textbeleg'&&t.f.anhang===false&&t.q.fall===id;
+   const file=new File(['Bytegenau'], 'test.txt',{type:'text/plain'});
+   const before=await RIDB.schluessel();
+   const b1=await call({type:'RECHERCHE_BELEG',dossier:dos,fall:id,art:'Datei',dateiBlob:file});
+   const z=rchZuBeobachtung(b1.id),key=z.f.anhang;
+   const fileOk=(await (await RIDB.get(key)).text())==='Bytegenau'&&z.f.hash===await rchHash(file)&&(await RIDB.schluessel()).length===before.length+1;
+   let collision=false;try{await RIDB.add(key,new Blob(['Andere']));}catch(e){collision=true;}
+   collision=collision&&(await (await RIDB.get(key)).text())==='Bytegenau';
+   const fake=await dispatch({type:'RECHERCHE_BELEG',dossier:dos,fall:id,art:'Datei',fassung:z.f});
+   const denied=!fake.ok&&exact();
+   await call({type:'RECHERCHE_UNTERLAGE_MARKIERT',dossier:dos,beob:b1.id,geprueft:true,notiz:'Test'});
+   const marked=z.b.pruefung.nuetzlich&&z.b.pruefung.notiz==='Test';
+   const old=snapshot(),rawSet=Storage.prototype.setItem;let fault=true;
+   Storage.prototype.setItem=function(k,v){if(fault&&k===PROFIL_KEY){fault=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
+   let quota;try{quota=await dispatch({type:'RECHERCHE_UNTERLAGE_ENTFERNT',dossier:dos,beob:b1.id});}finally{Storage.prototype.setItem=rawSet;}
+   const rollback=!quota.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(old);
+   await call({type:'RECHERCHE_UNTERLAGE_ENTFERNT',dossier:dos,beob:b1.id});
+   const removed=!rchZuBeobachtung(b1.id)&&(await (await RIDB.get(key)).text())==='Bytegenau';
+   const sharedId=fixtureBeob.id;
+   await call({type:'RECHERCHE_UNTERLAGE_ENTFERNT',dossier:dos,beob:sharedId});
+   const shared=rchZuBeobachtung(sharedId)&&!rchZuBeobachtung(sharedId).b.dossiers.includes(dos)&&PROFIL.zonen[0].unterlagen.includes(sharedId);
+   await akEingangAblegen(file);
+   const item=akEingangSichtbar(akEingangLesen()).at(-1);if(!item)throw Error('Eingang fehlt');
+   const count=(await RIDB.schluessel()).length;
+   const form={elements:{dossier:{value:dos},fall:{value:id},titel:{value:''},notiz:{value:''},fundstelle:{value:''},ftTyp:{value:''}}};
+   await akEingangZuordnen(item,form);
+   const assigned=exact()&&PROFIL.recherche.fassungen.some(f=>f.anhang===item.anhang)&&!akEingangSichtbar(akEingangLesen()).some(x=>x.anhang===item.anhang)&&(await RIDB.schluessel()).length===count;
+   await akEingangAblegen(file);
+   const bad=akEingangSichtbar(akEingangLesen()).at(-1);
+   await RIDB.put(bad.anhang,new Blob(['Abweichend'],{type:'text/plain'}));
+   const previous=snapshot();await akEingangZuordnen(bad,form);
+   const mismatch=exact()&&JSON.stringify(snapshot())===JSON.stringify(previous)&&akEingangSichtbar(akEingangLesen()).some(x=>x.anhang===bad.anhang);
+   await akEingangLoeschen(bad);
+   const retained=!!await RIDB.get(bad.anhang)&&!akEingangSichtbar(akEingangLesen()).some(x=>x.anhang===bad.anhang);
+   const stale=await bildAktionV3({type:'RECHERCHE_BELEG',dossier:dos,fall:id,art:'Datei',dateiBlob:file},()=>false);
+   const revoked=!stale.ok&&exact();
+   await call({type:'DOSSIER_SPERREN',id:dos});
+   const blocked=!(await dispatch({type:'RECHERCHE_BELEG',dossier:dos,fall:id,art:'Text',zitat:'Gesperrt'})).ok;
+   return {textOk,fileOk,collision,denied,marked,rollback,removed,shared:!!shared,assigned,mismatch,retained,revoked,blocked,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
+  });
+  assert.deepEqual(result,{textOk:true,fileOk:true,collision:true,denied:true,marked:true,rollback:true,removed:true,shared:true,assigned:true,mismatch:true,retained:true,revoked:true,blocked:true,bindings:true});
+  assert.deepEqual(errors,[]);
+  console.log('S2b-4c3: text/file evidence, immutable staging, shared references, inbox assignment, quota rollback and retention');
+ }finally{await b.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

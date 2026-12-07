@@ -40,9 +40,17 @@ async function akEingangAblegen(file) {
   if (!file || AK_EINGANG.arbeit) return;
   if (file.size > RCH_MAX) { meldung('Datei über 20 MB, nicht angenommen.'); return; }
   AK_EINGANG.arbeit = true;
+  const v3=PROFIL.v===3;
   let schluessel = null, abgelegt = false;
   try {
     const liste = akEingangLesen();
+    if(v3){
+      const roh=localStorage.getItem(AK_EINGANG_KEY),k=rchKontextV3(),gate=()=>k()&&!BILD_SCHREIB_AKTIV&&localStorage.getItem(AK_EINGANG_KEY)===roh;
+      const f=await rchDateiStagingV3(file,gate,'ANH-E-');
+      if(!gate())throw Error('Eingangsauftrag widerrufen');
+      akEingangSpeichern(akEingangSichtbar(liste).concat({...f,erfasst:nowIso()}));
+      abgelegt=true;AK_EINGANG.auswahl=f.anhang;meldung('Datei im Eingang abgelegt.');return;
+    }
     schluessel = 'ANH-E-' + Array.from(crypto.getRandomValues(new Uint32Array(4)), function (x) { return x.toString(16).padStart(8, '0'); }).join('');
     const hash = await rchHash(file);
     await RIDB.put(schluessel, file);
@@ -51,7 +59,7 @@ async function akEingangAblegen(file) {
     AK_EINGANG.auswahl = schluessel;
     meldung('Datei im Eingang abgelegt.');
   } catch (e) {
-    if (schluessel && !abgelegt) await RIDB.del(schluessel).catch(function () {});
+    if (!v3 && schluessel && !abgelegt) await RIDB.del(schluessel).catch(function () {});
     meldung('Datei konnte nicht im Eingang abgelegt werden.');
   } finally { akEingangFertig(); }
 }
@@ -64,11 +72,12 @@ async function akEingangLoeschen(eintrag) {
     if (!akEingangSichtbar(alt).some(function (x) { return x.anhang === eintrag.anhang; })) {
       meldung('Datei ist nicht mehr im Eingang.'); return;
     }
+    if(PROFIL.v===3&&(!bildSchreibFreigabe()||BILD_SCHREIB_AKTIV))throw Error('Eingang nicht freigegeben');
     akEingangSpeichern(alt.filter(function (x) { return x.anhang !== eintrag.anhang; }));
     entfernt = true;
-    await RIDB.del(eintrag.anhang);
+    if(PROFIL.v!==3)await RIDB.del(eintrag.anhang);
     if (AK_EINGANG.auswahl === eintrag.anhang) AK_EINGANG.auswahl = null;
-    meldung('Datei aus dem Eingang gelöscht.');
+    meldung(PROFIL.v===3?'Datei aus dem Eingang entfernt. Dateikopie bleibt für die Sicherungsprüfung erhalten.':'Datei aus dem Eingang gelöscht.');
   } catch (e) {
     if (entfernt) {
       try {
@@ -85,22 +94,24 @@ function akVorschauFreigeben() {
 new MutationObserver(function () {
   if (STATE && (!['akten', 'x'].includes(STATE.ui.modul) || document.body.classList.contains('locked'))) akVorschauFreigeben();
 }).observe(document.body, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
-async function akDateivorschau(eintrag, ziel) {
+async function akDateivorschau(eintrag, ziel,beob=null) {
+  const k=PROFIL.v===3?rchKontextV3():()=>true;
+  const gate=()=>{try{return ziel.isConnected&&!document.body.classList.contains('locked')&&k()&&(PROFIL.v!==3||(beob?(()=>{const z=rchZuBeobachtung(beob);return !!z&&z.f.anhang===eintrag.anhang&&(z.b.dossiers||[]).every(id=>xDossierLesbar(entitaet(id)));})():akEingangSichtbar(akEingangLesen()).some(x=>x.anhang===eintrag.anhang)));}catch(e){return false;}};
   try {
     const blob = await RIDB.get(eintrag.anhang);
-    if (!ziel.isConnected || document.body.classList.contains('locked')) return;
+    if(!gate())return;
     if (!blob) { ziel.textContent = 'Datei im lokalen Speicher nicht vorhanden.'; return; }
     const bild = /^(image\/(png|jpeg|gif|webp|bmp))$/.test(blob.type);
     if (bild) {
       akVorschauUrl = URL.createObjectURL(blob);
       ziel.replaceChildren(h('img', { src: akVorschauUrl, alt: eintrag.dateiname, style: 'max-width:100%;max-height:60vh;object-fit:contain' }));
     } else if (blob.type === 'application/pdf' && (await blob.slice(0, 5).text()) === '%PDF-') {
-      if (!ziel.isConnected || document.body.classList.contains('locked')) return;
+      if(!gate())return;
       akVorschauUrl = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
       ziel.replaceChildren(h('iframe', { src: akVorschauUrl, title: 'PDF-Vorschau: ' + eintrag.dateiname, style: 'width:100%;height:55vh;border:0' }));
     } else if (/^text\/(plain|markdown|csv)$/.test(blob.type) || /\.(txt|md|csv)$/i.test(eintrag.dateiname)) {
       const text = await blob.slice(0, 65536).text();
-      if (ziel.isConnected) ziel.replaceChildren(h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto' }, text + (blob.size > 65536 ? '\n… Vorschau gekürzt' : '')));
+      if (gate()) ziel.replaceChildren(h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto' }, text + (blob.size > 65536 ? '\n… Vorschau gekürzt' : '')));
     } else ziel.textContent = 'Für dieses Dateiformat ist keine Vorschau verfügbar.';
   } catch (e) { if (ziel.isConnected) ziel.textContent = 'Vorschau konnte nicht geladen werden.'; }
 }
@@ -115,6 +126,15 @@ async function akEingangZuordnen(eintrag, form) {
   const notiz = form.elements.notiz.value, ft = form.elements.fundstelle.value.trim(), ftTyp = form.elements.ftTyp.value;
   AK_EINGANG.arbeit = true;
   try {
+    if(PROFIL.v===3){
+      const k=rchKontextV3(),r=await bildAktionV3({type:'RECHERCHE_BELEG',dossier:dossier.id,fall:fall==='__neu'?null:fall,
+        neuerFall:fall==='__neu'?{titel}:null,art:'Datei',notiz,fundstelle:ft||ftTyp==='ganze Datei'?{typ:ftTyp,wert:ft}:null, eingang:eintrag.anhang},k);
+      if(!r?.ok){meldung(r?.grund||'Zuordnung nicht gespeichert. Die Datei bleibt im Eingang.');return;}
+      if(!bildSchreibFreigabe())return;
+      try{akEingangSpeichern(akEingangSichtbar(akEingangLesen()));}
+      catch(e){meldung('Zuordnung gespeichert; Eingangsliste konnte nicht nachgeführt werden.');return;}
+      AK_EINGANG.auswahl=null;meldung('Datei dem Fall und Dossier zugeordnet.');return;
+    }
     const blob = await RIDB.get(eintrag.anhang);
     if (!blob) { meldung('Datei fehlt. Die Zuordnung wurde nicht gespeichert.'); return; }
     if (!akEingangSichtbar(akEingangLesen()).some(function (x) { return x.anhang === eintrag.anhang; })) return;

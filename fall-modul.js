@@ -324,7 +324,7 @@ function xUnterlagen(f) {
       const zeige = z.f.dateiname || z.q.herkunft || 'Textunterlage';
       const auswahl = X_VIEW.vorschau === b.id;
       const vorschau = auswahl && z.f.anhang ? h('div', { class: 'x-vorschau', id: 'x-vorschau', 'aria-live': 'polite' }, 'Vorschau wird geladen …') : null;
-      if (vorschau) setTimeout(function () { if (vorschau.isConnected) void akDateivorschau(z.f, vorschau); }, 0);
+      if (vorschau) setTimeout(function () { if (vorschau.isConnected) void akDateivorschau(z.f, vorschau,b.id); }, 0);
       return h('li', { id: 'x-eintrag-' + b.id, tabindex: '-1' }, h('div', { class: 'x-unterlage' }, h('strong', null, zeige),
         h('span', { class: 'dim' }, b.id + ' · ' + rchFundstelleText(b.fundstelle) + ' · ' + (b.pruefung && b.pruefung.nuetzlich ? 'geprüft und nützlich' : 'nicht als geprüft markiert')),
         b.zitat ? h('p', { class: 'x-kurztext' }, b.zitat) : null,
