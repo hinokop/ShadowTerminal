@@ -1254,16 +1254,20 @@ function idImportAbbilden(eingehend, lokalListe) {
     });
   return karte;
 }
-function idMigrieren(obj, karte) {
+function idMigrieren(obj, karte, opaque=false) {
   const such = /\b([POL])-([0-9]{4})\b/g, neu = function (id) { return ID_STD[id] || karte[id] || id; }, ersetzen = function (t) { return t.replace(such, function (m) { return neu(m); }); };
-  (function gehen(x) {
+  (function gehen(x,bildwerte=false) {
     if (Array.isArray(x)) { for (let i = 0; i < x.length; i++) { if (typeof x[i] === 'string') x[i] = ersetzen(x[i]); else if (x[i] && typeof x[i] === 'object') gehen(x[i]); } return; }
     /* erst alle Schlüssel und Werte erfassen, dann umschreiben: bei Tausch oder Kettenabbildung (P-0018 → P-0019 → P-0020) darf kein Schlüssel überschrieben werden, bevor sein Inhalt gelesen ist */
     const paare = Object.keys(x).map(function (k) { return [k, /^[POL]-[0-9]{4}$/.test(k) ? neu(k) : k, x[k]]; });
     paare.forEach(function (p) { if (p[0] !== p[1]) delete x[p[0]]; });
     const setzen = function (p) {
       let v = p[2];
-      if (typeof v === 'string') v = ersetzen(v); else if (v && typeof v === 'object') gehen(v);
+      // Only the isolated v3 import opts in: rewrite image dictionary keys,
+      // never the opaque bytes, hashes, filenames or file keys themselves.
+      if(!opaque||!(bildwerte||['bild','hash','anhang','dateiname'].includes(p[0]))){
+        if (typeof v === 'string') v = ersetzen(v); else if (v && typeof v === 'object') gehen(v,opaque&&p[0]==='bilder');
+      }
       x[p[1]] = v;
     };
     /* unveränderte Schlüssel zuerst, umbenannte danach: trifft ein umbenannter Schlüssel auf einen vorhandenen (z. B. beim Laden ergänzter Standardeintrag), gewinnt der umgeschriebene Altbestand */
@@ -2937,7 +2941,7 @@ function missionsbetrieb() { return false; }
 /* Shared profile-merge kernel. The legacy v1 dispatch keeps its live
    publication semantics. The staged path works exclusively on detached
    state/profile arguments, without mutating SCENARIO or research globals. */
-function profilImportKern(zustand,profil,q,datei,live=false){
+function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
   let standardAnwenden=false;
   const finden=id=>{
     if(live)return entitaet(id);
@@ -2948,7 +2952,7 @@ function profilImportKern(zustand,profil,q,datei,live=false){
     }
     return zustand.dossiers.eigene.find(e=>e.id===id);
   };
-    { delete q.idmap; const km = idImportAbbilden(q.eigene, (zustand.dossiers.eigene || []).concat(profil.eigene)); idMigrieren(q, km); q.idv = 2; }
+    { delete q.idmap; const km = idImportAbbilden(q.eigene, (zustand.dossiers.eigene || []).concat(profil.eigene)); idMigrieren(q, km,opaque); q.idv = 2; }
     let neu = 0;
     const uebernommen = [];                                                                      /* Dossierdaten, die dieser Import neu ins Profil bringt (eigene und Standarddossiers) */
     q.eigene.forEach(function (e) { if (!profil.eigene.some(function (x) { return x.id === e.id; })) { profil.eigene.push(e); if (q.daten && q.daten[e.id]) { profil.daten[e.id] = q.daten[e.id]; uebernommen.push({ id: e.id, daten: profil.daten[e.id] }); } neu += 1; } });
@@ -3058,7 +3062,7 @@ function profilImportKern(zustand,profil,q,datei,live=false){
 /* Prepare the WHOLE candidate from an explicit raw pair. No Store call,
    dispatch, renderer, global remap, or live object publication. A future
    exclusive caller must commit this candidate with the two-key journal. */
-function profilImportVorbereiten(vor,quelle,datei,{v2=false,zeit=nowIso()}={}){
+function profilImportVorbereiten(vor,quelle,datei,{v2=false,zeit=nowIso(),opaque=false}={}){
   const fehler=grund=>({ok:false,grund});
   try{
     if(!vor||typeof vor.zustand!=='string'||typeof vor.profil!=='string'||typeof datei!=='string'||!Number.isFinite(Date.parse(zeit)))return fehler('Unvollständiger Importauftrag');
@@ -3066,7 +3070,7 @@ function profilImportVorbereiten(vor,quelle,datei,{v2=false,zeit=nowIso()}={}){
     if(!lokal.ok)return lokal;if(!eingang.ok)return eingang;
     const profil=lokal.profil,q=eingang.profil;
     if(!isValidState(zustand)||!Array.isArray(q.eigene)||!Array.isArray(q.eigeneKanten)||!Number.isSafeInteger(zustand.seq.log)||zustand.seq.log<0||zustand.seq.log>=Number.MAX_SAFE_INTEGER)return fehler('Importstand ungültig');
-    const ereignis=profilImportKern(zustand,profil,q,datei);
+    const ereignis=profilImportKern(zustand,profil,q,datei,false,opaque);
     zustand.log.push({id:++zustand.seq.log,t:zeit,modul:ereignis.modul,aktion:ereignis.aktion,detail:ereignis.detail||''});
     if(zustand.log.length>LOG_LIMIT)zustand.log.splice(0,zustand.log.length-LOG_LIMIT);
     profilSpiegeln(zustand,profil);
@@ -3076,6 +3080,82 @@ function profilImportVorbereiten(vor,quelle,datei,{v2=false,zeit=nowIso()}={}){
     return {ok:true,ereignis,zustand,profil:fertig.profil,nach:{zustand:JSON.stringify(zustand),profil:JSON.stringify(fertig.profil)}};
   }catch(e){return fehler('Profilimport konnte nicht vollständig vorbereitet werden');}
 }
+// S2c-2a: detached legacy import planning. No production dispatch, staging,
+// storage mutation, live hydration or publication. The later adapter owns
+// authorization, confirmation, commit and revocation of old consumers.
+async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso()}={}){
+  const fail=grund=>({ok:false,grund});
+  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  // The old merge helpers use ordinary dictionaries. Reject dangerous own
+  // property names before invoking them; do not change legacy admission.
+  const sicher=x=>{if(typeof x==='number')return Number.isFinite(x);
+    if(!x||typeof x!=='object')return true;
+    return Object.keys(x).every(k=>!['__proto__','prototype','constructor'].includes(k)&&sicher(x[k]));};
+  let db;
+  try{
+    if(!vor||typeof vor.zustand!=='string'||typeof vor.profil!=='string'||typeof quelltext!=='string'||
+      typeof datei!=='string'||!Number.isFinite(Date.parse(zeit))||typeof freigabe!=='function')return fail('Importauftrag unvollständig');
+    const basis=Object.freeze({zustand:vor.zustand,profil:vor.profil}),s=localStorage;
+    const gate=()=>freigabe()===true&&s.getItem(STORAGE_KEY+'.geometrie-transaktion')===null&&
+      s.getItem(STORAGE_KEY+'.bildmigration')===null&&s.getItem(STORAGE_KEY)===basis.zustand&&s.getItem(PROFIL_KEY)===basis.profil;
+    if(!gate())return fail('Importstand nicht bestätigt');
+    const st=JSON.parse(basis.zustand),r=PROFIL_BILD_CODEC.referenzen(basis.profil),q=JSON.parse(quelltext);
+    if(!r.ok||!bildSchreibValidieren(st,r.profil)||!sicher(st)||!sicher(r.profil)||!obj(q)||!sicher(q)||
+       ![1,2].includes(q.v)||!Array.isArray(q.eigene)||!Array.isArray(q.eigeneKanten))return fail('Importbestand ungültig');
+    const pr=r.profil;
+    if(pr.gesperrt.length||q.gesperrt!==undefined&&(!Array.isArray(q.gesperrt)||q.gesperrt.length))return fail('Import mit gesperrten Dossiers noch nicht freigegeben');
+    if(q.identitaetAnlagen!==undefined&&(!obj(q.identitaetAnlagen)||Object.keys(q.identitaetAnlagen).length))return fail('Anlagenimport erfordert eigenen Dateivertrag');
+    if(q.recherche!==undefined){
+      if(!obj(q.recherche)||!['faelle','quellen','fassungen','beobachtungen','aussagen'].every(k=>q.recherche[k]===undefined||Array.isArray(q.recherche[k])))return fail('Recherchebestand ungültig');
+      if((q.recherche.fassungen||[]).some(f=>!obj(f)||![false,null,undefined].includes(f.anhang)))return fail('Externe Belegdateien erfordern eigenen Importvertrag');
+    }
+    const C=PROFIL_BILD_CODEC,I=PROFIL_BILD_IDB;
+    const eing=C.auslagern(quelltext);
+    if(!eing.ok)return fail('Eingehender Bildbestand ungültig');
+    const altDaten=new Map(),alleDaten=new Map();
+    if(r.referenzen.length){
+      db=await I.oeffnen(indexedDB,undefined,{nurVorhanden:true});
+      if(!gate())return fail('Import widerrufen');
+      for(const ref of r.referenzen){
+        if(!gate())return fail('Import widerrufen');
+        const d=await I.bildLesen(db,ref);
+        if(!gate())return fail('Import widerrufen');
+        altDaten.set(ref.id,d);alleDaten.set(ref.id,d);
+      }
+    }
+    for(const d of eing.datensaetze){
+      const alt=alleDaten.get(d.ref.id);
+      if(alt&&alt.roh!==d.roh)return fail('Bildinhalt kollidiert');
+      if(!alt)alleDaten.set(d.ref.id,d);
+    }
+    // Only the detached temporary compatibility view contains inline images.
+    const lokal=C.einbetten(basis.profil,[...altDaten.values()],2);
+    if(!lokal.ok||!gate())return fail('Lokaler Bildbestand nicht bestätigt');
+    const x=profilImportVorbereiten({zustand:basis.zustand,profil:JSON.stringify(lokal.profil)},q,datei,{v2:true,zeit,opaque:true});
+    if(!x.ok)return x;
+    const z=C.auslagern(x.nach.profil);
+    if(!z.ok)return fail('Importziel nicht verlustfrei auslagerbar');
+    const ziel=z.profil,nach={zustand:x.nach.zustand,profil:JSON.stringify(ziel)};
+    if(!bildSchreibValidieren(x.zustand,ziel)||!C.referenzen(nach.profil).ok||
+      !same(pr.identitaetAnlagen,ziel.identitaetAnlagen)||!same(st.authNachweis,x.zustand.authNachweis))return fail('Importziel ungültig');
+    const datensaetze=[];
+    for(const d of z.datensaetze){
+      const src=alleDaten.get(d.ref.id);
+      if(!src||src.roh!==d.roh)return fail('Bildinhalt während Zusammenführung verändert');
+      if(!altDaten.has(d.ref.id))datensaetze.push(d);
+    }
+    // Source-only fields outside the established merge kernel are reported,
+    // not advertised as imported. Local unknown fields remain in the copy.
+    const verarbeitet=new Set(['v','idv','eigene','eigeneKanten','ausgeblendeteKanten','daten','seq','bilder','galerie','koord','ausgang','pins','aenderungen','dossierDaten','identitaet','arbeitsstatus','agentRadar','agentPsycho','assessmentRotation','dokFristen','profiltexte','recherche','zonen']);
+    const nichtZusammengefuehrt=Object.keys(q).filter(k=>!verarbeitet.has(k));
+    if(!gate())return fail('Import widerrufen');
+    return {ok:true,status:'vorbereitet',nach,datensaetze,ereignis:x.ereignis,
+      umfang:{art:'legacy-profil',vollsicherung:false,nichtZusammengefuehrt,bilddatensaetze:datensaetze.length}};
+  }catch(e){return fail('Profilimport nicht vollständig bestätigt');}
+  finally{if(db)db.close();}
+}
+
 function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(function (k) { if (k !== 'leer') o[k] = PROFIL[k]; }); return JSON.stringify(o); }
 /* K5b: live application adapter. v2 is reached only by a confirmed
    exclusive journalled geometry transaction (no eager migration).

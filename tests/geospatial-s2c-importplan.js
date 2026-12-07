@@ -1,0 +1,82 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const {APP_STANDARD}=require('./_pfad');
+(async()=>{
+ const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+ try{
+  const c=await b.newContext({viewport:{width:1400,height:1000},reducedMotion:'reduce'}),p=await c.newPage(),errors=[];
+  p.on('pageerror',e=>errors.push(e.message));await p.route(/^https?:/,r=>r.abort());
+  await p.goto(APP_STANDARD);await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
+  await p.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
+  const result=await p.evaluate(async()=>{
+   dispatch({type:'OZONE_ANGELEGT',ll:[52,13],name:'S2b Schreibgrenze'});
+   const lock=await K5_SCHREIBZUGRIFF.exklusivWechseln(()=>true);
+   if(!lock.ok)throw Error('Fixture lease unavailable');
+   const old=bildSchreibPaar(),M=PROFIL_BILD_MIGRATION,I=PROFIL_BILD_IDB,C=PROFIL_BILD_CODEC;
+   const a='data:image/jpeg;base64,YQ==',b='data:image/jpeg;base64,YWI=',d='data:image/jpeg;base64,YWJj',e='data:image/jpeg;base64,YWJjZA==';
+   const q=JSON.parse(old.profil);q.bilder={'P-0003':a};q.galerie={'P-0003':[{id:'G-001',t:'2026-01-01T00:00:00Z',bild:a,text:'Lokal'}]};
+   const plan=PROFIL_BILD_START.vorbereiten({zustand:old.zustand,profil:JSON.stringify(q)},'f'.repeat(32),SCENARIO);
+   if(!plan.ok)throw Error(plan.grund);
+   const db=await I.oeffnen(indexedDB);await I.staging(db,plan);db.close();
+   // Only the test installs the v3 live pair; starter is still disabled.
+   const initial=JSON.parse(plan.manifest.nach);
+   PROFIL.v=3;PROFIL.bilder=initial.bilder;PROFIL.galerie=initial.galerie;
+   localStorage.setItem(PROFIL_KEY,dossierProfilText());localStorage.setItem(STORAGE_KEY,JSON.stringify(STATE));
+   const snapshot=()=>bildSchreibPaar(),exact=()=>bildSchreibRohGleich(snapshot());
+   const orig=snapshot(),pr=JSON.parse(orig.profil),st=JSON.parse(orig.zustand),key='P-9101';
+   // Synthetic accepted legacy payload deliberately contains an old ID.
+   // Legacy codec does not assert JPEG decoding; it must preserve raw text.
+   const opaque='data:image/jpeg;base64,P-9101';
+   const own={...SCENARIO.standard.dossiers.find(x=>x.id==='P-0003'),id:key,name:'Import Dossier',typ:'Person',eigen:true,bild:null};
+   const zone={...pr.zonen[0],name:'Import Zone',dossier:key,unterlagen:[]};
+   const source={v:1,eigene:[own],eigeneKanten:[],bilder:{'P-0003':b,[key]:opaque},galerie:{'P-0003':[
+     {id:'G-001',t:'2026-01-01T00:00:00Z',bild:a,text:'Lokal'},
+     {id:'G-001',t:'2026-01-02T00:00:00Z',bild:d,text:'Import'},
+     {id:'G-009',t:'2026-01-03T00:00:00Z',bild:d,text:'Zweite'}
+   ]},seq:{zone:pr.seq.zone},zonen:[zone],unbekannt:{text:'report'}};
+   const raw=JSON.stringify(source),opt={freigabe:()=>true,zeit:'2026-12-07T00:00:00Z'};
+   const prepare=(vor=orig,src=raw,extra={})=>profilImportPlanV3(vor,src,'Alt.json',{...opt,...extra});
+   const beforeKeys=await RIDB.schluessel(),rawSet=Storage.prototype.setItem,rawRemove=Storage.prototype.removeItem;
+   const add=IDBObjectStore.prototype.add,put=IDBObjectStore.prototype.put,del=IDBObjectStore.prototype.delete;
+   let writes=0,one;
+   Storage.prototype.setItem=function(...x){writes++;return rawSet.apply(this,x);};
+   Storage.prototype.removeItem=function(...x){writes++;return rawRemove.apply(this,x);};
+   IDBObjectStore.prototype.add=function(...x){writes++;return add.apply(this,x);};
+   IDBObjectStore.prototype.put=function(...x){writes++;return put.apply(this,x);};
+   IDBObjectStore.prototype.delete=function(...x){writes++;return del.apply(this,x);};
+   try{one=await prepare();}finally{Storage.prototype.setItem=rawSet;Storage.prototype.removeItem=rawRemove;IDBObjectStore.prototype.add=add;IDBObjectStore.prototype.put=put;IDBObjectStore.prototype.delete=del;}
+   if(!one.ok)throw Error(one.grund);
+   const target=JSON.parse(one.nach.profil),targetState=JSON.parse(one.nach.zustand),imported=target.eigene.find(x=>x.name==='Import Dossier');
+   const noWrite=writes===0&&exact()&&JSON.stringify(snapshot())===JSON.stringify(orig)&&JSON.stringify(await RIDB.schluessel())===JSON.stringify(beforeKeys)&&raw===JSON.stringify(source);
+   const images=target.v===3&&target.bilder['P-0003'].id===C.referenz(a).ref.id&&imported&&imported.id!==key&&target.bilder[imported.id].id===C.referenz(opaque).ref.id&&one.datensaetze.some(x=>x.roh===opaque)&&one.datensaetze.length===2;
+   const gallery=JSON.stringify(target.galerie['P-0003'].map(f=>[f.id,f.text]))===JSON.stringify([['G-001','Lokal'],['G-010','Import'],['G-009','Zweite']]);
+   const links=targetState.dossiers.eigene.some(x=>x.id===imported.id)&&target.zonen.some(x=>x.importVon===zone.id&&x.dossier===imported.id)&&target.zonen.some(x=>x.id===zone.id&&x.name===pr.zonen[0].name);
+   const scope=one.umfang.nichtZusammengefuehrt.includes('unbekannt')&&!one.umfang.vollsicherung;
+   const noPartial=x=>!x.ok&&!Object.hasOwn(x,'nach')&&!Object.hasOwn(x,'datensaetze');
+   const refusals=await Promise.all([
+     prepare(orig,raw,{freigabe:()=>false}),prepare({...orig,zustand:'{}'}),
+     prepare(orig,JSON.stringify({...source,bilder:{[key]:'bad'}})),
+     prepare(orig,JSON.stringify({...source,recherche:{fassungen:[{id:'V-001',anhang:'ANH-E-fremd'}]}})),
+     prepare(orig,JSON.stringify({...source,gesperrt:[key]})),
+     prepare(orig,JSON.stringify({...source,identitaetAnlagen:{'identitaet:haupt:H-01':false}}))
+   ]);
+   let n=0;const get=IDBObjectStore.prototype.get;
+   IDBObjectStore.prototype.get=function(k){if(this.name==='bilder')n++;return get.call(this,k);};
+   let revoked;try{revoked=await prepare(orig,raw,{freigabe:()=>n===0});}finally{IDBObjectStore.prototype.get=get;}
+   const denied=refusals.every(noPartial)&&noPartial(revoked)&&n===1&&exact();
+   // Only the fixture installs a planned target; production commit follows
+   // in the next package. Replan from that exact pair to test idempotence.
+   const db2=await I.oeffnen(indexedDB);await I.bilderStaging(db2,one.datensaetze);db2.close();
+   localStorage.setItem(STORAGE_KEY,one.nach.zustand);localStorage.setItem(PROFIL_KEY,one.nach.profil);
+   const two=await prepare(one.nach);
+   const t2=two.ok?JSON.parse(two.nach.profil):null;
+   const repeat=two.ok&&two.datensaetze.length===0&&JSON.stringify(t2.bilder)===JSON.stringify(target.bilder)&&JSON.stringify(t2.galerie)===JSON.stringify(target.galerie)&&t2.eigene.length===target.eigene.length&&t2.zonen.length===target.zonen.length;
+   localStorage.setItem(STORAGE_KEY,orig.zustand);localStorage.setItem(PROFIL_KEY,orig.profil);
+   return {noWrite,images:!!images,gallery,links,scope,denied,repeat,restored:exact()};
+  });
+  assert.deepEqual(result,{noWrite:true,images:true,gallery:true,links:true,scope:true,denied:true,repeat:true,restored:true});
+  assert.deepEqual(errors,[]);
+  console.log('S2c-2a: detached legacy import, opaque payload, remapping, gallery conflicts and repeat planning');
+ }finally{await b.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
