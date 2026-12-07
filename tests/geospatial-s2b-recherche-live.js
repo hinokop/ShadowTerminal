@@ -45,10 +45,10 @@ const {APP_STANDARD}=require('./_pfad');
    const denied=!fake.ok&&exact();
    await call({type:'RECHERCHE_UNTERLAGE_MARKIERT',dossier:dos,beob:b1.id,geprueft:true,notiz:'Test'});
    const marked=z.b.pruefung.nuetzlich&&z.b.pruefung.notiz==='Test';
-   const old=snapshot(),rawSet=Storage.prototype.setItem;let fault=true;
+   const vorQuotenfehler=snapshot(),rawSet=Storage.prototype.setItem;let fault=true;
    Storage.prototype.setItem=function(k,v){if(fault&&k===PROFIL_KEY){fault=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
    let quota;try{quota=await dispatch({type:'RECHERCHE_UNTERLAGE_ENTFERNT',dossier:dos,beob:b1.id});}finally{Storage.prototype.setItem=rawSet;}
-   const rollback=!quota.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(old);
+   const rollback=!quota.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(vorQuotenfehler);
    await call({type:'RECHERCHE_UNTERLAGE_ENTFERNT',dossier:dos,beob:b1.id});
    const removed=!rchZuBeobachtung(b1.id)&&(await (await RIDB.get(key)).text())==='Bytegenau';
    const sharedId=fixtureBeob.id;
