@@ -98,7 +98,7 @@ Weder die Bestätigung dieser Reihenfolge noch eine erfolgreiche CI ist eine Fre
 
 ## 6. Dokumentenlandkarte
 
-- [bootstrap-startkonzept.md](bootstrap-startkonzept.md): freigegebener B1-Auftrag nach S4 und vor K6; Launcher, wahrheitsgemäße Startdiagnostik, Zugangsschirm und Abnahmekriterien.
+- [bootstrap-startkonzept.md](bootstrap-startkonzept.md): B1-Konzept, Fassung 2 (ersetzt die erste Fassung), nach S4 und vor K6: Startablauf als privater Onion-Dienst (CMD, Zugangsschirm, Kopplung über die Brücke), feste Adresse, keine Simulationshinweise in der Oberfläche, Teilpakete B1.0 bis B1.6.
 
 | Gruppe | Dokumente |
 |---|---|

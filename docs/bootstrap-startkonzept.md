@@ -1,50 +1,274 @@
-# B1 – Bootstrap & Session Initialization
+# B1 – Bootstrap & Session Initialization: „Der Dienst, den es ohne Schlüssel nicht gibt“
 
-**Entscheidung:** Shadow / Master Wayne, 08.12.2026, ausdrücklich freigegeben. Reihenfolge verbindlich: V4/V5 und S4 (Review, Windows-Abnahme) abschließen → eigenständiger B1-Draft von bestätigtem main → K6. Die Implementierung von B1 selbst beginnt noch nicht in #146. Die jetzt entstehende technische Vorstartdiagnostik ist eine Grundlage, kein Ersatz für B1.
+**Status:** Verbindlicher Entwurf für B1, Fassung 2 vom 08.12.2026. Ersetzt die Fassung aus `1fc8898` vollständig; deren Permalink ist überholt. Noch nichts implementiert.
 
-## Ausgangslage (gesichtet auf 28e05e4)
+**Entscheidungen von Shadow / Master Wayne (08.12.2026):**
 
-- `START_TERMINAL.bat` startet regulär `terminal_lokal.py` via py/python; `--no-bridge` ruft `tools/start-edge.cmd` auf. `START.sh` startet unter Linux regulär ohne Brücke.
-- `terminal_lokal.py` verwendet `DATABASE = "pgcl-eu3.arch07"` und `ARCHIVE_ENDPOINT = "relay-07.pgcl-eu3.inv"` (Kommentar: nur Anzeige, niemals aufgelöst/kontaktiert). Die bisherige Ausgabe "trying to connect to: relay-07.pgcl-eu3.inv:443 [..] 100%" / "connected to: pgcl-eu3.arch07" suggeriert eine Fernverbindung, obwohl der Archivzugriff lokal erfolgt.
-- `shadow-start.js` koordiniert vor den normalen Loadern Web Locks, Migration/Wiederanlauf und die Vorstartprüfungen. `index.html` enthält den Zugangsschirm und eine inszenierte Archivverbindung. Beide Ebenen sind getrennt und dürfen bei B1 nicht vermischt werden.
-
-## Zielbild
-
-Kurze, realistische, zustandsabhängige Bootstrap-Sequenz statt künstlicher Fortschrittsbalken oder Wartezeiten. Launcher und Zugangsschirm sollen als zusammenhängende Systemerfahrung wirken. GUI bleibt Deutsch, terminalartige Ausgabe Englisch. Keine behauptete Fernverbindung ohne tatsächlichen Nachweis; optionale Rollenspielverbindungen klar als Simulation kennzeichnen, keine DNS-/Netzwerkzugriffe auf fiktive Endpunkte. Keine zusätzlichen Netzwerkfreigaben, keine echten Kennungen, Dateiinhalte, Objektkennungen oder sensiblen Pfade in vor Authentifizierung sichtbaren Ausgaben.
-
-Beispiel (kein bereits implementierter oder garantierter Ablauf):
-
-```text
-[BOOT] Shadow Terminal
-[INIT] Preparing local runtime
-[ OK ] Local archive bridge responding
-[ OK ] Browser environment detected
-[ OK ] Exclusive storage access acquired
-[ OK ] Transaction journal clean
-[ OK ] Profile reference checks completed
-[INIT] Loading application modules
-[AUTH] Awaiting operator authentication
-```
-
-Recovery-Beispiel:
-```text
-[WARN] Interrupted transaction detected
-[REC ] Validating recovery journal
-[REC ] Verifying referenced objects
-[ OK ] Previous state restored
-[ OK ] Required reference checks completed
-[INIT] Resuming startup sequence
-```
-
-Nur bestätigte Schritte melden: etwa "Previous state restored" ausschließlich nach erfolgreich bestätigter Rücknahme. Bei fehlender Prüfsumme oder nicht mitgelieferten Belegen Scope-Warnung, nicht pauschal vollständige Datenintegrität behaupten. Vorstartprüfung ist keine Authentifizierung; kein Shell-Prompt vor tatsächlich freigegebener Sitzung. Bei fehlgeschlagener Wiederherstellung klare Sperre, Sicherungshinweis, keine automatische Löschung. Kein "resuming" bei blockiertem Loader.
-
-## Teilpakete und Abnahme
-
-| Schritt | Inhalt |
+| Nr. | Entscheidung |
 |---|---|
-| B1a | Launcher-/Zugangsinventur auf dann gültigem main; Ereignisvertrag mit stabilen Codes, Quelle (Launcher, Browser, Storage, Auth, Simulation), Status und zulässigem Anzeigeumfang; Zeitmessung und UX-Entwurf. |
-| B1b | Windows-Launcher und Python-Brücke: echte Abhängigkeits-, Archiv- und Startzustände, verifizierte lokale Health-Signale, keine künstlichen Wartezeiten; no-bridge als legitimer Modus; Linux-/Direktstartparität. Browserstart nicht als Browserbereitschaft ausgeben. |
-| B1c | Browserseitige Vorstart-/Recovery-Ereignisse an Zugangsschirm anbinden; echte Zustände nutzen, keine Sicherheitsgrenzen verändern. Optische Kontinuität, kurze Ausgabe, zugängliche Fehlerzustände und Auth-Übergang. Keine erfundene IPC-Verbindung zwischen Launcher und Browser; falls echte Übergabe nötig, erst Vertrag und Prüfung. |
-| B1d | Regression: normaler Start, no-bridge, fehlende Abhängigkeit, fehlendes Archiv, gesperrtes Profil, beschädigte Daten, bestätigte/fehlgeschlagene Recovery, Login/Sperren/Entsperren, offline, keine ungewollten Netzwerkzugriffe, keine sensible Preauth-Ausgabe. Windows-Testpaket und Vergleich tatsächlicher Startzeiten; Linux-/Direktstart prüfen. |
+| E1 | Eine feste, formal gültige Onion-Adresse für den Terminaldienst. Profanity behält seine eigene Adresse (anderer Dienst). |
+| E2 | Die CMD darf ihre Ausgabe takten, höchstens 2,5 s. |
+| E3 | Kennzeichnungen als Simulation stehen ausschließlich in der Dokumentation. **In der Oberfläche gibt es nirgends derartige Hinweise.** Das gilt projektweit, nicht nur für den Start. |
+| E4 | Reihenfolge: V4/V5 und S4 (Review, Windows-Abnahme), dann B1, dann K6. Claude durfte eine bessere vorschlagen und behält diese bei (Abschnitt 10). |
 
-B1 nicht zur Neugestaltung der übrigen Oberfläche ausweiten. K5-Funktionalität, V4/V5-Datenvertrag, Freigabe- und Authentifizierungsgrenzen bleiben erhalten. Keine produktive Migration, Datenlöschung oder Merge ohne ausdrückliche Freigabe. Detaildesign und endgültige Texte in B1a anhand des dann gültigen main festlegen.
+## 1. Leitidee
+
+Tor kennt private Onion-Dienste: Ohne den passenden Autorisierungsschlüssel lässt sich der Deskriptor des Dienstes nicht entschlüsseln. Daraus entsteht eine durchgehende Erzählung über zwei Fenster:
+
+1. Die CMD baut scheinbar einen Tor-Schaltkreis auf, scheitert am Deskriptor und verstummt.
+2. Das Anwendungsfenster ist die Antwort darauf: Der Dienst verlangt eine Authentifizierung.
+3. Nach der Anmeldung meldet sich die CMD noch einmal. Beim Abmelden verabschiedet sie sich.
+
+Keine Logos, keine Begrüßung, keine Erklärung. Das Geheimnisvolle entsteht aus der Auslassung, der Realismus aus der Form jeder Zeile.
+
+## 2. Verbindliche Regeln
+
+**R1 – Netz darf erzählt werden, Daten nicht.** Zeilen über Relais, Schaltkreise, Deskriptoren und Rendezvous sind Inszenierung. Jede Aussage über Daten, Dateien, Speicher, Prüfungen, Wiederherstellung oder Zugang muss durch ein tatsächliches Ergebnis gedeckt sein.
+
+**R2 – Echte Prüfungen vor der Inszenierung.** Was scheitern kann (Archivordner, Brückenserver), wird vor der ersten inszenierten Zeile geprüft. Auf eine Erfolgszeile folgt nie ein Fehler, der vorher feststellbar war.
+
+**R3 – Keine Hinweise in der Oberfläche (E3).** Weder „Simulation“ noch „fiktiv“, „Inszenierung“ oder Vergleichbares, auch nicht in `aria-label`, `title`, Protokolleinträgen oder Terminalausgaben. Kommentare im Code und Dokumente sind ausgenommen.
+
+**R4 – Kein Netzverkehr.** Kein Tor-Prozess, keine DNS-Abfrage, keine Verbindung zu `.onion`- oder fiktiven Namen. Einzige Verbindung bleibt die vorhandene Brücke auf `127.0.0.1`. Bestehende Onlinefreigaben (Karte, Wetter) und Terminalbefehle bleiben unberührt.
+
+**R5 – Vor der Anmeldung nichts Sensibles.** Keine Pfade außer dem festen Archivordnernamen im Fehlerfall, keine Dateinamen, Objektkennungen, Zählungen oder Exceptiontexte. Die festen Kategorien aus `START_DIAG` (`shadow-start.js`) gelten weiter.
+
+**R6 – Keine Sicherheitsgrenze ändert sich.** Anmeldung, Fehlversuchssperre, Leerlaufsperre, Web Locks, Wiederanlauf, Token- und Origin-Prüfung der Brücke bleiben, wie der dann gültige `main` sie vorgibt.
+
+## 3. Befund zum bisherigen Start
+
+Gesichtet auf `main` `11e1673` und `ff7f7dc` (#146). Zeitangaben aus den Konstanten im Code abgeleitet, nicht gemessen.
+
+| Stelle | Befund |
+|---|---|
+| `terminal_lokal.py`, `startup_sequence` | Fortschrittsbalken mit 2,9 s festen Pausen zu `relay-07.pgcl-eu3.inv:443`; danach `connected to: pgcl-eu3.arch07`, sobald nur der Edge-Start zurückgekehrt ist. |
+| `index.html`, `Zugang.boot` | Etwa 2 bis 5 s. `Datenträgerintegrität wird geprüft [OK]` und `Medium eingebunden [OK]` sind durch nichts gedeckt. |
+| `index.html`, `Zugang.aufbau` | Etwa 6 bis 10 s nach der Anmeldung, davon 4,2 bis 6,8 s Stufe „Archiv“ (`Shard 04/12`). |
+| Erzählung | Vier unverbundene Ziele: `relay-07`, „Shard 04/12“, zufällige Adresse in der Kopfzeile, Onion-Adresse in Profanity. |
+| `Leiste.hostErzeugen` | Zufällige Zeichen mit angehängtem `d`; Prüfsumme (und meist auch Versionsbyte) ungültig. |
+| `Leiste.kette` | Rolle „Ausstieg“: Eine Onion-Verbindung hat keinen Exit-Knoten. |
+| `Zugang.beenden` | `Sitzung wird gesichert` erscheint, bevor ein Ergebnis vorliegt (Verstoß gegen R1). |
+
+Summe der Inszenierung heute: rund 11 bis 18 s ohne Tippzeit.
+
+## 4. Adresse (E1)
+
+```text
+pvog3reunpptvqo6dhblsh3uhahup4osl62wxiws75papfyzqyugoxad.onion
+```
+
+Am 08.12.2026 offline aus einem frischen Ed25519-Schlüssel erzeugt, privater Schlüssel nicht gespeichert, Version 3 und Prüfsumme `SHA3-256(".onion checksum" | PUBKEY | VERSION)[:2]` nachgerechnet. Es gibt keinen Dienst dahinter. Verfahren wie bei `TERMINAL_XMPP_DOMAIN` (#66).
+
+- **Eine einzige Quelle im Browser:** neue Konstante `TERMINAL_DIENST_ADRESSE`. Verwendet von Kopfzeile, Fenstertitel, Verbindungsinfo, Zugangsschirm und `wget`.
+- **Die CMD zeigt die Adresse nie.** Echtes Tor ersetzt Adressen in Logs standardmäßig durch `[scrubbed]` (`SafeLogging 1`). Python braucht die Adresse deshalb nicht.
+- **Altbestand:** Der gespeicherte Eintrag `fieldterminal.v1.dienste` wird weder gelöscht noch umgeschrieben, nur nicht mehr gelesen. Das ersetzt die Regel aus Phase 5c1b, eine vorhandene Adresse zu übernehmen. Sichtbare Folge: Die Adresse in der Kopfzeile ändert sich einmalig.
+- **`wget`:** `http://<Adresse>/pgcl-eu3.arch07/...` statt `https://relay-07.pgcl-eu3.inv/...`. `ARCHIVE_ENDPOINT` und das Antwortfeld `endpoint` entfallen. Die Verbindungszeilen werden englisch und verlieren `(lokal)`; Wortlaut bei der Umsetzung an echtem `wget` ausrichten.
+
+## 5. CMD-Fenster (Windows, mit Brücke)
+
+Fenstertitel: `tor`. Zeitstempel in Ortszeit aus der Systemuhr, englische Monatskürzel, Form `Dec 08 21:14:07.000`.
+
+### 5.1 Ablauf
+
+Zuerst still und echt: Archivordner prüfen, Token erzeugen, Brückenserver starten. Erst dann:
+
+| ms ab Beginn | Zeile (jeweils nach `<Zeit> [notice] `) |
+|---|---|
+| 0 | `Bootstrapped 0% (starting): Starting` |
+| 150 | `Bootstrapped 5% (conn): Connecting to a relay` |
+| 350 | `Bootstrapped 10% (conn_done): Connected to a relay` |
+| 400 | `Bootstrapped 14% (handshake): Handshaking with a relay` |
+| 650 | `Bootstrapped 15% (handshake_done): Handshake with a relay done` |
+| 1000 | `Bootstrapped 75% (enough_dirinfo): Loaded enough directory info to build circuits` |
+| 1250 | `Bootstrapped 90% (ap_handshake_done): Handshake finished with a relay to build circuits` |
+| 1350 | `Bootstrapped 95% (circuit_create): Establishing a Tor circuit` |
+| 1900 | `Bootstrapped 100% (done): Done` |
+| 2300 | `Fail to decrypt descriptor for requested onion address. It is likely requiring client authorization.` |
+
+Danach Start von Edge, spätestens bei 2,5 s. Ein Tastendruck gibt die restlichen Zeilen sofort aus (`msvcrt.kbhit`). Keine Zufallsstreuung nötig; die ungleichen Abstände genügen und bleiben testbar (Pausenfunktion injizierbar wie heute).
+
+### 5.2 Spätere Zeilen
+
+| Auslöser (echt) | Zeile | Häufigkeit |
+|---|---|---|
+| Browser meldet erfolgreiche Anmeldung | `[notice] Rendezvous circuit has opened to [scrubbed].` | einmal je Brückensitzung |
+| Abmeldung (`disconnect`) oder Strg+C | `[notice] Interrupt: exiting cleanly.` | einmal; Fenster schließt nach 1,5 s |
+
+Entsperren nach Leerlauf, Neuladen und Fehlversuche erzeugen keine Zeile.
+
+### 5.3 Echte Fehler
+
+Klartext mit Handlungsanweisung, ohne Inszenierung davor (R2); das Fenster bleibt offen.
+
+| Fall | Ausgabe |
+|---|---|
+| Archivordner fehlt oder unlesbar | `[err] Archive directory missing or unreadable: pgcl-eu3.arch07` |
+| Python 3 fehlt (BAT) | `[err] Python 3 not found. Start without file bridge: START_TERMINAL.bat --no-bridge` |
+| Anwendungsdatei fehlt (`start-edge.cmd`) | `[err] Application files missing. Restore the project folder.` |
+| Edge nicht gefunden | `[err] Microsoft Edge not found.` |
+| Brückenserver startet nicht | `[err] Local bridge could not be started.` |
+| Kein Bereitschaftssignal der Seite nach 45 s | `[warn] Application window has not reported ready. Check the window for an error message.` |
+
+Die Frist von 45 s berücksichtigt einen Kaltstart vom Stick und ist bei der Windows-Abnahme nachzumessen. Die Warnung beendet nichts. `connected to: ...` entfällt.
+
+### 5.4 Ohne Brücke und unter Linux
+
+`START_TERMINAL.bat --no-bridge` und `START.sh` geben keine Tor-Zeilen aus. Der Zugangsschirm muss für sich allein stimmig sein.
+
+## 6. Anwendungsfenster
+
+Oberfläche Deutsch (Sprachentscheidung vom 24.11.2026).
+
+### 6.1 Kopfzeile
+
+- Schema `http://` statt `https://`: Die Verschlüsselung leistet beim Onion-Dienst das Protokoll selbst.
+- `Hidden Service` wird `Onion-Dienst`; Zähler `Relais n/3` bleibt (eigener Schaltkreis).
+- Verbindungsinfo: Rollen `Guard`, `Mitte`, `Rendezvous`, dazu die Zeile `Dienstseite: 3 verborgene Relais`.
+- `aria-label="Adressleiste (Inszenierung)"` wird `Adressleiste` (R3).
+
+### 6.2 Zugangsschirm
+
+`Zugang.boot`, `#gate-boot` und zugehöriges CSS entfallen. Das Feld ist sofort da. Libelle, Hintergrund und Aufbau der Box bleiben. „Neu verbinden“ (Neuladen) führt unmittelbar hierher.
+
+Neu über dem Formular, zweizeilig:
+
+```text
+pvog3reunpptvqo6….onion
+Dieser Dienst verlangt eine Authentifizierung.
+```
+
+| Zustand | Darstellung |
+|---|---|
+| Erstkonfiguration | Texte unverändert (`Erstkonfiguration`, Hinweis zum gesalzenen Hash: eine wahre Datenaussage) |
+| Anmeldung | `Zugang beschränkt`, unverändert |
+| Fehlversuch | bisherige Texte, ergänzt um `(0xF5)` nach dem ersten Satz |
+| Sperre nach drei Versuchen | unverändert mit Countdown |
+| Entsperren in laufender Sitzung | wie Anmeldung, Aufbau höchstens 0,3 s |
+| Vorstart blockiert oder Wiederherstellung | bisherige Klartexte aus `shadow-start.js`, ohne die beiden neuen Zeilen und ohne inszenierte Zusätze |
+
+`0xF5` ist Tors erweiterter SOCKS-Fehlercode „Onion Service Wrong Client Authorization“.
+
+### 6.3 Nach der Anmeldung
+
+Die vier Stufen mit Balken werden durch zwei Zeilen ersetzt, zusammen höchstens 1,5 s:
+
+```text
+Deskriptor wird entschlüsselt
+Rendezvous hergestellt
+```
+
+Die Relaisanzeige läuft dabei von 0 auf 3. Der Container `#gate-seq` und das Überspringen per Leertaste bleiben (Tests hängen daran). Keine Aussage über Archiv oder Daten: Das Laden des Zustands geschieht erst danach in `init()`, dessen Meldungen unverändert bleiben. Bei `prefers-reduced-motion` höchstens 0,45 s.
+
+### 6.4 Abmelden
+
+Zeilen: `Kanal wird geschlossen`, `Schlüsselmaterial wird verworfen`, `Verbindung getrennt`. `Sitzung wird gesichert` entfällt (R1). Alle echten Warnungen (Heimverzeichnis, nicht bestätigte Ereignisse oder Entwürfe in v3) bleiben und verhindern wie bisher das Schließen.
+
+## 7. Kopplung von Browser und Brücke
+
+Neue Brückenoperation, genau diese Form:
+
+```json
+{"op": "signal", "name": "gate"}
+{"op": "signal", "name": "auth"}
+```
+
+- `gate`: Der Zugangsschirm ist bedienbar (Ende von `Zugang.start`). Hebt die 45-s-Frist auf, ohne Ausgabe.
+- `auth`: Anmeldung erfolgreich (`erfolg()`, auch nach Erstkonfiguration). Löst die Zeile aus 5.2 aus.
+- Andere Namen oder zusätzliche Felder: `Permission denied`. Wiederholungen werden ohne Ausgabe beantwortet. Nach `disconnect` ohne Wirkung.
+- Das Signal trägt **keine** Kennung, keinen Hash und keine Daten. Es gewährt keine Rechte; die Brücke leitet daraus keinen Anmeldestatus ab.
+- Token-, Host- und Origin-Prüfung unverändert.
+- Der Browser wartet nicht auf die Antwort. Fehlt oder scheitert die Brücke, laufen Anmeldung und Anwendung ohne Verzögerung und ohne Meldung weiter.
+
+Einschränkung: Edge startet im Vollbild. Die späte CMD-Zeile ist vor allem mit zweitem Monitor zu sehen (`preferred_window` legt die Anwendung dorthin), am Laptop nur nach Fensterwechsel. B1 erzwingt keine Fensteranordnung.
+
+## 8. Hinweise in der Oberfläche (E3)
+
+Stichwortsuche in den Produktdateien, keine vollständige Textabnahme. In B1.5 erneut prüfen.
+
+**Zu ändern:**
+
+| Fundstelle | Heute | Neu |
+|---|---|---|
+| `index.html`, Adressleiste | `Adressleiste (Inszenierung)` | `Adressleiste` |
+| `profil-modul.js`, Kompetenzprofil | `SIMULATION · 0–100` | `0–100` |
+| `profil-modul.js`, Identitäten | `Fiktive Identitäten. ...` | ersten Satz streichen |
+| `profil-modul.js`, Kompetenzwerte | `... und lösen nichts aus.` | Zusatz streichen, Speicherhinweis behalten |
+| `profil-modul.js`, XMPP-Protokolleintrag | `XMPP-Simulationsstand gespeichert` | `XMPP-Stand gespeichert` (alte Einträge bleiben) |
+| `profil-modul.js`, `wget` | `... verbunden (lokal).` | ohne Zusatz (Abschnitt 4) |
+| `index.html`, Ladefehler | `Der gespeicherte Spielstand ...` | `Der gespeicherte Zustand ...` |
+
+**Offen, braucht eine Entscheidung (bis dahin unverändert):**
+
+| Fundstelle | Frage |
+|---|---|
+| `... not supported in Shadow Terminal` (`terminal-recherche.js`, `profil-modul.js`) | Verrät die Nachbildung, sagt aber die Wahrheit. Eine nachgeahmte Meldung wie `invalid option` würde eine gültige Option als ungültig ausgeben. Empfehlung: behalten. |
+| `wget`: `Wird an den Browser-Download übergeben` | Nennt die Technik, sagt aber, wo die Datei landet (R1). Empfehlung: Ziel nennen, englisch, ohne „Browser“. |
+| `pgcl-eu3.arch07/*.txt`: `Beispieldatei`, `Beispielablage` | Inhalte der Beispielablage, keine Programmtexte. Empfehlung: Shadow ersetzt sie bei Bedarf selbst. |
+
+## 9. Was ist echt, was inszeniert?
+
+Diese Tabelle ist die nach E3 vorgesehene Kennzeichnung. Bei der Umsetzung nach `docs/terminal.md` übernehmen.
+
+| Element | Wirklichkeit |
+|---|---|
+| Bootstrap-Zeilen, Deskriptorfehler, Rendezvous-Zeile | inszeniert; es läuft kein Tor |
+| Zeitpunkt der Rendezvous-Zeile | echt: erfolgreiche Anmeldung |
+| `Interrupt: exiting cleanly.` | Wortlaut inszeniert, Auslöser (Ende der Brücke) echt |
+| Adresse, Relais, Verbindungsinfo, `0xF5` | inszeniert |
+| Zugangsprüfung, Sperrzeiten | echt (lokaler Hash; reine Oberflächensperre, keine Verschlüsselung) |
+| `[err]`, `[warn]`, Vorstart- und Wiederanlaufmeldungen | echt |
+
+### 9.1 Quellenlage der Tor-Wortlaute
+
+- **Bestätigt** (Zeichenketten im offiziellen Ubuntu-Paket `tor 0.4.9.11-0ubuntu0.24.04.1`): `Bootstrapped %d%% (%s): %s` samt Phasentexten, `Fail to decrypt descriptor for requested onion address. It is likely requiring client authorization.`, `Rendezvous circuit has opened to %s.`, `Interrupt: exiting cleanly.`, `[scrubbed]`, Datumsform `%b %d %H:%M:%S`.
+- **Bestätigt** (öffentliche Logs): Phasenfolge 0, 5, 10, 14, 15, 75, 90, 95, 100.
+- **Bestätigt** (Spezifikation, <https://spec.torproject.org/socks-extensions>): `F5`.
+- **Nicht bestätigt:** Log-Stufe und genauer Anlass der Deskriptor- und Rendezvous-Meldung. Dass beide als `[notice]` erscheinen, ist eine bewusste dramaturgische Setzung.
+- Tor wurde nicht ausgeführt.
+
+### 9.2 Bewusste Freiheiten
+
+- Echte Client-Autorisierung verlangt einen x25519-Schlüssel; hier steht die Zugangskennung an seiner Stelle.
+- Verworfen: Versions- und Plattformzeilen (`Tor ... running on ...`), weil sie Länge ohne Spannung bringen.
+
+## 10. Reihenfolge und Teilpakete
+
+**Reihenfolge unverändert (E4):** V4/V5 und S4, dann B1, dann K6. #146 ändert `index.html`, `profil-modul.js` und `shadow-start.js` erheblich; B1 greift in dieselben Dateien ein. Parallele Arbeit brächte Konflikte und eine Abnahme gegen einen Stand, der sich noch bewegt.
+
+Je Schritt ein eigener Draft-PR von `main`, kein Merge ohne Freigabe.
+
+| Schritt | Inhalt | Fertig, wenn |
+|---|---|---|
+| B1.0 | Fundstellen und Tests auf dem dann gültigen `main` neu erheben; Startzeiten messen | Abweichungen von diesem Dokument benannt, Messwerte notiert |
+| B1.1 | Adresse, Kopfzeile, `wget` (Abschnitte 4, 6.1) | eine Adresse an allen Stellen, Prüfsummentest grün |
+| B1.2 | Zugangsschirm, Anmeldeaufbau, Abmelden (6.2 bis 6.4) | kein Boot, Zeitbudgets eingehalten, alle Zustände geprüft |
+| B1.3 | CMD, BAT, `start-edge.cmd`, `ARCHIVE_ENDPOINT` entfernen (5) | Normal- und Fehlerfälle mit injizierter Uhr geprüft |
+| B1.4 | Kopplung (7) und `[warn]` nach 45 s | Vertragsfälle der Brücke geprüft, Verhalten ohne Brücke unverändert |
+| B1.5 | Hinweisbereinigung (8) | Suche ohne offene Treffer außer den entschiedenen |
+| B1.6 | Regression, Windows-Testpaket, Zeitvergleich, `docs/terminal.md` | Abnahme durch Master Wayne |
+
+**Zeitbudget Inszenierung:** CMD höchstens 2,5 s, nach der Anmeldung höchstens 1,5 s. Die bestehende Mindestdauer der Kennwortprüfung (0,5 bis 0,95 s) bleibt.
+
+## 11. Tests
+
+**Betroffene vorhandene Tests:**
+
+| Test | Standardauswahl | Anpassung |
+|---|---|---|
+| `phase5c1b-zustandsformat` | ja | erwartet übernommene bzw. gespeicherte Zufallsadresse; künftig feste Adresse, alter Speichereintrag unverändert |
+| `dossier-fallverweise`, `dossier-galerie-nummern`, `fall-modul`, `profil-seq-galerie`, `phase5c2b-sichtungtext`, `sichtung-export` | ja | hängen an `#gate-seq` (Anmeldehelfer, Leertaste); beides bleibt |
+| `terminal-lokal.js` | nein | erwartet `relay-07` in `wget` und Abmeldezeile |
+| `e2e.js`, `test.js`, `lz.js` | nein | `e2e.js` und `lz.js` erwarten den Boot (`#gate-boot`, auch nach „Neu verbinden“); `test.js` prüft Gate-Texte und `#gate-seq` |
+
+**Neu zu prüfen:**
+
+- Adresse: 56 Zeichen, Version 3, Prüfsumme; identisch in Kopfzeile, Titel, Verbindungsinfo, Zugangsschirm, `wget`.
+- CMD: exakte Zeilenfolge, Zeitbudget, Tastenabbruch, keine Inszenierungszeile vor einem Archivfehler.
+- Signal: gültig, unbekannter Name, Zusatzfeld, falsches Token, Wiederholung, nach `disconnect`; Anfragekörper enthält nur `op` und `name`.
+- Gate: Erstkonfiguration, Anmeldung, Fehlversuch, Sperre, Entsperren, blockierter Vorstart, mit und ohne Brücke.
+- Netz: keine Anfrage außer an `127.0.0.1` während Start und Anmeldung bei fehlender Onlinefreigabe.
+- Windows von Hand: Laptop und PC mit zwei Monitoren, Start vom Stick, `--no-bridge`.
+
+## 12. Nicht Bestandteil von B1
+
+Neugestaltung der übrigen Oberfläche, Änderungen an Karte, Datenvertrag, Migration oder Authentifizierung, echtes Tor, Verschlüsselung, Fenstersteuerung.

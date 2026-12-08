@@ -16,6 +16,7 @@ Aktueller Stand von `main`, offene Pull Requests, Reihenfolge der nächsten Schr
 - Gespeicherte Daten (Zustand, Profil, Anhänge, IndexedDB) nie verlustbehaftet ändern; alte Profile und der Profilimport müssen tolerant bleiben (Vertrag: docs/datenvertrag.md). Manuelle Dossiersperren und ihre Vererbung auf Pins, Zonen und Sichtungen bleiben erhalten.
 - Keine Produktsemantik ohne Entscheidung von Shadow ändern. Die Karte (2D/3D, Pins, Profilzonen, Ebenen, Messung, Protokoll, Wetter) wird nicht vereinfacht; Zonen sind keine Pins. Die visuelle Identität einschließlich Libelle bleibt.
 - Keine spielartigen Hinweise oder Zahlen in der Oberfläche; mehr Realismus.
+- Keine Kennzeichnung als Simulation, Inszenierung oder Fiktion irgendwo in der Oberfläche, auch nicht in `aria-label`, `title`, Protokolleinträgen oder Terminalausgaben; was inszeniert ist, steht in der Dokumentation (Entscheidung Shadow 08.12.2026). Aussagen über Daten, Prüfungen und Zugang bleiben wahr. Bestehende Fundstellen und offene Grenzfälle: docs/bootstrap-startkonzept.md Abschnitt 8.
 - `map PIN/ZO` führt zur Karte, `open PIN/ZO` zum verknüpften Dossier.
 - Windows-Testpakete sind für umfassende GUI- und Integrationsabnahmen vorgesehen, nicht für jeden Einzel-Fix. Abnahmen echter Daten nur an Kopien.
 
