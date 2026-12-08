@@ -114,7 +114,17 @@ const {APP_STANDARD}=require('./_pfad');
   const choose=()=>p.locator('#file-import').setInputFiles({name:'GUI-Zustand.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(source))});
   await choose();await dlg.waitFor({state:'visible'});assert.match(await p.locator('#dlg-body').innerText(),/identischem Dossierkern/);
   await p.evaluate(()=>bildUiWiderrufen());await idle();assert.deepEqual(await snap(),afterReset);assert.equal(await dlg.isVisible(),false);
-  await choose();await dlg.waitFor({state:'visible'});await confirm();
+  await choose();await dlg.waitFor({state:'visible'});
+  // Deterministically simulate the queued close event of the preceding
+  // revoked dialog arriving while this new confirmation is open.
+  const staleClose=await p.evaluate(()=>{
+    const dialog=$('dlg'),abort=PROFIL_AUSTAUSCH_DIALOG_ABBRUCH,check=$('dlg-pflicht');
+    dialog.dispatchEvent(new Event('close'));
+    return dialog.open&&!!abort&&PROFIL_AUSTAUSCH_DIALOG_ABBRUCH===abort&&
+      check?.isConnected&&$('dlg-pflicht')===check&&$('dlg-ok').disabled&&BILD_SCHREIB_AKTIV;
+  });
+  assert.equal(staleClose,true);assert.deepEqual(await snap(),afterReset);
+  await confirm();
   const afterImport=await snap();assert.equal(JSON.parse(afterImport.zustand).agent.status,'Standby');
   assert.equal(JSON.parse(afterImport.zustand).log[0].importQuelle,'GUI-Zustand.json');
   await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});

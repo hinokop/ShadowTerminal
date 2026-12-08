@@ -5352,7 +5352,9 @@ function profilAustauschDialogV3(titel,inhalt,okLabel,opt){
   if(!bildSchreibFreigabe()||!BILD_SCHREIB_AKTIV||!dlg||dlg.open||typeof dlg.showModal!=='function')return Promise.resolve(false);
   return new Promise(resolve=>{
     let fertig=false;
-    const schliessen=()=>abschliessen(false);
+    // Native close events are queued. An earlier close may be delivered
+    // after this same dialog element has been reopened for a new request.
+    const schliessen=()=>{if(!dlg.open)abschliessen(false);};
     function abschliessen(ok){
       if(fertig)return;
       fertig=true;
@@ -5683,6 +5685,12 @@ function render(leicht) {
    opt.text:    { label, min } – Pflichttext im Dialog; onOk erhält den Text.
    opt.pflicht: Text einer Bestätigung, die vor dem Auslösen ausdrücklich gesetzt werden muss.
    opt.klartext: Textfassung für den Rückfall ohne <dialog>. */
+function bildDialogGeschlossenV3(ev){
+  const dlg=ev.currentTarget;
+  if(dlg.open)return; // late event from a previous dialog, keep current consumers
+  dlg.removeEventListener('close',bildDialogGeschlossenV3);
+  bildUiWiderrufen('dialog');
+}
 function bestaetigen(titel, inhalt, okLabel, onOk, opt) {
   profilAustauschDialogAbbrechenV3();
   const dlg = $('dlg'), o = opt || {};
@@ -5715,7 +5723,7 @@ function bestaetigen(titel, inhalt, okLabel, onOk, opt) {
   ok.onclick = function () { const t = ta ? ta.value.trim() : undefined; dlg.close(); onOk(t); };
   $('dlg-cancel').onclick = function () { dlg.close(); };
   dlg.showModal();
-  if(PROFIL.v===3)dlg.addEventListener('close',()=>{if(!dlg.open)bildUiWiderrufen('dialog');},{once:true});
+  if(PROFIL.v===3)dlg.addEventListener('close',bildDialogGeschlossenV3);
   (ta || $('dlg-cancel')).focus();
 }
 
