@@ -1,5 +1,5 @@
 /* S2c-2b: isolated import transaction adapter.
-   Loaded for guarded live integration; GUI entry points remain disabled.
+   Loaded for guarded live integration; caller supplies scope confirmation.
    Caller owns exclusive lease,
    session/epoch/revision, semantic planner and publication of confirmed pair.
    No live mutation or independent compensation; retained staged orphans. */
@@ -26,7 +26,7 @@
    const nach=Object.freeze({zustand:plan.nach.zustand,profil:plan.nach.profil}),daten=JSON.parse(JSON.stringify(plan.datensaetze));
    const umfang=JSON.parse(JSON.stringify(plan.umfang));
    if(!exakt()||validieren(JSON.parse(nach.zustand),JSON.parse(nach.profil))!==true||
-     bestaetigen(JSON.parse(JSON.stringify(umfang)))!==true||!exakt())return fail('Import nicht bestätigt');
+     (await bestaetigen(JSON.parse(JSON.stringify(umfang))))!==true||!exakt())return fail('Import nicht bestätigt');
    writer=await W.erstellen(s,idb,{vor:alt,freigabe,validieren});
    if(!writer.ok)return writer;
    if(!exakt())return fail('Import widerrufen');

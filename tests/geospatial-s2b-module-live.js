@@ -49,7 +49,7 @@ const {APP_STANDARD}=require('./_pfad');
    const beforeSwitch=snapshot();
    const refusals=['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN'].every(type=>dispatch({type})?.ok===false);
    const fake=new File(['{}'],'fixture.json',{type:'application/json'});
-   profilImportieren(fake);const profileMessage=document.getElementById('sys-msg').textContent.includes('Profilimport für Format 3 noch nicht freigegeben');
+   const invalidProfile=await profilImportieren(fake);const profileMessage=!invalidProfile.ok&&document.getElementById('sys-msg').textContent.includes('Profil nicht übernommen');
    importFile(fake);const stateMessage=document.getElementById('sys-msg').textContent.includes('Zustandsimport für Format 3 noch nicht freigegeben');
    const dataSwitch=refusals&&profileMessage&&stateMessage&&exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeSwitch);
    const badProfile=JSON.parse(beforeSwitch.profil);badProfile.identitaetAnlagen={'invalid-slot':false};

@@ -2155,7 +2155,7 @@ function bildUiBindung(b){
   return {ref,revision:BILD_UI_REVISION};
 }
 function bildUiWiderrufen(bereich){
-  if(!bereich){BILD_UI_REVISION++;if(typeof terminalBildWiderrufen==='function')terminalBildWiderrufen();}
+  if(!bereich){BILD_UI_REVISION++;profilAustauschDialogAbbrechenV3();if(typeof terminalBildWiderrufen==='function')terminalBildWiderrufen();}
   for(const [el,b] of BILD_UI_SLOTS){
     if(bereich&&b.bereich!==bereich)continue;
     BILD_UI_SLOTS.delete(el);
@@ -3309,7 +3309,7 @@ async function profilExportLiveV3(bestaetigen,ausgeben){
   try{
     const r=await PROFIL_BILD_EXPORT.planen(localStorage,indexedDB,{vor:k.vor,freigabe:k.freigabe,validieren:bildSchreibValidieren,umfang:'legacy-profil-v2'});
     if(!r.ok)return r;
-    if(!aktuell()||bestaetigen(JSON.parse(JSON.stringify(r.umfang)))!==true||!aktuell())
+    if(!aktuell()||(await bestaetigen(JSON.parse(JSON.stringify(r.umfang))))!==true||!aktuell())
       return {ok:false,grund:'Export nicht bestätigt'};
     // The output boundary must be synchronous; no bytes after revocation.
     if(ausgeben(r.text,JSON.parse(JSON.stringify(r.umfang)))!==true)return {ok:false,grund:'Exportausgabe nicht bestätigt'};
@@ -3827,6 +3827,7 @@ function dossierAktionsplanV3(vor,a,zeit=nowIso()){
 let BILD_SCHREIBER=null,BILD_SCHREIB_AKTIV=false,BILD_SCHREIB_EPOCHE=0;
 function bildSchreibWiderrufen(){
   BILD_SCHREIB_EPOCHE++;
+  profilAustauschDialogAbbrechenV3();
   if(BILD_SCHREIBER)BILD_SCHREIBER.widerrufen();
   BILD_SCHREIBER=null;
 }
@@ -5147,15 +5148,108 @@ function galerieBlock(e) {
       entwurf('input', 'gal-text', key, { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Beschriftung der Aufnahme', style: 'flex:1 1 260px;min-width:0' }),
       h('input', { type: 'file', id: 'gal-file', accept: 'image/*', multiple: true, 'aria-label': 'Aufnahmen hinzufügen', onchange: hinzu, style: 'max-width:260px' }))];
 }
+// S2c-2d2: the ordinary modal is nonblocking. Closing, replacing or
+// revoking it settles the outstanding confirmation exactly once.
+var PROFIL_AUSTAUSCH_DIALOG_ABBRUCH=null,PROFIL_AUSTAUSCH_UI_AKTIV=false;
+const PROFIL_AUSTAUSCH_MAX_BYTES=64*1024*1024;
+function profilAustauschDialogAbbrechenV3(){
+  if(PROFIL_AUSTAUSCH_DIALOG_ABBRUCH)PROFIL_AUSTAUSCH_DIALOG_ABBRUCH();
+}
+function profilAustauschDialogV3(titel,inhalt,okLabel){
+  const dlg=$('dlg');
+  if(!bildSchreibFreigabe()||!BILD_SCHREIB_AKTIV||!dlg||dlg.open||typeof dlg.showModal!=='function')return Promise.resolve(false);
+  return new Promise(resolve=>{
+    let fertig=false;
+    const schliessen=()=>abschliessen(false);
+    function abschliessen(ok){
+      if(fertig)return;
+      fertig=true;
+      dlg.removeEventListener('close',schliessen);
+      if(PROFIL_AUSTAUSCH_DIALOG_ABBRUCH===abbruch)PROFIL_AUSTAUSCH_DIALOG_ABBRUCH=null;
+      // Do not keep the scope or filenames in a closed dialog.
+      if(dlg.open)dlg.close();
+      $('dlg-body').replaceChildren();$('dlg-title').textContent='';
+      $('dlg-ok').onclick=null;$('dlg-cancel').onclick=null;
+      resolve(ok===true);
+    }
+    const abbruch=()=>abschliessen(false);
+    try{
+      // The generic dialog closes synchronously before invoking onOk.
+      // Its close event is queued; onOk settles before that event.
+      bestaetigen(titel,inhalt,okLabel,()=>abschliessen(true));
+      PROFIL_AUSTAUSCH_DIALOG_ABBRUCH=abbruch;
+      dlg.addEventListener('close',schliessen);
+    }catch(e){abschliessen(false);}
+  });
+}
+function profilAustauschErgebnisV3(r,exportieren){
+  if(document.body.classList.contains('locked')||Zugang.beendet())return;
+  if(r?.ok){
+    meldung(exportieren?'Profilexport ausgegeben. Externe Speicherung nicht bestätigt.':'Profil übernommen.');
+  }else if(r?.gespeichert||r?.sperren||Store.sperrgrund){
+    meldung((r?.grund||Store.sperrgrund||'Austausch nicht bestätigt')+'. Anwendung neu laden; nicht erneut importieren.');
+  }else meldung((exportieren?'Profilexport nicht ausgegeben: ':'Profil nicht übernommen: ')+(r?.grund||'Vorgang nicht bestätigt'));
+}
+async function profilExportUiV3(){
+  if(PROFIL_AUSTAUSCH_UI_AKTIV){meldung('Profilaustausch läuft bereits.');return;}
+  PROFIL_AUSTAUSCH_UI_AKTIV=true;
+  try{
+    const r=await profilExportLiveV3(s=>profilAustauschDialogV3('Profil exportieren',
+      h('div',null,
+        h('p',null,'Kompatibles Profilformat 2: '+s.bildbindungen+' Bildbindungen, '+s.bilddatensaetze+' Bilddatensätze.'),
+        h('p',null,'Externe Belegfassungen: '+s.externeFassungen+'. Die zugehörigen Dateiinhalte werden nicht exportiert.'),
+        h('p',{class:'warn'},'Keine vollständige Sicherung. Nicht enthalten: '+s.nichtEnthalten.join(', ')+'.')),
+      'JSON herunterladen'),text=>{
+        const blob=new Blob([text],{type:'application/json'});
+        if(blob.size>PROFIL_AUSTAUSCH_MAX_BYTES)throw Error('Exportgröße überschreitet die Austauschgrenze');
+        const datei='fieldterminal-profil-'+dtg(new Date())+'.json',url=URL.createObjectURL(blob);
+        let link;
+        try{link=h('a',{href:url,download:datei});document.body.appendChild(link);link.click();return true;}
+        finally{if(link)link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+      });
+    profilAustauschErgebnisV3(r,true);return r;
+  }finally{PROFIL_AUSTAUSCH_UI_AKTIV=false;}
+}
+async function profilImportUiV3(file,auswahlKontext){
+  if(PROFIL_AUSTAUSCH_UI_AKTIV){meldung('Profilaustausch läuft bereits.');return;}
+  PROFIL_AUSTAUSCH_UI_AKTIV=true;
+  try{
+    const k=auswahlKontext===undefined?profilAustauschKontextV3():auswahlKontext;
+    const aktuell=()=>!!k&&k.freigabe()&&bildSchreibRohGleich(k.vor);
+    if(!aktuell()){const r={ok:false,grund:'Austausch nicht freigegeben; offene Eingaben zuerst abschließen'};profilAustauschErgebnisV3(r,false);return r;}
+    if(!(file instanceof File)||file.size>PROFIL_AUSTAUSCH_MAX_BYTES){
+      const r={ok:false,grund:'Profildatei fehlt oder überschreitet 64 MiB'};profilAustauschErgebnisV3(r,false);return r;
+    }
+    let text;
+    try{text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}
+    catch(e){const r={ok:false,grund:'Profildatei nicht als UTF-8 lesbar'};profilAustauschErgebnisV3(r,false);return r;}
+    if(!aktuell()){const r={ok:false,grund:'Dateiauswahl veraltet'};profilAustauschErgebnisV3(r,false);return r;}
+    // No implicit local file reuse. The explicit confirmation covers
+    // metadata-only import of external attachments and reported omissions.
+    const r=await profilImportLiveV3(text,file.name,{
+      fehlendeDateien:true,lokaleDateien:false,
+      bestaetigen:s=>profilAustauschDialogV3('Profil zusammenführen',
+        h('div',null,
+          h('p',null,'Datei: '+file.name+'. Das lokale Profil wird zusammengeführt, nicht ersetzt.'),
+          h('p',null,'Neue Bilddatensätze: '+s.bilddatensaetze+'. Fehlende Dateibindungen: '+s.fehlendeDateibindungen+'.'),
+          h('p',{class:'warn'},'Externe Belegdateien werden nicht übernommen; nur ihre Metadaten bleiben erhalten. Keine vollständige Sicherungswiederherstellung.'),
+          h('p',null,'Nicht zusammengeführte Felder: '+(s.nichtZusammengefuehrt.length?s.nichtZusammengefuehrt.join(', '):'keine')+'.')),
+        'Profil übernehmen')
+    });
+    profilAustauschErgebnisV3(r,false);return r;
+  }catch(e){const r={ok:false,grund:'Dateiauswahl nicht bestätigt'};profilAustauschErgebnisV3(r,false);return r;}
+  finally{PROFIL_AUSTAUSCH_UI_AKTIV=false;}
+}
 function profilPanel() {
+  let auswahlKontext;
   const n = PROFIL.eigene.length, f = Object.keys(PROFIL.galerie).reduce(function (a, k) { return a + PROFIL.galerie[k].length; }, 0);
   return panel('Profil', [h('span', { class: 'badge' }, profilGroesseKb() + ' kB')],
     h('p', { class: 'note pad' }, 'Eigene Dossiers (' + n + '), Ausgangsorte (' + PROFIL.ausgang.length + '), Bilder (' + Object.keys(PROFIL.bilder).length + '), Aufnahmen (' + f + ') und Kartenpositionen (' + Object.keys(PROFIL.koord).length +
-      ') liegen im Profil und bleiben beim Zurücksetzen erhalten. Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.'+(PROFIL.v===2?' Profilformat 2: nur mit einer kompatiblen Anwendung und exklusivem Profilzugriff öffnen. Bei der ersten lokalen Umstellung wird der v1-Rohstand gesichert.':'')),
+      ') liegen im Profil und bleiben beim Zurücksetzen erhalten. '+(PROFIL.v===3?'Bilddaten liegen separat im lokalen Bildspeicher. Der kompatible Export enthält keine externen Dateien und ist keine Vollsicherung. Austauschdateien: höchstens 64 MiB.':'Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.')+(PROFIL.v===2?' Profilformat 2: nur mit einer kompatiblen Anwendung und exklusivem Profilzugriff öffnen. Bei der ersten lokalen Umstellung wird der v1-Rohstand gesichert.':'')),
     h('div', { class: 'row top' },
       h('button', { type: 'button', id: 'btn-profil-ex', onclick: profilExportieren }, 'Profil sichern'),
       h('label', { for: 'file-profil' }, 'Profil laden'),
-      h('input', { type: 'file', id: 'file-profil', accept: 'application/json,.json', onchange: function (ev) { const fl = ev.target.files && ev.target.files[0]; ev.target.value = ''; if (fl) profilImportieren(fl); } }),
+      h('input', { type: 'file', id: 'file-profil', accept: 'application/json,.json', onclick: function(ev) { if(PROFIL.v===3){auswahlKontext=profilAustauschKontextV3();if(!auswahlKontext){ev.preventDefault();meldung('Austausch nicht freigegeben; offene Eingaben zuerst abschließen');}} }, onchange: function (ev) { const fl = ev.target.files && ev.target.files[0], k=auswahlKontext; auswahlKontext=undefined; ev.target.value = ''; if (fl&&ev.target.isConnected) profilImportieren(fl,k); } }),
       h('button', { type: 'button', id: 'btn-profil-leer', onclick: function () {
         if(PROFIL.v===3){meldung('Profil leeren für Format 3 noch nicht freigegeben.');return;}
         bestaetigen('Profil leeren', 'Alle eigenen Dossiers, Verbindungen, Bilder, Aufnahmen und Kartenpositionen sowie die Notizen und Operativen Einschränkungen werden endgültig entfernt. Der Vorgang wird protokolliert.', 'Profil leeren',
@@ -5163,7 +5257,7 @@ function profilPanel() {
       } }, 'Profil leeren')));
 }
 function profilExportieren() {
-  if(PROFIL.v===3){meldung('Portabler Profilexport für Format 3 noch nicht freigegeben.');return;}
+  if(PROFIL.v===3)return profilExportUiV3();
   profilSpeichern();
   const datei = 'fieldterminal-profil-' + dtg(new Date()) + '.json';
   try {
@@ -5174,8 +5268,8 @@ function profilExportieren() {
     meldung('Profil exportiert: ' + datei);
   } catch (e) { meldung('Export nicht möglich: ' + e.message); }
 }
-function profilImportieren(file) {
-  if(PROFIL.v===3){meldung('Profilimport für Format 3 noch nicht freigegeben.');return;}
+function profilImportieren(file,auswahlKontext) {
+  if(PROFIL.v===3)return profilImportUiV3(file,auswahlKontext);
   const r = new FileReader();
   r.onerror = function () { meldung('Profil nicht lesbar.'); };
   r.onload = async function () {
@@ -5340,6 +5434,7 @@ function render(leicht) {
    opt.pflicht: Text einer Bestätigung, die vor dem Auslösen ausdrücklich gesetzt werden muss.
    opt.klartext: Textfassung für den Rückfall ohne <dialog>. */
 function bestaetigen(titel, inhalt, okLabel, onOk, opt) {
+  profilAustauschDialogAbbrechenV3();
   const dlg = $('dlg'), o = opt || {};
   if (typeof dlg.showModal !== 'function') {               /* Rückfall für Umgebungen ohne <dialog> */
     const frage = titel + '\n\n' + (o.klartext || (typeof inhalt === 'string' ? inhalt : ''));
