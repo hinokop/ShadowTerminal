@@ -3957,7 +3957,12 @@ async function bildAktionV3(action,nochAktuell=()=>true){
       if(!aktuell()||!bildSchreibRohGleich(neu))return false;
       const st=JSON.parse(neu.zustand),pr=JSON.parse(neu.profil);
       // Preserve unrelated live aliases and only publish planned fields.
-      if(!zustand&&!meta){PROFIL.bilder=pr.bilder;PROFIL.galerie=pr.galerie;}
+      if(!zustand&&!meta){
+        PROFIL.bilder=pr.bilder;PROFIL.galerie=pr.galerie;
+        // Gallery actions also commit the local ID high-water marks.
+        // Publish the confirmed seq in the same step, before raw readback.
+        if(a.type==='DOSSIER_FOTO_HINZU'||a.type==='DOSSIER_FOTO_ENTFERNT')PROFIL.seq=pr.seq;
+      }
       if(meta){
         if(a.type==='DOSSIER_GEOEFFNET'){STATE.dossiers.auswahl=st.dossiers.auswahl;STATE.ui.modul=st.ui.modul;}
         if(['DOSSIER_STATUS','DOSSIER_KURZLAGE'].includes(a.type))STATE.dossiers.entitaeten[a.id]=st.dossiers.entitaeten[a.id];

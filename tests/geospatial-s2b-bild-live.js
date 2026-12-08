@@ -32,7 +32,8 @@ const {APP_STANDARD}=require('./_pfad');
    const replace=exact()&&PROFIL.bilder['P-0003'].id===C.referenz(b).ref.id&&STATE.seq.log===seq+1;
    const y=await dispatch({type:'DOSSIER_FOTO_HINZU',id:'P-0003',bild:d,text:'Regression'});
    if(!y.ok)throw Error(y.grund);
-   const gallery=exact()&&y.foto==='G-001'&&PROFIL.galerie['P-0003'][0].text==='Regression';
+   const gallery=exact()&&y.foto==='G-001'&&PROFIL.galerie['P-0003'][0].text==='Regression'&&
+     PROFIL.seq['galerie:P-0003']===1&&JSON.parse(localStorage.getItem(PROFIL_KEY)).seq['galerie:P-0003']===1;
    const id=Object.keys(ARBEITS_IDENTITAETEN)[0];
    const identity=await dispatch({type:'LEGENDE_BILD',id,bild:d});
    if(!identity.ok)throw Error(identity.grund);
@@ -47,16 +48,19 @@ const {APP_STANDARD}=require('./_pfad');
    const rawSet=Storage.prototype.setItem;let fault=true;
    Storage.prototype.setItem=function(k,v){if(fault&&k===PROFIL_KEY){fault=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
    let quota;
-   try{quota=await dispatch({type:'DOSSIER_BILD',id:'P-0003',bild:e});}
+   try{quota=await dispatch({type:'DOSSIER_FOTO_HINZU',id:'P-0003',bild:e,text:'Quota'});}
    finally{Storage.prototype.setItem=rawSet;}
-   const rolledBack=!quota.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(previous)&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
-   const pending=dispatch({type:'DOSSIER_BILD',id:'P-0003',bild:e});bildSchreibWiderrufen();
+   const rolledBack=!quota.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(previous)&&PROFIL.seq['galerie:P-0003']===2&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
+   const retried=await dispatch({type:'DOSSIER_FOTO_HINZU',id:'P-0003',bild:e,text:'Quota retry'});
+   const reserveRetry=retried.ok&&retried.foto==='G-003'&&PROFIL.seq['galerie:P-0003']===3&&exact();
+   const afterRetry=snapshot();
+   const pending=dispatch({type:'DOSSIER_BILD',id:'P-0003',bild:b});bildSchreibWiderrufen();
    const stale=await pending;
-   const revoked=!stale.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(previous);
+   const revoked=!stale.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(afterRetry);
    const blocked=!Store.save(STATE)&&!profilSpeichern()&&!dispatch({type:'RESET'}).ok;
-   return {before,parallel:!parallel.ok,replace,gallery,identityOk,removed,nonReuse,retained,rolledBack,revoked,blocked,compact:!snapshot().profil.includes('data:image/jpeg;base64,')};
+   return {before,parallel:!parallel.ok,replace,gallery,identityOk,removed,nonReuse,retained,rolledBack,reserveRetry,revoked,blocked,compact:!snapshot().profil.includes('data:image/jpeg;base64,')};
   });
-  assert.deepEqual(result,{before:true,parallel:true,replace:true,gallery:true,identityOk:true,removed:true,nonReuse:true,retained:true,rolledBack:true,revoked:true,blocked:true,compact:true});
+  assert.deepEqual(result,{before:true,parallel:true,replace:true,gallery:true,identityOk:true,removed:true,nonReuse:true,retained:true,rolledBack:true,reserveRetry:true,revoked:true,blocked:true,compact:true});
   assert.deepEqual(errors,[]);
   console.log('S2b-3c: actual app dispatch, IDB, raw pair publication, gallery, identity, quota rollback and revocation');
  }finally{await b.close();}
