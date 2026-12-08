@@ -785,3 +785,29 @@ Reine Workflow-/Dokumentationskorrektur, keine Anwendungsänderung. Neuer Gesamt
 - Vorstartoberfläche erhält feste deutschsprachige Fehlerhinweise, bestätigt erfolgreiche Rücknahme erst nach verifiziertem Ergebnis, weist auf begrenzten Inhaltsnachweis bei historischen null-Hashes bzw. fehlenden Belegmetadaten hin. Bestehende Sperrtexte bleiben erhalten, keine Objektzahlen/Dateinamen/Quellschlüssel in der Meldung. Die B1-Visualisierung, Launcher-Integration und Authentifizierungsdarstellung bleiben späterem Paket vorbehalten.
 - Bestehende Browserregression prüft differenzierte Outbox-/Dateifehler, fehlende Ausgabe eines Quellschlüssels, tatsächliche Rücknahme und begrenzten Inhaltsnachweis. Syntax geprüft; kein lokaler vollständiger Browserlauf; 196 Skripte unverändert.
 - Offen (S2c-3e3b): abschließende Vorstart-/Kompatibilitätsmatrix einschließlich Referenzgraph, älterer Zustands-/Profilformate, fehlender historischer aktiver Belege und weiterer ID-Hochwasserstände; insbesondere vollständiger produktiver Loader und Wiederanlauf-/Publikationsgrenze weiterhin nicht freigegeben. Keine Migration, physische Löschung oder Merge. Bei Grün S2c-3e3b.
+
+
+## 52. S2c-3e3b – Referenzaufnahme und Kompatibilitätsmatrix
+
+[CI 48148949695](https://github.com/hinokop/ShadowTerminal/actions/runs/48148949695) auf `1fc8898`: 196/196 (78+118), alle vier Gates erfolgreich; tatsächlicher Wiederanlauftest und Summen geprüft. S2c-3e3a bestätigt.
+
+### 52.1 Implementierter Bezugskern
+
+Bestehende abgetrennte Importprüfungen für Recherchegraph und Pins in `profil-zustand-validierung.js` vereinheitlicht. Import und v3-Vorstart nutzen denselben Kern. Rechercheobjekte: eindeutige sichere IDs und gültige Zählergrenzen; Quelle → Fall; aktuelle Fassung muss zur Quelle gehören; Fassung → Quelle; Beobachtung → Fassung; historische Aussage → Fall und stützende/widersprechende Beobachtungen. Vorhandene bekannte Listen müssen Arrays, vorhandene seq muss Objekt sein. Historisch nicht vorhandene Recherchecontainer bleiben im Vorstart zulässig, werden nicht angelegt; explizit malformed Container werden nicht als leer interpretiert. Pin-ID/Koordinaten-/Zählerstruktur wie bisher im Import. Prüfung ist keine vollständige semantische Fall-/Dossier-/Zonenintegritätsgarantie. Beide rekonstruierten Journalseiten müssen die Prüfung vor DB-Öffnung bestehen. Bei Widerspruch blockieren, keine stillschweigende Bereinigung, neue feste Preauth-Fehlerkategorie ohne Objektkennungen.
+
+Bestehende Browserregression erweitert um vollständiges Recherchefixture, doppelte IDs, falsche aktuelle Fassung, gebrochene historische Aussage, ungültige Listen/Zähler, doppelte Pins, fehlenden historischen Recherchecontainer, defekten nur alten Journalgraph bei intaktem Ziel, blockierten journalfreien Start und nachgewiesene Ablehnung vor IDB-Öffnung. Keine neue Testgruppe. Syntax und isolierter Graphvertrag geprüft; kein vollständiger lokaler Browserlauf.
+
+### 52.2 Kompatibilitäts- und Freigabematrix (Quellinventur, nicht Abnahme)
+
+| Bestand/Pfad | Aktueller Vertrag | Vor produktiver Umschaltung offen |
+|---|---|---|
+| v1/v2-Profil, Zustand 2–5 | bisherige Loader unverändert; ältere Zustände werden in 5 überführt, Altbestand gesichert | echte Profilkopien und Neustart-/Migrationsmatrix; kein automatischer Wechsel vor bestätigtem Sicherungs-/Recovery-Vertrag |
+| v3 mit Zustand 5 | bestätigter Vorstart prüft Struktur, Bild-/Datei-Union, Auth-Outbox, Recherche-/Pin-Kern; normale Loader bleiben gesperrt | vollständige Veröffentlichung ohne Legacy-Neuinitialisierung, Paar-/Spiegelprüfung und Lease über Start/Auth |
+| Legacy-Profilimport v1/v2 | begrenzter v3-Import mit explizitem Metadatenmodus; kompatibler v2-Export, keine Vollsicherung | erweiterter Austauschvertrag separat entscheiden; keine stille Erweiterung des Altformats |
+| Zustandsimport 2–4 oder abweichender Dossierkern | v3-Pfad derzeit bewusst verweigert; bisheriger Altpfad unverändert | detaillierter kollisionsfreier Remap und Erhalt unbekannter Altbestände; v3-Zustandsexport ebenfalls offen |
+| Historischer Beleg mit null-Hash | Existenz/MIME/Größe/Lesbarkeit, kein historischer Inhaltsnachweis | Diagnose und kontrollierte Reparatur bei fehlendem aktivem Beleg, keine automatische Umwandlung; optionaler Identitäts-Fallback bleibt gesondert |
+| Referenzgraph | Recherchekern und Pinstruktur bestätigt; K5-Geometrie separat | vollständige aktive Querbezüge (Dossiers, Zonen, Sichtungen, Fallunterlagen, Arbeitsstand, historische Freitext-/Importprovenienz), keine unbewiesene pauschale Integrität |
+| Kennungen | Dossierreserve vorhanden, Pin-/Zonen-/Recherche- und Datenwechselzähler mit Teilprüfungen | **konkreter Galerie-Befund**: `profil-bild-aktion.js` und Legacy-`galerieHoechsteNr` ermitteln die nächste G-ID aus aktuell vorhandenen Aufnahmen. Entfernung des höchsten/letzten Eintrags erlaubt Wiedervergabe; Profil-leeren entfernt aktive Galerie. Persistente v3-Reserve je Dossier, Erhalt bei Löschen/Leeren und Remapping bei Import erforderlich. Bisherige Daten können verlorene historische Höchstwerte nicht zuverlässig rekonstruieren; keine rückwirkende Garantie behaupten. |
+| Andere Nebenstores | keine physische Löschung im Datenwechsel; keine vollständige Vorstartintegrität behauptet | Dokument-IDB, Eingang, VFS, Exportarchiv, Sicherungen: getrennte Scope-/Fehler-/Wiederanlaufverträge |
+
+Entscheidung: Galerie-Reserve und verbleibende Referenz-/Kompatibilitätsgrenzen als S2c-3e3c vor produktivem Loader behandeln; keine stillschweigende Wiederfreigabe allein wegen erfolgreicher Prüfung des jetzigen Teilumfangs. B1 bleibt nach S4 und vor K6. Kein produktiver Starter, keine Migration, physische Löschung oder Merge.

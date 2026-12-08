@@ -127,5 +127,49 @@ function authOutboxPruefen(roh,st){
    return {referenzen:[...refs.values()],ohneHash,fehlend,anlagen};
   }catch(e){return null;}
  }
- return Object.freeze({gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,DATEI_MAX,MODULE_IDS,STATUS});
+ // The same detached graph contract is used during import and before
+ // loading a v3 profile. Missing legacy containers are not materialized here.
+ const RECHERCHE_ID=Object.freeze({fall:['F-','fall'],quelle:['Q-','quelle'],fassung:['V-','fassung'],beobachtung:['B-','beobachtung'],aussage:['A-','aussage']});
+ const RECHERCHE_LISTE=Object.freeze({fall:'faelle',quelle:'quellen',fassung:'fassungen',beobachtung:'beobachtungen',aussage:'aussagen'});
+function rechercheGraphGueltig(R){
+  if(!obj(R)||own(R,'seq')&&!obj(R.seq))return false;
+  const maps={};
+  for(const [art,[prefix,counter]] of Object.entries(RECHERCHE_ID)){
+    const list=own(R,RECHERCHE_LISTE[art])?R[RECHERCHE_LISTE[art]]:[];
+    if(!Array.isArray(list))return false;
+    const seq=R.seq?.[counter];
+    if(seq!==undefined&&(!Number.isSafeInteger(seq)||seq<0||seq>=Number.MAX_SAFE_INTEGER-list.length-1))return false;
+    const m=new Map();maps[art]=m;
+    for(const x of list){
+      if(!obj(x)||typeof x.id!=='string'||!x.id.startsWith(prefix)||!/^\d+$/.test(x.id.slice(prefix.length))||
+        !Number.isSafeInteger(Number(x.id.slice(prefix.length)))||Number(x.id.slice(prefix.length))<1||
+        Number(x.id.slice(prefix.length))>=Number.MAX_SAFE_INTEGER-list.length-1||m.has(x.id))return false;
+      m.set(x.id,x);
+    }
+  }
+  for(const q of maps.quelle.values()){
+    if(!maps.fall.has(q.fall)||q.aktuelleFassung!=null&&maps.fassung.get(q.aktuelleFassung)?.quelle!==q.id)return false;
+  }
+  for(const f of maps.fassung.values())if(!maps.quelle.has(f.quelle))return false;
+  for(const b of maps.beobachtung.values())if(!maps.fassung.has(b.fassung))return false;
+  for(const x of maps.aussage.values()){
+    if(!maps.fall.has(x.fall))return false;
+    for(const k of ['stuetzend','widersprechend'])if(x[k]!==undefined&&(!Array.isArray(x[k])||x[k].some(l=>!l||!maps.beobachtung.has(l.beob))))return false;
+  }
+  return true;
+}
+function pinsGueltig(p){
+  const l=p.pins===undefined?[]:p.pins;
+  return Array.isArray(l)&&new Set(l.map(x=>x?.id)).size===l.length&&
+    l.every(x=>x&&typeof x.id==='string'&&/^PIN-\d+$/.test(x.id)&&Number.isSafeInteger(Number(x.id.slice(4)))&&
+      Number(x.id.slice(4))>0&&Number(x.id.slice(4))<Number.MAX_SAFE_INTEGER-l.length-1&&
+      Array.isArray(x.ll)&&x.ll.length===2&&x.ll.every(Number.isFinite))&&
+    (p.seq?.pin===undefined||Number.isSafeInteger(p.seq.pin)&&p.seq.pin>=0&&p.seq.pin<Number.MAX_SAFE_INTEGER-l.length-1);
+}
+
+ function v3BezuegeGueltig(p){
+  try{return obj(p)&&pinsGueltig(p)&&(!own(p,'recherche')||rechercheGraphGueltig(p.recherche));}
+  catch(e){return false;}
+ }
+ return Object.freeze({gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,rechercheGraphGueltig,pinsGueltig,v3BezuegeGueltig,DATEI_MAX,MODULE_IDS,STATUS});
 });

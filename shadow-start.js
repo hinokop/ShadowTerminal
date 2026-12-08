@@ -24,6 +24,7 @@
     LEASE_OR_MARKER:'Exklusive Speichergrenze nicht bestätigt.',
     JOURNAL_INVALID:'Transaktionsjournal ungültig.',
     PROFILE_INVALID:'Profilstruktur ungültig.',
+    REFERENCE_INVALID:'Recherche- oder Kartenbezüge nicht bestätigt.',
     STATE_INVALID:'Zustandsstruktur ungültig.',
     AUTH_OUTBOX:'Lokaler Zugangs-Zwischenspeicher widersprüchlich.',
     SNAPSHOT_CHANGED:'Speicherstand während der Prüfung verändert.',

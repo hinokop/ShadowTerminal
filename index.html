@@ -3134,40 +3134,10 @@ function profilImportFehlendeGueltigV3(p){
   return !Array.isArray(p.recherche?.fassungen)||p.recherche.fassungen.every(f=>!f||!Object.hasOwn(f,'dateiAusstehend')||profilImportFehlendeDateiV3(f));
 }
 function profilImportRechercheGraphV3(R){
-  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
-  if(!obj(R))return false;
-  const maps={};
-  for(const [art,[prefix,counter]] of Object.entries(RCH_ID)){
-    const list=R[RCH_PLURAL[art]]||[];
-    if(!Array.isArray(list))return false;
-    const seq=R.seq?.[counter];
-    if(seq!==undefined&&(!Number.isSafeInteger(seq)||seq<0||seq>=Number.MAX_SAFE_INTEGER-list.length-1))return false;
-    const m=new Map();maps[art]=m;
-    for(const x of list){
-      if(!obj(x)||typeof x.id!=='string'||!x.id.startsWith(prefix)||!/^\d+$/.test(x.id.slice(prefix.length))||
-        !Number.isSafeInteger(Number(x.id.slice(prefix.length)))||Number(x.id.slice(prefix.length))<1||
-        Number(x.id.slice(prefix.length))>=Number.MAX_SAFE_INTEGER-list.length-1||m.has(x.id))return false;
-      m.set(x.id,x);
-    }
-  }
-  for(const q of maps.quelle.values()){
-    if(!maps.fall.has(q.fall)||q.aktuelleFassung!=null&&maps.fassung.get(q.aktuelleFassung)?.quelle!==q.id)return false;
-  }
-  for(const f of maps.fassung.values())if(!maps.quelle.has(f.quelle))return false;
-  for(const b of maps.beobachtung.values())if(!maps.fassung.has(b.fassung))return false;
-  for(const x of maps.aussage.values()){
-    if(!maps.fall.has(x.fall))return false;
-    for(const k of ['stuetzend','widersprechend'])if(x[k]!==undefined&&(!Array.isArray(x[k])||x[k].some(l=>!l||!maps.beobachtung.has(l.beob))))return false;
-  }
-  return true;
+  return PROFIL_ZUSTAND_VALIDIERUNG.rechercheGraphGueltig(R);
 }
 function profilImportPinsGueltigV3(p){
-  const l=p.pins===undefined?[]:p.pins;
-  return Array.isArray(l)&&new Set(l.map(x=>x?.id)).size===l.length&&
-    l.every(x=>x&&typeof x.id==='string'&&/^PIN-\d+$/.test(x.id)&&Number.isSafeInteger(Number(x.id.slice(4)))&&
-      Number(x.id.slice(4))>0&&Number(x.id.slice(4))<Number.MAX_SAFE_INTEGER-l.length-1&&
-      Array.isArray(x.ll)&&x.ll.length===2&&x.ll.every(Number.isFinite))&&
-    (p.seq?.pin===undefined||Number.isSafeInteger(p.seq.pin)&&p.seq.pin>=0&&p.seq.pin<Number.MAX_SAFE_INTEGER-l.length-1);
+  return PROFIL_ZUSTAND_VALIDIERUNG.pinsGueltig(p);
 }
 function profilImportFehlendeErhaltenV3(vor,nach,zugelassen){
   const sig=f=>JSON.stringify([f.dateiAusstehend,...profilImportDateibindungV3(f)]);

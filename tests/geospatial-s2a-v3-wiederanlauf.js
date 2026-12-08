@@ -128,7 +128,11 @@ const {APP_STANDARD}=require('./_pfad');
    const identity=await make('ANH-ID-'+'e'.repeat(32),'Identity');
    const legacy=await make('ANH-legacy-fixture','Legacy',true);
    const p=JSON.parse(auth.vor.profil);
-   p.recherche=p.recherche||{};p.recherche.fassungen=[{id:'V-901',...research.f},{id:'V-902',...legacy.f}];
+   // Complete relationship fixture; previously only the file bindings were needed.
+   p.recherche={faelle:[{id:'F-901'}],quellen:[{id:'Q-901',fall:'F-901',aktuelleFassung:'V-901'},{id:'Q-902',fall:'F-901',aktuelleFassung:'V-902'}],
+     fassungen:[{id:'V-901',quelle:'Q-901',...research.f},{id:'V-902',quelle:'Q-902',...legacy.f}],
+     beobachtungen:[{id:'B-901',fassung:'V-901'}],aussagen:[{id:'A-901',fall:'F-901',stuetzend:[{beob:'B-901'}],widersprechend:[]}],
+     seq:{fall:901,quelle:902,fassung:902,beobachtung:901,aussage:901}};
    p.identitaetAnlagen={'identitaet:haupt:H-01':identity.f,'identitaet:haupt:H-02':false};
    const vor={zustand:auth.vor.zustand,profil:JSON.stringify(p)};
    const q=JSON.parse(vor.profil);
@@ -189,6 +193,44 @@ const {APP_STANDARD}=require('./_pfad');
    const r=await PROFIL_BILD_START.v3Laden(localStorage,indexedDB,{scenario:SCENARIO,freigabe:()=>true});return r.dateien;
   });
   assert.deepEqual(metadata,{dateien:1,ohneHash:1,fehlend:1,anlagen:0});
+  assert.equal(await readQueue(),auth.roh);
+  // S2c-3e3b: reference admission precedes physical reads and undo.
+  const graph=await p.evaluate(({k,pk,jk,files})=>{
+   const V=PROFIL_ZUSTAND_VALIDIERUNG,P=KARTE_GEOMETRIE_PROFIL;
+   const good=JSON.parse(files.nach.profil),bad=JSON.parse(files.nach.profil);
+   bad.recherche.quellen[0].aktuelleFassung='V-902'; // points into another source
+   const broken=JSON.parse(files.nach.profil);broken.recherche.aussagen[0].stuetzend=[{beob:'B-999'}];
+   const duplicate=JSON.parse(files.nach.profil);duplicate.recherche.fassungen.push({...duplicate.recherche.fassungen[0]});
+   const malformed=JSON.parse(files.nach.profil);malformed.recherche.aussagen=null;
+   const pin=JSON.parse(files.nach.profil);pin.pins=[{id:'PIN-001',ll:[52,13]},{id:'PIN-001',ll:[51,12]}];
+   const stale=JSON.parse(files.nach.profil);stale.recherche.seq.fassung=-1;
+   const legacy=JSON.parse(files.nach.profil);delete legacy.recherche;
+   const pure=V.v3BezuegeGueltig(good)&&V.v3BezuegeGueltig(legacy)&&
+    [bad,broken,duplicate,malformed,pin,stale].every(x=>!V.v3BezuegeGueltig(x));
+   // Build an undo journal whose old side has a broken relation while
+   // the current/target side is structurally good. No real store writes.
+   const vor={zustand:files.nach.zustand,profil:JSON.stringify(bad)},nach=files.nach;
+   const map=new Map([[k,vor.zustand],[pk,vor.profil]]);let journal=null;
+   const s={getItem:x=>map.get(x)??null,setItem(x,y){if(x===jk)journal=y;map.set(x,y);},removeItem:x=>map.delete(x)};
+   if(!P.transaktion(s,k,vor,nach,{v3:true,bilderGueltig:()=>true}).ok||!journal)throw Error('Graph journal fixture');
+   return {vor,nach,journal,pure};
+  },{k,pk,jk,files});
+  assert.equal(graph.pure,true);
+  await inject(graph.nach,null,graph.journal);
+  await restart('Recherche- oder Kartenbezüge nicht bestätigt',graph.nach,graph.journal);
+  const graphEarly=await p.evaluate(async()=>{
+   const open=IDBFactory.prototype.open;let reads=0;
+   IDBFactory.prototype.open=function(...args){reads++;return open.apply(this,args);};
+   try{
+    const r=await PROFIL_BILD_START.v3Wiederanlauf(localStorage,indexedDB,{scenario:SCENARIO,freigabe:()=>true});
+    return {ok:r.ok,code:r.code,reads};
+   }finally{IDBFactory.prototype.open=open;}
+  });
+  assert.deepEqual(graphEarly,{ok:false,code:'REFERENCE_INVALID',reads:0});
+  await p.evaluate(({k,pk,jk,pair})=>{localStorage.removeItem(jk);localStorage.setItem(k,pair.zustand);localStorage.setItem(pk,pair.profil);},{k,pk,jk,pair:graph.vor});
+  await restart('Recherche- oder Kartenbezüge nicht bestätigt',graph.vor);
+  await p.evaluate(({k,pk,pair})=>{localStorage.setItem(k,pair.zustand);localStorage.setItem(pk,pair.profil);},{k,pk,pair:graph.nach});
+  await restart('Referenzbestand geprüft',graph.nach);
   assert.equal(await readQueue(),auth.roh);
   assert.deepEqual(errors,[]);
   console.log('S2a-4: real v3 journal recovery, four interruption states, old-only payload, conflicting marker and revoked gate');
