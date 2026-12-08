@@ -3384,8 +3384,8 @@ async function profilImportLiveV3(quelltext,datei,{bestaetigen,lokaleDateien=fal
   if(typeof quelltext!=='string'||typeof datei!=='string')return {ok:false,grund:'Importauftrag unvollständig'};
   return datenwechselAusfuehrenV3('profil-import',(vor,gate)=>profilImportPlanV3(vor,quelltext,datei,{freigabe:gate,lokaleDateien:lokaleDateien===true,fehlendeDateien:fehlendeDateien===true}),bestaetigen);
 }
-// Internal live boundary only; RESET/PROFIL_LEEREN/IMPORT dispatch and GUI
-// remain closed until the dedicated confirmation and recovery gates.
+// Confirmed-v3 live boundary; direct RESET/PROFIL_LEEREN/IMPORT dispatch
+// remains closed. The GUI uses the dedicated scope confirmation below.
 async function datenwechselLiveV3(art,{bestaetigen,quelltext,datei}={}){
   if(!['zustand-reset','profil-leeren','zustandsimport-v5'].includes(art))return {ok:false,grund:'Datenwechselart nicht freigegeben'};
   return datenwechselAusfuehrenV3(art,(vor,gate,outbox)=>{
@@ -5347,7 +5347,7 @@ const PROFIL_AUSTAUSCH_MAX_BYTES=64*1024*1024;
 function profilAustauschDialogAbbrechenV3(){
   if(PROFIL_AUSTAUSCH_DIALOG_ABBRUCH)PROFIL_AUSTAUSCH_DIALOG_ABBRUCH();
 }
-function profilAustauschDialogV3(titel,inhalt,okLabel){
+function profilAustauschDialogV3(titel,inhalt,okLabel,opt){
   const dlg=$('dlg');
   if(!bildSchreibFreigabe()||!BILD_SCHREIB_AKTIV||!dlg||dlg.open||typeof dlg.showModal!=='function')return Promise.resolve(false);
   return new Promise(resolve=>{
@@ -5368,7 +5368,7 @@ function profilAustauschDialogV3(titel,inhalt,okLabel){
     try{
       // The generic dialog closes synchronously before invoking onOk.
       // Its close event is queued; onOk settles before that event.
-      bestaetigen(titel,inhalt,okLabel,()=>abschliessen(true));
+      bestaetigen(titel,inhalt,okLabel,()=>abschliessen(true),opt);
       PROFIL_AUSTAUSCH_DIALOG_ABBRUCH=abbruch;
       dlg.addEventListener('close',schliessen);
     }catch(e){abschliessen(false);}
@@ -5432,6 +5432,64 @@ async function profilImportUiV3(file,auswahlKontext){
   }catch(e){const r={ok:false,grund:'Dateiauswahl nicht bestätigt'};profilAustauschErgebnisV3(r,false);return r;}
   finally{PROFIL_AUSTAUSCH_UI_AKTIV=false;}
 }
+// S2c-3d: explicit, revocable scope confirmation for destructive
+// logical data changes. Physical side stores are not part of this UI.
+async function datenwechselUiV3(art,file,auswahlKontext){
+  if(PROFIL_AUSTAUSCH_UI_AKTIV){meldung('Datenaustausch läuft bereits.');return {ok:false,grund:'Datenaustausch läuft bereits'};}
+  const namen={
+    'zustand-reset':['Zustand zurücksetzen','Zurücksetzen','Zustand zurückgesetzt.'],
+    'profil-leeren':['Profil leeren','Profil leeren','Profilbereinigung abgeschlossen.'],
+    'zustandsimport-v5':['Zustand importieren','Importieren','Zustand übernommen.']
+  };
+  if(!Object.hasOwn(namen,art))return {ok:false,grund:'Datenwechselart unbekannt'};
+  const [titel,knopf,erfolg]=namen[art];
+  const ergebnis=r=>{
+    if(!document.body.classList.contains('locked')&&!Zugang.beendet()){
+      if(r?.ok)meldung(erfolg);
+      else if(r?.gespeichert||r?.sperren||Store.sperrgrund)
+        meldung((r?.grund||Store.sperrgrund||'Datenwechsel nicht bestätigt')+'. Anwendung neu laden; Vorgang nicht wiederholen.');
+      else meldung(titel+' nicht ausgeführt: '+(r?.grund||'Vorgang nicht bestätigt'));
+    }
+    return r;
+  };
+  PROFIL_AUSTAUSCH_UI_AKTIV=true;
+  try{
+    const k=auswahlKontext===undefined?profilAustauschKontextV3():auswahlKontext;
+    const aktuell=()=>!!k&&k.freigabe()&&bildSchreibRohGleich(k.vor);
+    if(!aktuell())return ergebnis({ok:false,grund:'Austausch nicht freigegeben; offene Eingaben zuerst abschließen'});
+    let quelltext,datei;
+    if(art==='zustandsimport-v5'){
+      if(!(file instanceof File)||file.size>PROFIL_AUSTAUSCH_MAX_BYTES)
+        return ergebnis({ok:false,grund:'Zustandsdatei fehlt oder überschreitet 64 MiB'});
+      datei=file.name;
+      try{quelltext=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}
+      catch(e){return ergebnis({ok:false,grund:'Zustandsdatei nicht als UTF-8 lesbar'});}
+      if(!aktuell())return ergebnis({ok:false,grund:'Dateiauswahl veraltet'});
+    }
+    const bestaetigen=s=>{
+      let inhalt,pflicht;
+      if(art==='zustand-reset'){
+        inhalt=h('div',null,h('p',{class:'warn'},s.alteLogeintraege+' bisherige Protokolleinträge werden durch ein Resetereignis ersetzt.'+(s.altbestandEntfaellt?' Der historische Altbestand entfällt.':'')),
+          h('p',null,'Profil, Dossierdaten, Bilder, Dokumente, separate Dateibestände und lokale Authentifizierungsnachweise bleiben erhalten.'));
+        pflicht='Ich bestätige das Zurücksetzen des Zustands und den Verlust des bisherigen Protokolls.';
+      }else if(art==='profil-leeren'){
+        inhalt=h('div',null,h('p',{class:'warn'},s.dossiers+' eigene Dossiers, '+s.bildbindungen+' Bildbindungen, '+s.pins+' Pins und '+s.zonen+' Zonen werden aus dem aktiven Profil entfernt.'),
+          h('p',null,'Eigene Verbindungen, Ausgangspunkte, Profiltexte und zugehörige aktive Referenzen werden bereinigt. Eine aktive XMPP-Sitzung wird beendet.'),
+          h('p',null,'Recherchebestände, Identitätsanlagen und physische Dateien bleiben erhalten. Dies ist keine physische Speicherfreigabe.'));
+        pflicht='Ich bestätige die Entfernung der genannten aktiven Profilbestände.';
+      }else{
+        inhalt=h('div',null,h('p',null,'Datei: '+datei+'. Nur Zustandsformat 5 mit identischem Dossierkern.'),
+          h('p',{class:'warn'},s.ersetzteLogeintraege+' bisherige Protokolleinträge werden durch '+s.historischeLogeintraege+' historische Einträge und ein Importereignis ersetzt.'),
+          h('p',null,'Lokale Dokumente, Bilder, Authentifizierungsnachweise und Dossierbestände bleiben erhalten. Fremde Authentifizierungsnachweise werden nicht übernommen.'),
+          h('p',null,'Aufbewahrte Profiltextkonflikte: '+s.profiltextkonflikte+'. Keine vollständige Sicherungswiederherstellung.'));
+        pflicht='Ich bestätige den Zustandswechsel und den Ersatz des bisherigen Protokolls.';
+      }
+      return profilAustauschDialogV3(titel,inhalt,knopf,{pflicht});
+    };
+    return ergebnis(await datenwechselLiveV3(art,{bestaetigen,quelltext,datei}));
+  }catch(e){return ergebnis({ok:false,grund:'Datenwechsel nicht bestätigt'});}
+  finally{PROFIL_AUSTAUSCH_UI_AKTIV=false;}
+}
 function profilPanel() {
   let auswahlKontext;
   const n = PROFIL.eigene.length, f = Object.keys(PROFIL.galerie).reduce(function (a, k) { return a + PROFIL.galerie[k].length; }, 0);
@@ -5443,7 +5501,7 @@ function profilPanel() {
       h('label', { for: 'file-profil' }, 'Profil laden'),
       h('input', { type: 'file', id: 'file-profil', accept: 'application/json,.json', onclick: function(ev) { if(PROFIL.v===3){auswahlKontext=profilAustauschKontextV3();if(!auswahlKontext){ev.preventDefault();meldung('Austausch nicht freigegeben; offene Eingaben zuerst abschließen');}} }, onchange: function (ev) { const fl = ev.target.files && ev.target.files[0], k=auswahlKontext; auswahlKontext=undefined; ev.target.value = ''; if (fl&&ev.target.isConnected) profilImportieren(fl,k); } }),
       h('button', { type: 'button', id: 'btn-profil-leer', onclick: function () {
-        if(PROFIL.v===3){meldung('Profil leeren für Format 3 noch nicht freigegeben.');return;}
+        if(PROFIL.v===3)return datenwechselUiV3('profil-leeren');
         bestaetigen('Profil leeren', 'Alle eigenen Dossiers, Verbindungen, Bilder, Aufnahmen und Kartenpositionen sowie die Notizen und Operativen Einschränkungen werden endgültig entfernt. Der Vorgang wird protokolliert.', 'Profil leeren',
           function () { const r=dispatch({ type: 'PROFIL_LEEREN' });if(r?.ok===false)meldung(r.grund||'Profil nicht geleert.'); }, { pflicht: 'Das gesamte Profil endgültig leeren.' });
       } }, 'Profil leeren')));
@@ -5676,8 +5734,8 @@ function exportState() {
   } catch (e) { meldung('Export nicht möglich: ' + e.message); }
 }
 
-function importFile(file) {
-  if(PROFIL.v===3){meldung('Zustandsimport für Format 3 noch nicht freigegeben.');return;}
+function importFile(file,auswahlKontext) {
+  if(PROFIL.v===3)return datenwechselUiV3('zustandsimport-v5',file,auswahlKontext);
   const reader = new FileReader();
   reader.onerror = function () { dispatch({ type: 'IMPORT_ABGELEHNT', datei: file.name, grund: 'Datei nicht lesbar' }); meldung('Import abgelehnt: Datei nicht lesbar.'); };
   reader.onload = function () {
@@ -6431,14 +6489,22 @@ function init() {
   });
   $('log-krit').addEventListener('change', function (ev) { VIEW.logKrit = ev.target.checked; renderLog(); });
   $('btn-export').addEventListener('click', exportState);
-  $('btn-import').addEventListener('click', function () { $('file-import').click(); });
+  let zustandAuswahlKontext;
+  $('btn-import').addEventListener('click', function () {
+    zustandAuswahlKontext=undefined;
+    if(PROFIL.v===3){
+      zustandAuswahlKontext=profilAustauschKontextV3();
+      if(!zustandAuswahlKontext||PROFIL_AUSTAUSCH_UI_AKTIV){meldung('Austausch nicht freigegeben; offene Eingaben zuerst abschließen');return;}
+    }
+    $('file-import').click();
+  });
   $('file-import').addEventListener('change', function (ev) {
-    const f = ev.target.files && ev.target.files[0];
-    if (f) importFile(f);
-    ev.target.value = '';
+    const f = ev.target.files && ev.target.files[0], k=zustandAuswahlKontext;
+    zustandAuswahlKontext=undefined;ev.target.value='';
+    if(f&&ev.target.isConnected)importFile(f,k);
   });
   $('btn-reset').addEventListener('click', function () {
-    if(PROFIL.v===3){meldung('Zustand zurücksetzen für Format 3 noch nicht freigegeben.');return;}
+    if(PROFIL.v===3)return datenwechselUiV3('zustand-reset');
     bestaetigen('Zustand zurücksetzen',
       'Der Ausgangszustand wird hergestellt. Das Protokoll dieser Sitzung geht verloren. Im Profil erhalten bleiben: eigene Dossiers, Notizen und Sichtungen an Dossiers, Bilder, Aufnahmen, Kartenpositionen sowie die Notizen und Operativen Einschränkungen. Ein vorheriger Export wird empfohlen.',
       'Zurücksetzen',

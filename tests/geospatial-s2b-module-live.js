@@ -50,7 +50,7 @@ const {APP_STANDARD}=require('./_pfad');
    const refusals=['IMPORT','RESET','PROFIL_IMPORT','PROFIL_LEEREN'].every(type=>dispatch({type})?.ok===false);
    const fake=new File(['{}'],'fixture.json',{type:'application/json'});
    const invalidProfile=await profilImportieren(fake);const profileMessage=!invalidProfile.ok&&document.getElementById('sys-msg').textContent.includes('Profil nicht übernommen');
-   importFile(fake);const stateMessage=document.getElementById('sys-msg').textContent.includes('Zustandsimport für Format 3 noch nicht freigegeben');
+   const invalidState=await importFile(fake);const stateMessage=!invalidState.ok&&document.getElementById('sys-msg').textContent.includes('Zustand importieren nicht ausgeführt');
    const dataSwitch=refusals&&profileMessage&&stateMessage&&exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeSwitch);
    const own=await call({type:'DOSSIER_ANGELEGT',typ:'Person',name:'Bereinigung Test',land:'DE',aliase:'',rolle:'Test',eckdaten:'X',koord:'52.5, 13.4',bild:b});
    await call({type:'V3_FALL_ANLEGEN',modulDaten:{titel:'Eigener Bezug',dossier:own.id}});
@@ -98,6 +98,38 @@ const {APP_STANDARD}=require('./_pfad');
    return {fields,invalid,edited,links,rollback,removed,forbidden,blocked,dataSwitch,invalidImagePlan,clearPlan,clearRefused,bindings,reservation,cancelOK,revokedOK,changeRollback,resetLive,stateLive,clearLive,writerNext};
   });
   assert.deepEqual(result,{fields:true,invalid:true,edited:true,links:true,rollback:true,removed:true,forbidden:true,blocked:true,dataSwitch:true,invalidImagePlan:true,clearPlan:true,clearRefused:true,bindings:true,reservation:true,cancelOK:true,revokedOK:true,changeRollback:true,resetLive:true,stateLive:true,clearLive:true,writerNext:true});
+  // Real controls on the confirmed test-v3 session, not the production loader.
+  const snap=()=>p.evaluate(()=>bildSchreibPaar());
+  const idle=()=>p.waitForFunction(()=>!BILD_SCHREIB_AKTIV&&!PROFIL_AUSTAUSCH_UI_AKTIV);
+  const dlg=p.locator('#dlg'),ok=p.locator('#dlg-ok');
+  const confirm=async()=>{assert.equal(await ok.isDisabled(),true);await p.check('#dlg-pflicht');await ok.click();await idle();};
+  const base=await snap(),authBase=await p.evaluate(()=>[localStorage.getItem(AUTH_KEY),localStorage.getItem(AUTH_V3_OUTBOX_KEY)]);
+  await p.click('#btn-reset');await dlg.waitFor({state:'visible'});
+  assert.match(await p.locator('#dlg-body').innerText(),/separate Dateibestände.*bleiben erhalten/);
+  assert.equal(await ok.isDisabled(),true);await p.keyboard.press('Escape');await idle();assert.deepEqual(await snap(),base);
+  await p.click('#btn-reset');await dlg.waitFor({state:'visible'});await confirm();
+  const afterReset=await snap();assert.equal(afterReset.profil,base.profil);assert.equal(JSON.parse(afterReset.zustand).log.length,1);
+  assert.equal(JSON.parse(afterReset.zustand).log[0].aktion,'Zustand zurückgesetzt');
+  const source=JSON.parse(afterReset.zustand);source.agent.status='Standby';
+  const choose=()=>p.locator('#file-import').setInputFiles({name:'GUI-Zustand.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(source))});
+  await choose();await dlg.waitFor({state:'visible'});assert.match(await p.locator('#dlg-body').innerText(),/identischem Dossierkern/);
+  await p.evaluate(()=>bildUiWiderrufen());await idle();assert.deepEqual(await snap(),afterReset);assert.equal(await dlg.isVisible(),false);
+  await choose();await dlg.waitFor({state:'visible'});await confirm();
+  const afterImport=await snap();assert.equal(JSON.parse(afterImport.zustand).agent.status,'Standby');
+  assert.equal(JSON.parse(afterImport.zustand).log[0].importQuelle,'GUI-Zustand.json');
+  await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
+  const beforeClear=await snap();
+  await p.click('#btn-profil-leer');await dlg.waitFor({state:'visible'});
+  assert.match(await p.locator('#dlg-body').innerText(),/keine physische Speicherfreigabe/);
+  await p.click('#dlg-cancel');await idle();assert.deepEqual(await snap(),beforeClear);
+  await p.click('#btn-profil-leer');await dlg.waitFor({state:'visible'});await confirm();
+  const afterClear=await snap();assert.equal(JSON.parse(afterClear.profil).eigene.length,0);
+  assert.equal(JSON.parse(afterClear.zustand).log.at(-1).aktion,'Profil geleert');
+  const end=await p.evaluate(async()=>{
+    const I=PROFIL_BILD_IDB,C=PROFIL_BILD_CODEC,db=await I.oeffnen(indexedDB);
+    try{return {exact:bildSchreibRohGleich(bildSchreibPaar()),retained:(await I.bildLesen(db,C.referenz('data:image/jpeg;base64,YWI=').ref)).roh==='data:image/jpeg;base64,YWI=',auth:[localStorage.getItem(AUTH_KEY),localStorage.getItem(AUTH_V3_OUTBOX_KEY)]};}finally{db.close();}
+  });
+  assert.deepEqual(end,{exact:true,retained:true,auth:authBase});
   assert.deepEqual(errors,[]);
   console.log('S2b-4c1: work profile and case metadata, allowlist, preserved aliases, quota rollback');
  }finally{await b.close();}

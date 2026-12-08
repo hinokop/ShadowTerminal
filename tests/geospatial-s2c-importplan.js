@@ -160,6 +160,7 @@ const {APP_STANDARD}=require('./_pfad');
    const post=await dispatch({type:'PIN_ANGELEGT',ll:[54,15],name:'Nach Import'});
    const writerRebuilt=post.ok&&exact();
    window.__s2cGuiSource=remoteText;
+   window.__s2cGuiPositive=raw;
    return {liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
   assert.deepEqual(result,{liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
@@ -193,6 +194,12 @@ const {APP_STANDARD}=require('./_pfad');
   await choose();await modal.waitFor({state:'visible'});
   await p.evaluate(()=>bildUiWiderrufen());
   await idle();assert.equal(await modal.isVisible(),false);assert.deepEqual(await snap(),unlockedBase);
+  // Positive ordinary GUI profile import, separate from the fault case.
+  const positiveRaw=await p.evaluate(()=>window.__s2cGuiPositive);
+  await p.locator('#file-profil').setInputFiles({name:'GUI-Erfolg.json',mimeType:'application/json',buffer:Buffer.from(positiveRaw)});
+  await modal.waitFor({state:'visible'});await p.click('#dlg-ok');await idle();
+  const positive=await p.evaluate(()=>({exact:bildSchreibRohGleich(bildSchreibPaar()),message:$('sys-msg').textContent,log:STATE.log.at(-1).detail}));
+  assert.equal(positive.exact,true);assert.match(positive.message,/Profil übernommen/);assert.match(positive.log,/GUI-Erfolg\.json/);
   // A publication exception after a confirmed commit must be reported
   // as stored and locked, not as a retryable cancelled import.
   await choose();await modal.waitFor({state:'visible'});
