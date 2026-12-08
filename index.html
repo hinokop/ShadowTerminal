@@ -3246,6 +3246,7 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
       !same(pr.identitaetAnlagen,ziel.identitaetAnlagen)||!same(st.authNachweis,x.zustand.authNachweis)||
       !profilImportDateirefsV3(pr,ziel,zugelassen)||!profilImportFehlendeErhaltenV3(pr,ziel,fehlend)||
       !profilImportRechercheGraphV3(ziel.recherche)||!profilImportPinsGueltigV3(ziel))return fail('Importziel ungültig');
+    if(!datenwechselQuerbezuegeV3(basis,x.zustand,ziel))return fail('Importziel enthält neue unaufgelöste aktive Bezüge');
     for(const e of SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers)){
       const b=ziel.aenderungen[e.id]||e._orig;
       if(!b||typeof b.name!=='string'||typeof b.land!=='string'||typeof b.rolle!=='string'||
@@ -4178,6 +4179,7 @@ function zustandResetPlanV3(vor,rohOutbox,zeit=nowIso()){
     const spiegel=JSON.parse(vor.profil);
     profilSpiegeln(st,spiegel);
     if(JSON.stringify(spiegel)!==vor.profil)return fail('Profilspiegelung nicht identisch');
+    if(!datenwechselQuerbezuegeV3(vor,st,pr))return fail('Resetziel enthält neue unaufgelöste aktive Bezüge');
     return {ok:true,status:'vorbereitet',nach:{zustand:JSON.stringify(st),profil:vor.profil},datensaetze:[],
       umfang:{art:'zustand-reset',alteLogeintraege:alt.log.length,altbestandEntfaellt:Object.hasOwn(alt,'altbestand'),
         profilErhalten:true,dateibestaendeErhalten:true,authNachweisErhalten:true}};
@@ -4199,10 +4201,18 @@ function datenwechselBasisV3(vor,rohOutbox,zeit){
   if(JSON.stringify(spiegel)!==vor.profil)throw Error('Profilspiegelung nicht identisch');
   return {st,pr,sicher};
 }
-function datenwechselZielV3(st,pr,rohOutbox,umfang){
+// Compare the final remapped pair with the original raw pair. Previously
+// tolerated unresolved active edges are not repaired or newly admitted.
+function datenwechselQuerbezuegeV3(vor,st,pr){
+  const V=PROFIL_ZUSTAND_VALIDIERUNG;
+  const alt=V.querbezuege(JSON.parse(vor.zustand),JSON.parse(vor.profil),SCENARIO);
+  return V.querbezuegeNichtErweitert(alt,st,pr,SCENARIO);
+}
+function datenwechselZielV3(vor,st,pr,rohOutbox,umfang){
   profilSpiegeln(st,pr);
   const nach={zustand:JSON.stringify(st),profil:JSON.stringify(pr)};
   if(!bildSchreibValidieren(st,pr)||!PROFIL_BILD_CODEC.referenzen(nach.profil).ok||!authOutboxPruefenV3(rohOutbox,st))return {ok:false,grund:'Datenwechselziel ungültig'};
+  if(!datenwechselQuerbezuegeV3(vor,st,pr))return {ok:false,grund:'Datenwechselziel enthält neue unaufgelöste aktive Bezüge'};
   return {ok:true,status:'vorbereitet',nach,datensaetze:[],umfang};
 }
 function profilLeerenPlanV3(vor,rohOutbox,zeit=nowIso()){
@@ -4262,7 +4272,7 @@ function profilLeerenPlanV3(vor,rohOutbox,zeit=nowIso()){
     }
     pr.profiltexte=profiltexteNormal(null);profiltexteSpiegeln(st,pr);
     k5ProtokollEintrag(st,pr,{modul:'Dossier',aktion:'Profil geleert',krit:true,t:zeit,detail:ids.size+' eigene Dossiers und aktive Bild-/Kartenbindungen entfernt; Dateibestände erhalten'},'PROFIL_LEEREN');
-    return datenwechselZielV3(st,pr,rohOutbox,{art:'profil-leeren',dossiers:ids.size,pins:pins.size,zonen:zonen.size,bildbindungen,
+    return datenwechselZielV3(vor,st,pr,rohOutbox,{art:'profil-leeren',dossiers:ids.size,pins:pins.size,zonen:zonen.size,bildbindungen,
       geloesteBezuege:geloest,dateibestaendeErhalten:true,rechercheErhalten:true,authNachweisErhalten:true,xmppBeenden:true});
   }catch(e){return {ok:false,grund:'Profilbereinigung nicht vollständig vorbereitet: '+(e.message||'')};}
 }
@@ -4299,7 +4309,7 @@ function zustandImportPlanV3(vor,quelltext,datei,rohOutbox,zeit=nowIso()){
     st.agent.legende=pr.identitaet&&legende(pr.identitaet)?pr.identitaet:alt.agent.legende;
     profiltexteSpiegeln(st,pr);arbeitsmodulWiederherstellen(st);
     k5ProtokollEintrag(st,pr,{modul:'System',aktion:'Zustand importiert',detail:datei+'; '+st.log.length+' historische Protokolleinträge; lokaler Auth-Nachweis erhalten',t:zeit},'IMPORT');
-    return datenwechselZielV3(st,pr,rohOutbox,{art:'zustandsimport-v5',historischeLogeintraege:st.log.length-1,ersetzteLogeintraege:alt.log.length,
+    return datenwechselZielV3(vor,st,pr,rohOutbox,{art:'zustandsimport-v5',historischeLogeintraege:st.log.length-1,ersetzteLogeintraege:alt.log.length,
       fremderAuthNachweisVerworfen:fremderNachweis,profiltextkonflikte:konflikte,dossierbestandIdentisch:true,lokaleDokumenteErhalten:true,dateibestaendeErhalten:true});
   }catch(e){return fail('Zustandsimport nicht vollständig vorbereitet: '+(e.message||''));}
 }

@@ -68,6 +68,30 @@ const {APP_STANDARD}=require('./_pfad');
    const links=targetState.dossiers.eigene.some(x=>x.id===imported.id)&&target.zonen.some(x=>x.importVon===zone.id&&x.dossier===imported.id)&&target.zonen.some(x=>x.id===zone.id&&x.name===pr.zonen[0].name);
    const scope=one.umfang.nichtZusammengefuehrt.includes('unbekannt')&&!one.umfang.vollsicherung;
    const noPartial=x=>!x.ok&&!Object.hasOwn(x,'nach')&&!Object.hasOwn(x,'datensaetze');
+   // The final remapped pair, not the incoming numbering, is decisive.
+   const V=PROFIL_ZUSTAND_VALIDIERUNG,edges=V.querbezuege(st,pr,SCENARIO);
+   const targetEdges=V.querbezuege(targetState,target,SCENARIO);
+   const crossRemap=targetEdges.every(x=>edges.includes(x));
+   const orphanSource=JSON.stringify({...source,pins:[{...pr.pins[0],id:'PIN-99990',name:'Verwaister Sichtungsbezug',sichtung:'SI-99990'}]});
+   const orphan=await prepare(orig,orphanSource);
+   let orphanConfirmed=false;
+   const orphanLive=await profilImportLiveV3(orphanSource,'Verwaist.json',{bestaetigen:()=>{orphanConfirmed=true;return true;}});
+   const orphanRejected=noPartial(orphan)&&/neue unaufgelöste aktive Bezüge/.test(orphan.grund)&&!orphanLive.ok&&!orphanConfirmed&&exact();
+   const historic=JSON.parse(orig.profil),historicCase=historic.recherche.faelle[0];
+   historicCase.pins=[...(historicCase.pins||[]),'PIN-99991'];
+   const historicPair={...orig,profil:JSON.stringify(historic)};
+   let hist;
+   localStorage.setItem(PROFIL_KEY,historicPair.profil);
+   try{hist=await prepare(historicPair);}finally{localStorage.setItem(PROFIL_KEY,orig.profil);}
+   const histTarget=hist.ok?JSON.parse(hist.nach.profil):null;
+   const historicalKept=hist.ok&&histTarget.recherche.faelle.find(f=>f.id===historicCase.id).pins.includes('PIN-99991')&&
+     JSON.stringify(V.querbezuege(JSON.parse(hist.nach.zustand),histTarget,SCENARIO))===JSON.stringify(V.querbezuege(st,historic,SCENARIO))&&exact();
+   // The shared data-change guard also rejects a new edge when another
+   // historical edge is resolved (equal or lower counts are insufficient).
+   const swapped=JSON.parse(historicPair.profil);
+   swapped.recherche.faelle[0].pins=swapped.recherche.faelle[0].pins.map(id=>id==='PIN-99991'?'PIN-99992':id);
+   const relativeEdges=datenwechselQuerbezuegeV3(historicPair,st,historic)&&datenwechselQuerbezuegeV3(historicPair,st,pr)&&
+     !datenwechselQuerbezuegeV3(historicPair,st,swapped);
    const refusals=await Promise.all([
      prepare(orig,raw,{freigabe:()=>false}),prepare({...orig,zustand:'{}'}),
      prepare(orig,JSON.stringify({...source,bilder:{[key]:'bad'}})),
@@ -171,9 +195,9 @@ const {APP_STANDARD}=require('./_pfad');
    const writerRebuilt=post.ok&&exact();
    window.__s2cGuiSource=remoteText;
    window.__s2cGuiPositive=raw;
-   return {liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
+   return {crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
-  assert.deepEqual(result,{liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
+  assert.deepEqual(result,{crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
   // Actual GUI: existing confirmed v3 fixture, no loader bypass added.
   await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
   const snap=()=>p.evaluate(()=>bildSchreibPaar());
