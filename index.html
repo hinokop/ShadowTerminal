@@ -2984,6 +2984,36 @@ function profilImportDossierQuellenV3(q,S){
   return (q.pins||[]).every(p=>!p.dossier||bekannt(p.dossier))&&
     q.eigeneKanten.every(e=>e&&bekannt(e.von)&&bekannt(e.nach));
 }
+// Source and target pairings are compared with the reciprocal edge, not
+// merely the current (possibly remapped) SI display number.
+function profilImportSichtungsquelleV3(q,p){
+  const treffer=[];
+  for(const records of [q.daten,q.dossierDaten]){
+    const record=records?.[p.dossier];
+    if(Array.isArray(record?.sichtungen))for(const si of record.sichtungen)
+      if(si&&si.id===p.sichtung&&si.pin===p.id)treffer.push(si);
+  }
+  return treffer.length===1?treffer[0]:null;
+}
+function profilImportSichtungspaareV3(q){
+  const pins=q.pins||[];
+  if(!pins.every(p=>!p.sichtung||!!profilImportSichtungsquelleV3(q,p)))return false;
+  for(const records of [q.daten,q.dossierDaten])for(const [id,d] of Object.entries(records||{})){
+    if(!Array.isArray(d?.sichtungen))continue;
+    for(const si of d.sichtungen)if(si?.pin&&!pins.some(p=>p.id===si.pin&&p.dossier===id&&p.sichtung===si.id))return false;
+  }
+  return true;
+}
+function profilImportPinSichtungGleichV3(q,st,quelle,ziel){
+  if(!quelle.sichtung&&!ziel.sichtung)return true;
+  if(!quelle.sichtung||!ziel.sichtung||quelle.dossier!==ziel.dossier)return false;
+  const a=profilImportSichtungsquelleV3(q,quelle);
+  const hits=(st.dossiers.entitaeten[ziel.dossier]?.sichtungen||[]).filter(si=>si.id===ziel.sichtung&&si.pin===ziel.id);
+  if(!a||hits.length!==1||!/^[a-f0-9]{12}$/.test(a.uid||'')||a.uid!==hits[0].uid)return false;
+  const b=hits[0],keys=new Set([...Object.keys(a),...Object.keys(b)]);
+  keys.delete('id');keys.delete('pin');
+  return [...keys].every(k=>JSON.stringify(a[k])===JSON.stringify(b[k]));
+}
 function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
   let standardAnwenden=false;
   const finden=id=>{
@@ -3024,15 +3054,16 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
     const lokalReserve=opaque?pinKennungsreserveV3(zustand,profil):0;
     const hoechst = eingehend.concat(profil.pins).reduce(function (m, y) { return Math.max(m, pinNr(y)); }, 0);
     profil.seq.pin = Math.max(profil.seq.pin || 0, (q.seq && q.seq.pin) || 0, hoechst,lokalReserve);
-    const inhalt = function (y) { const c = Object.assign({}, y); delete c.importVon; delete c.importName; delete c.id; delete c.name; return JSON.stringify(c); };
+    const inhalt = function (y) { const c = Object.assign({}, y); delete c.importVon; delete c.importName; delete c.id; delete c.name; if(opaque)delete c.sichtung; return JSON.stringify(c); };
+    const paarGleich=(x,y)=>!opaque||profilImportPinSichtungGleichV3(q,zustand,x,y);
     const pinNeu = {};                                                                           /* alte Pin-Kennung -> neue, damit Sichtungen ihren Ursprungspin behalten */
     eingehend.forEach(function (x) {
       const gl = profil.pins.find(function (y) { return y.id === x.id; });
       if (!gl&&(!opaque||pinNr(x)>lokalReserve)) { profil.pins.push(x); return; }
-      if (gl&&JSON.stringify(gl) === JSON.stringify(x)) { pinDoppelt += 1; return; }                  /* vollständig identisch */
+      if (gl&&paarGleich(x,gl)&&(JSON.stringify(gl) === JSON.stringify(x)||opaque&&!!x.sichtung&&gl.name===x.name&&inhalt(gl)===inhalt(x))) { pinDoppelt += 1; return; }                  /* vollständig identisch */
       /* gleiche ID, anderer Inhalt oder Name: als eigener Pin mit neuer ID übernehmen. Originalname und Importzusatz bleiben getrennt;
          dieselbe Datei erzeugt beim zweiten Import keine weitere Kopie, eine geänderte Fassung (auch nur umbenannt) dagegen schon */
-      const kopie = profil.pins.find(function (y) { return y.importVon === x.id && inhalt(y) === inhalt(x) && y.importName === (x.name || 'Pin'); });
+      const kopie = profil.pins.find(function (y) { return y.importVon === x.id && inhalt(y) === inhalt(x) && y.importName === (x.name || 'Pin')&&paarGleich(x,y); });
       if (kopie) { pinNeu[x.id] = kopie.id; pinDoppelt += 1; return; }
       if(opaque&&(!Number.isSafeInteger(profil.seq.pin)||profil.seq.pin>=999999999999999))throw Error('Pinreserve erschöpft');
       profil.seq.pin += 1; pinNeu[x.id] = 'PIN-' + p3(profil.seq.pin);
@@ -3215,6 +3246,7 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
     if(q.identitaetAnlagen!==undefined&&(!obj(q.identitaetAnlagen)||Object.keys(q.identitaetAnlagen).length))return fail('Anlagenimport erfordert eigenen Dateivertrag');
     if(!profilImportPinsGueltigV3(pr)||!profilImportPinsGueltigV3(q)||!profilImportRechercheGraphV3(pr.recherche))return fail('Lokaler oder eingehender Bezugsbestand ungültig');
     if(!profilImportDossierQuellenV3(q,SCENARIO))return fail('Aktiver Dossierbezug ohne eindeutiges Quellobjekt');
+    if(!profilImportSichtungspaareV3(q))return fail('Importquelle enthält neue unaufgelöste aktive Bezüge: Pin-/Sichtungspaarung');
     const zugelassen=new Set(),fehlend=new Set();
     if(q.recherche!==undefined){
       if(!obj(q.recherche)||!['faelle','quellen','fassungen','beobachtungen','aussagen'].every(k=>q.recherche[k]===undefined||Array.isArray(q.recherche[k])))return fail('Recherchebestand ungültig');

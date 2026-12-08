@@ -120,6 +120,32 @@ const {APP_STANDARD}=require('./_pfad');
    const absentDossier=await planWithPair(one.nach,noSource);
    // one.nach has unstaged images; the identity guard runs before opening IDB.
    const sourceIdentity=noPartial(absentDossier)&&/Dossierbezug ohne eindeutiges Quellobjekt/.test(absentDossier.grund)&&exact();
+   // A source pair with colliding PIN and SI display numbers must remain
+   // reciprocal after both remaps, and repeat without another copy.
+   const pairSt=JSON.parse(orig.zustand),pairPr=JSON.parse(orig.profil),localPin=pairPr.pins[0];
+   const localSi={id:'SI-001',uid:'111111111111',t:opt.zeit,ort:'Lokal',text:'Lokal',guete:'unbewertet',quelle:'Eintrag',pin:localPin.id};
+   pairSt.dossiers.entitaeten['P-0003'].sichtungen=[localSi];pairSt.seq.sichtung=1;localPin.sichtung=localSi.id;
+   profilSpiegeln(pairSt,pairPr);
+   const pairedBasis={zustand:JSON.stringify(pairSt),profil:JSON.stringify(pairPr)};
+   const pairId='P-9102',pairOwn={...own,id:pairId,name:'Paarimport Dossier'};
+   const foreignSi={...localSi,uid:'222222222222',ort:'Import',text:'Import'};
+   const pairedSource={v:2,eigene:[pairOwn],eigeneKanten:[],daten:{[pairId]:{status:null,statusAm:null,notizen:[],sichtungen:[foreignSi],aktualisiert:opt.zeit}},
+     pins:[{...localPin,dossier:pairId,name:'Paarimport Pin'}]};
+   const pairRaw=JSON.stringify(pairedSource);
+   const pairFirst=await planWithPair(pairedBasis,pairRaw);
+   if(!pairFirst.ok)throw Error(pairFirst.grund);
+   const ps=JSON.parse(pairFirst.nach.zustand),pp=JSON.parse(pairFirst.nach.profil);
+   const pd=ps.dossiers.eigene.find(d=>d.name===pairOwn.name),pi=pp.pins.find(p=>p.dossier===pd?.id),si=ps.dossiers.entitaeten[pd?.id]?.sichtungen?.[0];
+   const pairAgain=await planWithPair(pairFirst.nach,pairRaw);
+   const pairRemap=!!(pi&&si&&pi.id!==localPin.id&&si.id!==foreignSi.id&&pi.sichtung===si.id&&si.pin===pi.id&&si.uid===foreignSi.uid)&&
+     JSON.stringify(ps.dossiers.entitaeten['P-0003'].sichtungen)===JSON.stringify([localSi])&&
+     pairAgain.ok&&JSON.stringify(JSON.parse(pairAgain.nach.profil).pins)===JSON.stringify(pp.pins)&&
+     JSON.stringify(JSON.parse(pairAgain.nach.zustand).dossiers.entitaeten[pd.id].sichtungen)===JSON.stringify([si])&&exact();
+   const brokenPair={...pairedSource,daten:{[pairId]:{...pairedSource.daten[pairId],sichtungen:[{...foreignSi,pin:'PIN-777'}]}}};
+   const pairDenied=await planWithPair(pairedBasis,JSON.stringify(brokenPair));
+   const changedPair={...pairedSource,daten:{[pairId]:{...pairedSource.daten[pairId],sichtungen:[{...foreignSi,text:'Abweichende Sichtung'}]}}};
+   const changed=await planWithPair(pairFirst.nach,JSON.stringify(changedPair));
+   const pairIdentity=noPartial(pairDenied)&&noPartial(changed)&&exact();
    const refusals=await Promise.all([
      prepare(orig,raw,{freigabe:()=>false}),prepare({...orig,zustand:'{}'}),
      prepare(orig,JSON.stringify({...source,bilder:{[key]:'bad'}})),
@@ -223,9 +249,9 @@ const {APP_STANDARD}=require('./_pfad');
    const writerRebuilt=post.ok&&exact();
    window.__s2cGuiSource=remoteText;
    window.__s2cGuiPositive=raw;
-   return {retiredPin,danglingReserved,sourceIdentity,crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
+   return {pairRemap,pairIdentity,retiredPin,danglingReserved,sourceIdentity,crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
-  assert.deepEqual(result,{retiredPin:true,danglingReserved:true,sourceIdentity:true,crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
+  assert.deepEqual(result,{pairRemap:true,pairIdentity:true,retiredPin:true,danglingReserved:true,sourceIdentity:true,crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
   // Actual GUI: existing confirmed v3 fixture, no loader bypass added.
   await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
   const snap=()=>p.evaluate(()=>bildSchreibPaar());
