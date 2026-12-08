@@ -101,5 +101,46 @@
    return {ok:true,profil:p,...refs};
   }catch(e){return fail('Bildreferenzen ungültig');}
  }
- return Object.freeze({payloadOk,referenz,refOk,datensatzOk,auslagern,einbetten,referenzen});
+ // Local gallery high-water marks live in the existing numeric seq map.
+ // No mutation in the reader, no inferred historical numbers beyond the
+ // surviving gallery. Only a detached transaction may persist the reserve.
+ const GALERIE_PREFIX='galerie:';
+ const galerieNr=id=>{
+  const m=typeof id==='string'&&/^G-(\d+)$/.exec(id),n=m?Number(m[1]):NaN;
+  return Number.isSafeInteger(n)&&n>0?n:null;
+ };
+ const galerieKey=k=>typeof k==='string'&&k.length>0&&k.length<=128&&
+  /^[A-Za-z0-9_-]+$/.test(k)&&!['__proto__','prototype','constructor'].includes(k);
+ function galerieReserven(p){
+  try{
+   if(!obj(p)||!obj(p.seq)||own(p,'galerie')&&!obj(p.galerie))return null;
+   const out=new Map();
+   for(const [key,n] of Object.entries(p.seq)){
+    if(!key.startsWith(GALERIE_PREFIX))continue;
+    const k=key.slice(GALERIE_PREFIX.length);
+    if(!galerieKey(k)||!Number.isSafeInteger(n)||n<0)return null;
+    out.set(k,n);
+   }
+   for(const [k,l] of Object.entries(p.galerie||{})){
+    if(!galerieKey(k)||!Array.isArray(l))return null;
+    const seen=new Set();let max=0;
+    for(const f of l){
+     const n=galerieNr(f?.id);
+     if(n===null||seen.has(n))return null;
+     seen.add(n);max=Math.max(max,n);
+    }
+    // A missing reserve is a legacy baseline; an existing lower reserve
+    // is contradictory and must not silently be repaired.
+    if(out.has(k)&&out.get(k)<max)return null;
+    if(max&&!out.has(k))out.set(k,max);
+   }
+   return out;
+  }catch(e){return null;}
+ }
+ function galerieReservieren(p){
+  const r=galerieReserven(p);if(!r)return false;
+  for(const [k,n] of r)p.seq[GALERIE_PREFIX+k]=n;
+  return true;
+ }
+ return Object.freeze({payloadOk,referenz,refOk,datensatzOk,auslagern,einbetten,referenzen,galerieNr,galerieReserven,galerieReservieren,GALERIE_PREFIX});
 });

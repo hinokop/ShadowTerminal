@@ -2432,6 +2432,7 @@ const ACTIONS = {
       const nr=Number(e.id.slice(2)),k='dossier'+e.id[0];
       if(!/^[POL]-\d{4}$/.test(e.id)||nr>=9000)throw Error('Dossierkennung ungültig');
       pr.seq[k]=Math.max(pr.seq[k]||0,nr);
+      if(!PROFIL_BILD_CODEC.galerieReservieren(pr))throw Error('Galeriereserve ungültig');
     }
     st.dossiers.eigene = st.dossiers.eigene.filter(function (x) { return x.id !== e.id; });
     st.dossiers.eigeneKanten = st.dossiers.eigeneKanten.filter(function (v) { return v.von !== e.id && v.nach !== e.id; });
@@ -2970,9 +2971,13 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
     }
     Object.keys(q.bilder || {}).forEach(function (k) { if (!profil.bilder[k] && bildGueltig(q.bilder[k])) profil.bilder[k] = q.bilder[k]; });
     Object.keys(q.koord || {}).forEach(function (k) { if (!profil.koord[k]) profil.koord[k] = q.koord[k]; });
+    if(opaque&&!PROFIL_BILD_CODEC.galerieReservieren(profil))throw Error('Galeriereserve ungültig');
     Object.keys(q.galerie || {}).forEach(function (k) {
       const l = profil.galerie[k] = profil.galerie[k] || [];
-      galerieZusammenfuehren(l, q.galerie[k]);
+      if(opaque){
+        const sk=PROFIL_BILD_CODEC.GALERIE_PREFIX+k,hoechst=galerieZusammenfuehrenV3(l,q.galerie[k],profil.seq[sk]||0);
+        if(hoechst)profil.seq[sk]=hoechst;
+      }else galerieZusammenfuehren(l, q.galerie[k]);
     });
     (Array.isArray(q.ausgang) ? q.ausgang : []).forEach(function (x) { if (x && x.id && !profil.ausgang.some(function (y) { return y.id === x.id; })) profil.ausgang.push(x); });
     profil.pins = profil.pins || [];
@@ -3196,6 +3201,8 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
       }
     }
     const C=PROFIL_BILD_CODEC,I=PROFIL_BILD_IDB;
+    // Legacy profiles are not a transport for local retired-ID reserves.
+    if(Object.keys(q.seq||{}).some(k=>k.startsWith(C.GALERIE_PREFIX)))return fail('Lokale Galeriereserven erfordern einen Sicherungsvertrag');
     const eing=C.auslagern(quelltext);
     if(!eing.ok)return fail('Eingehender Bildbestand ungültig');
     const altDaten=new Map(),alleDaten=new Map();
@@ -3886,7 +3893,7 @@ function bildSchreibRohGleich(p){
 }
 function bildSchreibValidieren(st,pr){
   return isValidState(st)&&pr.v===3&&pr.idv===2&&Array.isArray(pr.eigene)&&Array.isArray(pr.eigeneKanten)&&
-    !!pr.bilder&&!!pr.galerie&&Array.isArray(pr.gesperrt)&&!!pr.seq&&identitaetAnlagenGueltigV3(pr)&&profilImportFehlendeGueltigV3(pr);
+    !!pr.bilder&&!!pr.galerie&&Array.isArray(pr.gesperrt)&&!!pr.seq&&!!PROFIL_BILD_CODEC.galerieReserven(pr)&&identitaetAnlagenGueltigV3(pr)&&profilImportFehlendeGueltigV3(pr);
 }
 async function bildAktionV3(action,nochAktuell=()=>true){
   if(BILD_SCHREIB_AKTIV)return {ok:false,grund:'Bildspeicherung läuft; Aktion erneut ausführen'};
@@ -4185,6 +4192,7 @@ function profilLeerenPlanV3(vor,rohOutbox,zeit=nowIso()){
     delete st.dossiers.kantenStand;
     if(ids.has(st.dossiers.auswahl))st.dossiers.auswahl=SCENARIO.standard.dossiers[0].id;
     const bildbindungen=PROFIL_BILD_CODEC.referenzen(vor.profil).bindungen;
+    if(!PROFIL_BILD_CODEC.galerieReservieren(pr))throw Error('Galeriereserve ungültig');
     for(const k of ['eigene','eigeneKanten','ausgeblendeteKanten','ausgang','pins','zonen','gesperrt'])pr[k]=[];
     for(const k of ['daten','bilder','galerie','koord','aenderungen','dossierDaten'])pr[k]={};
     pr.xmpp=null;
@@ -5258,6 +5266,26 @@ function galerieZusammenfuehren(lokal, eingang) {
       lokal.push(Object.assign({}, f, { id: 'G-' + p3(++nr), importVon: f.id }));
     } else lokal.push(f);
   });
+}
+// The local high-water mark prevents reuse of retired IDs on import.
+// Existing identical images still deduplicate by source ID and content.
+function galerieZusammenfuehrenV3(lokal,eingang,reserve){
+  const C=PROFIL_BILD_CODEC;
+  if(!Array.isArray(eingang)||!Number.isSafeInteger(reserve)||reserve<0)throw Error('Galerieimport ungültig');
+  const eing=eingang.filter(f=>f&&bildGueltig(f.bild));
+  const gleich=(a,b)=>a.bild===b.bild&&a.t===b.t&&(a.text||'')===(b.text||'');
+  let nr=reserve;
+  for(const f of lokal.concat(eing))nr=Math.max(nr,C.galerieNr(f.id)||0);
+  const belegt=new Set(lokal.map(f=>C.galerieNr(f.id)));
+  for(const f of eing){
+    if(lokal.some(x=>(x.id===f.id||x.importVon===f.id)&&gleich(x,f)))continue;
+    const n=C.galerieNr(f.id);
+    if(n===null||n<=reserve||belegt.has(n)){
+      if(nr>=Number.MAX_SAFE_INTEGER)throw Error('Galeriekennungen erschöpft');
+      const neu=++nr;lokal.push({...f,id:'G-'+p3(neu),importVon:f.id});belegt.add(neu);
+    }else{lokal.push(f);belegt.add(n);}
+  }
+  return nr;
 }
 function galerieZeigen(e, f) {
   const inhalt = h('div', null,

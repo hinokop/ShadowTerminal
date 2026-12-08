@@ -38,7 +38,7 @@ const {APP_STANDARD}=require('./_pfad');
    let quota;try{quota=await dispatch({type:'DOSSIER_GELOESCHT',id});}finally{Storage.prototype.setItem=rawSet;}
    const rolledBack=!quota.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(previous);
    const gone=await dispatch({type:'DOSSIER_GELOESCHT',id});if(!gone.ok)throw Error(gone.grund);
-   const removed=exact()&&!entitaet(id)&&!Object.hasOwn(PROFIL.bilder,id)&&!Object.hasOwn(PROFIL.galerie,id)&&!Object.hasOwn(PROFIL.koord,id)&&STATE.dossiers.auswahl!==id;
+   const removed=exact()&&!entitaet(id)&&!Object.hasOwn(PROFIL.bilder,id)&&!Object.hasOwn(PROFIL.galerie,id)&&!Object.hasOwn(PROFIL.koord,id)&&STATE.dossiers.auswahl!==id&&PROFIL.seq['galerie:'+id]===1;
    const db2=await I.oeffnen(indexedDB);
    const retained=(await I.bildLesen(db2,C.referenz(b).ref)).roh===b&&(await I.bildLesen(db2,C.referenz(d).ref)).roh===d;db2.close();
    const again=await dispatch({...action,name:'S2b Dossier neu',bild:null});if(!again.ok)throw Error(again.grund);

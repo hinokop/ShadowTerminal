@@ -54,7 +54,17 @@ const {APP_STANDARD}=require('./_pfad');
    const target=JSON.parse(one.nach.profil),targetState=JSON.parse(one.nach.zustand),imported=target.eigene.find(x=>x.name==='Import Dossier');
    const noWrite=writes===0&&exact()&&JSON.stringify(snapshot())===JSON.stringify(orig)&&JSON.stringify(await RIDB.schluessel())===JSON.stringify(beforeKeys)&&raw===JSON.stringify(source);
    const images=target.v===3&&target.bilder['P-0003'].id===C.referenz(a).ref.id&&imported&&imported.id!==key&&target.bilder[imported.id].id===C.referenz(opaque).ref.id&&one.datensaetze.some(x=>x.roh===opaque)&&one.datensaetze.length===2;
-   const gallery=JSON.stringify(target.galerie['P-0003'].map(f=>[f.id,f.text]))===JSON.stringify([['G-001','Lokal'],['G-010','Import'],['G-009','Zweite']]);
+   const gallery=JSON.stringify(target.galerie['P-0003'].map(f=>[f.id,f.text]))===JSON.stringify([['G-001','Lokal'],['G-010','Import'],['G-009','Zweite']])&&target.seq['galerie:P-0003']===10;
+   // A retired local ID is unavailable even if the corresponding list is empty.
+   const copy=JSON.parse(orig.profil);copy.galerie['P-0003']=[];copy.seq['galerie:P-0003']=12;
+   const retiredPair={...orig,profil:JSON.stringify(copy)};
+   let retired;
+   localStorage.setItem(PROFIL_KEY,retiredPair.profil);
+   try{retired=await prepare(retiredPair,JSON.stringify({...source,galerie:{'P-0003':[source.galerie['P-0003'][2]]}}));}
+   finally{localStorage.setItem(PROFIL_KEY,orig.profil);}
+   if(!retired.ok)throw Error(retired.grund);
+   const retiredTarget=JSON.parse(retired.nach.profil);
+   const reservedImport=retiredTarget.galerie['P-0003'][0].id==='G-013'&&retiredTarget.galerie['P-0003'][0].importVon==='G-009'&&retiredTarget.seq['galerie:P-0003']===13&&exact();
    const links=targetState.dossiers.eigene.some(x=>x.id===imported.id)&&target.zonen.some(x=>x.importVon===zone.id&&x.dossier===imported.id)&&target.zonen.some(x=>x.id===zone.id&&x.name===pr.zonen[0].name);
    const scope=one.umfang.nichtZusammengefuehrt.includes('unbekannt')&&!one.umfang.vollsicherung;
    const noPartial=x=>!x.ok&&!Object.hasOwn(x,'nach')&&!Object.hasOwn(x,'datensaetze');
@@ -161,9 +171,9 @@ const {APP_STANDARD}=require('./_pfad');
    const writerRebuilt=post.ok&&exact();
    window.__s2cGuiSource=remoteText;
    window.__s2cGuiPositive=raw;
-   return {liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
+   return {liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
-  assert.deepEqual(result,{liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
+  assert.deepEqual(result,{liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
   // Actual GUI: existing confirmed v3 fixture, no loader bypass added.
   await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
   const snap=()=>p.evaluate(()=>bildSchreibPaar());

@@ -110,7 +110,7 @@
    for(const paar of [p.j.vor,p.j.nach]){
     const pr=C.referenzen(paar.profil);
     if(!pr.ok||!strukturOk(pr.profil))return fail('Journalprofil ungültig','PROFILE_INVALID');
-    if(!V.v3BezuegeGueltig(pr.profil))return fail('Journalbezugsbestand ungültig','REFERENCE_INVALID');
+    if(!V.v3BezuegeGueltig(pr.profil)||!C.galerieReserven(pr.profil))return fail('Journalbezugsbestand ungültig','REFERENCE_INVALID');
     profile.push(pr.profil);
    }
    const auth=authSnapshot(s);
@@ -154,7 +154,7 @@
    if(!V.authOutboxPruefen(auth.outbox,st))return fail('Zugangs-Zwischenspeicher widersprüchlich','AUTH_OUTBOX');
    const p=C.referenzen(paar.profil);
    if(!p.ok||!strukturOk(p.profil))return fail('Referenzprofil ungültig','PROFILE_INVALID');
-   if(!V.v3BezuegeGueltig(p.profil))return fail('Bezugsbestand ungültig','REFERENCE_INVALID');
+   if(!V.v3BezuegeGueltig(p.profil)||!C.galerieReserven(p.profil))return fail('Bezugsbestand ungültig','REFERENCE_INVALID');
    if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
    try{db=await I.oeffnen(idb,undefined,{nurVorhanden:true});}catch(e){return fail('Bildspeicher nicht bestätigt','IMAGE_UNCONFIRMED');}
    if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');

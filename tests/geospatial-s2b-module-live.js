@@ -54,12 +54,13 @@ const {APP_STANDARD}=require('./_pfad');
    const dataSwitch=refusals&&profileMessage&&stateMessage&&exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeSwitch);
    const own=await call({type:'DOSSIER_ANGELEGT',typ:'Person',name:'Bereinigung Test',land:'DE',aliase:'',rolle:'Test',eckdaten:'X',koord:'52.5, 13.4',bild:b});
    await call({type:'V3_FALL_ANLEGEN',modulDaten:{titel:'Eigener Bezug',dossier:own.id}});
+   const photo=await dispatch({type:'DOSSIER_FOTO_HINZU',id:'P-0003',bild:b,text:'Galeriereserve Test'});if(!photo.ok)throw Error(photo.grund);
    const clearBase=snapshot(),clearRaw=localStorage.getItem(AUTH_V3_OUTBOX_KEY),clearTime='2026-12-08T00:00:00Z';
    const cleared=profilLeerenPlanV3(clearBase,clearRaw,clearTime);
    if(!cleared.ok)throw Error(cleared.grund);
    const cp=JSON.parse(cleared.nach.profil),cs=JSON.parse(cleared.nach.zustand),bp=JSON.parse(clearBase.profil);
    const clearPlan=cp.v===3&&!cp.eigene.length&&!Object.keys(cp.bilder).length&&!cp.pins.length&&!cp.zonen.length&&
-     !cs.dossiers.entitaeten[own.id]&&cp.seq['dossier'+own.id[0]]>=Number(own.id.slice(2))&&cp.seq.pin>=bp.seq.pin&&cp.seq.zone>=bp.seq.zone&&
+     !cs.dossiers.entitaeten[own.id]&&cp.seq['dossier'+own.id[0]]>=Number(own.id.slice(2))&&cp.seq.pin>=bp.seq.pin&&cp.seq.zone>=bp.seq.zone&&cp.seq['galerie:P-0003']===bp.seq['galerie:P-0003']&&
      cp.recherche.faelle.length===bp.recherche.faelle.length&&cp.recherche.faelle.every(f=>!xDossiers(f).includes(own.id)&&!xPins(f).length)&&
      cleared.datensaetze.length===0&&cleared.umfang.dateibestaendeErhalten&&exact()&&JSON.stringify(snapshot())===JSON.stringify(clearBase);
    const lockedProfile={...bp,gesperrt:[id]};
@@ -94,7 +95,8 @@ const {APP_STANDARD}=require('./_pfad');
    const clearLive=exact()&&!PROFIL.eigene.length&&!Object.keys(PROFIL.bilder).length&&!PROFIL.pins.length&&!PROFIL.zonen.length&&
      !STATE.dossiers.entitaeten[own.id]&&retained&&localStorage.getItem(AUTH_KEY)===authRaw&&localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outboxRaw;
    const next=await call({type:'DOSSIER_ANGELEGT',typ:'Person',name:'Nach Bereinigung',land:'DE',aliase:'',rolle:'Test',eckdaten:'X'});
-   const writerNext=next.ok&&next.id!==own.id&&Number(next.id.slice(2))>Number(own.id.slice(2))&&exact();
+   const newPhoto=await dispatch({type:'DOSSIER_FOTO_HINZU',id:'P-0003',bild:b,text:'Nach Bereinigung'});
+   const writerNext=next.ok&&next.id!==own.id&&Number(next.id.slice(2))>Number(own.id.slice(2))&&newPhoto.ok&&C.galerieNr(newPhoto.foto)>C.galerieNr(photo.foto)&&exact();
    return {fields,invalid,edited,links,rollback,removed,forbidden,blocked,dataSwitch,invalidImagePlan,clearPlan,clearRefused,bindings,reservation,cancelOK,revokedOK,changeRollback,resetLive,stateLive,clearLive,writerNext};
   });
   assert.deepEqual(result,{fields:true,invalid:true,edited:true,links:true,rollback:true,removed:true,forbidden:true,blocked:true,dataSwitch:true,invalidImagePlan:true,clearPlan:true,clearRefused:true,bindings:true,reservation:true,cancelOK:true,revokedOK:true,changeRollback:true,resetLive:true,stateLive:true,clearLive:true,writerNext:true});

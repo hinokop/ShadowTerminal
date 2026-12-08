@@ -23,7 +23,7 @@
    const st=JSON.parse(paar.zustand),r=C.referenzen(paar.profil);
    if(!r.ok||!obj(st)||st.version!==5)return fail('Exportbestand ungültig');
    const pr=r.profil;
-   if(validieren(st,pr)!==true||JSON.stringify(pr)!==JSON.stringify(JSON.parse(paar.profil)))return fail('Exportbestand ungültig');
+   if(validieren(st,pr)!==true||!C.galerieReserven(pr)||JSON.stringify(pr)!==JSON.stringify(JSON.parse(paar.profil)))return fail('Exportbestand ungültig');
    if(!Array.isArray(pr.gesperrt)||pr.gesperrt.length)return fail('Gesperrte Dossiers: vollständiger Profilexport nicht freigegeben');
    // v2 cannot represent the new attachment/tombstone semantics. Do not
    // strip even a tombstone: that could resurrect an old slot on import.
@@ -53,12 +53,15 @@
    }
    const x=C.einbetten(paar.profil,daten,2);
    if(!x.ok)return fail('Bildbestand nicht vollständig auflösbar');
+   // Local retired-ID reserves belong to a full raw-profile backup, not
+   // to the historical portable metadata contract. Explicitly excluded.
+   for(const key of Object.keys(x.profil.seq||{}))if(key.startsWith(C.GALERIE_PREFIX))delete x.profil.seq[key];
    const q=P.vorbereiten(x.profil,{v2:true});
    const text=JSON.stringify(x.profil);
    if(!q.ok||JSON.stringify(q.profil)!==text||!aktuell())return fail('Exportziel nicht bestätigt');
    return {ok:true,status:'vorbereitet',text,umfang:{art:'legacy-profil-v2',vollsicherung:false,
      bildbindungen:r.bindungen,bilddatensaetze:r.referenzen.length,externeFassungen,
-     nichtEnthalten:['Zustand','Recherchedateien','Identitätsanlagen','Eingang','VFS','Dokument-IDB','Exportarchiv','Zugangsdaten','Sicherungen','Karten-/Dienstnebenbestände']}};
+     nichtEnthalten:['Zustand','Recherchedateien','Identitätsanlagen','Eingang','VFS','Dokument-IDB','Exportarchiv','Zugangsdaten','Sicherungen','Karten-/Dienstnebenbestände','Lokale Galeriereserven']}};
   }catch(e){return fail('Profilexport nicht vollständig bestätigt');}
   finally{if(db)db.close();}
  }

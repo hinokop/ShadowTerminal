@@ -46,17 +46,16 @@
    }else{
     const l=own(pr.galerie,k)?pr.galerie[k]:[];
     if(!Array.isArray(l))return fail('Galerie ungültig');
-    const ids=new Set();
-    let nr=0;
-    for(const f of l){
-     const m=f&&typeof f.id==='string'&&/^G-(\d+)$/.exec(f.id),n=m?Number(m[1]):NaN;
-     if(!Number.isSafeInteger(n)||n<1||ids.has(f.id))return fail('Galeriekennung ungültig oder mehrdeutig');
-     ids.add(f.id);nr=Math.max(nr,n);
-    }
+    const reserve=C.galerieReserven(pr);
+    if(!reserve)return fail('Galeriekennung oder Reserve ungültig');
+    const ids=new Set(l.map(f=>f.id));
+    const nr=reserve.get(k)||0;
+    if(!C.galerieReservieren(pr))return fail('Galeriereserve nicht bestätigt');
     if(a.type==='DOSSIER_FOTO_HINZU'){
      if(l.length>=60)return fail('Höchstens 60 Aufnahmen je Dossier');
      if(nr>=Number.MAX_SAFE_INTEGER)return fail('Galeriekennungen erschöpft');
      foto='G-'+String(nr+1).padStart(3,'0');
+     pr.seq[C.GALERIE_PREFIX+k]=nr+1;
      const f={id:foto,t:zeit,bild:bild(),text:String(a.text||'').trim().slice(0,200)};
      Object.defineProperty(pr.galerie,k,{value:l.concat(f),enumerable:true,writable:true,configurable:true});
      e={modul:'Dossier',aktion:'Aufnahme hinzugefügt',detail:z.id+' '+z.name+': '+foto+(f.text?' ('+kuerzen(f.text,80)+')':'')+', '+kb()};
