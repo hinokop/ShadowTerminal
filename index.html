@@ -1243,16 +1243,20 @@ function idBelegtLokal(lokalListe) {
   return b;
 }
 /* Abbildung eingehender eigener Dossiers auf lokale Nummern: gleiches Dossier (Name und Typ) bleibt dasselbe, sonst bei belegter oder alter Nummer die nächste freie. */
-function idImportAbbilden(eingehend, lokalListe) {
-  const belegt = idBelegtLokal(lokalListe), karte = {}, lok = {};
+function idImportAbbilden(eingehend, lokalListe, reserviert=null) {
+  const belegt = idBelegtLokal(lokalListe), karte = {}, lok = {}, hoch={...ID_BASIS};
+  if(reserviert)for(const id of reserviert){
+    if(/^[POL]-\d{4}$/.test(id)&&Number(id.slice(2))<9000){belegt.add(id);hoch[id[0]]=Math.max(hoch[id[0]]||0,Number(id.slice(2)));}
+  }
   (lokalListe || []).forEach(function (e) { if (e && e.eigen !== false) lok[e.typ + '|' + e.name] = lok[e.typ + '|' + e.name] || e.id; });
   (eingehend || []).filter(function (e) { return e && typeof e.id === 'string' && /^[POL]-[0-9]{4}$/.test(e.id) && !ID_STD[e.id]; })
     .sort(function (a, b) { return Number(a.id.slice(2)) - Number(b.id.slice(2)); })
     .forEach(function (e) {
       const gleich = lok[e.typ + '|' + e.name];
       if (gleich) { if (gleich !== e.id) karte[e.id] = gleich; return; }
-      if (Number(e.id.slice(2)) < 9000 && !belegt.has(e.id)) { belegt.add(e.id); return; }
+      if (Number(e.id.slice(2)) < 9000 && !belegt.has(e.id)&&(!reserviert||Number(e.id.slice(2))>hoch[e.id[0]])) { belegt.add(e.id); return; }
       karte[e.id] = idNaechste(e.id[0], belegt);
+      if(reserviert&&Number(karte[e.id].slice(2))>=9000)throw Error('Dossierkennungsreserve erschöpft');
     });
   return karte;
 }
@@ -2954,7 +2958,7 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
     }
     return zustand.dossiers.eigene.find(e=>e.id===id);
   };
-    { delete q.idmap; const km = idImportAbbilden(q.eigene, (zustand.dossiers.eigene || []).concat(profil.eigene)); idMigrieren(q, km,opaque); q.idv = 2; }
+    { delete q.idmap; const km = idImportAbbilden(q.eigene, (zustand.dossiers.eigene || []).concat(profil.eigene),opaque?dossierKennungenV3(zustand,profil):null); idMigrieren(q, km,opaque); q.idv = 2; }
     let neu = 0;
     const uebernommen = [];                                                                      /* Dossierdaten, die dieser Import neu ins Profil bringt (eigene und Standarddossiers) */
     q.eigene.forEach(function (e) { if (!profil.eigene.some(function (x) { return x.id === e.id; })) { profil.eigene.push(e); if (q.daten && q.daten[e.id]) { profil.daten[e.id] = q.daten[e.id]; uebernommen.push({ id: e.id, daten: profil.daten[e.id] }); } neu += 1; } });
@@ -3298,7 +3302,7 @@ function profilAustauschKontextV3(){
         localStorage.getItem(AUTH_KEY)===auth&&localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outbox&&
         p.zustand===vor.zustand&&p.profil===vor.profil;
     }catch(e){return false;}};
-    return Object.freeze({vor,freigabe});
+    return Object.freeze({vor,freigabe,outbox});
   }catch(e){return null;}
 }
 async function profilExportLiveV3(bestaetigen,ausgeben){
@@ -3317,24 +3321,25 @@ async function profilExportLiveV3(bestaetigen,ausgeben){
   }catch(e){return {ok:false,grund:'Exportausgabe nicht bestätigt'};}
   finally{BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
 }
-async function profilImportLiveV3(quelltext,datei,{bestaetigen,lokaleDateien=false,fehlendeDateien=false}={}){
+async function datenwechselAusfuehrenV3(art,planen,bestaetigen){
   const k=profilAustauschKontextV3();
-  if(!k||typeof bestaetigen!=='function'||typeof quelltext!=='string'||typeof datei!=='string')
+  if(!k||typeof bestaetigen!=='function'||typeof planen!=='function'||!['profil-import','zustand-reset','profil-leeren','zustandsimport-v5'].includes(art))
     return {ok:false,grund:'Austausch nicht freigegeben; offene Eingaben zuerst abschließen'};
   BILD_SCHREIB_AKTIV=true;
+  const name=({'profil-import':'Profilimport','zustand-reset':'Reset','profil-leeren':'Profilbereinigung','zustandsimport-v5':'Zustandsimport'})[art];
   let committed=false;
   try{
     const r=await PROFIL_BILD_IMPORT.ausfuehren(localStorage,indexedDB,{
       vor:k.vor,freigabe:k.freigabe,validieren:bildSchreibValidieren,bestaetigen,
-      planen:(vor,gate)=>profilImportPlanV3(vor,quelltext,datei,{freigabe:gate,lokaleDateien:lokaleDateien===true,fehlendeDateien:fehlendeDateien===true})
+      planen:(vor,gate)=>gate()?planen(vor,gate,k.outbox):{ok:false,grund:'Datenwechsel widerrufen'}
     });
     if(!r.ok){
       if(r.sperren||r.gespeichert){k5Schreibfehler(r.grund,true);return r;}
-      if(!bildSchreibRohGleich(k.vor)){k5Schreibfehler('Importausgang nicht bestätigt',true);return {...r,sperren:true};}
+      if(!bildSchreibRohGleich(k.vor)){k5Schreibfehler(name+'-Ausgang nicht bestätigt',true);return {...r,sperren:true};}
       return r;
     }
     committed=true;
-    if(!k.freigabe()||!bildSchreibRohGleich(r.paar))throw Error('Importstand nicht bestätigt');
+    if(!k.freigabe()||!bildSchreibRohGleich(r.paar))throw Error('Datenwechselstand nicht bestätigt');
     const st=JSON.parse(r.paar.zustand),pr=JSON.parse(r.paar.profil);
     // Retire the old writer/inventory and every asynchronous consumer
     // before installing the confirmed target. No independent rollback.
@@ -3351,17 +3356,46 @@ async function profilImportLiveV3(quelltext,datei,{bestaetigen,lokaleDateien=fal
     if(p.zustand!==r.paar.zustand||p.profil!==r.paar.profil||!bildSchreibRohGleich(p))throw Error('Live readback');
     aenderungenAnwenden();SPERRE_MASKE.stand='';
     Store.geometrieBestaetigt();
+    if(art!=='profil-import'){
+      // Old state timers and view selections belong to the retired pair.
+      // Never clear physical side stores as part of this publication.
+      planeAlle();
+      asAnsichtVorbereitenV3();
+      VIEW.karte.auswahl=null;VIEW.karte.auswahlIdentitaet=null;VIEW.karte.sichtungFokus=null;
+      VIEW.karte.bezug=null;VIEW.karte.mehr=[];VIEW.karte.mehrModus=false;
+      if(art==='profil-leeren'&&typeof terminalPppChatAus==='function'&&TERMINAL_ZUSTAND.kanal?.ui==='xmpp'){
+        terminalKetteAbbrechen();terminalPppChatAus();
+      }
+    }
     if(typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.parkVerwerfen(true);
     if(typeof terminalSchutzPruefen==='function')terminalSchutzPruefen();
     render();
     if(!bildSchreibRohGleich(bildSchreibPaar()))throw Error('Live readback after render');
     return {ok:true,status:r.status,umfang:r.umfang};
   }catch(e){
-    if(committed){k5Schreibfehler('Profilimport gespeichert; Sitzungsübernahme nicht bestätigt',true);return {ok:false,gespeichert:true,sperren:true,grund:Store.sperrgrund};}
+    if(committed){k5Schreibfehler(name+' gespeichert; Sitzungsübernahme nicht bestätigt',true);return {ok:false,gespeichert:true,sperren:true,grund:Store.sperrgrund};}
     // Unknown transaction outcome must never authorize blind retry.
-    try{if(!bildSchreibRohGleich(k.vor)){k5Schreibfehler('Importausgang nicht bestätigt',true);return {ok:false,sperren:true,grund:Store.sperrgrund};}}catch(x){k5Schreibfehler('Importausgang nicht lesbar',true);return {ok:false,sperren:true,grund:Store.sperrgrund};}
-    return {ok:false,grund:'Import nicht bestätigt'};
+    try{if(!bildSchreibRohGleich(k.vor)){k5Schreibfehler(name+'-Ausgang nicht bestätigt',true);return {ok:false,sperren:true,grund:Store.sperrgrund};}}catch(x){k5Schreibfehler(name+'-Ausgang nicht lesbar',true);return {ok:false,sperren:true,grund:Store.sperrgrund};}
+    return {ok:false,grund:name+' nicht bestätigt'};
   }finally{BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
+}
+
+async function profilImportLiveV3(quelltext,datei,{bestaetigen,lokaleDateien=false,fehlendeDateien=false}={}){
+  if(typeof quelltext!=='string'||typeof datei!=='string')return {ok:false,grund:'Importauftrag unvollständig'};
+  return datenwechselAusfuehrenV3('profil-import',(vor,gate)=>profilImportPlanV3(vor,quelltext,datei,{freigabe:gate,lokaleDateien:lokaleDateien===true,fehlendeDateien:fehlendeDateien===true}),bestaetigen);
+}
+// Internal live boundary only; RESET/PROFIL_LEEREN/IMPORT dispatch and GUI
+// remain closed until the dedicated confirmation and recovery gates.
+async function datenwechselLiveV3(art,{bestaetigen,quelltext,datei}={}){
+  if(!['zustand-reset','profil-leeren','zustandsimport-v5'].includes(art))return {ok:false,grund:'Datenwechselart nicht freigegeben'};
+  return datenwechselAusfuehrenV3(art,(vor,gate,outbox)=>{
+    if(!gate())return {ok:false,grund:'Datenwechsel widerrufen'};
+    const plan=art==='zustand-reset'?zustandResetPlanV3(vor,outbox):
+      art==='profil-leeren'?profilLeerenPlanV3(vor,outbox):zustandImportPlanV3(vor,quelltext,datei,outbox);
+    if(!plan.ok)return plan;
+    if(plan.umfang.art!==art||plan.datensaetze.length!==0)return {ok:false,grund:'Datenwechselplan widersprüchlich'};
+    return plan;
+  },bestaetigen);
 }
 
 function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(function (k) { if (k !== 'leer') o[k] = PROFIL[k]; }); return JSON.stringify(o); }
@@ -4230,6 +4264,7 @@ function zustandImportPlanV3(vor,quelltext,datei,rohOutbox,zeit=nowIso()){
     const gleich=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
     if(!['entitaeten','eigene','eigeneKanten'].every(k=>gleich(alt.dossiers[k],st.dossiers[k])))return fail('Abweichender Dossierbestand: Profilimport separat durchführen');
     if(st.idv!==undefined&&st.idv!==2)return fail('Abweichender Dossierkennungsvertrag');
+    if(!Object.hasOwn(alt.dossiers.entitaeten,st.dossiers.auswahl))st.dossiers.auswahl=alt.dossiers.auswahl;
     if(Object.hasOwn(alt,'idv'))st.idv=alt.idv;
     if(Object.hasOwn(alt,'authNachweis'))st.authNachweis=alt.authNachweis;
     // Historical logs are not authorization events. Rebase IDs above

@@ -66,9 +66,38 @@ const {APP_STANDARD}=require('./_pfad');
    const clearRefused=!profilLeerenPlanV3({...clearBase,profil:JSON.stringify(lockedProfile)},clearRaw,clearTime).ok;
    const badProfile=JSON.parse(beforeSwitch.profil);badProfile.identitaetAnlagen={'invalid-slot':false};
    const invalidImagePlan=!bildAktionsplanV3({zustand:beforeSwitch.zustand,profil:JSON.stringify(badProfile)},{type:'DOSSIER_BILD',id,bild:b}).ok;
-   return {fields,invalid,edited,links,rollback,removed,forbidden,blocked,dataSwitch,invalidImagePlan,clearPlan,clearRefused,bindings:JSON.stringify(PROFIL.bilder[id])===JSON.stringify(JSON.parse(orig.profil).bilder[id])};
+   const bindings=JSON.stringify(PROFIL.bilder[id])===JSON.stringify(JSON.parse(orig.profil).bilder[id]);
+   const reserve=idImportAbbilden([{id:'P-0030',typ:'Person',name:'Andere Identität'}],[],new Set(['P-0040']));
+   const reservation=reserve['P-0030']==='P-0041'&&idImportAbbilden([{id:'P-0030',typ:'Person',name:'Andere Identität'}],[])['P-0030']===undefined;
+   const beforeChange=snapshot(),authRaw=localStorage.getItem(AUTH_KEY),outboxRaw=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
+   const sameBefore=()=>exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeChange)&&localStorage.getItem(AUTH_KEY)===authRaw&&localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outboxRaw;
+   const cancelled=await datenwechselLiveV3('zustand-reset',{bestaetigen:()=>false});
+   const cancelOK=!cancelled.ok&&sameBefore();
+   const revoked=await datenwechselLiveV3('profil-leeren',{bestaetigen:async()=>{bildUiWiderrufen();return true;}});
+   const revokedOK=!revoked.ok&&sameBefore();
+   let changeFault=true;
+   Storage.prototype.setItem=function(k,v){if(changeFault&&k===PROFIL_KEY){changeFault=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
+   let failed;try{failed=await datenwechselLiveV3('profil-leeren',{bestaetigen:()=>true});}finally{Storage.prototype.setItem=rawSet;}
+   const changeRollback=!changeFault&&!failed.ok&&sameBefore()&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
+   const epoch=BILD_SCHREIB_EPOCHE,rev=BILD_UI_REVISION;
+   const reset=await datenwechselLiveV3('zustand-reset',{bestaetigen:s=>s.profilErhalten&&s.dateibestaendeErhalten});
+   if(!reset.ok)throw Error('Live Reset: '+reset.grund);
+   const resetLive=exact()&&snapshot().profil===beforeChange.profil&&STATE.log.length===1&&STATE.log[0].aktion==='Zustand zurückgesetzt'&&
+     BILD_SCHREIB_EPOCHE>epoch&&BILD_UI_REVISION>rev&&localStorage.getItem(AUTH_KEY)===authRaw&&localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outboxRaw;
+   const source=JSON.parse(snapshot().zustand);source.agent.status='Standby';
+   const imp=await datenwechselLiveV3('zustandsimport-v5',{quelltext:JSON.stringify(source),datei:'Testzustand.json',bestaetigen:s=>s.dossierbestandIdentisch});
+   if(!imp.ok)throw Error('Live Zustandsimport: '+imp.grund);
+   const stateLive=exact()&&STATE.agent.status==='Standby'&&STATE.log[0].importQuelle==='Testzustand.json'&&localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outboxRaw;
+   const clear=await datenwechselLiveV3('profil-leeren',{bestaetigen:s=>s.dossiers===1&&s.dateibestaendeErhalten});
+   if(!clear.ok)throw Error('Live Profilbereinigung: '+clear.grund);
+   const keepDB=await I.oeffnen(indexedDB),retained=(await I.bildLesen(keepDB,C.referenz(b).ref)).roh===b;keepDB.close();
+   const clearLive=exact()&&!PROFIL.eigene.length&&!Object.keys(PROFIL.bilder).length&&!PROFIL.pins.length&&!PROFIL.zonen.length&&
+     !STATE.dossiers.entitaeten[own.id]&&retained&&localStorage.getItem(AUTH_KEY)===authRaw&&localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outboxRaw;
+   const next=await call({type:'DOSSIER_ANGELEGT',typ:'Person',name:'Nach Bereinigung',land:'DE',aliase:'',rolle:'Test',eckdaten:'X'});
+   const writerNext=next.ok&&next.id!==own.id&&Number(next.id.slice(2))>Number(own.id.slice(2))&&exact();
+   return {fields,invalid,edited,links,rollback,removed,forbidden,blocked,dataSwitch,invalidImagePlan,clearPlan,clearRefused,bindings,reservation,cancelOK,revokedOK,changeRollback,resetLive,stateLive,clearLive,writerNext};
   });
-  assert.deepEqual(result,{fields:true,invalid:true,edited:true,links:true,rollback:true,removed:true,forbidden:true,blocked:true,dataSwitch:true,invalidImagePlan:true,clearPlan:true,clearRefused:true,bindings:true});
+  assert.deepEqual(result,{fields:true,invalid:true,edited:true,links:true,rollback:true,removed:true,forbidden:true,blocked:true,dataSwitch:true,invalidImagePlan:true,clearPlan:true,clearRefused:true,bindings:true,reservation:true,cancelOK:true,revokedOK:true,changeRollback:true,resetLive:true,stateLive:true,clearLive:true,writerNext:true});
   assert.deepEqual(errors,[]);
   console.log('S2b-4c1: work profile and case metadata, allowlist, preserved aliases, quota rollback');
  }finally{await b.close();}
