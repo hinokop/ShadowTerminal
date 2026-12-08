@@ -111,7 +111,7 @@ const {APP_STANDARD}=require('./_pfad');
   await queue(auth.roh);await restart('Referenzbestand geprüft',auth.vor);
   // Even without a journal, a receipt without its queue is not an
   // admissible start state. No recovery writes or implicit default.
-  await queue(null);await restart('Referenzbestand nicht bestätigt',auth.vor);
+  await queue(null);await restart('Lokaler Zugangs-Zwischenspeicher widersprüchlich',auth.vor);
   assert.equal(await readQueue(),null);
   await queue(auth.roh);await restart('Referenzbestand geprüft',auth.vor);
   assert.equal(await readQueue(),auth.roh);
@@ -166,9 +166,11 @@ const {APP_STANDARD}=require('./_pfad');
   await restart('v3-Transaktionsjournal nicht bestätigt',files.nach,files.journal);
   await writeFiles([files.identity]);
   await writeFiles([{...files.research,text:'XXXXXXXX'}]); // same length, wrong hash
-  await restart('v3-Transaktionsjournal nicht bestätigt',files.nach,files.journal);
+  await restart('Aktive Dateireferenzen nicht bestätigt',files.nach,files.journal);
+  assert.ok(!(await read()).reason.includes(files.research.f.anhang));
   await writeFiles([files.research]);
-  await restart('Referenzbestand geprüft',files.vor);
+  await restart('Vorheriger Primärstand wiederhergestellt',files.vor);
+  assert.match((await read()).reason,/Referenzbestand geprüft; v3-Anwendung noch nicht freigegeben/);
   const stats=await p.evaluate(async()=>{
    const r=await PROFIL_BILD_START.v3Laden(localStorage,indexedDB,{scenario:SCENARIO,freigabe:()=>true});
    return {ok:r.ok,dateien:r.dateien};
@@ -181,6 +183,8 @@ const {APP_STANDARD}=require('./_pfad');
   await writeFiles([{...files.research,remove:true},{...files.identity,remove:true}]);
   await p.evaluate(({k,pk,pair})=>{localStorage.setItem(k,pair.zustand);localStorage.setItem(pk,pair.profil);},{k,pk,pair:files.nach});
   await restart('Referenzbestand geprüft',files.nach);
+  assert.match((await read()).reason,/vom vollständigen Inhaltsnachweis ausgenommen/);
+  assert.ok(!(await read()).reason.includes(files.research.f.anhang));
   const metadata=await p.evaluate(async()=>{
    const r=await PROFIL_BILD_START.v3Laden(localStorage,indexedDB,{scenario:SCENARIO,freigabe:()=>true});return r.dateien;
   });

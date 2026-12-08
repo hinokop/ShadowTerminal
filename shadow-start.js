@@ -19,6 +19,20 @@
     modus='gesperrt';form.hidden=true;
     msg.textContent=text;msg.setAttribute('role','alert');
   };
+  // Pre-authentication diagnostics: fixed public categories only.
+  const START_DIAG=Object.freeze({
+    LEASE_OR_MARKER:'Exklusive Speichergrenze nicht bestätigt.',
+    JOURNAL_INVALID:'Transaktionsjournal ungültig.',
+    PROFILE_INVALID:'Profilstruktur ungültig.',
+    STATE_INVALID:'Zustandsstruktur ungültig.',
+    AUTH_OUTBOX:'Lokaler Zugangs-Zwischenspeicher widersprüchlich.',
+    SNAPSHOT_CHANGED:'Speicherstand während der Prüfung verändert.',
+    IMAGE_UNCONFIRMED:'Bildspeicher oder Bildreferenzen nicht bestätigt.',
+    FILE_UNCONFIRMED:'Aktive Dateireferenzen nicht bestätigt.',
+    ROLLBACK_UNCONFIRMED:'Rücknahme nicht bestätigt.',
+    START_UNCONFIRMED:'Vorstartprüfung nicht vollständig bestätigt.'
+  });
+  const startDiagnose=r=>Object.hasOwn(START_DIAG,r?.code)?START_DIAG[r.code]:START_DIAG.START_UNCONFIRMED;
   // Classic scripts (including the main inline script) must retain their
   // shared global lexical scope, execution order and normal src base URL.
   async function laden(){
@@ -86,17 +100,20 @@
       try{
         const s=root.localStorage;
         if(s.getItem(BASIS+'.bildmigration')===null&&JSON.parse(s.getItem(BASIS+'.profil'))?.v===3&&root.PROFIL_BILD_START&&root.indexedDB){
+          let wiederhergestellt=false;
           if(s.getItem(BASIS+'.geometrie-transaktion')!==null){
             const w=await root.PROFIL_BILD_START.v3Wiederanlauf(s,root.indexedDB,{
               scenario:typeof SCENARIO==='object'?SCENARIO:null,freigabe:()=>modus==='exklusiv'
             });
-            if(!w.ok){sperre('Bildmigration oder Profilformat 3 erkannt. v3-Transaktionsjournal nicht bestätigt. Profilordner sichern; keine Daten löschen.');return;}
+            if(!w.ok){sperre('Bildmigration oder Profilformat 3 erkannt. v3-Transaktionsjournal nicht bestätigt. '+startDiagnose(w)+' Profilordner sichern; keine Daten löschen.');return;}
+            wiederhergestellt=w.status==='zurueckgenommen';
           }
           const r=await root.PROFIL_BILD_START.v3Laden(s,root.indexedDB,{
             scenario:typeof SCENARIO==='object'?SCENARIO:null,freigabe:()=>modus==='exklusiv'
           });
           // Do not publish even a verified profile to old consumers.
-          sperre('Bildmigration oder Profilformat 3 erkannt. '+(r.ok?'Referenzbestand geprüft; v3-Anwendung noch nicht freigegeben.':'Referenzbestand nicht bestätigt. Profilordner sichern; keine Daten löschen.'));
+          const hinweis=r.ok&&r.dateien&&(r.dateien.ohneHash||r.dateien.fehlend)?' Historische Dateien ohne Prüfsumme oder nicht mitgelieferte Belegdateien sind vom vollständigen Inhaltsnachweis ausgenommen.':'';
+          sperre('Bildmigration oder Profilformat 3 erkannt. '+(wiederhergestellt?'Vorheriger Primärstand wiederhergestellt. ':'')+(r.ok?'Referenzbestand geprüft; v3-Anwendung noch nicht freigegeben.'+hinweis:'Referenzbestand nicht bestätigt. '+startDiagnose(r)+' Profilordner sichern; keine Daten löschen.'));
           return;
         }
       }catch(e){bildmigrationSperre();return;}

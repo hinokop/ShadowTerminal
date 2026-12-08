@@ -8,7 +8,7 @@
  'use strict';
  const own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
- const fail=grund=>({ok:false,grund,sperren:true});
+ const fail=(grund,code='START_UNCONFIRMED')=>({ok:false,grund,sperren:true,code});
  const k=K.schluessel;
  const authKey=k.zustand+'.auth',outboxKey=k.zustand+'.auth-ausstehend';
  const authSnapshot=s=>({auth:s.getItem(authKey),outbox:s.getItem(outboxKey)});
@@ -102,37 +102,39 @@
   let db;
   try{
    const gate=()=>typeof freigabe==='function'&&freigabe()===true&&s.getItem(k.marker)===null;
-   if(!gate())return fail('Exklusive v3-Wiederanlaufgrenze fehlt');
+   if(!gate())return fail('Exklusive v3-Wiederanlaufgrenze fehlt','LEASE_OR_MARKER');
    const zustandGueltig=z=>V.gueltig(z,scenario);
    const p=P.journalVorbereiten(s,k.zustand,{v3:true,zustandGueltig});
-   if(!p.ok||p.status!=='vorbereitet'||p.j.v!==3)return fail('v3-Transaktionsjournal ungültig');
+   if(!p.ok||p.status!=='vorbereitet'||p.j.v!==3)return fail('v3-Transaktionsjournal ungültig','JOURNAL_INVALID');
    const profile=[];
    for(const paar of [p.j.vor,p.j.nach]){
     const pr=C.referenzen(paar.profil);
-    if(!pr.ok||!strukturOk(pr.profil))return fail('Journalprofil ungültig');
+    if(!pr.ok||!strukturOk(pr.profil))return fail('Journalprofil ungültig','PROFILE_INVALID');
     profile.push(pr.profil);
    }
    const auth=authSnapshot(s);
-   if(!V.authJournalGueltig(auth.outbox,JSON.parse(p.j.vor.zustand),JSON.parse(p.j.nach.zustand)))return fail('Zugangs-Zwischenspeicher widerspricht Journal');
+   if(!V.authJournalGueltig(auth.outbox,JSON.parse(p.j.vor.zustand),JSON.parse(p.j.nach.zustand)))return fail('Zugangs-Zwischenspeicher widerspricht Journal','AUTH_OUTBOX');
    const aktuell=()=>gate()&&authGleich(s,auth)&&s.getItem(k.k5)===p.raw&&s.getItem(k.zustand)===p.ist.zustand&&s.getItem(k.profil)===p.ist.profil;
-   if(!aktuell())return fail('Journalstand geändert');
-   db=await I.oeffnen(idb,undefined,{nurVorhanden:true});
-   if(!aktuell())return fail('Journalstand während Datenbanköffnung geändert');
+   if(!aktuell())return fail('Journalstand geändert','SNAPSHOT_CHANGED');
+   try{db=await I.oeffnen(idb,undefined,{nurVorhanden:true});}catch(e){return fail('Bildspeicher nicht bestätigt','IMAGE_UNCONFIRMED');}
+   if(!aktuell())return fail('Journalstand während Datenbanköffnung geändert','SNAPSHOT_CHANGED');
    const x=await I.referenzenPruefen(db,p.referenzen);
-   if(!x.ok||x.anzahl!==p.referenzen.length||!aktuell())return fail('Journalbildbestand nicht bestätigt');
+   if(!aktuell())return fail('Journalstand geändert','SNAPSHOT_CHANGED');
+   if(!x.ok||x.anzahl!==p.referenzen.length)return fail('Journalbildbestand nicht bestätigt','IMAGE_UNCONFIRMED');
    const dateien=await dateibestandPruefen(idb,profile,aktuell);
-   if(!dateien||!aktuell())return fail('Journaldateibestand nicht bestätigt');
+   if(!aktuell())return fail('Journalstand geändert','SNAPSHOT_CHANGED');
+   if(!dateien)return fail('Journaldateibestand nicht bestätigt','FILE_UNCONFIRMED');
    // Exact same journal and primary pair, not just equal reference count.
    // Core reconstructs again and uses the verified union synchronously.
    const bestaetigt=new Map(p.referenzen.map(r=>[r.id,r.laenge]));
    const bilderGueltig=refs=>aktuell()&&refs.length===bestaetigt.size&&
      refs.every(r=>bestaetigt.get(r.id)===r.laenge);
    const ergebnis=P.wiederanlauf(s,k.zustand,{v3:true,zustandGueltig,bilderGueltig});
-   if(!ergebnis.ok)return ergebnis;
+   if(!ergebnis.ok)return fail('v3-Rücknahme nicht bestätigt','ROLLBACK_UNCONFIRMED');
    if(!gate()||!authGleich(s,auth)||s.getItem(k.k5)!==null||s.getItem(k.zustand)!==p.j.vor.zustand||s.getItem(k.profil)!==p.j.vor.profil)
-    return fail('v3-Rücknahme nicht bestätigt');
+    return fail('v3-Rücknahme nicht bestätigt','ROLLBACK_UNCONFIRMED');
    return {ok:true,status:'zurueckgenommen',dateien};
-  }catch(e){return fail('v3-Transaktionsjournal konnte nicht sicher zurückgenommen werden');}
+  }catch(e){return fail('v3-Transaktionsjournal konnte nicht sicher zurückgenommen werden','ROLLBACK_UNCONFIRMED');}
   finally{if(db)db.close();}
  }
  // Protected v3 preloader: only return a detached compact profile.
@@ -141,23 +143,27 @@
   let db;
   try{
    const gate=()=>typeof freigabe==='function'&&freigabe()===true&&s.getItem(k.k5)===null&&s.getItem(k.marker)===null;
-   if(!gate())return fail('Exklusive Profilgrenze fehlt');
+   if(!gate())return fail('Exklusive Profilgrenze fehlt','LEASE_OR_MARKER');
    const paar={zustand:s.getItem(k.zustand),profil:s.getItem(k.profil)};
    const auth=authSnapshot(s);
    const aktuell=()=>gate()&&authGleich(s,auth)&&s.getItem(k.zustand)===paar.zustand&&s.getItem(k.profil)===paar.profil;
-   const st=JSON.parse(paar.zustand);
-   if(!V.gueltig(st,scenario))return fail('Zustand ungültig');
-   if(!V.authOutboxPruefen(auth.outbox,st))return fail('Zugangs-Zwischenspeicher widersprüchlich');
+   let st;
+   try{st=JSON.parse(paar.zustand);}catch(e){return fail('Zustand nicht lesbar','STATE_INVALID');}
+   if(!V.gueltig(st,scenario))return fail('Zustand ungültig','STATE_INVALID');
+   if(!V.authOutboxPruefen(auth.outbox,st))return fail('Zugangs-Zwischenspeicher widersprüchlich','AUTH_OUTBOX');
    const p=C.referenzen(paar.profil);
-   if(!p.ok||!strukturOk(p.profil)||!aktuell())return fail('Referenzprofil ungültig');
-   db=await I.oeffnen(idb,undefined,{nurVorhanden:true});
-   if(!aktuell())return fail('Profilstand geändert');
+   if(!p.ok||!strukturOk(p.profil))return fail('Referenzprofil ungültig','PROFILE_INVALID');
+   if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
+   try{db=await I.oeffnen(idb,undefined,{nurVorhanden:true});}catch(e){return fail('Bildspeicher nicht bestätigt','IMAGE_UNCONFIRMED');}
+   if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
    const x=await I.referenzenPruefen(db,p.referenzen);
-   if(!x.ok||x.anzahl!==p.referenzen.length||!aktuell())return fail('Bildbestand nicht bestätigt');
+   if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
+   if(!x.ok||x.anzahl!==p.referenzen.length)return fail('Bildbestand nicht bestätigt','IMAGE_UNCONFIRMED');
    const dateien=await dateibestandPruefen(idb,[p.profil],aktuell);
-   if(!dateien||!aktuell())return fail('Dateibestand nicht bestätigt');
+   if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
+   if(!dateien)return fail('Dateibestand nicht bestätigt','FILE_UNCONFIRMED');
    return {ok:true,status:'v3-geprueft',profil:p.profil,bindungen:p.bindungen,referenzen:x.anzahl,dateien};
-  }catch(e){return fail('Referenzprofil nicht vollständig prüfbar');}
+  }catch(e){return fail('Referenzprofil nicht vollständig prüfbar','START_UNCONFIRMED');}
   finally{if(db)db.close();}
  }
  return Object.freeze({vorbereiten,wiederanlauf,v3Wiederanlauf,v3Laden});
