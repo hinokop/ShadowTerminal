@@ -92,6 +92,34 @@ const {APP_STANDARD}=require('./_pfad');
    swapped.recherche.faelle[0].pins=swapped.recherche.faelle[0].pins.map(id=>id==='PIN-99991'?'PIN-99992':id);
    const relativeEdges=datenwechselQuerbezuegeV3(historicPair,st,historic)&&datenwechselQuerbezuegeV3(historicPair,st,pr)&&
      !datenwechselQuerbezuegeV3(historicPair,st,swapped);
+   // A retired pin number or an active dangling local reference cannot
+   // be rebound by a foreign pin. Repeat imports reuse the same copy.
+   const pinSource={v:2,eigene:[],eigeneKanten:[],pins:[{...pr.pins[0],id:'PIN-005',name:'Reserve Import'}],seq:{pin:5}};
+   const pinRaw=JSON.stringify(pinSource),reservedProfile=JSON.parse(orig.profil);
+   reservedProfile.seq.pin=40;
+   const pinPair={...orig,profil:JSON.stringify(reservedProfile)};
+   const planWithPair=async(pair,src)=>{
+     localStorage.setItem(STORAGE_KEY,pair.zustand);localStorage.setItem(PROFIL_KEY,pair.profil);
+     try{return await prepare(pair,src);}finally{localStorage.setItem(STORAGE_KEY,orig.zustand);localStorage.setItem(PROFIL_KEY,orig.profil);}
+   };
+   const pinFirst=await planWithPair(pinPair,pinRaw);
+   if(!pinFirst.ok)throw Error(pinFirst.grund);
+   const pinTarget=JSON.parse(pinFirst.nach.profil);
+   const pinAgain=await planWithPair(pinFirst.nach,pinRaw);
+   const retiredPin=pinTarget.pins.some(p=>p.id==='PIN-041'&&p.importVon==='PIN-005')&&pinTarget.seq.pin===41&&
+     pinAgain.ok&&JSON.stringify(JSON.parse(pinAgain.nach.profil).pins)===JSON.stringify(pinTarget.pins)&&exact();
+   const danglingSource={...pinSource,pins:[{...pinSource.pins[0],id:'PIN-99991'}]};
+   const danglingPlan=await planWithPair(historicPair,JSON.stringify(danglingSource));
+   const danglingTarget=danglingPlan.ok?JSON.parse(danglingPlan.nach.profil):null;
+   const localDraft=JSON.parse(historicPair.profil);
+   const direct=ACTIONS.PIN_ANGELEGT({ll:[50,10],name:'Reserve lokal'},st,localDraft,opt.zeit,{});
+   const danglingReserved=danglingPlan.ok&&danglingTarget.pins.some(p=>p.id==='PIN-99992'&&p.importVon==='PIN-99991')&&
+     !danglingTarget.pins.some(p=>p.id==='PIN-99991')&&danglingTarget.recherche.faelle[0].pins.includes('PIN-99991')&&
+     direct?.objekt==='PIN-99992'&&exact();
+   const noSource=JSON.stringify({...pinSource,pins:[{...pinSource.pins[0],dossier:imported.id}]});
+   const absentDossier=await planWithPair(one.nach,noSource);
+   // one.nach has unstaged images; the identity guard runs before opening IDB.
+   const sourceIdentity=noPartial(absentDossier)&&/Dossierbezug ohne eindeutiges Quellobjekt/.test(absentDossier.grund)&&exact();
    const refusals=await Promise.all([
      prepare(orig,raw,{freigabe:()=>false}),prepare({...orig,zustand:'{}'}),
      prepare(orig,JSON.stringify({...source,bilder:{[key]:'bad'}})),
@@ -195,9 +223,9 @@ const {APP_STANDARD}=require('./_pfad');
    const writerRebuilt=post.ok&&exact();
    window.__s2cGuiSource=remoteText;
    window.__s2cGuiPositive=raw;
-   return {crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
+   return {retiredPin,danglingReserved,sourceIdentity,crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
-  assert.deepEqual(result,{crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
+  assert.deepEqual(result,{retiredPin:true,danglingReserved:true,sourceIdentity:true,crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
   // Actual GUI: existing confirmed v3 fixture, no loader bypass added.
   await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
   const snap=()=>p.evaluate(()=>bildSchreibPaar());

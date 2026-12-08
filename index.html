@@ -2520,7 +2520,7 @@ const ACTIONS = {
     /* Die ID wird nie wiederverwendet (Verweise aus Plänen und Importen); nur die Anzeigenummer darf Lücken füllen */
     const fall = a.xFall && (pr===PROFIL?xFall(a.xFall):pr.recherche.faelle.find(f=>f.id===a.xFall)), vorher = pr.seq.pin;
     if (a.xFall && !fall) return null;
-    const hoechste = pr.pins.reduce(function (m, y) { const k = /^PIN-(\d+)$/.exec(y.id || ''); return k ? Math.max(m, Number(k[1])) : m; }, 0);
+    const hoechste = pr.v===3?pinKennungsreserveV3(st,pr):pr.pins.reduce(function (m, y) { const k = /^PIN-(\d+)$/.exec(y.id || ''); return k ? Math.max(m, Number(k[1])) : m; }, 0);
     if(pr.v===3&&(!Number.isSafeInteger(pr.seq.pin||0)||!Number.isSafeInteger(hoechste)||Math.max(pr.seq.pin||0,hoechste)>=999999999999999))return null;
     pr.seq.pin = Math.max(pr.seq.pin || 0, hoechste) + 1;
     const id = 'PIN-' + p3(pr.seq.pin);
@@ -2961,6 +2961,29 @@ function missionsbetrieb() { return false; }
 /* Shared profile-merge kernel. The legacy v1 dispatch keeps its live
    publication semantics. The staged path works exclusively on detached
    state/profile arguments, without mutating SCENARIO or research globals. */
+// Reserve both the local high-water mark and structured active references
+// to absent pins. Never make a dangling local edge resolve by allocating
+// its number to an unrelated incoming or newly created pin.
+function pinKennungsreserveV3(st,pr){
+  let n=pr.seq?.pin??0;
+  if(!Number.isSafeInteger(n)||n<0)throw Error('Pinreserve ungültig');
+  const erfassen=id=>{
+    if(typeof id!=='string'||!/^PIN-\d+$/.test(id))return;
+    const k=Number(id.slice(4));if(Number.isSafeInteger(k))n=Math.max(n,k);
+  };
+  for(const p of pr.pins||[])erfassen(p.id);
+  for(const f of pr.recherche?.faelle||[])if(Array.isArray(f.pins))for(const id of f.pins)erfassen(id);
+  for(const d of Object.values(st.dossiers.entitaeten))for(const si of d?.sichtungen||[])erfassen(si.pin);
+  return n;
+}
+// A local own dossier number alone is not proof of source identity.
+function profilImportDossierQuellenV3(q,S){
+  const standard=new Set(S.entitaeten.concat(S.standard.dossiers).map(e=>e.id));
+  const eigene=new Set(q.eigene.map(e=>e?.id));
+  const bekannt=id=>typeof id==='string'&&(eigene.has(id)||standard.has(ID_STD[id]||id));
+  return (q.pins||[]).every(p=>!p.dossier||bekannt(p.dossier))&&
+    q.eigeneKanten.every(e=>e&&bekannt(e.von)&&bekannt(e.nach));
+}
 function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
   let standardAnwenden=false;
   const finden=id=>{
@@ -2998,18 +3021,20 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
     const pinNr = function (y) { const k = /^PIN-(\d+)$/.exec(y.id || ''); return k ? Number(k[1]) : 0; };
     const eingehend = (Array.isArray(q.pins) ? q.pins : []).filter(function (x) { return x && x.id && Array.isArray(x.ll); });
     /* alle eingehenden IDs sind reserviert, bevor Ersatz-IDs vergeben werden */
+    const lokalReserve=opaque?pinKennungsreserveV3(zustand,profil):0;
     const hoechst = eingehend.concat(profil.pins).reduce(function (m, y) { return Math.max(m, pinNr(y)); }, 0);
-    profil.seq.pin = Math.max(profil.seq.pin || 0, (q.seq && q.seq.pin) || 0, hoechst);
+    profil.seq.pin = Math.max(profil.seq.pin || 0, (q.seq && q.seq.pin) || 0, hoechst,lokalReserve);
     const inhalt = function (y) { const c = Object.assign({}, y); delete c.importVon; delete c.importName; delete c.id; delete c.name; return JSON.stringify(c); };
     const pinNeu = {};                                                                           /* alte Pin-Kennung -> neue, damit Sichtungen ihren Ursprungspin behalten */
     eingehend.forEach(function (x) {
       const gl = profil.pins.find(function (y) { return y.id === x.id; });
-      if (!gl) { profil.pins.push(x); return; }
-      if (JSON.stringify(gl) === JSON.stringify(x)) { pinDoppelt += 1; return; }                  /* vollständig identisch */
+      if (!gl&&(!opaque||pinNr(x)>lokalReserve)) { profil.pins.push(x); return; }
+      if (gl&&JSON.stringify(gl) === JSON.stringify(x)) { pinDoppelt += 1; return; }                  /* vollständig identisch */
       /* gleiche ID, anderer Inhalt oder Name: als eigener Pin mit neuer ID übernehmen. Originalname und Importzusatz bleiben getrennt;
          dieselbe Datei erzeugt beim zweiten Import keine weitere Kopie, eine geänderte Fassung (auch nur umbenannt) dagegen schon */
       const kopie = profil.pins.find(function (y) { return y.importVon === x.id && inhalt(y) === inhalt(x) && y.importName === (x.name || 'Pin'); });
       if (kopie) { pinNeu[x.id] = kopie.id; pinDoppelt += 1; return; }
+      if(opaque&&(!Number.isSafeInteger(profil.seq.pin)||profil.seq.pin>=999999999999999))throw Error('Pinreserve erschöpft');
       profil.seq.pin += 1; pinNeu[x.id] = 'PIN-' + p3(profil.seq.pin);
       profil.pins.push(Object.assign({}, x, { id: 'PIN-' + p3(profil.seq.pin), name: (x.name || 'Pin') + ' (Import ' + x.id + ')', importVon: x.id, importName: x.name || 'Pin' }));
       pinKonflikt += 1;
@@ -3189,6 +3214,7 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
     if(pr.gesperrt.length||q.gesperrt!==undefined&&(!Array.isArray(q.gesperrt)||q.gesperrt.length))return fail('Import mit gesperrten Dossiers noch nicht freigegeben');
     if(q.identitaetAnlagen!==undefined&&(!obj(q.identitaetAnlagen)||Object.keys(q.identitaetAnlagen).length))return fail('Anlagenimport erfordert eigenen Dateivertrag');
     if(!profilImportPinsGueltigV3(pr)||!profilImportPinsGueltigV3(q)||!profilImportRechercheGraphV3(pr.recherche))return fail('Lokaler oder eingehender Bezugsbestand ungültig');
+    if(!profilImportDossierQuellenV3(q,SCENARIO))return fail('Aktiver Dossierbezug ohne eindeutiges Quellobjekt');
     const zugelassen=new Set(),fehlend=new Set();
     if(q.recherche!==undefined){
       if(!obj(q.recherche)||!['faelle','quellen','fassungen','beobachtungen','aussagen'].every(k=>q.recherche[k]===undefined||Array.isArray(q.recherche[k])))return fail('Recherchebestand ungültig');
