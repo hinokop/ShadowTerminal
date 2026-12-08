@@ -1266,6 +1266,7 @@ function idMigrieren(obj, karte, opaque=false) {
     if (Array.isArray(x)) { for (let i = 0; i < x.length; i++) { if (typeof x[i] === 'string') x[i] = ersetzen(x[i]); else if (x[i] && typeof x[i] === 'object') gehen(x[i]); } return; }
     /* erst alle Schlüssel und Werte erfassen, dann umschreiben: bei Tausch oder Kettenabbildung (P-0018 → P-0019 → P-0020) darf kein Schlüssel überschrieben werden, bevor sein Inhalt gelesen ist */
     const paare = Object.keys(x).map(function (k) { return [k, /^[POL]-[0-9]{4}$/.test(k) ? neu(k) : k, x[k]]; });
+    if(opaque&&new Set(paare.map(p=>p[1])).size!==paare.length)throw Error('Mehrdeutige Dossier-Schlüsselabbildung');
     paare.forEach(function (p) { if (p[0] !== p[1]) delete x[p[0]]; });
     const setzen = function (p) {
       let v = p[2];
@@ -2984,6 +2985,42 @@ function profilImportDossierQuellenV3(q,S){
   return (q.pins||[]).every(p=>!p.dossier||bekannt(p.dossier))&&
     q.eigeneKanten.every(e=>e&&bekannt(e.von)&&bekannt(e.nach));
 }
+// The existing profile convention matches own dossiers by type/name.
+ // Refuse ambiguous candidates rather than selecting the first local match.
+function profilImportDossierIdentitaetV3(q,st,pr,S){
+  const standard=new Set(S.entitaeten.concat(S.standard.dossiers).map(e=>e.id));
+  const eigene=new Set(),namen=new Set(),praefix={Person:'P',Organisation:'O',Ort:'L'};
+  const nameKey=e=>JSON.stringify([e.typ,e.name]);
+  const lokal=new Map();
+  for(const e of st.dossiers.eigene.concat(pr.eigene)){
+    if(!e||e.eigen===false)continue;
+    const k=nameKey(e);
+    if(!lokal.has(k))lokal.set(k,new Set());
+    lokal.get(k).add(e.id);
+  }
+  for(const e of q.eigene){
+    if(!e||typeof e.id!=='string'||!/^[POL]-\d{4}$/.test(e.id)||praefix[e.typ]!==e.id[0]||
+      Number(e.id.slice(2))<=ID_BASIS[e.id[0]]||standard.has(e.id)||Object.hasOwn(ID_STD,e.id)||
+      e.eigen===false||typeof e.name!=='string'||!e.name.trim()||eigene.has(e.id))return false;
+    const k=nameKey(e);
+    if(namen.has(k)||(lokal.get(k)?.size||0)>1)return false;
+    eigene.add(e.id);namen.add(k);
+  }
+  const bekannt=id=>eigene.has(id)||standard.has(ID_STD[id]||id);
+  for(const k of ['daten','dossierDaten','bilder','galerie','koord','aenderungen']){
+    const ids=Object.keys(q[k]||{}).filter(id=>/^[POL]-\d{4}$/.test(id));
+    if(ids.some(id=>!bekannt(id)))return false;
+  }
+  const map=idImportAbbilden(q.eigene,st.dossiers.eigene.concat(pr.eigene),dossierKennungenV3(st,pr));
+  const ziel=q.eigene.map(e=>map[e.id]||e.id);
+  if(new Set(ziel).size!==ziel.length||ziel.some(id=>standard.has(id)))return false;
+  // Detect aliases even before opening the image/file stores.
+  for(const k of ['daten','dossierDaten','bilder','galerie','koord','aenderungen']){
+    const keys=Object.keys(q[k]||{}).map(id=>ID_STD[id]||map[id]||id);
+    if(new Set(keys).size!==keys.length)return false;
+  }
+  return true;
+}
 // Source and target pairings are compared with the reciprocal edge, not
 // merely the current (possibly remapped) SI display number.
 function profilImportSichtungsquelleV3(q,p){
@@ -3014,6 +3051,39 @@ function profilImportPinSichtungGleichV3(q,st,quelle,ziel){
   keys.delete('id');keys.delete('pin');
   return [...keys].every(k=>JSON.stringify(a[k])===JSON.stringify(b[k]));
 }
+function profilImportKantenV3(st,pr,q){
+  const n=id=>typeof id==='string'&&/^V-E[1-9]\d*$/.test(id)&&Number.isSafeInteger(Number(id.slice(3)))?Number(id.slice(3)):null;
+  const lokal=pr.eigeneKanten,alt=new Map(),eing=new Set();
+  const zaehler=[st.seq.kante??0,pr.seq.kante??0,q.seq?.kante??0];
+  if(zaehler.some(x=>!Number.isSafeInteger(x)||x<0))throw Error('Kantenzähler ungültig');
+  let reserve=Math.max(zaehler[0],zaehler[1]);
+  for(const e of lokal){
+    const nr=n(e?.id);
+    if(nr===null||alt.has(e.id))throw Error('Lokale Kantenkennung mehrdeutig');
+    alt.set(e.id,e);reserve=Math.max(reserve,nr);
+  }
+  let hoch=Math.max(reserve,zaehler[2]);
+  for(const e of q.eigeneKanten){
+    const nr=n(e?.id);
+    if(nr===null||eing.has(e.id))throw Error('Importierte Kantenkennung mehrdeutig');
+    eing.add(e.id);hoch=Math.max(hoch,nr);
+  }
+  const inhalt=e=>{const x={...e};delete x.id;delete x.importVon;return JSON.stringify(x);};
+  let neu=0,konflikte=0,doppelt=0;
+  for(const e of q.eigeneKanten){
+    const vorhanden=alt.get(e.id);
+    if(vorhanden&&JSON.stringify(vorhanden)===JSON.stringify(e)){doppelt++;continue;}
+    const kopien=lokal.filter(x=>x.importVon===e.id&&inhalt(x)===inhalt(e));
+    if(kopien.length>1)throw Error('Kantenkopie mehrdeutig');
+    if(kopien.length===1){doppelt++;continue;}
+    if(!vorhanden&&n(e.id)>reserve){lokal.push(e);neu++;continue;}
+    // Existing provenance must not be overwritten on a second remap.
+    if(Object.hasOwn(e,'importVon')||hoch>=Number.MAX_SAFE_INTEGER)throw Error('Kantenherkunft oder Kennungsreserve nicht eindeutig');
+    lokal.push({...e,id:'V-E'+(++hoch),importVon:e.id});neu++;konflikte++;
+  }
+  pr.seq.kante=hoch;
+  return {neu,konflikte,doppelt};
+}
 function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
   let standardAnwenden=false;
   const finden=id=>{
@@ -3029,7 +3099,8 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
     let neu = 0;
     const uebernommen = [];                                                                      /* Dossierdaten, die dieser Import neu ins Profil bringt (eigene und Standarddossiers) */
     q.eigene.forEach(function (e) { if (!profil.eigene.some(function (x) { return x.id === e.id; })) { profil.eigene.push(e); if (q.daten && q.daten[e.id]) { profil.daten[e.id] = q.daten[e.id]; uebernommen.push({ id: e.id, daten: profil.daten[e.id] }); } neu += 1; } });
-    q.eigeneKanten.forEach(function (k) { if (!profil.eigeneKanten.some(function (x) { return x.id === k.id; })) profil.eigeneKanten.push(k); });
+    const kantenImport=opaque?profilImportKantenV3(zustand,profil,q):null;
+    if(!opaque)q.eigeneKanten.forEach(function (k) { if (!profil.eigeneKanten.some(function (x) { return x.id === k.id; })) profil.eigeneKanten.push(k); });
     if (Array.isArray(q.ausgeblendeteKanten)) {
       const bekannt = new Set(SCENARIO.verbindungen.concat(SCENARIO.standard.verbindungen).map(function (v) { return v.id; }));
       profil.ausgeblendeteKanten = Array.from(new Set((Array.isArray(profil.ausgeblendeteKanten) ? profil.ausgeblendeteKanten : [])
@@ -3137,7 +3208,7 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
       profil.zonen=z.profil.zonen;profil.seq.zone=z.profil.seq.zone;profil.v=z.profil.v;
       zr=(z.neu?'; '+z.neu+' Zone(n) übernommen':'')+(z.konflikte?'; '+z.konflikte+' Zone(n) mit gleicher Kennung, aber abweichendem Inhalt unter neuer Kennung übernommen':'')+(z.doppelt?'; '+z.doppelt+' Zone(n) bereits vorhanden':'')+(z.verworfen?'; '+z.verworfen+' Bezug/Bezüge zu Dossier oder Unterlage nicht eindeutig zuzuordnen und weggelassen':'');
     }
-    return { modul: 'Dossier', aktion: 'Profil geladen', detail: datei + ': ' + neu + ' neue eigene Dossiers, Bilder und Aufnahmen zusammengeführt' + (pinKonflikt ? '; ' + pinKonflikt + ' Pin(s) mit gleicher Nummer, aber abweichendem Inhalt unter neuer Nummer übernommen' : '') + (pinDoppelt ? '; ' + pinDoppelt + ' Pin(s) bereits vorhanden' : '') + zr + rchText + (ptN ? '; ' + ptN + ' abweichende(r) Profiltext(e) erhalten, vorhandener Text unverändert' : '') };
+    return { modul: 'Dossier', aktion: 'Profil geladen', detail: datei + ': ' + neu + ' neue eigene Dossiers, Bilder und Aufnahmen zusammengeführt' + (pinKonflikt ? '; ' + pinKonflikt + ' Pin(s) mit gleicher Nummer, aber abweichendem Inhalt unter neuer Nummer übernommen' : '') + (pinDoppelt ? '; ' + pinDoppelt + ' Pin(s) bereits vorhanden' : '') + zr + rchText + (kantenImport?'; Kanten: '+kantenImport.neu+' neu, '+kantenImport.konflikte+' unter neuer Kennung, '+kantenImport.doppelt+' bereits vorhanden':'') + (ptN ? '; ' + ptN + ' abweichende(r) Profiltext(e) erhalten, vorhandener Text unverändert' : '') };
 }
 /* Prepare the WHOLE candidate from an explicit raw pair. No Store call,
    dispatch, renderer, global remap, or live object publication. A future
@@ -3246,6 +3317,7 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
     if(q.identitaetAnlagen!==undefined&&(!obj(q.identitaetAnlagen)||Object.keys(q.identitaetAnlagen).length))return fail('Anlagenimport erfordert eigenen Dateivertrag');
     if(!profilImportPinsGueltigV3(pr)||!profilImportPinsGueltigV3(q)||!profilImportRechercheGraphV3(pr.recherche))return fail('Lokaler oder eingehender Bezugsbestand ungültig');
     if(!profilImportDossierQuellenV3(q,SCENARIO))return fail('Aktiver Dossierbezug ohne eindeutiges Quellobjekt');
+    if(!profilImportDossierIdentitaetV3(q,st,pr,SCENARIO))return fail('Dossieridentität oder Schlüsselabbildung mehrdeutig');
     if(!profilImportSichtungspaareV3(q))return fail('Importquelle enthält neue unaufgelöste aktive Bezüge: Pin-/Sichtungspaarung');
     const zugelassen=new Set(),fehlend=new Set();
     if(q.recherche!==undefined){

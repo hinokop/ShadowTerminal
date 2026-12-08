@@ -146,6 +146,35 @@ const {APP_STANDARD}=require('./_pfad');
    const changedPair={...pairedSource,daten:{[pairId]:{...pairedSource.daten[pairId],sichtungen:[{...foreignSi,text:'Abweichende Sichtung'}]}}};
    const changed=await planWithPair(pairFirst.nach,JSON.stringify(changedPair));
    const pairIdentity=noPartial(pairDenied)&&noPartial(changed)&&exact();
+   // Own dossier identity must be injective: source duplicate identifiers,
+   // duplicate type/name, standard aliases and local ambiguous names.
+   const dupOwn={...source,eigene:[own,{...own,name:'Andere Identität'}]};
+   const dupName={...source,eigene:[own,{...own,id:'P-9103'}]};
+   const standardOwn={...source,eigene:[{...own,id:'P-9051'}],bilder:{}};
+   const aliased={...source,bilder:{'P-9051':a,'P-0004':b}};
+   const fakeKey={...pinSource,bilder:{[imported.id]:a}};
+   const localAmbSt=JSON.parse(orig.zustand),localAmbPr=JSON.parse(orig.profil);
+   localAmbSt.dossiers.eigene.push({...own,id:'P-0800'},{...own,id:'P-0801'});
+   profilSpiegeln(localAmbSt,localAmbPr);
+   const localAmb={zustand:JSON.stringify(localAmbSt),profil:JSON.stringify(localAmbPr)};
+   const ambiguous=await planWithPair(localAmb,raw);
+   const fakeKeyPlan=await planWithPair(one.nach,JSON.stringify(fakeKey));
+   const dossierIdentity=(await Promise.all([dupOwn,dupName,standardOwn,aliased].map(x=>prepare(orig,JSON.stringify(x))))).every(noPartial)&&
+     noPartial(ambiguous)&&noPartial(fakeKeyPlan)&&/Schlüsselabbildung mehrdeutig/.test(fakeKeyPlan.grund)&&exact();
+   // Own edge IDs obey the same reservation and repeat-import contract.
+   const edgeLocalSt=JSON.parse(orig.zustand),edgeLocalPr=JSON.parse(orig.profil);
+   const edge={id:'V-E1',mission:'STD',von:'P-0003',nach:'P-0004',typ:'Kontakt',richtung:'gerichtet',bewertung:'unbewertet',quelle:'Eigene Angabe',t:opt.zeit};
+   edgeLocalSt.dossiers.eigeneKanten=[edge];edgeLocalSt.seq.kante=10;profilSpiegeln(edgeLocalSt,edgeLocalPr);
+   const edgeBasis={zustand:JSON.stringify(edgeLocalSt),profil:JSON.stringify(edgeLocalPr)};
+   const edgeSource={v:2,eigene:[],eigeneKanten:[{...edge,nach:'P-0005'},{...edge,id:'V-E3',von:'P-0004'}]};
+   const edgeRaw=JSON.stringify(edgeSource),edgeFirst=await planWithPair(edgeBasis,edgeRaw);
+   if(!edgeFirst.ok)throw Error(edgeFirst.grund);
+   const ep=JSON.parse(edgeFirst.nach.profil),es=JSON.parse(edgeFirst.nach.zustand);
+   const edgeAgain=await planWithPair(edgeFirst.nach,edgeRaw);
+   const edgeImport=JSON.stringify(ep.eigeneKanten[0])===JSON.stringify(edge)&&
+     ep.eigeneKanten.some(e=>e.id==='V-E11'&&e.importVon==='V-E1'&&e.nach==='P-0005')&&
+     ep.eigeneKanten.some(e=>e.id==='V-E12'&&e.importVon==='V-E3')&&ep.seq.kante===12&&es.seq.kante===12&&
+     edgeAgain.ok&&JSON.stringify(JSON.parse(edgeAgain.nach.profil).eigeneKanten)===JSON.stringify(ep.eigeneKanten)&&exact();
    const refusals=await Promise.all([
      prepare(orig,raw,{freigabe:()=>false}),prepare({...orig,zustand:'{}'}),
      prepare(orig,JSON.stringify({...source,bilder:{[key]:'bad'}})),
@@ -249,9 +278,9 @@ const {APP_STANDARD}=require('./_pfad');
    const writerRebuilt=post.ok&&exact();
    window.__s2cGuiSource=remoteText;
    window.__s2cGuiPositive=raw;
-   return {pairRemap,pairIdentity,retiredPin,danglingReserved,sourceIdentity,crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
+   return {dossierIdentity,edgeImport,pairRemap,pairIdentity,retiredPin,danglingReserved,sourceIdentity,crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
-  assert.deepEqual(result,{pairRemap:true,pairIdentity:true,retiredPin:true,danglingReserved:true,sourceIdentity:true,crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
+  assert.deepEqual(result,{dossierIdentity:true,edgeImport:true,pairRemap:true,pairIdentity:true,retiredPin:true,danglingReserved:true,sourceIdentity:true,crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
   // Actual GUI: existing confirmed v3 fixture, no loader bypass added.
   await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
   const snap=()=>p.evaluate(()=>bildSchreibPaar());
