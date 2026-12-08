@@ -63,16 +63,26 @@ jobs:
           FT_PARALLEL: '4'
           FT_SUITE: ${{ matrix.suite }}
         run: node tests/runall.js --"$FT_SUITE"
+      # Telemetry is optional; do not turn a successful regression into a
+      # failed gate or spend the artifact service's full retry budget here.
       - name: Upload timing report
-        if: always()
+        id: timings
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
         uses: actions/upload-artifact@v4
         with:
           name: ci-timings-${{ matrix.suite }}
           path: /tmp/ft-out/timings.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Warn if timing report is unavailable
+        if: ${{ !cancelled() && steps.timings.outcome == 'failure' }}
+        run: echo '::warning::Optional timing artifact could not be uploaded; test result is unchanged.'
       - name: Upload failure diagnostics
         if: failure()
+        continue-on-error: true
+        timeout-minutes: 3
         uses: actions/upload-artifact@v4
         with:
           name: ci-test-logs-${{ matrix.suite }}
