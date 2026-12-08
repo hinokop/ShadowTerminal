@@ -4095,6 +4095,45 @@ function k5ZoneAktion(action,opt){
     return {ok:true,status:ergebnis.status,id:e.objekt};
   }catch(ex){return {...k5Schreibfehler('Zonenänderung gespeichert, Sitzungsübernahme nicht bestätigt',true),gespeichert:true};}
 }
+// S2c-3a: detached reset plan, not reachable from UI or dispatch.
+// Retain the exact profile, all dossier records and the local receipt.
+// The caller supplies the captured outbox text and later owns the lease,
+// confirmation, pair transaction and publication. No separate store writes.
+function zustandResetPlanV3(vor,rohOutbox,zeit=nowIso()){
+  const fail=grund=>({ok:false,grund});
+  try{
+    if(!vor||typeof vor.zustand!=='string'||typeof vor.profil!=='string'||
+       !(rohOutbox===null||typeof rohOutbox==='string')||!Number.isFinite(Date.parse(zeit)))return fail('Resetauftrag ungültig');
+    const alt=JSON.parse(vor.zustand),r=PROFIL_BILD_CODEC.referenzen(vor.profil);
+    if(!r.ok||!bildSchreibValidieren(alt,r.profil)||!authOutboxPruefenV3(rohOutbox,alt))return fail('Reset-Ausgangsstand ungültig');
+    if(!Object.values(alt.seq).every(n=>Number.isSafeInteger(n)&&n>=0)||alt.seq.log>=Number.MAX_SAFE_INTEGER)return fail('Zählerstand ungültig');
+    const pr=r.profil;
+    // The initial-state constructor may reconcile legacy sighting IDs on
+    // its scratch profile. Never use that scratch profile as reset output.
+    const st=buildInitialState(Date.parse(zeit),JSON.parse(vor.profil));
+    st.dossiers.entitaeten=alt.dossiers.entitaeten;
+    st.dossiers.eigene=alt.dossiers.eigene;
+    st.dossiers.eigeneKanten=alt.dossiers.eigeneKanten;
+    if(Object.hasOwn(alt,'idv'))st.idv=alt.idv;
+    for(const [k,n] of Object.entries(alt.seq))st.seq[k]=Math.max(st.seq[k]||0,n);
+    if(Object.hasOwn(alt,'authNachweis'))st.authNachweis=alt.authNachweis;
+    // Document deadlines and identity remain profile-owned. Preserve
+    // existing state document records; reset must not renew old deadlines.
+    st.agent.dokumente=alt.agent.dokumente;
+    if(pr.identitaet&&legende(pr.identitaet))st.agent.legende=pr.identitaet;
+    else st.agent.legende=alt.agent.legende;
+    profiltexteSpiegeln(st,pr);
+    k5ProtokollEintrag(st,pr,{modul:'System',aktion:'Zustand zurückgesetzt',detail:'Ausgangszustand hergestellt; Profil und separate Dateibestände erhalten',t:zeit},'RESET');
+    if(!bildSchreibValidieren(st,pr)||!authOutboxPruefenV3(rohOutbox,st)||JSON.stringify(pr)!==vor.profil)return fail('Resetziel nicht bestätigt');
+    const spiegel=JSON.parse(vor.profil);
+    profilSpiegeln(st,spiegel);
+    if(JSON.stringify(spiegel)!==vor.profil)return fail('Profilspiegelung nicht identisch');
+    return {ok:true,status:'vorbereitet',nach:{zustand:JSON.stringify(st),profil:vor.profil},datensaetze:[],
+      umfang:{art:'zustand-reset',alteLogeintraege:alt.log.length,altbestandEntfaellt:Object.hasOwn(alt,'altbestand'),
+        profilErhalten:true,dateibestaendeErhalten:true,authNachweisErhalten:true}};
+  }catch(e){return fail('Reset konnte nicht verlustfrei vorbereitet werden');}
+}
+
 function k5Reset(){
   let vor,st,pr,r;
   try{

@@ -47,6 +47,22 @@ const {APP_STANDARD}=require('./_pfad');
    let committed;try{committed=await authNachfuehrenV3();}finally{Storage.prototype.setItem=rawSet;}
    const count=()=>STATE.log.filter(e=>e.detail==='Outbox Regression').length;
    const ackFailure=!fail&&committed.ok&&exact()&&STATE.authNachweis.nr===saved.box.seq&&authOutboxLesenV3().roh===saved.roh&&count()===1;
+   // Detached reset must preserve a pending or already receipted local
+   // queue without advancing its receipt or touching the live stores.
+   const resetZeit='2026-12-08T00:00:00Z',beforeReset=snapshot();
+   const pendingReset=zustandResetPlanV3(orig,saved.roh,resetZeit);
+   const ackReset=zustandResetPlanV3(beforeReset,saved.roh,resetZeit);
+   if(!pendingReset.ok||!ackReset.ok)throw Error('Resetplan: '+(pendingReset.grund||ackReset.grund));
+   const pendingTarget=JSON.parse(pendingReset.nach.zustand),ackTarget=JSON.parse(ackReset.nach.zustand);
+   const resetPlan=pendingReset.nach.profil===orig.profil&&ackReset.nach.profil===beforeReset.profil&&
+     pendingTarget.authNachweis===undefined&&JSON.stringify(ackTarget.authNachweis)===JSON.stringify(STATE.authNachweis)&&
+     authOutboxPruefenV3(saved.roh,pendingTarget).eintraege.length===1&&authOutboxPruefenV3(saved.roh,ackTarget).eintraege.length===1&&
+     ackTarget.log.length===1&&ackTarget.log[0].aktion==='Zustand zurückgesetzt'&&ackTarget.seq.log===STATE.seq.log+1&&
+     JSON.stringify(ackTarget.dossiers.entitaeten)===JSON.stringify(STATE.dossiers.entitaeten)&&
+     ackReset.datensaetze.length===0&&ackReset.umfang.dateibestaendeErhalten&&
+     !zustandResetPlanV3(beforeReset,null,resetZeit).ok&&
+     !zustandResetPlanV3(beforeReset,JSON.stringify({...saved.box,seq:0}),resetZeit).ok&&
+     exact()&&JSON.stringify(snapshot())===JSON.stringify(beforeReset)&&authOutboxLesenV3().roh===saved.roh;
    const again=await authNachfuehrenV3();
    const once=again.ok&&again.status==='unveraendert'&&count()===1&&exact()&&!authOutboxOffenV3()&&authOutboxLesenV3().box.seq===saved.box.seq;
    const badRaw=JSON.stringify({...authOutboxLesenV3().box,seq:0});
@@ -77,9 +93,9 @@ const {APP_STANDARD}=require('./_pfad');
    const second=await authNachfuehrenV3();
    const lateAck=written&&readFailed&&late.ok&&!second.ok&&exact()&&!authOutboxOffenV3()&&STATE.authNachweis.nr===prior+1&&STATE.log.filter(e=>e.detail==='Outbox Readback Regression').length===1;
    const denied=!(await dispatch({type:'V3_AUTH_NACHFUEHRUNG',modulDaten:{roh:saved.roh}})).ok;
-   return {durable,locked,recovered,rollback,ackFailure,once,corrupt,volatile,done,lateAck,denied,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
+   return {resetPlan,durable,locked,recovered,rollback,ackFailure,once,corrupt,volatile,done,lateAck,denied,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
   });
-  assert.deepEqual(result,{durable:true,locked:true,recovered:true,rollback:true,ackFailure:true,once:true,corrupt:true,volatile:true,done:true,lateAck:true,denied:true,bindings:true});
+  assert.deepEqual(result,{resetPlan:true,durable:true,locked:true,recovered:true,rollback:true,ackFailure:true,once:true,corrupt:true,volatile:true,done:true,lateAck:true,denied:true,bindings:true});
   assert.deepEqual(errors,[]);
   console.log('S2b-4c5c: durable auth outbox, volatile loss, quota rollback, idempotent ack and corruption refusal');
  }finally{await b.close();}
