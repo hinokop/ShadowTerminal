@@ -2439,6 +2439,14 @@ const ACTIONS = {
     delete st.dossiers.entitaeten[e.id];
     delete pr.bilder[e.id]; delete pr.galerie[e.id]; delete pr.koord[e.id];
     pr.recherche.faelle.forEach(function (f) { if (xDossiers(f).includes(e.id)) f.dossiers = xDossiers(f).filter(function (id) { return id !== e.id; }); });
+    if(pr.v===3){
+      // Independent map objects and research records survive dossier deletion.
+      // Only their active association is removed, after the dossier lock guard.
+      for(const px of pr.pins||[])if(px.dossier===e.id){delete px.dossier;delete px.sichtung;}
+      for(const z of pr.zonen||[])if(z.dossier===e.id)delete z.dossier;
+      for(const k of ['beobachtungen','aussagen'])for(const x of pr.recherche[k]||[])
+        if(Array.isArray(x.dossiers)&&x.dossiers.includes(e.id))x.dossiers=x.dossiers.filter(id=>id!==e.id);
+    }
     if (st.dossiers.auswahl === e.id) st.dossiers.auswahl = SCENARIO.standard.dossiers[0].id;
     return { modul: 'Dossier', objekt:e.id, aktion: 'Eigenes Dossier gelöscht', detail: e.id + ' ' + e.name + ' mit allen Verbindungen entfernt' };
   },
@@ -2531,7 +2539,11 @@ const ACTIONS = {
     if (Array.isArray(a.zwecke)) x.zwecke = PIN_ZWECKE.filter(function (z) { return a.zwecke.indexOf(z) >= 0; });
     if (a.umgebung && typeof a.umgebung === 'object') PIN_UMGEBUNG.forEach(function (u) { if (typeof a.umgebung[u[0]] === 'string') { const t = a.umgebung[u[0]].trim().slice(0, 300); if (t) x.umgebung[u[0]] = t; else delete x.umgebung[u[0]]; } });
     if (typeof a.notiz === 'string') x.notiz = a.notiz.slice(0, 1500);
-    if ('dossier' in a) { const de = a.dossier ? entitaet(a.dossier) : null; if (de) x.dossier = de.id; else delete x.dossier; }
+    if ('dossier' in a) {
+      const de = a.dossier ? entitaet(a.dossier) : null;
+      if(pr.v===3&&(x.dossier||null)!==(de?.id||null))sichtungsPinBezugLoesenV3(st,x);
+      if (de) x.dossier = de.id; else delete x.dossier;
+    }
     x.stand = zeit;
     return { modul: 'Karte', aktion: 'Pin geändert', leicht: true, objekt: x.id, objektName: x.name, detail: x.name };
   },
@@ -2576,6 +2588,7 @@ const ACTIONS = {
     const i = (pr.pins || []).findIndex(function (y) { return y.id === a.id; });
     if (i < 0||(pr.v===3&&pinGesperrt(pr.pins[i]))) return null;
     const x = pr.pins.splice(i, 1)[0];
+    if(pr.v===3)sichtungsPinBezugLoesenV3(st,x);
     if(pr===PROFIL)xPinsLoesen(new Set([x.id]));else pr.recherche.faelle.forEach(f=>{if(xPins(f).includes(x.id))f.pins=xPins(f).filter(id=>id!==x.id);});
     if (karte.auswahl === x.id) karte.auswahl = null;
     return { modul: 'Karte', aktion: 'Pin entfernt', objekt: x.id, objektName: x.name, detail: x.name };
@@ -3735,11 +3748,20 @@ const V3_KARTE_AKTIONEN=new Set(['AUSGANG_ANGELEGT','AUSGANG_GELOESCHT','AUSGANG
 const V3_RECHERCHE_AKTIONEN=new Set(['RECHERCHE_BELEG','RECHERCHE_UNTERLAGE_MARKIERT','RECHERCHE_UNTERLAGE_ENTFERNT']);
 const V3_MODUL_AKTIONEN=new Set(['V3_IDENTITAET_ANLAGE','V3_XMPP',...V3_RECHERCHE_AKTIONEN,'V3_ARBEITSPROFIL','V3_FALL_ANLEGEN','V3_FALL_BEARBEITEN','V3_FALL_BEZUG','V3_FALL_EINTRAG','V3_FALL_LOESCHEN','V3_FALL_ALTSCHRITT']);
 const V3_META_AKTIONEN=new Set([...V3_MODUL_AKTIONEN,'DOSSIER_GEOEFFNET','DOSSIER_STATUS','DOSSIER_KURZLAGE','DOSSIER_ORT','DOSSIER_SPERREN','DOSSIER_ENTSPERREN','V3_GEOMETRIE',...V3_KARTE_AKTIONEN,...V3_DOSSIER_EDIT,...K5_ZONEN_AKTIONEN,...V3_PIN_AKTIONEN,...V3_SICHTUNG_AKTIONEN,...V3_NOTIZ_AKTIONEN,...V3_KANTEN_AKTIONEN]);
+// Detach only the confirmed reciprocal link; never edit a different
+// dossier's sighting on the basis of an old, ambiguous pin reference.
+function sichtungsPinBezugLoesenV3(st,px){
+  if(!px?.sichtung)return;
+  const hits=(st.dossiers.entitaeten[px.dossier]?.sichtungen||[]).filter(si=>si.id===px.sichtung&&si.pin===px.id);
+  if(hits.length===1)delete hits[0].pin;
+  delete px.sichtung;
+}
 function metaAktionsplanV3(vor,a,zeit=nowIso()){
   try{
     const st=JSON.parse(vor.zustand),r=PROFIL_BILD_CODEC.referenzen(vor.profil);
     if(!r.ok||!bildSchreibValidieren(st,r.profil)||!V3_META_AKTIONEN.has(a.type))return {ok:false,grund:'Metadaten-Ausgangsstand ungültig'};
     const pr=r.profil,zone=K5_ZONEN_AKTIONEN.has(a.type),karte={auswahl:VIEW.karte.auswahl};
+    const querVor=PROFIL_ZUSTAND_VALIDIERUNG.querbezuege(st,pr,SCENARIO);
     if((zone||V3_PIN_AKTIONEN.has(a.type))&&Object.hasOwn(a,'dossier')&&a.dossier&&(!entitaet(a.dossier)||(pr.gesperrt||[]).includes(a.dossier)))return {ok:false,grund:'Dossierbindung nicht freigegeben'};
     if(a.type==='PIN_ANGELEGT'&&(!Array.isArray(a.ll)||a.ll.length!==2||!a.ll.every(Number.isFinite)||Math.abs(a.ll[0])>85||Math.abs(a.ll[1])>180))return {ok:false,grund:'Pinposition ungültig'};
     let x;
@@ -3772,7 +3794,7 @@ function metaAktionsplanV3(vor,a,zeit=nowIso()){
     for(const e of liste)k5ProtokollEintrag(st,pr,{...e,t:e.t||zeit},a.type==='V3_GEOMETRIE'?(a.auftrag.art==='anlegen'?'OZONE_ANGELEGT':'OZONE_GEAENDERT'):a.type);
     profilSpiegeln(st,pr);
     const nach={zustand:JSON.stringify(st),profil:JSON.stringify(pr)};
-    if(!bildSchreibValidieren(st,pr)||!PROFIL_BILD_CODEC.referenzen(nach.profil).ok)return {ok:false,grund:'Metadaten-Zielbestand ungültig'};
+    if(!bildSchreibValidieren(st,pr)||!PROFIL_BILD_CODEC.referenzen(nach.profil).ok||!PROFIL_ZUSTAND_VALIDIERUNG.querbezuegeNichtErweitert(querVor,st,pr,SCENARIO))return {ok:false,grund:'Metadaten-Zielbestand oder Querbezüge ungültig'};
     return {ok:true,status:'vorbereitet',nach,datensaetze:[],foto:null,karte,id:liste[0].objekt,leicht:liste.every(e=>e.leicht)};
   }catch(e){return {ok:false,grund:'Metadatenaktion konnte nicht vorbereitet werden: '+(e.message||'')};}
 }
@@ -3815,6 +3837,7 @@ function dossierAktionsplanV3(vor,a,zeit=nowIso()){
     const st=JSON.parse(vor.zustand),r=PROFIL_BILD_CODEC.referenzen(vor.profil);
     if(!r.ok||!bildSchreibValidieren(st,r.profil)||!V3_DOSSIER_AKTIONEN.has(a.type))return {ok:false,grund:'Dossier-Ausgangsstand ungültig'};
     const pr=r.profil,datensaetze=[],auftrag={...a};
+    const querVor=PROFIL_ZUSTAND_VALIDIERUNG.querbezuege(st,pr,SCENARIO);
     if(a.type==='DOSSIER_ANGELEGT'&&a.bild!=null){
       const x=PROFIL_BILD_CODEC.referenz(a.bild);
       if(!x.ok)return {ok:false,grund:'Lichtbild ungültig'};
@@ -3824,7 +3847,7 @@ function dossierAktionsplanV3(vor,a,zeit=nowIso()){
     if(!e)return {ok:false,grund:'Dossieraktion nicht zulässig'};
     e.t=zeit;k5ProtokollEintrag(st,pr,e,a.type);profilSpiegeln(st,pr);
     const nach={zustand:JSON.stringify(st),profil:JSON.stringify(pr)};
-    if(!bildSchreibValidieren(st,pr)||!PROFIL_BILD_CODEC.referenzen(nach.profil).ok)return {ok:false,grund:'Dossier-Zielbestand ungültig'};
+    if(!bildSchreibValidieren(st,pr)||!PROFIL_BILD_CODEC.referenzen(nach.profil).ok||!PROFIL_ZUSTAND_VALIDIERUNG.querbezuegeNichtErweitert(querVor,st,pr,SCENARIO))return {ok:false,grund:'Dossier-Zielbestand oder Querbezüge ungültig'};
     return {ok:true,status:'vorbereitet',nach,datensaetze,ereignis:e,id:e.objekt,foto:null};
   }catch(e){return {ok:false,grund:'Dossieraktion konnte nicht vorbereitet werden: '+(e.message||'')};}
 }
@@ -3984,6 +4007,12 @@ async function bildAktionV3(action,nochAktuell=()=>true){
           const alt=new Map(PROFIL.pins.map(x=>[x.id,x]));PROFIL.pins=pr.pins.map(x=>{const y=alt.get(x.id);if(!y)return x;for(const k of Object.keys(y))if(!Object.hasOwn(x,k))delete y[k];Object.assign(y,x);return y;});
           if(pin){if(Object.hasOwn(pr.seq,'pin'))PROFIL.seq.pin=pr.seq.pin;for(const f of PROFIL.recherche.faelle){const n=pr.recherche.faelle.find(x=>x.id===f.id);if(n&&JSON.stringify(f.pins)!==JSON.stringify(n.pins))f.pins=n.pins;}}
         }
+        if(pin){
+          for(const [id,n] of Object.entries(st.dossiers.entitaeten)){
+            const d=STATE.dossiers.entitaeten[id];
+            if(JSON.stringify(d.sichtungen)!==JSON.stringify(n.sichtungen))d.sichtungen=n.sichtungen;
+          }
+        }
         if(sichtung||notiz){STATE.dossiers.entitaeten[a.id]=st.dossiers.entitaeten[a.id];if(sichtung&&Object.hasOwn(st.seq,'sichtung'))STATE.seq.sichtung=st.seq.sichtung;if(notiz)STATE.seq.notiz=st.seq.notiz;}
         if(kante){STATE.dossiers.eigeneKanten=st.dossiers.eigeneKanten;STATE.seq.kante=st.seq.kante;PROFIL.ausgeblendeteKanten=pr.ausgeblendeteKanten;}
         if(modulAktion){
@@ -4031,10 +4060,20 @@ async function bildAktionV3(action,nochAktuell=()=>true){
         STATE.dossiers.entitaeten=st.dossiers.entitaeten;STATE.dossiers.auswahl=st.dossiers.auswahl;
         STATE.seq.eigen=st.seq.eigen;
         PROFIL.koord=pr.koord;PROFIL.seq=pr.seq;
-        // Only case dossier bindings change; preserve unrelated aliases.
-        for(const f of PROFIL.recherche.faelle){
-          const n=pr.recherche.faelle.find(x=>x.id===f.id);
+        // Publish all explicitly detached links, preserving existing objects
+        // used by map and research views. Primary readback remains exact.
+        for(const k of ['faelle','beobachtungen','aussagen'])for(const f of PROFIL.recherche[k]||[]){
+          const n=pr.recherche[k].find(x=>x.id===f.id);
           if(n&&JSON.stringify(f.dossiers)!==JSON.stringify(n.dossiers))f.dossiers=n.dossiers;
+        }
+        if(a.type==='DOSSIER_GELOESCHT'){
+          for(const k of ['pins','zonen'])for(const x of PROFIL[k]){
+            const n=pr[k].find(y=>y.id===x.id);
+            if(n&&JSON.stringify(x)!==JSON.stringify(n)){
+              for(const feld of Object.keys(x))if(!Object.hasOwn(n,feld))delete x[feld];
+              Object.assign(x,n);
+            }
+          }
         }
       }
       STATE.seq.log=st.seq.log;STATE.log=st.log;profilSpiegeln(STATE,PROFIL);
@@ -4052,7 +4091,7 @@ async function bildAktionV3(action,nochAktuell=()=>true){
     if(!zustand||a.type==='NAVIGATION'||a.type==='LEGENDE_GEWECHSELT'||a.type==='ARBEITSSTAND_WIEDERHERGESTELLT')bildUiWiderrufen();
     if(a.type==='ARBEITSSTAND_WIEDERHERGESTELLT'&&freigabe())asPublizierenV3(plan.stand);
     if(zone||pin)VIEW.karte.auswahl=plan.karte.auswahl;
-    if((a.type==='V3_FALL_LOESCHEN'||a.type==='RECHERCHE_UNTERLAGE_ENTFERNT')&&typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
+    if((a.type==='V3_FALL_LOESCHEN'||a.type==='RECHERCHE_UNTERLAGE_ENTFERNT'||a.type==='DOSSIER_GELOESCHT'||a.type==='PIN_ENTFERNT'||a.type==='PIN_GEAENDERT')&&typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
     if(bereinigen){
       if(typeof karteEntwurfVorDatenwechsel==='function')karteEntwurfVorDatenwechsel();
       if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();

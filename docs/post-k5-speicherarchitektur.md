@@ -831,3 +831,29 @@ Entscheidung: Galerie-Reserve und verbleibende Referenz-/Kompatibilitätsgrenzen
 Quellursache: Die abgetrennte Galerieaktion setzt den neuen `seq['galerie:<ID>']`-Wert im bestätigten Zielprofil. `bildAktionV3` publiziert für Bildaktionen bisher nur `bilder` und `galerie`; die alte Live-seq bleibt zurück. Der exakte Paarvergleich verweigert korrekt die Sitzungsübernahme. Dossierlöschung und vollständige Datenwechsel publizieren bereits seq bzw. das gesamte Profil.
 
 Korrektur: Für die beiden Galerieaktionen wird der bestätigte seq-Container zusammen mit Galerie/Bildern übernommen, vor dem unveränderten exakten Readback. Keine Änderung der Transaktionsmechanik, Sicherheitsgrenze oder Altformatpfade. Bestehende Browserregression prüft die explizite Live-/Rohreserve nach erster Anlage sowie einen Quota-Fehler bei Anlage einer weiteren Aufnahme mit unveränderter Reserve und anschließender erfolgreicher Wiederholung (G-003). Syntax und extrahierter isolierter Publikationspfad geprüft; keine vollständige lokale Browserausführung. 196 Skripte unverändert. Kein Eingriff in B1-Fassung 2, kein produktiver Starter, keine Migration, physische Löschung oder Merge. Bei Grün S2c-3e3c2.
+
+
+## 54. S2c-3e3c2a – aktive Querbezüge und transaktionale Bindungslösung
+
+[CI 48169424358](https://github.com/hinokop/ShadowTerminal/actions/runs/48169424358) auf `0190835`: 196/196 (78+118), alle vier Gates erfolgreich; tatsächliche Joblogs einschließlich der drei vormals roten Live-Regressionen geprüft. Galeriereserve bestätigt. Wiederaufnahme und Bündelungsauftrag: [PR-Kommentar 7532458865](https://github.com/hinokop/ShadowTerminal/pull/146#issuecomment-7532458865).
+
+### 54.1 Feldmatrix und Semantik
+
+| Bezug | Behandlung |
+|---|---|
+| Fall.dossiers / Fall.pins, Beobachtung.dossiers, Zone.dossier / Zone.unterlagen, Pin.dossier, eigene Kantenendpunkte | Auflösbare aktive Verweise. Gesperrte vorhandene Ziele gelten als vorhanden, nicht als defekt. Vorhandene historische Verwaisungen erfassen, keine automatische Reparatur. |
+| Pin.sichtung + Sichtung.pin | Nur eindeutige Gegenseitigkeit mit identischem Dossier gilt als aufgelöste aktive Verbindung. Einseitige/mehrdeutige Altbestände bleiben zunächst unverändert. |
+| Sichtung.zone | Historischer Ortskontext, kann nach Zonenentfernung fortbestehen; keine pauschale Pflichtbindung. Sichtung.ort und Inhalt bleiben erhalten. |
+| Altaussage.dossiers | Historischer Bezugsbestand, nicht als zwingender Startverweis gewertet; ausdrückliche Dossierlöschung löst die strukturierte Zuordnung analog zu Profil-leeren. Text und Aussage/Beobachtungsgraph erhalten. |
+| Arbeitsstand, Protokolle, Exportprovenienz, Freitext, Altbestand, Reserven | Historische oder optional auflösbare Verweise, nicht zwingend aktiv. Arbeitsstand überspringt absichtlich fehlende/gesperrte Ziele; keine Änderung dieser Semantik. |
+
+Gemeinsamer schreibfreier Prüfer `querbezuege(st,p,S)` arbeitet auf abgetrennten Zustands-/Profilpaaren, zählt identifizierbare unaufgelöste aktive Kanten. Kein Zugriff auf Live-Objekte, kein Write. Meta- und Dossieraktionspläne dürfen gegenüber ihrem Ausgangsstand keine zusätzlichen solchen Fehler erzeugen. Bewusst relative statt absolute Admission in dieser Etappe: ältere verwaiste Bezüge bleiben bis zum kontrollierten Kompatibilitäts-/Reparaturvertrag lesbar und können durch explizite Bindungslösung reduziert werden. Nicht als vollständige referentielle Datenbankintegrität ausgeben. Vorstart erfasst beide Journalseiten und journalfreies Paar; feste Preauth-Warnung ohne IDs/Zahlen bei verbleibenden Querbezügen, produktiver Loader bleibt gesperrt. Kein Blockieren einer ansonsten zulässigen Undo-Rücknahme allein wegen zuvor tolerierter Altbezüge.
+
+### 54.2 Gebündelte Korrekturen
+
+- Dossierlöschung (nur v3): vorhandene Sperrprüfung unverändert; zusätzlich aktive Dossierbindung von Pins/Zonen einschließlich zugehöriger Pin-Sichtungskennung lösen, Dossierzuordnung von Beobachtungen und Altaussagen entfernen. Kartenobjekte, Fälle, Beobachtungen, Quellen, Fassungen und Dateipayloads bleiben erhalten; Zonen-Unterlagenbindung bleibt. Historische Protokolle, Freitext und gespeicherter Arbeitsstand bleiben unangetastet. Entscheidung: explizite Dossierlöschung impliziert Entfernung ihrer aktiven Bindungen, keine Kaskadenlöschung unabhängiger Objekte.
+- Pin-Entfernung und expliziter Dossierwechsel (nur v3): gegenseitig bestätigte Pin-/Sichtungspaarung lösen; Sichtung selbst, UID, Zeit, Ort, Text unverändert. Unklare Alt-Paarung nicht als Autorisierung zur Veränderung eines anderen Dossiers verwenden. Alte nicht auflösbare Fremdbezüge werden nicht automatisch repariert.
+- Vollständige Live-Publikation der geänderten Listen und Sichtungsbindungen nach bestätigtem Commit; vorhandene Map-/Rechercheobjekt-Aliase erhalten, exakter Paar-Readback und Quota-/Widerrufsgrenzen unverändert. Archivverbraucher bei Dossierlöschung und Pin-Entfernung/-Änderung widerrufen. Kein Legacy-Reducer-Verhaltenswechsel.
+- Bestehende Browserregressionen erweitert um echte Dossierlöschung mit Fall, gepaartem Pin, Zone und Dateibeleg; erhaltene Aliasidentität, physische Datei, Zone-Beobachtungsbezug, Rollback; Pinwechsel und Pinlöschung mit erhaltenen Sichtungen; vorhandener unauflösbarer Fall-Pin bei fehlenden Arbeitsstandzielen und geschützter Vorstartwarnung ohne ID. Keine neue Testgruppe. Syntax und isolierter Querbezugs-/Differenzvertrag geprüft; kein vollständiger lokaler Browserlauf.
+
+Offen vor Produktivfreigabe (S2c-3e3c2b): vollständige Import-/Datenwechsel-Querbezugsdifferenz inklusive Remap und bewusst akzeptierten historischen Verweisen, Rücknahme-/Reparaturentscheidung für bereits verwaiste aktive Kanten, explizite Behandlung verbleibender Kennungs-/Formatgrenzen. Kein produktiver Starter, keine Migration, physische Löschung oder Merge. B1-Fassung 2 unverändert, nach S4 vor K6.

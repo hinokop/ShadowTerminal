@@ -106,12 +106,13 @@
    const zustandGueltig=z=>V.gueltig(z,scenario);
    const p=P.journalVorbereiten(s,k.zustand,{v3:true,zustandGueltig});
    if(!p.ok||p.status!=='vorbereitet'||p.j.v!==3)return fail('v3-Transaktionsjournal ungültig','JOURNAL_INVALID');
-   const profile=[];
+   const profile=[],querbezuege=[];
    for(const paar of [p.j.vor,p.j.nach]){
     const pr=C.referenzen(paar.profil);
     if(!pr.ok||!strukturOk(pr.profil))return fail('Journalprofil ungültig','PROFILE_INVALID');
     if(!V.v3BezuegeGueltig(pr.profil)||!C.galerieReserven(pr.profil))return fail('Journalbezugsbestand ungültig','REFERENCE_INVALID');
     profile.push(pr.profil);
+    querbezuege.push(V.querbezuege(JSON.parse(paar.zustand),pr.profil,scenario).length);
    }
    const auth=authSnapshot(s);
    if(!V.authJournalGueltig(auth.outbox,JSON.parse(p.j.vor.zustand),JSON.parse(p.j.nach.zustand)))return fail('Zugangs-Zwischenspeicher widerspricht Journal','AUTH_OUTBOX');
@@ -134,7 +135,7 @@
    if(!ergebnis.ok)return fail('v3-Rücknahme nicht bestätigt','ROLLBACK_UNCONFIRMED');
    if(!gate()||!authGleich(s,auth)||s.getItem(k.k5)!==null||s.getItem(k.zustand)!==p.j.vor.zustand||s.getItem(k.profil)!==p.j.vor.profil)
     return fail('v3-Rücknahme nicht bestätigt','ROLLBACK_UNCONFIRMED');
-   return {ok:true,status:'zurueckgenommen',dateien};
+   return {ok:true,status:'zurueckgenommen',dateien,querbezuege:{vor:querbezuege[0],nach:querbezuege[1]}};
   }catch(e){return fail('v3-Transaktionsjournal konnte nicht sicher zurückgenommen werden','ROLLBACK_UNCONFIRMED');}
   finally{if(db)db.close();}
  }
@@ -164,7 +165,7 @@
    const dateien=await dateibestandPruefen(idb,[p.profil],aktuell);
    if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
    if(!dateien)return fail('Dateibestand nicht bestätigt','FILE_UNCONFIRMED');
-   return {ok:true,status:'v3-geprueft',profil:p.profil,bindungen:p.bindungen,referenzen:x.anzahl,dateien};
+   return {ok:true,status:'v3-geprueft',profil:p.profil,bindungen:p.bindungen,referenzen:x.anzahl,dateien,querbezuege:V.querbezuege(st,p.profil,scenario).length};
   }catch(e){return fail('Referenzprofil nicht vollständig prüfbar','START_UNCONFIRMED');}
   finally{if(db)db.close();}
  }

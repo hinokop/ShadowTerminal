@@ -113,7 +113,8 @@
             scenario:typeof SCENARIO==='object'?SCENARIO:null,freigabe:()=>modus==='exklusiv'
           });
           // Do not publish even a verified profile to old consumers.
-          const hinweis=r.ok&&r.dateien&&(r.dateien.ohneHash||r.dateien.fehlend)?' Historische Dateien ohne Prüfsumme oder nicht mitgelieferte Belegdateien sind vom vollständigen Inhaltsnachweis ausgenommen.':'';
+          const hinweis=(r.ok&&r.dateien&&(r.dateien.ohneHash||r.dateien.fehlend)?' Historische Dateien ohne Prüfsumme oder nicht mitgelieferte Belegdateien sind vom vollständigen Inhaltsnachweis ausgenommen.':'')+
+            (r.ok&&r.querbezuege?' Einzelne vorhandene modulübergreifende Bezüge sind nicht auflösbar; der Bestand wurde nicht verändert.':'');
           sperre('Bildmigration oder Profilformat 3 erkannt. '+(wiederhergestellt?'Vorheriger Primärstand wiederhergestellt. ':'')+(r.ok?'Referenzbestand geprüft; v3-Anwendung noch nicht freigegeben.'+hinweis:'Referenzbestand nicht bestätigt. '+startDiagnose(r)+' Profilordner sichern; keine Daten löschen.'));
           return;
         }

@@ -37,6 +37,19 @@ const {APP_STANDARD}=require('./_pfad');
    const unpaired=!pin.sichtung;
    await call({type:'PIN_ENTFERNT',id:p.id});
    const removed=!PROFIL.pins.some(x=>x.id===p.id);
+   const p2=await call({type:'PIN_ANGELEGT',ll:[52,13],dossier:id});
+   await call({type:'SICHTUNG_HINZU',id,ort:'52.00000, 13.00000',pin:p2.id,guete:'plausibel'});
+   const sid=STATE.dossiers.entitaeten[id].sichtungen.at(-1).id;
+   const otherPin=PROFIL.pins.find(x=>x.id===p2.id);
+   await call({type:'PIN_GEAENDERT',id:p2.id,dossier:other});
+   const rebind=otherPin.dossier===other&&!otherPin.sichtung&&!STATE.dossiers.entitaeten[id].sichtungen.find(x=>x.id===sid).pin;
+   const p3=await call({type:'PIN_ANGELEGT',ll:[52,13],dossier:id});
+   await call({type:'SICHTUNG_HINZU',id,ort:'52.00000, 13.00000',pin:p3.id,guete:'plausibel'});
+   const sid3=STATE.dossiers.entitaeten[id].sichtungen.at(-1).id;
+   await call({type:'PIN_ENTFERNT',id:p3.id});
+   const pinDetach=!STATE.dossiers.entitaeten[id].sichtungen.find(x=>x.id===sid3).pin&&
+     STATE.dossiers.entitaeten[id].sichtungen.find(x=>x.id===sid3).ort==='52.00000, 13.00000'&&
+     PROFIL_ZUSTAND_VALIDIERUNG.querbezuege(STATE,PROFIL,SCENARIO).length===0;
    await call({type:'VERBINDUNG_ANGELEGT',von:id,nach:other,typ:SCENARIO.verbindungstypen[0],bewertung:'A1'});
    const v=STATE.dossiers.eigeneKanten.at(-1);
    await call({type:'VERBINDUNG_GELOESCHT',id:v.id,dossier:id});
@@ -52,9 +65,9 @@ const {APP_STANDARD}=require('./_pfad');
    const deleted=gone.ok&&exact()&&!STATE.dossiers.entitaeten[id].notizen.some(x=>x.id===n.id);
    await call({type:'DOSSIER_SPERREN',id});
    const denied=!(await dispatch({type:'DOSSIER_NOTIZ',id,text:'Denied'})).ok;
-   return {paired,unpaired,removed,edge,note,rollback,deleted,denied,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
+   return {paired,unpaired,removed,rebind,pinDetach,edge,note,rollback,deleted,denied,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
   });
-  assert.deepEqual(result,{paired:true,unpaired:true,removed:true,edge:true,note:true,rollback:true,deleted:true,denied:true,bindings:true});
+  assert.deepEqual(result,{paired:true,unpaired:true,removed:true,rebind:true,pinDetach:true,edge:true,note:true,rollback:true,deleted:true,denied:true,bindings:true});
   assert.deepEqual(errors,[]);
   console.log('S2b-4b2: pin/sighting pair, edges, notes, rollback and protected targets');
  }finally{await b.close();}

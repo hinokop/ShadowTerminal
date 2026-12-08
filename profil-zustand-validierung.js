@@ -171,5 +171,55 @@ function pinsGueltig(p){
   try{return obj(p)&&pinsGueltig(p)&&(!own(p,'recherche')||rechercheGraphGueltig(p.recherche));}
   catch(e){return false;}
  }
- return Object.freeze({gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,rechercheGraphGueltig,pinsGueltig,v3BezuegeGueltig,DATEI_MAX,MODULE_IDS,STATUS});
+ // Active cross-module relationships. Historical prose, export records,
+ // sighting.zone (context), old statements and saved views are not
+ // mandatory live targets. Report unresolved legacy edges without repair.
+ function querbezuege(st,p,S){
+  const fehler=new Set(),add=(art,id,ziel)=>fehler.add(JSON.stringify([art,id,typeof ziel==='string'?ziel:null]));
+  const list=x=>Array.isArray(x)?x:[];
+  const d=st.dossiers,R=p.recherche||{};
+  const dos=new Set(S.entitaeten.concat(S.standard.dossiers,d.eigene).map(x=>x.id));
+  const pins=new Map(list(p.pins).map(x=>[x?.id,x]));
+  const beob=new Set(list(R.beobachtungen).map(x=>x?.id));
+  const pruefeListe=(x,k,ziele,art)=>{
+   if(x[k]===undefined)return;
+   if(!Array.isArray(x[k])){add(art,x.id,null);return;}
+   for(const id of x[k])if(typeof id!=='string'||!ziele.has(id))add(art,x.id,id);
+  };
+  for(const f of list(R.faelle)){
+   pruefeListe(f,'dossiers',dos,'fall-dossier');
+   pruefeListe(f,'pins',pins,'fall-pin');
+  }
+  for(const b of list(R.beobachtungen))pruefeListe(b,'dossiers',dos,'beobachtung-dossier');
+  for(const z of list(p.zonen)){
+   if(z.dossier&&!dos.has(z.dossier))add('zone-dossier',z.id,z.dossier);
+   pruefeListe(z,'unterlagen',beob,'zone-unterlage');
+  }
+  for(const x of pins.values()){
+   if(!x)continue;
+   if(x.dossier&&!dos.has(x.dossier))add('pin-dossier',x.id,x.dossier);
+   if(x.sichtung){
+    const hits=list(d.entitaeten[x.dossier]?.sichtungen).filter(si=>si.id===x.sichtung&&si.pin===x.id);
+    if(!dos.has(x.dossier)||hits.length!==1)add('pin-sichtung',x.id,x.sichtung);
+   }
+  }
+  for(const [id,record] of Object.entries(d.entitaeten)){
+   for(const si of list(record?.sichtungen)){
+    if(!si.pin)continue;
+    const px=pins.get(si.pin);
+    if(!dos.has(id)||!px||px.dossier!==id||px.sichtung!==si.id)
+     add('sichtung-pin',JSON.stringify([id,si.id,si.uid||null]),si.pin);
+   }
+  }
+  for(const e of list(d.eigeneKanten)){
+   if(!dos.has(e.von))add('kante-von',e.id,e.von);
+   if(!dos.has(e.nach))add('kante-nach',e.id,e.nach);
+  }
+  return [...fehler].sort();
+ }
+ function querbezuegeNichtErweitert(vor,st,p,S){
+  const alt=new Set(vor);
+  return querbezuege(st,p,S).every(x=>alt.has(x));
+ }
+ return Object.freeze({gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,rechercheGraphGueltig,pinsGueltig,v3BezuegeGueltig,querbezuege,querbezuegeNichtErweitert,DATEI_MAX,MODULE_IDS,STATUS});
 });

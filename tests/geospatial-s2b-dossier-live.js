@@ -32,6 +32,19 @@ const {APP_STANDARD}=require('./_pfad');
    const id=x.id,created=exact()&&entitaet(id).name===action.name&&STATE.dossiers.entitaeten[id].reg.startsWith('REG-')&&
      PROFIL.bilder[id].id===C.referenz(b).ref.id&&PROFIL.koord[id][0]===52.5&&STATE.seq.log===seq+1&&STATE.dossiers.auswahl===id;
    const photo=await dispatch({type:'DOSSIER_FOTO_HINZU',id,bild:d,text:'Test'});if(!photo.ok)throw Error(photo.grund);
+   const call=async a=>{const r=await dispatch(a);if(!r?.ok||!exact())throw Error(r?.grund||a.type);return r;};
+   const f=await call({type:'V3_FALL_ANLEGEN',modulDaten:{titel:'Dossierbezug',dossier:id}});
+   const pin=await call({type:'PIN_ANGELEGT',ll:[52,13],name:'Verknüpft',dossier:id,xFall:f.id});
+   await call({type:'SICHTUNG_HINZU',id,ort:'52.00000, 13.00000',pin:pin.id,guete:'plausibel'});
+   const zone=await call({type:'OZONE_ANGELEGT',ll:[52,13],name:'Dossierzone'});
+   await call({type:'OZONE_GEAENDERT',id:zone.id,dossier:id});
+   const file=new File(['Beleg erhalten'],'quer.txt',{type:'text/plain'});
+   const obs=await call({type:'RECHERCHE_BELEG',dossier:id,fall:f.id,art:'Datei',dateiBlob:file});
+   await call({type:'OZONE_UNTERLAGE',id:zone.id,unterlage:obs.id,op:'verknuepfen'});
+   const fRef=xFall(f.id),pRef=PROFIL.pins.find(x=>x.id===pin.id),zRef=PROFIL.zonen.find(x=>x.id===zone.id),oRef=rchZuBeobachtung(obs.id).b;
+   const fileKey=rchZuBeobachtung(obs.id).f.anhang;
+   const V=PROFIL_ZUSTAND_VALIDIERUNG;
+   if(V.querbezuege(STATE,PROFIL,SCENARIO).length)throw Error('Fixture cross-reference');
    const invalid=await dispatch({...action,bild:'bad'});
    const previous=snapshot(),rawSet=Storage.prototype.setItem;let fault=true;
    Storage.prototype.setItem=function(k,v){if(fault&&k===PROFIL_KEY){fault=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
@@ -39,14 +52,17 @@ const {APP_STANDARD}=require('./_pfad');
    const rolledBack=!quota.ok&&exact()&&JSON.stringify(snapshot())===JSON.stringify(previous);
    const gone=await dispatch({type:'DOSSIER_GELOESCHT',id});if(!gone.ok)throw Error(gone.grund);
    const removed=exact()&&!entitaet(id)&&!Object.hasOwn(PROFIL.bilder,id)&&!Object.hasOwn(PROFIL.galerie,id)&&!Object.hasOwn(PROFIL.koord,id)&&STATE.dossiers.auswahl!==id&&PROFIL.seq['galerie:'+id]===1;
+   const detached=fRef===xFall(f.id)&&pRef===PROFIL.pins.find(x=>x.id===pin.id)&&zRef===PROFIL.zonen.find(x=>x.id===zone.id)&&oRef===rchZuBeobachtung(obs.id).b&&
+     !fRef.dossiers.includes(id)&&fRef.pins.includes(pin.id)&&!pRef.dossier&&!pRef.sichtung&&!zRef.dossier&&
+     zRef.unterlagen.includes(obs.id)&&!oRef.dossiers.includes(id)&&(await (await RIDB.get(fileKey)).text())==='Beleg erhalten'&&V.querbezuege(STATE,PROFIL,SCENARIO).length===0&&exact();
    const db2=await I.oeffnen(indexedDB);
    const retained=(await I.bildLesen(db2,C.referenz(b).ref)).roh===b&&(await I.bildLesen(db2,C.referenz(d).ref)).roh===d;db2.close();
    const again=await dispatch({...action,name:'S2b Dossier neu',bild:null});if(!again.ok)throw Error(again.grund);
    const newId=again.id!==id&&Number(again.id.slice(2))>Number(id.slice(2))&&exact()&&!Object.hasOwn(PROFIL.bilder,again.id);
    const standard=await dispatch({type:'DOSSIER_GELOESCHT',id:'P-0003'});
-   return {before,created,invalid:!invalid.ok,rolledBack,removed,retained,newId,standard:!standard.ok,compact:!snapshot().profil.includes('data:image/jpeg;base64,')};
+   return {before,created,invalid:!invalid.ok,rolledBack,removed,detached,retained,newId,standard:!standard.ok,compact:!snapshot().profil.includes('data:image/jpeg;base64,')};
   });
-  assert.deepEqual(result,{before:true,created:true,invalid:true,rolledBack:true,removed:true,retained:true,newId:true,standard:true,compact:true});
+  assert.deepEqual(result,{before:true,created:true,invalid:true,rolledBack:true,removed:true,detached:true,retained:true,newId:true,standard:true,compact:true});
   assert.deepEqual(errors,[]);
   console.log('S2b-3d: detached dossier create/delete, image staging, rollback, binding retention and non-reused dossier ID');
  }finally{await b.close();}

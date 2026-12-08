@@ -232,6 +232,24 @@ const {APP_STANDARD}=require('./_pfad');
   await p.evaluate(({k,pk,pair})=>{localStorage.setItem(k,pair.zustand);localStorage.setItem(pk,pair.profil);},{k,pk,pair:graph.nach});
   await restart('Referenzbestand geprüft',graph.nach);
   assert.equal(await readQueue(),auth.roh);
+  const oldCross=await p.evaluate(({k,pk,pair})=>{
+   const V=PROFIL_ZUSTAND_VALIDIERUNG,st=JSON.parse(pair.zustand),pr=JSON.parse(pair.profil);
+   pr.recherche.faelle[0].pins=['PIN-999999'];
+   pr.arbeitsstand={dossier:'P-8888',fall:'F-999999',karte:{auswahl:'PIN-888888'}};
+   const vor=V.querbezuege(st,pr,SCENARIO);
+   const stable=V.querbezuegeNichtErweitert(vor,st,pr,SCENARIO);
+   const changed=JSON.parse(JSON.stringify(pr));changed.recherche.faelle[0].pins.push('PIN-999998');
+   const pure=vor.length===1&&stable&&!V.querbezuegeNichtErweitert(vor,st,changed,SCENARIO);
+   const profil=JSON.stringify(pr);localStorage.setItem(pk,profil);
+   return {pair:{zustand:pair.zustand,profil},pure};
+  },{k,pk,pair:graph.nach});
+  assert.equal(oldCross.pure,true);
+  await restart('modulübergreifende Bezüge sind nicht auflösbar',oldCross.pair);
+  const crossStats=await p.evaluate(async()=>{
+   const r=await PROFIL_BILD_START.v3Laden(localStorage,indexedDB,{scenario:SCENARIO,freigabe:()=>true});return {ok:r.ok,querbezuege:r.querbezuege};
+  });
+  assert.deepEqual(crossStats,{ok:true,querbezuege:1});
+  assert.ok(!(await read()).reason.includes('PIN-999999'));
   assert.deepEqual(errors,[]);
   console.log('S2a-4: real v3 journal recovery, four interruption states, old-only payload, conflicting marker and revoked gate');
  }finally{await b.close();}
