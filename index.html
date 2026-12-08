@@ -5854,25 +5854,7 @@ function authSpeichern(o) {
 const AUTH_V3_OUTBOX_KEY=STORAGE_KEY+'.auth-ausstehend';
 let AUTH_V3_AKTIV=false;
 function authOutboxPruefenV3(roh,st){
-  try{
-    const n=st?.authNachweis;
-    if(n!==undefined&&(!n||!/^[a-f0-9]{32}$/.test(n.strom||'')||!Number.isSafeInteger(n.nr)||n.nr<1))return null;
-    if(roh===null)return n===undefined?{v:1,strom:null,seq:0,eintraege:[]}:null;
-    const q=JSON.parse(roh),l=q?.eintraege;
-    if(q?.v!==1||!/^[a-f0-9]{32}$/.test(q.strom||'')||!Number.isSafeInteger(q.seq)||q.seq<0||
-       !Array.isArray(l)||l.length>1024||l.length>q.seq||(n&&n.strom!==q.strom))return null;
-    const nr=n?.nr||0;
-    if(nr>q.seq||q.seq-l.length>nr)return null;
-    const ids=new Set();
-    for(let i=0;i<l.length;i++){
-      const e=l[i];
-      if(!e||e.nr!==q.seq-l.length+i+1||!/^[a-f0-9]{32}$/.test(e.uid||'')||ids.has(e.uid)||
-        e.modul!=='System'||typeof e.aktion!=='string'||e.aktion.length>120||typeof e.detail!=='string'||e.detail.length>1000||
-        typeof e.t!=='string'||!Number.isFinite(Date.parse(e.t)))return null;
-      ids.add(e.uid);
-    }
-    return q;
-  }catch(e){return null;}
+  return PROFIL_ZUSTAND_VALIDIERUNG.authOutboxPruefen(roh,st);
 }
 function authOutboxLeaseV3(){
   // Does not grant access to the primary pair or to images.

@@ -29,5 +29,33 @@
   } catch (e) { return false; }
 }
 
- return Object.freeze({gueltig,MODULE_IDS,STATUS});
+function authOutboxPruefen(roh,st){
+  try{
+    const n=st?.authNachweis;
+    if(n!==undefined&&(!n||!/^[a-f0-9]{32}$/.test(n.strom||'')||!Number.isSafeInteger(n.nr)||n.nr<1))return null;
+    if(roh===null)return n===undefined?{v:1,strom:null,seq:0,eintraege:[]}:null;
+    const q=JSON.parse(roh),l=q?.eintraege;
+    if(q?.v!==1||!/^[a-f0-9]{32}$/.test(q.strom||'')||!Number.isSafeInteger(q.seq)||q.seq<0||
+       !Array.isArray(l)||l.length>1024||l.length>q.seq||(n&&n.strom!==q.strom))return null;
+    const nr=n?.nr||0;
+    if(nr>q.seq||q.seq-l.length>nr)return null;
+    const ids=new Set();
+    for(let i=0;i<l.length;i++){
+      const e=l[i];
+      if(!e||e.nr!==q.seq-l.length+i+1||!/^[a-f0-9]{32}$/.test(e.uid||'')||ids.has(e.uid)||
+        e.modul!=='System'||typeof e.aktion!=='string'||e.aktion.length>120||typeof e.detail!=='string'||e.detail.length>1000||
+        typeof e.t!=='string'||!Number.isFinite(Date.parse(e.t)))return null;
+      ids.add(e.uid);
+    }
+    return q;
+  }catch(e){return null;}
+}
+ // A pending undo journal may contain a newer receipt, but must never
+ // roll the local receipt stream backward as a committed target.
+ function authJournalGueltig(roh,vor,nach){
+  if(!authOutboxPruefen(roh,vor)||!authOutboxPruefen(roh,nach))return false;
+  const a=vor.authNachweis,b=nach.authNachweis;
+  return !a||!!b&&a.strom===b.strom&&b.nr>=a.nr;
+ }
+ return Object.freeze({gueltig,authOutboxPruefen,authJournalGueltig,MODULE_IDS,STATUS});
 });

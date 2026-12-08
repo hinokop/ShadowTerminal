@@ -10,6 +10,9 @@
  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
  const fail=grund=>({ok:false,grund,sperren:true});
  const k=K.schluessel;
+ const authKey=k.zustand+'.auth',outboxKey=k.zustand+'.auth-ausstehend';
+ const authSnapshot=s=>({auth:s.getItem(authKey),outbox:s.getItem(outboxKey)});
+ const authGleich=(s,a)=>s.getItem(authKey)===a.auth&&s.getItem(outboxKey)===a.outbox;
  // Migration admission is deliberately narrower than ordinary legacy load.
  // Preserve unknown fields; validate known outer containers and use the
  // existing exact K5 geometry + image codec/roundtrip checks.
@@ -69,7 +72,9 @@
     const pr=C.referenzen(paar.profil);
     if(!pr.ok||!strukturOk(pr.profil))return fail('Journalprofil ungültig');
    }
-   const aktuell=()=>gate()&&s.getItem(k.k5)===p.raw&&s.getItem(k.zustand)===p.ist.zustand&&s.getItem(k.profil)===p.ist.profil;
+   const auth=authSnapshot(s);
+   if(!V.authJournalGueltig(auth.outbox,JSON.parse(p.j.vor.zustand),JSON.parse(p.j.nach.zustand)))return fail('Zugangs-Zwischenspeicher widerspricht Journal');
+   const aktuell=()=>gate()&&authGleich(s,auth)&&s.getItem(k.k5)===p.raw&&s.getItem(k.zustand)===p.ist.zustand&&s.getItem(k.profil)===p.ist.profil;
    if(!aktuell())return fail('Journalstand geändert');
    db=await I.oeffnen(idb,undefined,{nurVorhanden:true});
    if(!aktuell())return fail('Journalstand während Datenbanköffnung geändert');
@@ -82,7 +87,7 @@
      refs.every(r=>bestaetigt.get(r.id)===r.laenge);
    const ergebnis=P.wiederanlauf(s,k.zustand,{v3:true,zustandGueltig,bilderGueltig});
    if(!ergebnis.ok)return ergebnis;
-   if(!gate()||s.getItem(k.k5)!==null||s.getItem(k.zustand)!==p.j.vor.zustand||s.getItem(k.profil)!==p.j.vor.profil)
+   if(!gate()||!authGleich(s,auth)||s.getItem(k.k5)!==null||s.getItem(k.zustand)!==p.j.vor.zustand||s.getItem(k.profil)!==p.j.vor.profil)
     return fail('v3-Rücknahme nicht bestätigt');
    return {ok:true,status:'zurueckgenommen'};
   }catch(e){return fail('v3-Transaktionsjournal konnte nicht sicher zurückgenommen werden');}
@@ -96,8 +101,11 @@
    const gate=()=>typeof freigabe==='function'&&freigabe()===true&&s.getItem(k.k5)===null&&s.getItem(k.marker)===null;
    if(!gate())return fail('Exklusive Profilgrenze fehlt');
    const paar={zustand:s.getItem(k.zustand),profil:s.getItem(k.profil)};
-   const aktuell=()=>gate()&&s.getItem(k.zustand)===paar.zustand&&s.getItem(k.profil)===paar.profil;
-   if(!V.gueltig(JSON.parse(paar.zustand),scenario))return fail('Zustand ungültig');
+   const auth=authSnapshot(s);
+   const aktuell=()=>gate()&&authGleich(s,auth)&&s.getItem(k.zustand)===paar.zustand&&s.getItem(k.profil)===paar.profil;
+   const st=JSON.parse(paar.zustand);
+   if(!V.gueltig(st,scenario))return fail('Zustand ungültig');
+   if(!V.authOutboxPruefen(auth.outbox,st))return fail('Zugangs-Zwischenspeicher widersprüchlich');
    const p=C.referenzen(paar.profil);
    if(!p.ok||!strukturOk(p.profil)||!aktuell())return fail('Referenzprofil ungültig');
    db=await I.oeffnen(idb,undefined,{nurVorhanden:true});

@@ -65,6 +65,56 @@ const {APP_STANDARD}=require('./_pfad');
   },{k,pk,jk});
   assert.deepEqual(stale,{ok:false,journal:base.journal,state:base.nach.zustand,profile:base.nach.profil});
   await restart('Referenzbestand geprüft',base.vor);
+  // S2c-3e1: an interrupted auth receipt transaction is undoable only
+  // while the same durable queue still covers both journal watermarks.
+  const auth=await p.evaluate(({k,pk,jk,base})=>{
+   const P=KARTE_GEOMETRIE_PROFIL,V=PROFIL_ZUSTAND_VALIDIERUNG,strom='a'.repeat(32);
+   const before=JSON.parse(base.vor.zustand),after=JSON.parse(base.nach.zustand);
+   before.authNachweis={strom,nr:1};after.authNachweis={strom,nr:2};
+   const vor={zustand:JSON.stringify(before),profil:base.vor.profil};
+   const nach={zustand:JSON.stringify(after),profil:base.nach.profil};
+   const e={nr:2,uid:'b'.repeat(32),modul:'System',aktion:'Sitzung gesperrt',detail:'Fixture',t:'2026-12-08T00:00:00Z'};
+   const box={v:1,strom,seq:2,eintraege:[e]},roh=JSON.stringify(box);
+   const cut=JSON.stringify({...box,eintraege:[]});
+   const map=new Map([[k,vor.zustand],[pk,vor.profil]]);let journal=null;
+   const s={getItem:x=>map.get(x)??null,setItem(x,y){if(x===jk)journal=y;map.set(x,y);},removeItem:x=>map.delete(x)};
+   if(!P.transaktion(s,k,vor,nach,{v3:true,bilderGueltig:()=>true}).ok)throw Error('Auth journal fixture');
+   const pure=!!V.authJournalGueltig(roh,before,after)&&!V.authJournalGueltig(cut,before,after)&&
+      !V.authJournalGueltig(roh,after,before)&&!V.authJournalGueltig(null,before,after)&&
+      !V.authJournalGueltig(JSON.stringify({...box,strom:'c'.repeat(32)}),before,after);
+   return {vor,nach,journal,roh,cut,pure};
+  },{k,pk,jk,base});
+  assert.equal(auth.pure,true);
+  const outboxKey=k+'.auth-ausstehend';
+  const queue=raw=>p.evaluate(({outboxKey,raw})=>raw===null?localStorage.removeItem(outboxKey):localStorage.setItem(outboxKey,raw),{outboxKey,raw});
+  const readQueue=()=>p.evaluate(key=>localStorage.getItem(key),outboxKey);
+  await queue(auth.cut);await inject(auth.nach,null,auth.journal);
+  await restart('v3-Transaktionsjournal nicht bestätigt',auth.nach,auth.journal);
+  assert.equal(await readQueue(),auth.cut);
+  await queue(auth.roh);await restart('Referenzbestand geprüft',auth.vor);
+  assert.equal(await readQueue(),auth.roh);
+  // A concurrent side-store change across the async read must not undo
+  // a primary pair, even when both receipts would otherwise be valid.
+  await inject(auth.nach,null,auth.journal);
+  const revoked=await p.evaluate(async({k,pk,jk,outboxKey,cut})=>{
+   const open=IDBFactory.prototype.open;let changed=false;
+   IDBFactory.prototype.open=function(...args){
+    if(!changed){changed=true;localStorage.setItem(outboxKey,cut);}
+    return open.apply(this,args);
+   };
+   try{
+    const x=await PROFIL_BILD_START.v3Wiederanlauf(localStorage,indexedDB,{scenario:SCENARIO,freigabe:()=>true});
+    return {ok:x.ok,changed,zustand:localStorage.getItem(k),profil:localStorage.getItem(pk),journal:localStorage.getItem(jk)};
+   }finally{IDBFactory.prototype.open=open;}
+  },{k,pk,jk,outboxKey,cut:auth.cut});
+  assert.deepEqual(revoked,{ok:false,changed:true,...auth.nach,journal:auth.journal});
+  await queue(auth.roh);await restart('Referenzbestand geprüft',auth.vor);
+  // Even without a journal, a receipt without its queue is not an
+  // admissible start state. No recovery writes or implicit default.
+  await queue(null);await restart('Referenzbestand nicht bestätigt',auth.vor);
+  assert.equal(await readQueue(),null);
+  await queue(auth.roh);await restart('Referenzbestand geprüft',auth.vor);
+  assert.equal(await readQueue(),auth.roh);
   assert.deepEqual(errors,[]);
   console.log('S2a-4: real v3 journal recovery, four interruption states, old-only payload, conflicting marker and revoked gate');
  }finally{await b.close();}
