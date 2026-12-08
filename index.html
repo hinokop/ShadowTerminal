@@ -4134,6 +4134,124 @@ function zustandResetPlanV3(vor,rohOutbox,zeit=nowIso()){
   }catch(e){return fail('Reset konnte nicht verlustfrei vorbereitet werden');}
 }
 
+// S2c-3b: isolated data-change plans. No storage I/O or live publication.
+// Deliberately narrow admission until the complete import/recovery contract.
+function datenwechselBasisV3(vor,rohOutbox,zeit){
+  const sicher=x=>{if(typeof x==='number')return Number.isFinite(x);
+    if(!x||typeof x!=='object')return true;
+    return Object.keys(x).every(k=>!['__proto__','prototype','constructor'].includes(k)&&sicher(x[k]));};
+  if(!vor||typeof vor.zustand!=='string'||typeof vor.profil!=='string'||!(rohOutbox===null||typeof rohOutbox==='string')||!Number.isFinite(Date.parse(zeit)))throw Error('Auftrag ungültig');
+  const st=JSON.parse(vor.zustand),r=PROFIL_BILD_CODEC.referenzen(vor.profil);
+  if(!r.ok||!bildSchreibValidieren(st,r.profil)||!sicher(st)||!sicher(r.profil)||!authOutboxPruefenV3(rohOutbox,st))throw Error('Ausgangsbestand ungültig');
+  const pr=r.profil;
+  if(![st.seq,pr.seq].every(s=>Object.values(s).every(n=>Number.isSafeInteger(n)&&n>=0)))throw Error('Zähler ungültig');
+  const spiegel=JSON.parse(vor.profil);profilSpiegeln(st,spiegel);
+  if(JSON.stringify(spiegel)!==vor.profil)throw Error('Profilspiegelung nicht identisch');
+  return {st,pr,sicher};
+}
+function datenwechselZielV3(st,pr,rohOutbox,umfang){
+  profilSpiegeln(st,pr);
+  const nach={zustand:JSON.stringify(st),profil:JSON.stringify(pr)};
+  if(!bildSchreibValidieren(st,pr)||!PROFIL_BILD_CODEC.referenzen(nach.profil).ok||!authOutboxPruefenV3(rohOutbox,st))return {ok:false,grund:'Datenwechselziel ungültig'};
+  return {ok:true,status:'vorbereitet',nach,datensaetze:[],umfang};
+}
+function profilLeerenPlanV3(vor,rohOutbox,zeit=nowIso()){
+  try{
+    const {st,pr}=datenwechselBasisV3(vor,rohOutbox,zeit);
+    if(pr.gesperrt.length)return {ok:false,grund:'Gesperrte Dossiers zuerst einzeln freigeben'};
+    if(!profilImportRechercheGraphV3(pr.recherche)||!profilImportPinsGueltigV3(pr))throw Error('Bezugsbestand ungültig');
+    const ids=new Set(st.dossiers.eigene.map(e=>e.id)),pins=new Set(pr.pins.map(p=>p.id)),zonen=new Set(pr.zonen.map(z=>z.id));
+    if(ids.size!==st.dossiers.eigene.length||[...ids].some(id=>!(/^[POL]-\d{4}$/.test(id))||Number(id.slice(2))>=9000))throw Error('Dossierkennung ungültig');
+    // Reserve all existing structured dossier IDs before removing links.
+    for(const id of dossierKennungenV3(st,pr)){
+      const n=Number(id.slice(2)),k='dossier'+id[0];
+      if(n<9000)pr.seq[k]=Math.max(pr.seq[k]||0,n);
+    }
+    const reserve=(seq,k,list,rx)=>{
+      for(const x of list){
+        const m=rx.exec(x.id||'');if(!m||!Number.isSafeInteger(Number(m[1])))throw Error('Kennungsbestand ungültig');
+        seq[k]=Math.max(seq[k]||0,Number(m[1]));
+      }
+    };
+    reserve(pr.seq,'pin',pr.pins,/^PIN-(\d+)$/);
+    reserve(pr.seq,'zone',pr.zonen,/^ZO-(\d+)$/);
+    reserve(pr.seq,'ausgang',pr.ausgang,/^AO-(\d+)$/);
+    reserve(st.seq,'kante',st.dossiers.eigeneKanten,/^V-E(\d+)$/);
+    for(const d of Object.values(st.dossiers.entitaeten)){
+      reserve(st.seq,'notiz',d.notizen||[],/^DN-(\d+)$/);
+      reserve(st.seq,'sichtung',d.sichtungen||[],/^SI-(\d+)$/);
+    }
+    for(const id of ids)delete st.dossiers.entitaeten[id];
+    st.dossiers.eigene=[];st.dossiers.eigeneKanten=[];
+    delete st.dossiers.kantenStand;
+    if(ids.has(st.dossiers.auswahl))st.dossiers.auswahl=SCENARIO.standard.dossiers[0].id;
+    const bildbindungen=PROFIL_BILD_CODEC.referenzen(vor.profil).bindungen;
+    for(const k of ['eigene','eigeneKanten','ausgeblendeteKanten','ausgang','pins','zonen','gesperrt'])pr[k]=[];
+    for(const k of ['daten','bilder','galerie','koord','aenderungen','dossierDaten'])pr[k]={};
+    pr.xmpp=null;
+    if(pr.kartenProtokoll)pr.kartenProtokoll.eintraege=[];
+    const R=pr.recherche;
+    let geloest=0;
+    for(const x of R.faelle.concat(R.beobachtungen,R.aussagen)){
+      if(Array.isArray(x.dossiers)){const l=x.dossiers.filter(id=>!ids.has(id));geloest+=x.dossiers.length-l.length;x.dossiers=l;}
+    }
+    for(const f of R.faelle)if(Array.isArray(f.pins)){geloest+=f.pins.length;f.pins=[];}
+    for(const d of Object.values(st.dossiers.entitaeten)){
+      d.notizen=[];
+      for(const k of ['reg','kurzlage','durch','selbstBearbeitet'])delete d[k];
+      for(const si of d.sichtungen||[]){
+        // Keep the historical sighting but detach active map references.
+        if(si.pin){delete si.pin;geloest++;}
+        if(si.zone){delete si.zone;geloest++;}
+      }
+    }
+    if(pr.arbeitsstand){
+      if(ids.has(pr.arbeitsstand.dossier)){pr.arbeitsstand.dossier=null;pr.arbeitsstand.dossierReg=null;pr.arbeitsstand.dtab=null;}
+      if(pr.arbeitsstand.karte)pr.arbeitsstand.karte.auswahl=null;
+    }
+    pr.profiltexte=profiltexteNormal(null);profiltexteSpiegeln(st,pr);
+    k5ProtokollEintrag(st,pr,{modul:'Dossier',aktion:'Profil geleert',krit:true,t:zeit,detail:ids.size+' eigene Dossiers und aktive Bild-/Kartenbindungen entfernt; Dateibestände erhalten'},'PROFIL_LEEREN');
+    return datenwechselZielV3(st,pr,rohOutbox,{art:'profil-leeren',dossiers:ids.size,pins:pins.size,zonen:zonen.size,bildbindungen,
+      geloesteBezuege:geloest,dateibestaendeErhalten:true,rechercheErhalten:true,authNachweisErhalten:true,xmppBeenden:true});
+  }catch(e){return {ok:false,grund:'Profilbereinigung nicht vollständig vorbereitet: '+(e.message||'')};}
+}
+function zustandImportPlanV3(vor,quelltext,datei,rohOutbox,zeit=nowIso()){
+  const fail=grund=>({ok:false,grund});
+  try{
+    const {st:alt,pr,sicher}=datenwechselBasisV3(vor,rohOutbox,zeit);
+    if(pr.gesperrt.length||typeof quelltext!=='string'||typeof datei!=='string'||!datei.length||datei.length>1024)return fail('Zustandsimport nicht freigegeben');
+    const st=JSON.parse(quelltext);
+    if(!st||st.version!==5||!sicher(st))return fail('Nur geprüfter Zustand Format 5 freigegeben');
+    const fremderNachweis=Object.hasOwn(st,'authNachweis');
+    delete st.authNachweis;
+    if(!isValidState(st)||!Object.values(st.seq).every(n=>Number.isSafeInteger(n)&&n>=0))return fail('Importzustand ungültig');
+    // No implicit replacement of local dossier identity or data. Broader
+    // legacy remapping needs its own conflict matrix before admission.
+    const gleich=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+    if(!['entitaeten','eigene','eigeneKanten'].every(k=>gleich(alt.dossiers[k],st.dossiers[k])))return fail('Abweichender Dossierbestand: Profilimport separat durchführen');
+    if(st.idv!==undefined&&st.idv!==2)return fail('Abweichender Dossierkennungsvertrag');
+    if(Object.hasOwn(alt,'idv'))st.idv=alt.idv;
+    if(Object.hasOwn(alt,'authNachweis'))st.authNachweis=alt.authNachweis;
+    // Historical logs are not authorization events. Rebase IDs above
+    // the local/source counters, retain original ID and provenance.
+    if(st.log.length>=LOG_LIMIT||new Set(st.log.map(e=>e?.id)).size!==st.log.length||
+       st.log.some(e=>!e||!Number.isSafeInteger(e.id)||e.id<1||e.id>st.seq.log||
+       typeof e.t!=='string'||!Number.isFinite(Date.parse(e.t))||typeof e.modul!=='string'||typeof e.aktion!=='string'||typeof e.detail!=='string'))return fail('Historischer Protokollbestand ungültig oder zu groß');
+    for(const [k,n] of Object.entries(alt.seq))st.seq[k]=Math.max(st.seq[k]||0,n);
+    if(st.seq.log>Number.MAX_SAFE_INTEGER-st.log.length-1)return fail('Logzähler erschöpft');
+    for(const e of st.log){e.importLogId=e.id;e.importQuelle=datei;e.id=++st.seq.log;}
+    const texte={};
+    for(const k of PROFILTEXT_FELDER)texte[k]={text:st.agent[k],t:st.agent[k+'Geaendert']};
+    const konflikte=profiltexteZusammenfuehren(texte,'Zustandsimport '+datei,false,pr);
+    st.agent.dokumente=alt.agent.dokumente;
+    st.agent.legende=pr.identitaet&&legende(pr.identitaet)?pr.identitaet:alt.agent.legende;
+    profiltexteSpiegeln(st,pr);arbeitsmodulWiederherstellen(st);
+    k5ProtokollEintrag(st,pr,{modul:'System',aktion:'Zustand importiert',detail:datei+'; '+st.log.length+' historische Protokolleinträge; lokaler Auth-Nachweis erhalten',t:zeit},'IMPORT');
+    return datenwechselZielV3(st,pr,rohOutbox,{art:'zustandsimport-v5',historischeLogeintraege:st.log.length-1,ersetzteLogeintraege:alt.log.length,
+      fremderAuthNachweisVerworfen:fremderNachweis,profiltextkonflikte:konflikte,dossierbestandIdentisch:true,lokaleDokumenteErhalten:true,dateibestaendeErhalten:true});
+  }catch(e){return fail('Zustandsimport nicht vollständig vorbereitet: '+(e.message||''));}
+}
+
 function k5Reset(){
   let vor,st,pr,r;
   try{

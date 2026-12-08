@@ -92,10 +92,25 @@ const {APP_STANDARD}=require('./_pfad');
    try{late=await authNachfuehrenV3();}finally{Storage.prototype.setItem=rawSet;Storage.prototype.getItem=rawGet;}
    const second=await authNachfuehrenV3();
    const lateAck=written&&readFailed&&late.ok&&!second.ok&&exact()&&!authOutboxOffenV3()&&STATE.authNachweis.nr===prior+1&&STATE.log.filter(e=>e.detail==='Outbox Readback Regression').length===1;
+   const importBase=snapshot(),importRaw=localStorage.getItem(AUTH_V3_OUTBOX_KEY),source=JSON.parse(importBase.zustand);
+   source.authNachweis={strom:'0'.repeat(32),nr:999};source.agent.status='Standby';source.agent.notizen='Importtext';
+   const imported=zustandImportPlanV3(importBase,JSON.stringify(source),'Historie.json',importRaw,resetZeit);
+   if(!imported.ok)throw Error(imported.grund);
+   const target=JSON.parse(imported.nach.zustand),targetProfile=JSON.parse(imported.nach.profil),localState=JSON.parse(importBase.zustand);
+   const changed=JSON.parse(JSON.stringify(source));changed.dossiers.entitaeten['P-0003'].notizen.push({id:'DN-999',text:'Fremd'});
+   const dup=JSON.parse(JSON.stringify(source));dup.log.push({...dup.log[0]});
+   const importPlan=JSON.stringify(target.authNachweis)===JSON.stringify(localState.authNachweis)&&target.agent.status==='Standby'&&
+     JSON.stringify(target.agent.dokumente)===JSON.stringify(localState.agent.dokumente)&&target.log.every(e=>e.id>localState.seq.log)&&
+     target.log[0].importLogId===source.log[0].id&&target.log[0].importQuelle==='Historie.json'&&
+     imported.umfang.fremderAuthNachweisVerworfen&&JSON.stringify(targetProfile.bilder)===JSON.stringify(PROFIL.bilder)&&
+     !zustandImportPlanV3(importBase,JSON.stringify(changed),'Historie.json',importRaw,resetZeit).ok&&
+     !zustandImportPlanV3(importBase,JSON.stringify(dup),'Historie.json',importRaw,resetZeit).ok&&
+     !zustandImportPlanV3(importBase,JSON.stringify(source),'Historie.json',null,resetZeit).ok&&
+     exact()&&JSON.stringify(snapshot())===JSON.stringify(importBase)&&localStorage.getItem(AUTH_V3_OUTBOX_KEY)===importRaw;
    const denied=!(await dispatch({type:'V3_AUTH_NACHFUEHRUNG',modulDaten:{roh:saved.roh}})).ok;
-   return {resetPlan,durable,locked,recovered,rollback,ackFailure,once,corrupt,volatile,done,lateAck,denied,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
+   return {importPlan,resetPlan,durable,locked,recovered,rollback,ackFailure,once,corrupt,volatile,done,lateAck,denied,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
   });
-  assert.deepEqual(result,{resetPlan:true,durable:true,locked:true,recovered:true,rollback:true,ackFailure:true,once:true,corrupt:true,volatile:true,done:true,lateAck:true,denied:true,bindings:true});
+  assert.deepEqual(result,{importPlan:true,resetPlan:true,durable:true,locked:true,recovered:true,rollback:true,ackFailure:true,once:true,corrupt:true,volatile:true,done:true,lateAck:true,denied:true,bindings:true});
   assert.deepEqual(errors,[]);
   console.log('S2b-4c5c: durable auth outbox, volatile loss, quota rollback, idempotent ack and corruption refusal');
  }finally{await b.close();}
