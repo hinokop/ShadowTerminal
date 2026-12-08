@@ -2851,6 +2851,7 @@ const ACTIONS = {
     d.sichtungen = d.sichtungen || [];
     let hoechst = 0;                                              /* Nummern folgen dem vorhandenen Bestand: nach dem Löschen beginnt die Zählung wieder bei 001 */
     Object.keys(st.dossiers.entitaeten).forEach(function (k) { ((st.dossiers.entitaeten[k] && st.dossiers.entitaeten[k].sichtungen) || []).forEach(function (x) { const m = /^SI-(\d+)$/.exec(x.id || ''); if (m) hoechst = Math.max(hoechst, Number(m[1])); }); });
+    if(pr.v===3&&(!Number.isSafeInteger(hoechst)||hoechst>=999999999999999))return null;
     st.seq.sichtung = hoechst + 1;
     const id = 'SI-' + p3(st.seq.sichtung), t = zeit;
     const guete = SCENARIO.guete[a.guete] ? a.guete : 'unbewertet';
@@ -3032,6 +3033,27 @@ function profilImportSichtungsquelleV3(q,p){
   }
   return treffer.length===1?treffer[0]:null;
 }
+// SI numbers are display identifiers. Keep their existing reuse semantics,
+// but reject unsafe numbers and ambiguous valid source UIDs.
+function profilImportSichtungskennungenV3(q){
+  const uids=new Set();
+  for(const records of [q.daten,q.dossierDaten])for(const d of Object.values(records||{})){
+    if(d?.sichtungen===undefined)continue;
+    if(!Array.isArray(d.sichtungen))return false;
+    const ids=new Set();
+    for(const si of d.sichtungen){
+      if(!si||typeof si.id!=='string'||!/^SI-\d+$/.test(si.id))return false;
+      const n=Number(si.id.slice(3));
+      if(!Number.isSafeInteger(n)||n<1||n>=999999999999999||si.id!=='SI-'+p3(n)||ids.has(si.id))return false;
+      ids.add(si.id);
+      if(typeof si.uid==='string'&&/^[a-f0-9]{12}$/.test(si.uid)){
+        if(uids.has(si.uid))return false;
+        uids.add(si.uid);
+      }
+    }
+  }
+  return true;
+}
 function profilImportSichtungspaareV3(q){
   const pins=q.pins||[];
   if(!pins.every(p=>!p.sichtung||!!profilImportSichtungsquelleV3(q,p)))return false;
@@ -3163,7 +3185,7 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
           if (n.pin && pinNeu[n.pin]) n.pin = pinNeu[n.pin];
           if (n.uid && (uids[n.uid] || !/^[0-9a-f]{12}$/.test(n.uid))) n.uid = sichtungKennung();
           if (n.uid) uids[n.uid] = true;
-          if (belegt[n.id]) { hoechst += 1; n.id = 'SI-' + p3(hoechst); }
+          if (belegt[n.id]) { if(opaque&&(!Number.isSafeInteger(hoechst)||hoechst>=999999999999999))throw Error('Sichtungsnummern erschöpft'); hoechst += 1; n.id = 'SI-' + p3(hoechst); }
           belegt[n.id] = true;
           if (n.pin) (profil.pins || []).forEach(function (y) { if (y.id === n.pin && y.dossier === u.id && (y.sichtung === altNr || y.sichtung === n.id)) y.sichtung = n.id; });
         });
@@ -3201,6 +3223,7 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
     else{
       const dq=new Map((q.eigene||[]).map(e=>[e.id,e])),bmap=abbildung?.beobachtung||{};
       const z=KARTE_GEOMETRIE_PROFIL.zonenImportPlan(profil,q,{
+        kennungsreserve:opaque,
         dossierZuordnen:id=>{const lok=finden(id),e=dq.get(id);return lok&&(!lok.eigen||(e&&lok.name===e.name&&lok.typ===e.typ))?id:null;},
         unterlageZuordnen:id=>{const u=bmap[id];return u&&profil.recherche.beobachtungen.some(b=>b.id===u)?u:null;}
       });
@@ -3319,6 +3342,7 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
     if(!profilImportDossierQuellenV3(q,SCENARIO))return fail('Aktiver Dossierbezug ohne eindeutiges Quellobjekt');
     if(!profilImportDossierIdentitaetV3(q,st,pr,SCENARIO))return fail('Dossieridentität oder Schlüsselabbildung mehrdeutig');
     if(!profilImportSichtungspaareV3(q))return fail('Importquelle enthält neue unaufgelöste aktive Bezüge: Pin-/Sichtungspaarung');
+    if(!profilImportSichtungskennungenV3(q))return fail('Sichtungskennungen ungültig oder mehrdeutig');
     const zugelassen=new Set(),fehlend=new Set();
     if(q.recherche!==undefined){
       if(!obj(q.recherche)||!['faelle','quellen','fassungen','beobachtungen','aussagen'].every(k=>q.recherche[k]===undefined||Array.isArray(q.recherche[k])))return fail('Recherchebestand ungültig');

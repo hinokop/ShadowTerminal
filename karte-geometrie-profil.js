@@ -533,7 +533,7 @@
  // Detached zone-only import plan. The full profile import must first
  // resolve dossier and observation IDs, then pass those mappings here.
  // No live globals, no persistence, no mutation of either input.
- function zonenImportPlan(lokal,quelle,{dossierZuordnen=()=>null,unterlageZuordnen=()=>null,v3=false}={}){
+ function zonenImportPlan(lokal,quelle,{dossierZuordnen=()=>null,unterlageZuordnen=()=>null,v3=false,kennungsreserve=v3}={}){
   const A=vorbereiten(lokal,{v2:true,v3}),B=vorbereiten(quelle,{v2:true});
   if(!A.ok)return A;if(!B.ok)return B;
   if(typeof dossierZuordnen!=='function'||typeof unterlageZuordnen!=='function')return fail('Importabbildung ungültig');
@@ -544,7 +544,18 @@
   if(![a,b].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=maxId))return fail('Zonenzähler ungültig');
   q.zonen=q.zonen||[];
   const nummer=x=>object(x)&&idOk(x)?Number(x.id.slice(3)):0;
-  let max=Math.max(a,b);
+  let reserve=a;
+  if(kennungsreserve){
+   for(const liste of [q.zonen,eing]){
+    const ids=new Set();
+    for(const z of liste){
+     if(!object(z)||!idOk(z)||nummer(z)<1||z.id!=='ZO-'+String(nummer(z)).padStart(3,'0')||ids.has(z.id))return fail('Zonenkennung ungültig oder mehrfach');
+     ids.add(z.id);
+    }
+   }
+   for(const z of q.zonen)reserve=Math.max(reserve,nummer(z));
+  }
+  let max=Math.max(reserve,b);
   for(const z of q.zonen.concat(eing))max=Math.max(max,nummer(z));
   let neuAnzahl=0,konflikte=0,doppelt=0,verworfen=0;
   const abbildung=[];
@@ -568,7 +579,7 @@
     verworfen+=u0.length-x.unterlagen.length;
     const hits=q.zonen.filter(y=>object(y)&&y.id===x.id);
     let id=x.id;
-    if(!hits.length){q.zonen.push(x);neuAnzahl++;}
+    if(!hits.length&&(!kennungsreserve||nummer(x)>reserve)){q.zonen.push(x);neuAnzahl++;}
     else if(hits.length===1&&gleich(hits[0],x)){doppelt++;verworfen=v0;}
     else{
      const bereits=q.zonen.find(y=>object(y)&&y.importVon===x.id&&y.importName===(x.name||'Zone')&&gleich(inhalt(y),inhalt(x)));

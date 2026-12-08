@@ -900,3 +900,30 @@ Offen vor Produktivfreigabe (S2c-3e3c2b): vollständige Import-/Datenwechsel-Que
 - `profilImportKantenV3`: nach Dossierremap eindeutige kanonische V-E-Nummern, lokale Reserve aus beiden Zählern und vorhandenen Kanten, Quellhochstand vor Ersatzvergabe. Identische Kante bleibt erhalten; Kollision/verbrauchte Nummer bekommt neue ID und `importVon`. Wiederholung erkennt exakt gleichen Inhalt und Herkunft; mehrere Kopien oder erneute Konfliktzuordnung bei bereits vorhandener Herkunft werden konservativ abgelehnt statt Provenienz zu überschreiben. Beide Zähler über bestehenden Spiegelpfad; Importprotokoll nennt Neu-/Konflikt-/Doppelzahlen. Keine Änderung von v1/v2.
 - Bestehende Browserregression erweitert um doppelte eigene ID, doppelte Typ-/Name-Kombination, Standardalt-ID als eigenes Objekt, alte/neue Standard-Schlüsselalias-Kollision, mehrere lokale Kandidaten, fehlendes Quellobjekt in Bildschlüssel; Kantenkollision und verbrauchte Nummer inklusive Wiederholungsimport und Zähler-/Spiegelprüfung. Syntax und isolierter Dossier-/Kantenvertrag im JS-Werkzeug erfolgreich; vollständiger Browserlauf nicht lokal ausgeführt. Keine neue Testgruppe.
 - Bewusste Grenzen: Der historische Typ-/Name-Vertrag beweist keine globale Identität; Mehrdeutigkeit wird abgelehnt, nicht durch automatische Zusammenlegung aufgelöst. Die Kantenherkunft ist keine vollständige Provenienzkette. Weitere Nummernkreise (insbesondere Zonen, SI-Anzeigenummern/UIDs, Altkennungsgrenzen) und kontrollierte Reparatur vorhandener Kanten bleiben offen. Keine produktive Startfreigabe, Migration, physische Löschung oder Merge. B1-Fassung 2 und Reihenfolge unverändert.
+
+
+## 59. S2c-3e3c2b5 – Zonenreserve, Sichtungskennungen und Reparaturgrenzen
+
+[CI 48186415186](https://github.com/hinokop/ShadowTerminal/actions/runs/48186415186) auf `4ef56b8`: alle vier Jobs erfolgreich. Testzahl nicht separat aus Logs nachgezählt. §58 bestätigt.
+
+- Zonenimport: neuer expliziter Modus `kennungsreserve`, für direkte v3-Aufrufe standardmäßig aktiv und im temporären v2-Kompatibilitätsbild des v3-Imports ausdrücklich aktiviert. Lokaler Zähler und vorhandene Zonen reservieren Nummern; Quellzählung und sämtliche Quellnummern bestimmen die Ersatzvergabe. Eine verbrauchte, nicht vorhandene Nummer wird nicht wieder besetzt, vorhandene identische Zone oder nachgewiesene Importkopie bleibt wiedererkennbar. Kanonische eindeutige ZO-Kennungen in beiden Listen erforderlich. Keine Änderung der Altpfade.
+- SI-Anzeigenummern behalten bewusst ihre historische Wiedervergabe-Semantik; stabile Sichtungs-UID ist davon getrennt. Eingehende SI-Nummern müssen kanonisch, positiv und sicher begrenzt sein, je Dossier eindeutig; doppelte gültige UID in der Quelle abgelehnt. Nummernerschöpfung bei v3-Anlage/Importkollision abgefangen. Fehlende/ungültige alte UID und Kollision mit lokaler UID bleiben bisherige Kompatibilitätsgrenze; keine neue globale Identitätsbehauptung. Keine pauschale Veränderung historischer SI-Verweise.
+- Bestehende Importregression erweitert: Zonenreserve 40 / ZO-005, erneuter Import ohne weitere Kopie, doppelte Zonenkennung, unsichere SI-Nummer und doppelte gültige UID. Syntax und isolierter Kennungsvertrag geprüft; vollständiger Browserlauf nicht lokal ausgeführt. Keine neue Testgruppe.
+
+### 59.1 Kontrollierter Reparaturvertrag – Entwurf, keine Ausführung
+
+Die vorhandene schreibfreie Inventur `querbezuege` bleibt der Ausgangspunkt. Preauth ausschließlich feste Warnung ohne Namen/IDs; die Berechtigung zur Einsicht in betroffene Objekte muss nach Anmeldung separat bestätigt werden. Keine automatische Löschung, Umhängung, Freigabe gesperrter Dossiers oder Neuinterpretation historischer Verweise. Unklare Identität darf nicht allein durch gleichlautende Nummer oder Namen als gelöst gelten.
+
+| Klasse | Vorgesehene Behandlung |
+|---|---|
+| Fehlende aktive Fall-/Beobachtungs-/Zonenverknüpfung | Explizit bestätigte Lösung genau dieser Kante, Objekt und historische Inhalte bleiben. |
+| Inkonsistente Pin-/Sichtungspaarung | Beide Enden und ihre eindeutige Identität prüfen; keine fremde Gegenseite ändern. Nur ausdrücklich gewählte Bindung lösen. |
+| Eigene Kante mit fehlendem Endpunkt | Nicht automatisch löschen; gesonderte Entscheidung über Erhalt/Export oder gezielte Entfernung. |
+| Fehlender oder beschädigter aktiver Dateibeleg | Vorstart weiter blockiert; zuerst exakte Datei aus Sicherung wiederherstellen und prüfen. Kein stilles Umwandeln in einen Fehlendmarker. |
+| Historischer Arbeitsstand, Freitext, Log, Exportprovenienz | Keine Reparaturpflicht; historische Auflösung bleibt optional. |
+
+Eine spätere Reparaturausführung benötigt bestätigten exklusiven Zugriff, Authentifizierung, Sperrstandprüfung, exaktes Rohpaar und explizite Vorschau der ausgewählten Änderungen. Vor Bestätigung keine Schreiboperation; bei Widerruf, Quota-Fehler, unklarem Paar oder Konflikt keine Teilübernahme. Vorher nachvollziehbare Sicherung (S3-Vertrag), danach bestehende journalgestützte Paartransaktion und exakter Readback. Nur ausgewählte Kanten dürfen entfallen, kein neuer Inventurfehler. Keine Datei-/Bildpayloads löschen. Eine Reparaturfunktion, Benutzeroberfläche oder ein neuer Wiederanlaufpfad ist hier ausdrücklich nicht implementiert.
+
+### 59.2 Grenzen und nächstes Gate
+
+Weitere Prüfung vor produktiver Freigabe: verbleibende ID-Kreise (Ausgangsorte, Recherche-/Notizkennungen), bestehende UID-Kollisionen, Umgang mit reservierten PIN-Kennungen beim Profil-Leeren sowie die Kompatibilitätsentscheidung für historische aktive Verwaisungen. Reparaturvertrag vor Umsetzung bzw. Freigabe prüfen; keine eigenmächtige Produktsemantik. Kein produktiver Loader, Migration, physische Löschung oder Merge. B1-Fassung 2 und Reihenfolge unverändert.

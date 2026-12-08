@@ -175,6 +175,22 @@ const {APP_STANDARD}=require('./_pfad');
      ep.eigeneKanten.some(e=>e.id==='V-E11'&&e.importVon==='V-E1'&&e.nach==='P-0005')&&
      ep.eigeneKanten.some(e=>e.id==='V-E12'&&e.importVon==='V-E3')&&ep.seq.kante===12&&es.seq.kante===12&&
      edgeAgain.ok&&JSON.stringify(JSON.parse(edgeAgain.nach.profil).eigeneKanten)===JSON.stringify(ep.eigeneKanten)&&exact();
+   // Zone import respects a retired number even in the temporary v2
+   // compatibility view; v3 is restored only after image externalization.
+   const zoneReservePr=JSON.parse(orig.profil);zoneReservePr.seq.zone=40;
+   const zoneBasis={...orig,profil:JSON.stringify(zoneReservePr)};
+   const zoneSource={v:2,eigene:[],eigeneKanten:[],zonen:[{...zone,id:'ZO-005',name:'Reserve Zone',dossier:'P-0003'}],seq:{zone:5}};
+   const zoneRaw=JSON.stringify(zoneSource),zoneFirst=await planWithPair(zoneBasis,zoneRaw);
+   if(!zoneFirst.ok)throw Error(zoneFirst.grund);
+   const zp=JSON.parse(zoneFirst.nach.profil),zoneAgain=await planWithPair(zoneFirst.nach,zoneRaw);
+   const zoneReserve=zp.zonen.some(z=>z.id==='ZO-041'&&z.importVon==='ZO-005')&&zp.seq.zone===41&&
+     zoneAgain.ok&&JSON.stringify(JSON.parse(zoneAgain.nach.profil).zonen)===JSON.stringify(zp.zonen)&&
+     noPartial(await prepare(orig,JSON.stringify({...zoneSource,zonen:[zoneSource.zonen[0],zoneSource.zonen[0]]})))&&exact();
+   const unsafeSi={...foreignSi,id:'SI-9007199254740992',pin:undefined};
+   const duplicateUid={...foreignSi,id:'SI-002',pin:undefined};
+   const siSource=(list)=>({...pairedSource,pins:[],daten:{[pairId]:{...pairedSource.daten[pairId],sichtungen:list}}});
+   const siNumbers=noPartial(await prepare(orig,JSON.stringify(siSource([unsafeSi]))))&&
+     noPartial(await prepare(orig,JSON.stringify(siSource([{...foreignSi,pin:undefined},duplicateUid]))))&&exact();
    const refusals=await Promise.all([
      prepare(orig,raw,{freigabe:()=>false}),prepare({...orig,zustand:'{}'}),
      prepare(orig,JSON.stringify({...source,bilder:{[key]:'bad'}})),
@@ -278,9 +294,9 @@ const {APP_STANDARD}=require('./_pfad');
    const writerRebuilt=post.ok&&exact();
    window.__s2cGuiSource=remoteText;
    window.__s2cGuiPositive=raw;
-   return {dossierIdentity,edgeImport,pairRemap,pairIdentity,retiredPin,danglingReserved,sourceIdentity,crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
+   return {zoneReserve,siNumbers,dossierIdentity,edgeImport,pairRemap,pairIdentity,retiredPin,danglingReserved,sourceIdentity,crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
-  assert.deepEqual(result,{dossierIdentity:true,edgeImport:true,pairRemap:true,pairIdentity:true,retiredPin:true,danglingReserved:true,sourceIdentity:true,crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
+  assert.deepEqual(result,{zoneReserve:true,siNumbers:true,dossierIdentity:true,edgeImport:true,pairRemap:true,pairIdentity:true,retiredPin:true,danglingReserved:true,sourceIdentity:true,crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
   // Actual GUI: existing confirmed v3 fixture, no loader bypass added.
   await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
   const snap=()=>p.evaluate(()=>bildSchreibPaar());
