@@ -57,6 +57,44 @@
   }catch(e){return fail('Bildmigration konnte nicht sicher abgeschlossen werden');}
   finally{if(db)db.close();}
  }
+ // Only active explicit bindings require a physical payload. Missing
+ // import metadata and identity tombstones never trigger a database read.
+ // The legacy identity fallback is optional, not an explicit v3 binding.
+ async function dateibestandPruefen(idb,profile,aktuell){
+  let db;
+  try{
+   const plan=V.dateireferenzen(profile);
+   if(!plan||aktuell()!==true)return null;
+   const refs=plan.referenzen;
+   if(refs.length){
+    db=await new Promise((ok,no)=>{
+     const q=idb.open('fieldterminal.recherche',1);let block=false;
+     q.onupgradeneeded=()=>q.transaction.abort();
+     q.onblocked=()=>{block=true;no(Error('Dateispeicher belegt'));};
+     q.onerror=()=>no(q.error||Error('Dateispeicher fehlt'));
+     q.onsuccess=()=>{if(block)q.result.close();else ok(q.result);};
+    });
+    if(!aktuell()||db.objectStoreNames.length!==1||!db.objectStoreNames.contains('dateien'))return null;
+    for(const ref of refs){
+     if(!aktuell())return null;
+     const blob=await new Promise((ok,no)=>{
+      const t=db.transaction('dateien','readonly'),q=t.objectStore('dateien').get(ref.key);
+      t.oncomplete=()=>ok(q.result);t.onabort=t.onerror=()=>no(t.error||Error('Dateilesung fehlgeschlagen'));
+     });
+     if(!aktuell()||!(blob instanceof Blob)||blob.size!==ref.groesse||(blob.type||'application/octet-stream')!==ref.typ)return null;
+     const bytes=await blob.arrayBuffer();
+     if(!aktuell()||bytes.byteLength!==ref.groesse)return null;
+     const digest=await crypto.subtle.digest('SHA-256',bytes);
+     if(!aktuell())return null;
+     const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+     if(ref.hash!==null&&hash!==ref.hash)return null;
+    }
+   }
+   if(!aktuell())return null;
+   return {dateien:refs.length,ohneHash:plan.ohneHash,fehlend:plan.fehlend,anlagen:plan.anlagen};
+  }catch(e){return null;}
+  finally{if(db)db.close();}
+ }
  // S2a-4: verify both sides of a v3 K5 undo journal, including
  // references no longer present in the current primary. No migration
  // journal, no DB creation, no authorization or normal loader.
@@ -68,9 +106,11 @@
    const zustandGueltig=z=>V.gueltig(z,scenario);
    const p=P.journalVorbereiten(s,k.zustand,{v3:true,zustandGueltig});
    if(!p.ok||p.status!=='vorbereitet'||p.j.v!==3)return fail('v3-Transaktionsjournal ungültig');
+   const profile=[];
    for(const paar of [p.j.vor,p.j.nach]){
     const pr=C.referenzen(paar.profil);
     if(!pr.ok||!strukturOk(pr.profil))return fail('Journalprofil ungültig');
+    profile.push(pr.profil);
    }
    const auth=authSnapshot(s);
    if(!V.authJournalGueltig(auth.outbox,JSON.parse(p.j.vor.zustand),JSON.parse(p.j.nach.zustand)))return fail('Zugangs-Zwischenspeicher widerspricht Journal');
@@ -80,6 +120,8 @@
    if(!aktuell())return fail('Journalstand während Datenbanköffnung geändert');
    const x=await I.referenzenPruefen(db,p.referenzen);
    if(!x.ok||x.anzahl!==p.referenzen.length||!aktuell())return fail('Journalbildbestand nicht bestätigt');
+   const dateien=await dateibestandPruefen(idb,profile,aktuell);
+   if(!dateien||!aktuell())return fail('Journaldateibestand nicht bestätigt');
    // Exact same journal and primary pair, not just equal reference count.
    // Core reconstructs again and uses the verified union synchronously.
    const bestaetigt=new Map(p.referenzen.map(r=>[r.id,r.laenge]));
@@ -89,7 +131,7 @@
    if(!ergebnis.ok)return ergebnis;
    if(!gate()||!authGleich(s,auth)||s.getItem(k.k5)!==null||s.getItem(k.zustand)!==p.j.vor.zustand||s.getItem(k.profil)!==p.j.vor.profil)
     return fail('v3-Rücknahme nicht bestätigt');
-   return {ok:true,status:'zurueckgenommen'};
+   return {ok:true,status:'zurueckgenommen',dateien};
   }catch(e){return fail('v3-Transaktionsjournal konnte nicht sicher zurückgenommen werden');}
   finally{if(db)db.close();}
  }
@@ -112,7 +154,9 @@
    if(!aktuell())return fail('Profilstand geändert');
    const x=await I.referenzenPruefen(db,p.referenzen);
    if(!x.ok||x.anzahl!==p.referenzen.length||!aktuell())return fail('Bildbestand nicht bestätigt');
-   return {ok:true,status:'v3-geprueft',profil:p.profil,bindungen:p.bindungen,referenzen:x.anzahl};
+   const dateien=await dateibestandPruefen(idb,[p.profil],aktuell);
+   if(!dateien||!aktuell())return fail('Dateibestand nicht bestätigt');
+   return {ok:true,status:'v3-geprueft',profil:p.profil,bindungen:p.bindungen,referenzen:x.anzahl,dateien};
   }catch(e){return fail('Referenzprofil nicht vollständig prüfbar');}
   finally{if(db)db.close();}
  }

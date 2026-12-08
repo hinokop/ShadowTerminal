@@ -57,5 +57,75 @@ function authOutboxPruefen(roh,st){
   const a=vor.authNachweis,b=nach.authNachweis;
   return !a||!!b&&a.strom===b.strom&&b.nr>=a.nr;
  }
- return Object.freeze({gueltig,authOutboxPruefen,authJournalGueltig,MODULE_IDS,STATUS});
+ // Shared file metadata contract, available before the normal loader.
+ const DATEI_MAX=20*1024*1024;
+ const slots=Object.freeze(['identitaet:haupt:H-01','identitaet:haupt:H-02','identitaet:ausweich:A-01','identitaet:ausweich:A-02','identitaet:grenz:G-01','identitaet:grenz:G-02']);
+ const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+ const own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
+ const hashOk=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ function dateimetadatenGueltig(f){
+  return !!f&&typeof f.dateiname==='string'&&f.dateiname.length<=1024&&
+   typeof f.typ==='string'&&f.typ.length<=1024&&Number.isSafeInteger(f.groesse)&&
+   f.groesse>=0&&f.groesse<=DATEI_MAX&&(f.hash===null||hashOk(f.hash));
+ }
+ function fehlendeDateiGueltig(f){
+  const m=f?.dateiAusstehend;
+  return obj(m)&&Object.keys(m).length===3&&m.v===1&&m.grund==='nicht-mitgeliefert'&&
+   typeof m.quellschluessel==='string'&&m.quellschluessel.length>0&&m.quellschluessel.length<=1024&&
+   f.anhang===false&&dateimetadatenGueltig(f);
+ }
+ function identitaetAnlageRef(f){
+  return obj(f)&&Object.keys(f).length===5&&['anhang','dateiname','groesse','typ','hash'].every(k=>own(f,k))&&
+   typeof f.anhang==='string'&&/^ANH-ID-[a-f0-9]{32}$/.test(f.anhang)&&dateimetadatenGueltig(f)&&hashOk(f.hash);
+ }
+ function identitaetAnlagenGueltig(p,keys=slots){
+  if(!own(p,'identitaetAnlagen'))return true;
+  if(!obj(p.identitaetAnlagen))return false;
+  const refs=new Set(),allowed=new Set(keys);
+  for(const [k,f] of Object.entries(p.identitaetAnlagen)){
+   if(!allowed.has(k))return false;
+   if(f===false)continue;
+   if(!identitaetAnlageRef(f)||refs.has(f.anhang))return false;
+   refs.add(f.anhang);
+  }
+  return true;
+ }
+ // Union over both journal sides. A legacy null hash is not a verified
+ // digest; do not silently assign a new baseline or follow provenance keys.
+ function dateireferenzen(profile){
+  try{
+   if(!Array.isArray(profile)||!profile.length)return null;
+   const refs=new Map();let ohneHash=0,fehlend=0,anlagen=0;
+   const add=(f,art)=>{
+    const alt=refs.get(f.anhang);
+    if(alt&&(alt.art!==art||alt.groesse!==f.groesse||alt.typ!==f.typ||
+      alt.hash!==null&&f.hash!==null&&alt.hash!==f.hash))throw Error('Dateireferenzkonflikt');
+    refs.set(f.anhang,{key:f.anhang,art,groesse:f.groesse,typ:f.typ,hash:f.hash??alt?.hash??null});
+   };
+   for(const p of profile){
+    if(!obj(p)||!identitaetAnlagenGueltig(p))return null;
+    const R=p.recherche;
+    if(own(p,'recherche')&&(!obj(R)||own(R,'fassungen')&&!Array.isArray(R.fassungen)))return null;
+    for(const f of R?.fassungen||[]){
+     if(!obj(f))return null;
+     if(own(f,'dateiAusstehend')){
+      if(!fehlendeDateiGueltig(f))return null;
+      fehlend++;continue;
+     }
+     if(f.anhang===false||f.anhang===null||f.anhang===undefined)continue;
+     if(typeof f.anhang!=='string'||!f.anhang.startsWith('ANH-')||f.anhang.length>1024||
+        f.anhang.startsWith('ANH-ID-')||!dateimetadatenGueltig(f))return null;
+     if(f.anhang.startsWith('ANH-V3-')&&(!/^ANH-V3-[a-f0-9]{32}$/.test(f.anhang)||!hashOk(f.hash)))return null;
+     if(f.hash===null)ohneHash++;
+     add(f,'recherche');
+    }
+    for(const f of Object.values(p.identitaetAnlagen||{})){
+     if(f===false)continue;
+     anlagen++;add(f,'identitaet');
+    }
+   }
+   return {referenzen:[...refs.values()],ohneHash,fehlend,anlagen};
+  }catch(e){return null;}
+ }
+ return Object.freeze({gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,DATEI_MAX,MODULE_IDS,STATUS});
 });

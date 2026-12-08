@@ -3125,15 +3125,10 @@ function profilImportDateirefsV3(vor,nach,zugelassen){
 }
 // S2c-2c: a missing attachment is provenance, never an active RIDB key.
 function profilImportDateimetadatenV3(f){
-  return !!f&&typeof f.dateiname==='string'&&f.dateiname.length<=1024&&
-    typeof f.typ==='string'&&f.typ.length<=1024&&Number.isSafeInteger(f.groesse)&&
-    f.groesse>=0&&f.groesse<=RCH_MAX&&(f.hash===null||typeof f.hash==='string'&&/^[a-f0-9]{64}$/.test(f.hash));
+  return PROFIL_ZUSTAND_VALIDIERUNG.dateimetadatenGueltig(f);
 }
 function profilImportFehlendeDateiV3(f){
-  const m=f?.dateiAusstehend;
-  return !!m&&typeof m==='object'&&!Array.isArray(m)&&Object.keys(m).length===3&&
-    m.v===1&&m.grund==='nicht-mitgeliefert'&&typeof m.quellschluessel==='string'&&
-    m.quellschluessel.length>0&&m.quellschluessel.length<=1024&&f.anhang===false&&profilImportDateimetadatenV3(f);
+  return PROFIL_ZUSTAND_VALIDIERUNG.fehlendeDateiGueltig(f);
 }
 function profilImportFehlendeGueltigV3(p){
   return !Array.isArray(p.recherche?.fassungen)||p.recherche.fassungen.every(f=>!f||!Object.hasOwn(f,'dateiAusstehend')||profilImportFehlendeDateiV3(f));

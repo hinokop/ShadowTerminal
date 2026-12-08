@@ -4949,24 +4949,11 @@ function identitaetAnlageZielV3(d){
   return !!d&&typeof d.id==='string'&&typeof d.nr==='string'&&Object.hasOwn(ARBEITS_IDENTITAETEN,d.id)&&ARBEITS_IDENTITAETEN[d.id].anlagen.some(a=>a[0]===d.nr);
 }
 function identitaetAnlageRefV3(f){
-  return !!f&&typeof f==='object'&&!Array.isArray(f)&&Object.keys(f).length===5&&
-    ['anhang','dateiname','groesse','typ','hash'].every(k=>Object.hasOwn(f,k))&&
-    typeof f.anhang==='string'&&/^ANH-ID-[a-f0-9]{32}$/.test(f.anhang)&&typeof f.dateiname==='string'&&f.dateiname.length<=1024&&
-    Number.isSafeInteger(f.groesse)&&f.groesse>=0&&f.groesse<=RCH_MAX&&typeof f.typ==='string'&&f.typ.length<=1024&&
-    typeof f.hash==='string'&&/^[a-f0-9]{64}$/.test(f.hash);
+  return PROFIL_ZUSTAND_VALIDIERUNG.identitaetAnlageRef(f);
 }
 function identitaetAnlagenGueltigV3(pr){
-  if(!Object.hasOwn(pr,'identitaetAnlagen'))return true;
-  const m=pr.identitaetAnlagen;
-  if(!m||typeof m!=='object'||Array.isArray(m))return false;
-  const keys=new Set(Object.entries(ARBEITS_IDENTITAETEN).flatMap(([id,x])=>x.anlagen.map(d=>identitaetDateiSchluessel(id,d[0])))),refs=new Set();
-  for(const [k,f] of Object.entries(m)){
-    if(!keys.has(k))return false;
-    if(f===false)continue;
-    if(!identitaetAnlageRefV3(f)||refs.has(f.anhang))return false;
-    refs.add(f.anhang);
-  }
-  return true;
+  const keys=Object.entries(ARBEITS_IDENTITAETEN).flatMap(([id,x])=>x.anlagen.map(d=>identitaetDateiSchluessel(id,d[0])));
+  return PROFIL_ZUSTAND_VALIDIERUNG.identitaetAnlagenGueltig(pr,keys);
 }
 async function identitaetAnlageVorbereitenV3(a,action,gate){
   const d=a.modulDaten;

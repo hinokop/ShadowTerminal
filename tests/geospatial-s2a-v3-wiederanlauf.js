@@ -115,6 +115,77 @@ const {APP_STANDARD}=require('./_pfad');
   assert.equal(await readQueue(),null);
   await queue(auth.roh);await restart('Referenzbestand geprüft',auth.vor);
   assert.equal(await readQueue(),auth.roh);
+  // S2c-3e2: genuine separate file DB; both sides of the undo journal
+  // are required, not just the current primary's references.
+  const files=await p.evaluate(async({k,pk,jk,auth})=>{
+   const P=KARTE_GEOMETRIE_PROFIL,V=PROFIL_ZUSTAND_VALIDIERUNG;
+   const make=async(key,text,legacy=false)=>{
+    const blob=new Blob([text],{type:'text/plain'});
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join('');
+    return {f:{anhang:key,dateiname:'fixture.txt',groesse:blob.size,typ:blob.type,hash:legacy?null:hash},text};
+   };
+   const research=await make('ANH-V3-'+'d'.repeat(32),'Research');
+   const identity=await make('ANH-ID-'+'e'.repeat(32),'Identity');
+   const legacy=await make('ANH-legacy-fixture','Legacy',true);
+   const p=JSON.parse(auth.vor.profil);
+   p.recherche=p.recherche||{};p.recherche.fassungen=[{id:'V-901',...research.f},{id:'V-902',...legacy.f}];
+   p.identitaetAnlagen={'identitaet:haupt:H-01':identity.f,'identitaet:haupt:H-02':false};
+   const vor={zustand:auth.vor.zustand,profil:JSON.stringify(p)};
+   const q=JSON.parse(vor.profil);
+   q.recherche.fassungen[0]={...q.recherche.fassungen[0],anhang:false,dateiAusstehend:{v:1,grund:'nicht-mitgeliefert',quellschluessel:research.f.anhang}};
+   q.identitaetAnlagen['identitaet:haupt:H-01']=false;
+   const nach={zustand:auth.nach.zustand,profil:JSON.stringify(q)};
+   const map=new Map([[k,vor.zustand],[pk,vor.profil]]);let journal=null;
+   const s={getItem:x=>map.get(x)??null,setItem(x,y){if(x===jk)journal=y;map.set(x,y);},removeItem:x=>map.delete(x)};
+   if(!P.transaktion(s,k,vor,nach,{v3:true,bilderGueltig:()=>true}).ok)throw Error('File journal fixture');
+   const plan=V.dateireferenzen([p,q]),bad=JSON.parse(vor.profil);
+   bad.recherche.fassungen[0].hash=null;
+   const conflict=JSON.parse(vor.profil);conflict.recherche.fassungen[0].hash='0'.repeat(64);
+   const pure=plan?.referenzen.length===3&&plan.ohneHash===2&&plan.fehlend===1&&plan.anlagen===1&&
+     !V.dateireferenzen([bad])&&!V.dateireferenzen([p,conflict])&&
+     !V.dateireferenzen([{...p,identitaetAnlagen:{'unknown':false}}]);
+   return {vor,nach,journal,research,identity,legacy,pure};
+  },{k,pk,jk,auth});
+  assert.equal(files.pure,true);
+  await inject(files.nach,null,files.journal);
+  // Missing required database must not be created by preflight.
+  await restart('v3-Transaktionsjournal nicht bestätigt',files.nach,files.journal);
+  assert.equal(await p.evaluate(async()=>!(await indexedDB.databases()).some(x=>x.name==='fieldterminal.recherche')),true);
+  const writeFiles=async(entries,create=false)=>p.evaluate(async({entries,create})=>{
+   const db=await new Promise((ok,no)=>{
+    const q=indexedDB.open('fieldterminal.recherche',1);
+    q.onupgradeneeded=()=>{if(!create)q.transaction.abort();else q.result.createObjectStore('dateien');};
+    q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);
+   });
+   try{await new Promise((ok,no)=>{
+    const t=db.transaction('dateien','readwrite'),s=t.objectStore('dateien');t.oncomplete=ok;t.onabort=t.onerror=()=>no(t.error);
+    for(const x of entries){if(x.remove)s.delete(x.f.anhang);else s.put(new Blob([x.text],{type:x.f.typ}),x.f.anhang);}
+   });}finally{db.close();}
+  },{entries,create});
+  await writeFiles([files.research,files.legacy],true);
+  await restart('v3-Transaktionsjournal nicht bestätigt',files.nach,files.journal);
+  await writeFiles([files.identity]);
+  await writeFiles([{...files.research,text:'XXXXXXXX'}]); // same length, wrong hash
+  await restart('v3-Transaktionsjournal nicht bestätigt',files.nach,files.journal);
+  await writeFiles([files.research]);
+  await restart('Referenzbestand geprüft',files.vor);
+  const stats=await p.evaluate(async()=>{
+   const r=await PROFIL_BILD_START.v3Laden(localStorage,indexedDB,{scenario:SCENARIO,freigabe:()=>true});
+   return {ok:r.ok,dateien:r.dateien};
+  });
+  assert.deepEqual(stats,{ok:true,dateien:{dateien:3,ohneHash:1,fehlend:0,anlagen:1}});
+  await writeFiles([{...files.identity,remove:true}]);
+  await restart('Referenzbestand nicht bestätigt',files.vor);
+  await writeFiles([files.identity]);
+  // Explicit missing metadata and tombstones do not read retired keys.
+  await writeFiles([{...files.research,remove:true},{...files.identity,remove:true}]);
+  await p.evaluate(({k,pk,pair})=>{localStorage.setItem(k,pair.zustand);localStorage.setItem(pk,pair.profil);},{k,pk,pair:files.nach});
+  await restart('Referenzbestand geprüft',files.nach);
+  const metadata=await p.evaluate(async()=>{
+   const r=await PROFIL_BILD_START.v3Laden(localStorage,indexedDB,{scenario:SCENARIO,freigabe:()=>true});return r.dateien;
+  });
+  assert.deepEqual(metadata,{dateien:1,ohneHash:1,fehlend:1,anlagen:0});
+  assert.equal(await readQueue(),auth.roh);
   assert.deepEqual(errors,[]);
   console.log('S2a-4: real v3 journal recovery, four interruption states, old-only payload, conflicting marker and revoked gate');
  }finally{await b.close();}
