@@ -49,6 +49,8 @@ const {APP_STANDARD}=require('./_pfad');
    const detail=await xDossierOeffnen('P-0003',bid);
    const unterlage=document.getElementById('rch-u-'+bid);
    if(!opened||!detail||STATE.ui.modul!=='dossier'||STATE.dossiers.auswahl!=='P-0003'||!unterlage||!VIEW.recherche.unterlagenOffen.has('P-0003')||!exact())throw Error('S4 case evidence navigation');
+   const repeated=snapshot();
+   if(!await xDossierOeffnen('P-0003',bid)||await terminalNavigation('open',['P-0003'])!==0||JSON.stringify(snapshot())!==JSON.stringify(repeated))throw Error('S4 repeated dossier navigation must be unchanged');
    if(!await xZurKarte(xFall(id)))throw Error('S4 case map navigation');
    const count=xPins(xFall(id)).length,beforePick=VIEW.karte.pick;
    if(beforePick!=='X:'+id)throw Error('S4 case pick missing');

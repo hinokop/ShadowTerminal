@@ -225,7 +225,7 @@ function xDossierOeffnen(id, unterlage) {
   if(PROFIL.v===3)return v3AktionDanach({type:'DOSSIER_GEOEFFNET',id,navigieren:true,ueber:'X'},
     ()=>STATE.ui.modul==='dossier'&&STATE.dossiers.auswahl===id&&xDossierLesbar(entitaet(id)),()=>{
       VIEW.dtab='info';renderModule();
-      if(unterlage)rchUnterlageZeigen(unterlage);
+      if(unterlage)return rchUnterlageZeigen(unterlage);
     });
   VIEW.dtab = 'info';
   dispatch({ type: 'DOSSIER_GEOEFFNET', id: id, navigieren: true, ueber: 'X' });

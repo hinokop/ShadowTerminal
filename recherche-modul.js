@@ -354,14 +354,15 @@ function rchErfassen(e) {
 /* ---------- Ansicht: Unterlagen zum Fall ---------- */
 function rchUnterlageZeigen(id) {
   const bereich = $('rch-dossier-unterlagen'), zeile = $('rch-u-' + id), K = VIEW.recherche;
-  if (!bereich || !zeile || !bereich.contains(zeile)) { meldung('Unterlage in diesem Dossier nicht verfügbar.'); return; }
+  if (!bereich || !zeile || !bereich.contains(zeile)) { meldung('Unterlage in diesem Dossier nicht verfügbar.'); return false; }
   const dossier = bereich.dataset.dossier;
   K.unterlagenOffen.add(dossier); K.sprungziel.set(dossier, id);
   renderModule();
   const ziel = $('rch-u-' + id);
-  if (!ziel) return;
+  if (!ziel) return false;
   ziel.focus({ preventScroll: true });
   ziel.scrollIntoView({ block: 'center', inline: 'nearest' });
+  return true;
 }
 /* Shared, live map backlinks for a research observation. A link is
    derived from the profile, never a new relationship in the case file.

@@ -4004,7 +4004,11 @@ function metaAktionsplanV3(vor,a,zeit=nowIso()){
       if(si&&/^[0-9a-f]{12}$/.test(si.uid||''))return {ok:true,status:'unveraendert'};
       x=ACTIONS[a.type](a,st,pr,zeit,karte);
     }else x=zone?ACTIONS[a.type](a,pr,karte):ACTIONS[a.type](a,st,pr,zeit,karte);
-    if(!x)return {ok:false,grund:'Metadatenaktion nicht zulässig oder unverändert'};
+    if(!x){
+      // A repeated, already confirmed navigation is not a failed write.
+      if(a.type==='DOSSIER_GEOEFFNET'&&a.navigieren&&st.ui.modul==='dossier'&&st.dossiers.auswahl===a.id&&entitaet(a.id))return {ok:true,status:'unveraendert'};
+      return {ok:false,grund:'Metadatenaktion nicht zulässig oder unverändert'};
+    }
     const liste=Array.isArray(x)?x:[x];
     for(const e of liste)k5ProtokollEintrag(st,pr,{...e,t:e.t||zeit},a.type==='V3_GEOMETRIE'?(a.auftrag.art==='anlegen'?'OZONE_ANGELEGT':'OZONE_GEAENDERT'):a.type);
     profilSpiegeln(st,pr);
