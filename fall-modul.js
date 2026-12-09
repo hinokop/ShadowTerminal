@@ -118,6 +118,13 @@ function xSchreiben(aenderung) {
   return false;
 }
 function xOeffnen(id) {
+  if(PROFIL.v===3){
+    if(!xFall(id))return false;
+    return v3ModulDanach('x',()=>!!xFall(id),()=>{
+      if(X_VIEW.id!==id)X_VIEW.vorschau=null;
+      X_VIEW.id=id;X_VIEW.keine=false;renderModule();
+    });
+  }
   if (X_VIEW.id !== id) X_VIEW.vorschau = null;
   X_VIEW.id = id; X_VIEW.keine = false;
   if (STATE.ui.modul === 'x') renderModule();
@@ -215,6 +222,11 @@ function xNeu(dossier) {
 }
 function xDossierOeffnen(id, unterlage) {
   if (!xDossierLesbar(entitaet(id))) return;
+  if(PROFIL.v===3)return v3AktionDanach({type:'DOSSIER_GEOEFFNET',id,navigieren:true,ueber:'X'},
+    ()=>STATE.ui.modul==='dossier'&&STATE.dossiers.auswahl===id&&xDossierLesbar(entitaet(id)),()=>{
+      VIEW.dtab='info';renderModule();
+      if(unterlage)rchUnterlageZeigen(unterlage);
+    });
   VIEW.dtab = 'info';
   dispatch({ type: 'DOSSIER_GEOEFFNET', id: id, navigieren: true, ueber: 'X' });
   if (unterlage) rchUnterlageZeigen(unterlage);
@@ -238,6 +250,23 @@ function xDossierKnopf(e) {
 }
 function xPinLesbar(p) { return !!(p && (!p.dossier || xDossierLesbar(entitaet(p.dossier)))); }
 function xZurKarte(f, pin) {
+  if(PROFIL.v===3){
+    const pinAktuell=()=>pin&&PROFIL.pins.find(p=>p.id===pin.id);
+    const ziel=()=>{const fall=xFall(f.id);return !!fall&&(!pin||(xPins(fall).includes(pin.id)&&xPinLesbar(pinAktuell())));};
+    if(!ziel())return false;
+    const epoche=BILD_SCHREIB_EPOCHE;
+    return v3ModulDanach('karte',ziel,async()=>{
+      const K=VIEW.karte,p=pinAktuell();
+      Object.assign(K,{reiter:'karte',pick:p?null:'X:'+f.id,messPts:[],messen:false,pinSetzen:false,zoneSetzen:false,zugriffSetzen:false});
+      if(p)K.ebenen.pins=true;
+      renderModule();
+      if(!p){$('k-svg')?.focus();return true;}
+      const si=pinSichtung(p);
+      if(si&&K.ebenen.sichtungen!==false&&await karteSichtungZeigen(p.dossier,si.id,14))return true;
+      if(!v3FolgeAktuell(epoche)||STATE.ui.modul!=='karte'||!ziel())return false;
+      karteWaehlen(p.id,true);return true;
+    });
+  }
   const K = VIEW.karte;
   Object.assign(K, { reiter: 'karte', pick: pin ? null : 'X:' + f.id, messPts: [], messen: false, pinSetzen: false, zoneSetzen: false, zugriffSetzen: false });
   if (pin) K.ebenen.pins = true;
@@ -254,6 +283,15 @@ function xSichtungsZiel(si, pin) {
 function xPinSetzen(id, ll) {
   const f = xFall(id);
   if (!f) { renderModule(); return; }
+  if(PROFIL.v===3){
+    const pick=VIEW.karte.pick;
+    return v3AktionDanach({type:'PIN_ANGELEGT',ll,xFall:id},
+      r=>STATE.ui.modul==='karte'&&VIEW.karte.pick===pick&&!!xFall(id)&&xPins(xFall(id)).includes(r.id),()=>{
+        if(pick==='X:'+id)VIEW.karte.pick=null;
+        renderModule();
+        return xOeffnen(id);
+      });
+  }
   const anzahl = xPins(f).length;
   dispatch({ type: 'PIN_ANGELEGT', ll: ll, xFall: id });
   if (xPins(xFall(id)).length > anzahl) xOeffnen(id);

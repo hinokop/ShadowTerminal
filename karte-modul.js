@@ -1703,6 +1703,25 @@ function dossierOptionen(gewaehlt) {
 /* Zone oder Pin auf der Karte zeigen (aus Dossier, Unterlage und Terminal); wählt das Objekt und zentriert. false: kein Ziel mit
    Position oder Pin eines gesperrten Dossiers (zielZugang) */
 function kartenObjektZeigen(id) {
+  if(PROFIL.v===3){
+    const lesen=()=>{
+      const z=zielZugang(id);
+      if(!z||z.gesperrt||!['pin','zone'].includes(z.art))return null;
+      const geo=z.art==='zone'?KARTE_GEOMETRIE.normalisieren(z.objekt):null;
+      if(geo&&!geo.ok)return null;
+      const ll=geo?geo.ll:z.objekt.ll;
+      return ll?{geo,ll}:null;
+    };
+    if(!lesen())return false;
+    return v3ModulDanach('karte',()=>!!lesen(),()=>{
+      const K=VIEW.karte,{geo,ll}=lesen();
+      Object.assign(K,{pick:null,lat:ll[0],lon:ll[1],zoom:Math.max(K.zoom,15),reiter:'karte',auswahl:id,popupVersatz:null,init:true});
+      if(typeof karteBezugSetzen==='function')karteBezugSetzen(id);
+      renderModule();
+      if(geo&&K.ebenen.zonen!==false)karteZoneZentrieren(id,karteAuswahlAnzeige);
+      else if(K.ansicht3d)karteFlug(ll[0],ll[1],K.zoom,null,id);
+    });
+  }
   const K = VIEW.karte, ziel = (PROFIL.zonen || []).concat(PROFIL.pins || []).find(function (x) { return x.id === id; });
   if (!ziel || !zielZugang(id) || zielZugang(id).gesperrt) return false;
   const geo=zielZugang(id).art==='zone'?KARTE_GEOMETRIE.normalisieren(ziel):null;
@@ -1816,6 +1835,22 @@ function karteWaehlen(id, zentrieren, renderKey) {
 /* Gezielter Sprung aus anderen Modulen: erst Berechtigung und tatsächlichen Eintrag prüfen,
    dann die Ansicht öffnen. Bei gleicher SI-Nummer niemals ein anderes Dossier wählen. */
 function karteSichtungZeigen(entId, sid, zoom) {
+  if(PROFIL.v===3){
+    const lesen=()=>{
+      const e=entitaet(entId);
+      if(!e||dossierGesperrt(e))return null;
+      const treffer=(STATE.dossiers.entitaeten[entId]?.sichtungen||[]).filter(x=>x.id===sid);
+      return treffer.length===1?sichtungKoord(treffer[0])?.ll:null;
+    };
+    if(!lesen())return false;
+    return v3ModulDanach('karte',()=>!!lesen(),()=>{
+      const K=VIEW.karte,ll=lesen(),key=karteRenderSchluessel('sichtung',sid,entId);
+      Object.assign(K,{pick:null,reiter:'karte',sichtungFokus:key,init:true,lat:ll[0],lon:ll[1],zoom:Math.max(K.zoom,zoom||14),auswahl:sid,auswahlIdentitaet:{id:sid,key},popupVersatz:null});
+      renderModule();
+      if(!karteMarkerFinden(sid,key))return false;
+      karteWaehlen(sid,true,key);
+    });
+  }
   const e = entitaet(entId);
   if (!e || dossierGesperrt(e)) return false;
   const d = STATE.dossiers.entitaeten[entId], treffer = ((d && d.sichtungen) || []).filter(function (x) { return x.id === sid; });
@@ -2359,6 +2394,12 @@ function karteKlickVerarbeiten(eingabe, neu) {
   }
   if (typeof K.pick === 'string' && K.pick.indexOf('SI:') === 0) {      /* Sichtung platzieren: Entwurfs-Pin zum Dossier */
     const eid = K.pick.slice(3), de = entitaet(eid);
+    if(PROFIL.v===3){
+      const pick=K.pick;
+      if(!de||dossierGesperrt(de))return;
+      return v3AktionDanach({type:'PIN_ANGELEGT',ll,name:sichtungsPinName(),dossier:eid,notiz:''},
+        ()=>STATE.ui.modul==='karte'&&K.pick===pick&&!!entitaet(eid)&&!dossierGesperrt(entitaet(eid)),()=>{K.pick=null;renderModule();});
+    }
     K.pick = null;
     if (de && (typeof dossierGesperrt !== 'function' || !dossierGesperrt(de))) {
       dispatch({ type: 'PIN_ANGELEGT', ll: ll, name: sichtungsPinName(), dossier: de.id, notiz: '' });
@@ -2368,12 +2409,15 @@ function karteKlickVerarbeiten(eingabe, neu) {
   }
   if (typeof K.pick === 'string' && K.pick.startsWith('X:')) {
     const id = K.pick.slice(2);
+    if(PROFIL.v===3)return xPinSetzen(id,ll);
     K.pick = null;
     xPinSetzen(id, ll);
     return;
   }
   if (K.pick) {                                                      /* Position für ein Dossier festlegen */
     const id = K.pick;
+    if(PROFIL.v===3)return v3AktionDanach({type:id.startsWith('AO-')?'AUSGANG_ORT':id.startsWith('ZP-')?'ZUGRIFF_ORT':'DOSSIER_ORT',id,ll},
+      ()=>STATE.ui.modul==='karte'&&K.pick===id,()=>{K.pick=null;K.auswahl=id;renderModule();});
     K.pick = null;
     dispatch({ type: id.indexOf('AO-') === 0 ? 'AUSGANG_ORT' : id.indexOf('ZP-') === 0 ? 'ZUGRIFF_ORT' : 'DOSSIER_ORT', id: id, ll: ll });
     K.auswahl = id;

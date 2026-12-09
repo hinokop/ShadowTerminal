@@ -3484,6 +3484,10 @@ function terminalPinZeigen(px) {
   const si = px.sichtung && px.dossier && typeof pinSichtung === 'function' ? pinSichtung(px) : null;
   const ueberSichtung = si && karteMarker().some(function (m) { return m.kat === 'sichtung' && m.entId === px.dossier && m.id === si.id; });
   if (!ueberSichtung) {           /* kartenObjektZeigen wählt und zentriert, öffnet das Fenster aber nicht */
+    if(PROFIL.v===3)return Promise.resolve(kartenObjektZeigen(px.id)).then(ok=>{
+      if(!ok||STATE.ui.modul!=='karte'||!zielZugang(px.id)||zielZugang(px.id).gesperrt||!bildSchreibFreigabe())return false;
+      karteAuswahlAnzeige();return true;
+    });
     if (!kartenObjektZeigen(px.id)) return false;
     karteAuswahlAnzeige();
     return true;
@@ -3788,6 +3792,18 @@ async function terminalVaultOeffnen(args, sudo = false) {
 function terminalNavigationPfad(args) { return args.length === 1 && (args[0] === '.' || args[0] === '..' || /^[.~/]/.test(args[0]) || args[0].includes('/')); }
 /* Sichtung auf der Karte zeigen (Mittelpunkt ihrer Ortsangabe) */
 function terminalSichtungZeigen(dossierId, siId) {
+  if(PROFIL.v===3){
+    const lesen=()=>{
+      const e=entitaet(dossierId),treffer=(STATE.dossiers.entitaeten[dossierId]?.sichtungen||[]).filter(x=>x.id===siId);
+      return e&&!dossierGesperrt(e)&&treffer.length===1?sichtungKoord(treffer[0])?.ll:null;
+    };
+    if(!lesen())return false;
+    return v3ModulDanach('karte',()=>!!lesen(),()=>{
+      const K=VIEW.karte,ll=lesen();
+      Object.assign(K,{pick:null,lat:ll[0],lon:ll[1],zoom:Math.max(K.zoom,15),reiter:'karte',init:true});
+      renderModule();
+    });
+  }
   const d = STATE.dossiers.entitaeten[dossierId], si = d && (d.sichtungen || []).find(function (x) { return x.id === siId; });
   const k = si && typeof sichtungKoord === 'function' ? sichtungKoord(si) : null;
   if (!k) return false;
@@ -3821,15 +3837,19 @@ async function terminalIntelNavigation(befehl, pfad, sudo) {
     if (befehl === 'open') return terminalNavigation('open', [o.id], sudo);
     const e = entitaet(o.id), ll = e && typeof karteKoord === 'function' ? karteKoord(e.id) : null;
     if (!ll) return raus('no position on the map');
-    kartenSprung(e, ll); terminalNachNavigation(); return 0;
+    if(PROFIL.v===3){if(!await kartenSprung(e,ll))return raus('Input/output error');}
+    else kartenSprung(e,ll);
+    terminalNachNavigation(); return 0;
   }
   if (o.art === 'fall') {
     if (befehl === 'map') return raus('not a map object');
-    xOeffnen(o.id); terminalNachNavigation(); return 0;
+    if(PROFIL.v===3){if(!await xOeffnen(o.id))return raus('Input/output error');}
+    else xOeffnen(o.id);
+    terminalNachNavigation(); return 0;
   }
   if (o.art === 'sichtung') {
     if (befehl === 'open') { VIEW.dtab = 'sichtungen'; return terminalNavigation('open', [o.dossier], sudo); }
-    if (!terminalSichtungZeigen(o.dossier, o.id)) return raus('no position on the map');
+    if (!await terminalSichtungZeigen(o.dossier, o.id)) return raus(PROFIL.v===3?'navigation not confirmed':'no position on the map');
     terminalNachNavigation(); return 0;
   }
   return raus('not a research object');
@@ -3852,6 +3872,11 @@ async function terminalNavigation(befehl, args, sudo = false) {
   if (befehl === 'open' && args[0] === 'export') return terminalVaultOeffnen(args.slice(1), sudo);
   if (terminalNavigationPfad(args)) return terminalIntelNavigation(befehl, args[0], sudo);
   if (befehl === 'map' && !args.length) {
+    if(PROFIL.v===3){
+      const ok=await v3ModulDanach('karte',()=>true,()=>{VIEW.karte.reiter='karte';renderModule();});
+      if(!ok){terminalAusgabe('map: Input/output error');return 1;}
+      terminalNachNavigation();return 0;
+    }
     const vorherKarte=STATE.ui.modul==='karte', vorherReiter=VIEW.karte.reiter;
     VIEW.karte.reiter = 'karte';
     dispatch({ type: 'NAVIGATION', modul: 'karte' });
@@ -3885,8 +3910,8 @@ async function terminalNavigation(befehl, args, sudo = false) {
     if (!z || z.gesperrt) { terminalAusgabe(befehl + ': ' + (z?.id || eingabe) + ': Permission denied'); return 1; }
   }
   if (befehl === 'map') {
-    const ok = z.art === 'pin' ? terminalPinZeigen(z.objekt) : kartenObjektZeigen(z.id);
-    if (!ok) { terminalAusgabe('map: ' + z.id + ': No such file or directory'); return 1; }
+    const ok = await (z.art === 'pin' ? terminalPinZeigen(z.objekt) : kartenObjektZeigen(z.id));
+    if (!ok) { terminalAusgabe('map: ' + z.id + (PROFIL.v===3?': navigation not confirmed':': No such file or directory')); return 1; }
     if (z.art === 'zone') karteAuswahlAnzeige();
   } else {
     const dossier = z.art === 'dossier' ? z : zielZugang(z.dossier);
@@ -3899,7 +3924,9 @@ async function terminalNavigation(befehl, args, sudo = false) {
       return 1;
     }
     if(PROFIL.v===3){
-      if(STATE.ui.modul!=='dossier'||STATE.dossiers.auswahl!==dossier.id){const r=await dispatch({type:'DOSSIER_GEOEFFNET',id:dossier.id,navigieren:true,ueber:'Terminal'});if(!r?.ok){terminalAusgabe('open: '+dossier.id+': Input/output error');return 1;}}
+      const ok=await v3AktionDanach({type:'DOSSIER_GEOEFFNET',id:dossier.id,navigieren:true,ueber:'Terminal'},
+        ()=>STATE.ui.modul==='dossier'&&STATE.dossiers.auswahl===dossier.id&&!!entitaet(dossier.id)&&!dossierGesperrt(entitaet(dossier.id)),()=>true);
+      if(!ok){terminalAusgabe('open: '+dossier.id+': Input/output error');return 1;}
     }else dispatch({ type: 'DOSSIER_GEOEFFNET', id: dossier.id, navigieren: true, ueber: 'Terminal' });
   }
   terminalNachNavigation();

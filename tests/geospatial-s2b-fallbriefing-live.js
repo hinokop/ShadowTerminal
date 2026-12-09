@@ -44,6 +44,26 @@ const {APP_STANDARD}=require('./_pfad');
    const invalid=!(await dispatch({type:'V3_FALL_EINTRAG',modulDaten:{id,op:'anlegen',art:'frage',text:'x'.repeat(501)}})).ok;
    await call({type:'V3_FALL_EINTRAG',modulDaten:{id,op:'loeschen',uid}});
    const removed=!fixtureFall.eintraege.some(e=>e.uid===uid);
+   // S4: follow the actual navigation entrypoints, not merely awaited dispatch.
+   const opened=await xOeffnen(id);
+   const detail=await xDossierOeffnen('P-0003',bid);
+   const unterlage=document.getElementById('rch-u-'+bid);
+   if(!opened||!detail||STATE.ui.modul!=='dossier'||STATE.dossiers.auswahl!=='P-0003'||!unterlage||!VIEW.recherche.unterlagenOffen.has('P-0003')||!exact())throw Error('S4 case evidence navigation');
+   if(!await xZurKarte(xFall(id)))throw Error('S4 case map navigation');
+   const count=xPins(xFall(id)).length,beforePick=VIEW.karte.pick;
+   if(beforePick!=='X:'+id)throw Error('S4 case pick missing');
+   BILD_SCHREIB_AKTIV=true;
+   try{
+     if(await xPinSetzen(id,[52.1,13.1]))throw Error('S4 busy pin accepted');
+     if(VIEW.karte.pick!==beforePick||xPins(xFall(id)).length!==count||!exact())throw Error('S4 busy pin lost draft');
+   }finally{BILD_SCHREIB_AKTIV=false;}
+   if(!await xPinSetzen(id,[52.1,13.1])||STATE.ui.modul!=='x'||X_VIEW.id!==id||xPins(xFall(id)).length!==count+1||!exact())throw Error('S4 case pin return');
+   const navPin=xPins(xFall(id)).at(-1);
+   BILD_SCHREIB_AKTIV=true;
+   try{if(await terminalNavigation('map',[])!==1||STATE.ui.modul!=='x'||!exact())throw Error('S4 busy terminal map false success');}
+   finally{BILD_SCHREIB_AKTIV=false;}
+   if(await terminalNavigation('map',[navPin])!==0||STATE.ui.modul!=='karte'||!exact())throw Error('S4 terminal map pin');
+   if(await terminalNavigation('map',[])!==0||STATE.ui.modul!=='karte'||!exact())throw Error('S4 terminal map');
    const pin=await call({type:'PIN_ANGELEGT',ll:[52,13],name:'Fallpin',dossier:'P-0003',xFall:id});
    const previous=snapshot(),rawSet=Storage.prototype.setItem;let fault=true;
    Storage.prototype.setItem=function(k,v){if(fault&&k===PROFIL_KEY){fault=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};

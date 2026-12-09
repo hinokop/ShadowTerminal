@@ -4557,6 +4557,26 @@ function k5Reset(){
   IDB.leeren(aktuell).then(()=>meldung('Ausgangszustand hergestellt.')).catch(()=>meldung('Zustand zurückgesetzt; Dokumentenspeicher nicht bestätigt geleert.'));
   return {ok:true,status:r.status};
 }
+/* V3: continuation only after confirmed publication and current session/target.
+   No optimistic UI mutation and no retry of a possibly committed write. */
+function v3FolgeAktuell(epoche){
+  try{return epoche===BILD_SCHREIB_EPOCHE&&bildSchreibFreigabe()&&bildSchreibRohGleich(bildSchreibPaar());}
+  catch(e){return false;}
+}
+async function v3AktionDanach(a,pruefen,weiter){
+  const epoche=BILD_SCHREIB_EPOCHE;
+  const r=await dispatch(a);
+  if(!r?.ok){
+    if(epoche===BILD_SCHREIB_EPOCHE&&PROFIL.v===3&&!document.body.classList.contains('locked')&&!Zugang.beendet())
+      meldung(r?.grund||'Aktion nicht bestätigt');
+    return false;
+  }
+  if(!v3FolgeAktuell(epoche)||!pruefen(r))return false;
+  return (await weiter(r))!==false;
+}
+function v3ModulDanach(modul,pruefen,weiter){
+  return v3AktionDanach({type:'NAVIGATION',modul},()=>STATE.ui.modul===modul&&pruefen(),weiter);
+}
 function dispatch(action, opt) {
   if(V3_MIGRATION_AKTIV)return {ok:false,grund:'Bildmigration aktiv; Anwendung nach Abschluss neu laden'};
   if(PROFIL.v===3){
@@ -4852,6 +4872,13 @@ function ausgangPanel() {
         td('nw', x.ll ? x.ll[0].toFixed(4) + ', ' + x.ll[1].toFixed(4) : h('span', { class: 'label s-warn' }, 'fehlt')),
         td('nw', [
           h('button', { type: 'button', class: 'link', 'data-ag': x.id, onclick: function () {
+            if(PROFIL.v===3)return v3ModulDanach('karte',()=>PROFIL.ausgang.some(a=>a.id===x.id),()=>{
+              const a=PROFIL.ausgang.find(a=>a.id===x.id),K=VIEW.karte;
+              Object.assign(K,{pick:a.id,auswahl:null,reiter:'karte'});
+              if(a.ll)Object.assign(K,{lat:a.ll[0],lon:a.ll[1],zoom:Math.max(K.zoom,12),init:true});
+              if(typeof karteBezugSetzen==='function')karteBezugSetzen(a.ll?a.id:null);
+              renderModule();
+            });
             VIEW.karte.pick = x.id; VIEW.karte.auswahl = null;
             if (x.ll) { VIEW.karte.lat = x.ll[0]; VIEW.karte.lon = x.ll[1]; VIEW.karte.zoom = Math.max(VIEW.karte.zoom, 12); }
             if (typeof karteBezugSetzen === 'function') karteBezugSetzen(x.ll ? x.id : null);
@@ -4865,6 +4892,8 @@ function ausgangPanel() {
 }
 function dossierLink(e, ueber, id) {
   return h('button', { type: 'button', class: 'link', id: id, onclick: function () {
+    if(PROFIL.v===3)return v3AktionDanach({type:'DOSSIER_GEOEFFNET',id:e.id,navigieren:true,ueber},
+      ()=>STATE.ui.modul==='dossier'&&STATE.dossiers.auswahl===e.id&&!!entitaet(e.id),()=>{$('mod-title')?.focus();});
     dispatch({ type: 'DOSSIER_GEOEFFNET', id: e.id, navigieren: true, ueber: ueber });
     const t = $('mod-title'); if (t) t.focus();
   } }, anzeige(e));
@@ -5005,7 +5034,7 @@ function eigenesPanel(e) {
       entwurf('input', 'ko-text', 'ko-' + e.id, { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'Breite, Länge (z. B. 52.5200, 13.4050)', 'aria-label': 'Koordinaten von ' + e.id,
         style: 'flex:1 1 240px;min-width:0', value: VIEW.draft['ko-' + e.id] != null ? VIEW.draft['ko-' + e.id] : (ll ? ll[0] + ', ' + ll[1] : '') }),
       h('button', { type: 'button', id: 'btn-ko', onclick: function () { dispatch({ type: 'DOSSIER_ORT', id: e.id, text: $('ko-text').value }); delete VIEW.draft['ko-' + e.id]; } }, 'Setzen'),
-      h('button', { type: 'button', id: 'btn-ko-karte', onclick: function () { VIEW.karte.pick = e.id; VIEW.karte.auswahl = null; if (ll) { VIEW.karte.lat = ll[0]; VIEW.karte.lon = ll[1]; VIEW.karte.zoom = Math.max(VIEW.karte.zoom, 9); } if (typeof karteBezugSetzen === 'function') karteBezugSetzen(ll ? e.id : null); VIEW.karte.reiter = 'karte'; dispatch({ type: 'NAVIGATION', modul: 'karte' }); renderModule(); } }, 'Auf Karte wählen'),
+      h('button', { type: 'button', id: 'btn-ko-karte', onclick: function () { if(PROFIL.v===3)return v3ModulDanach('karte',()=>!!entitaet(e.id)&&!dossierGesperrt(entitaet(e.id)),()=>{const K=VIEW.karte,ort=karteKoord(e.id);Object.assign(K,{pick:e.id,auswahl:null,reiter:'karte'});if(ort)Object.assign(K,{lat:ort[0],lon:ort[1],zoom:Math.max(K.zoom,9),init:true});if(typeof karteBezugSetzen==='function')karteBezugSetzen(ort?e.id:null);renderModule();}); VIEW.karte.pick = e.id; VIEW.karte.auswahl = null; if (ll) { VIEW.karte.lat = ll[0]; VIEW.karte.lon = ll[1]; VIEW.karte.zoom = Math.max(VIEW.karte.zoom, 9); } if (typeof karteBezugSetzen === 'function') karteBezugSetzen(ll ? e.id : null); VIEW.karte.reiter = 'karte'; dispatch({ type: 'NAVIGATION', modul: 'karte' }); renderModule(); } }, 'Auf Karte wählen'),
       llEigen ? h('button', { type: 'button', id: 'btn-ko-x', onclick: function () { dispatch({ type: 'DOSSIER_ORT', id: e.id, ll: null }); delete VIEW.draft['ko-' + e.id]; } }, 'Position entfernen') : null,
       h('span', { class: 'note' }, 'Koordinaten lassen sich in jedem Kartendienst per Rechtsklick kopieren. Sie bleiben nur lokal im Profil.')),
     h('h3', null, 'Verbindung hinzufügen'),
@@ -5075,6 +5104,16 @@ function dossierListe() {
    Gilt für 2D und 3D, beide lesen karteMarker(). */
 function kartenEbeneFuer(e) { return e.typ === 'Ort' ? 'orte' : e.typ === 'Person' ? 'personen' : 'organisationen'; }
 function kartenSprung(e, ll) {
+  if(PROFIL.v===3){
+    const id=e.id,lesen=()=>{const aktuell=entitaet(id);return aktuell&&!dossierGesperrt(aktuell)&&karteKoord(id);};
+    if(!lesen())return false;
+    return v3ModulDanach('karte',()=>!!lesen(),()=>{
+      const K=VIEW.karte,ort=lesen();
+      K.ebenen[kartenEbeneFuer(entitaet(id))]=true;
+      Object.assign(K,{pick:null,lat:ort[0],lon:ort[1],zoom:Math.max(K.zoom,11),reiter:'karte',init:true});
+      renderModule();karteWaehlen(id,true);
+    });
+  }
   const K = VIEW.karte;
   K.ebenen[kartenEbeneFuer(e)] = true;
   K.pick = null; K.lat = ll[0]; K.lon = ll[1]; K.zoom = Math.max(K.zoom, 11);
@@ -5112,9 +5151,18 @@ function sichtungKnopf(e) {
   const st = sichtungsStart(e), letzte = sichtungLetzteMitOrt(e);
   const zurKarte = function (ll, zoom, wahl) {
     if (wahl && /^SI-/.test(wahl)) {
+      if(PROFIL.v===3)return Promise.resolve(karteSichtungZeigen(e.id,wahl,zoom)).then(ok=>{
+        if(!ok&&!document.body.classList.contains('locked')&&!Zugang.beendet())meldung('Sichtung nicht auf der Karte geöffnet.');
+        return ok;
+      });
       if (!karteSichtungZeigen(e.id, wahl, zoom)) meldung('Sichtung ist nicht eindeutig oder nicht zugänglich und kann nicht auf der Karte angezeigt werden.');
       return;
     }
+    if(PROFIL.v===3)return v3ModulDanach('karte',()=>!!entitaet(e.id)&&!dossierGesperrt(entitaet(e.id))&&(!wahl||!!zielZugang(wahl)&&!zielZugang(wahl).gesperrt),()=>{
+      const K=VIEW.karte;
+      Object.assign(K,{pick:null,lat:ll[0],lon:ll[1],zoom:Math.max(K.zoom,zoom),sichtungFokus:null,reiter:'karte',init:true});
+      renderModule();if(wahl)karteWaehlen(wahl,true);
+    });
     const K = VIEW.karte; K.pick = null; K.lat = ll[0]; K.lon = ll[1]; K.zoom = Math.max(K.zoom, zoom); K.sichtungFokus = null;
     VIEW.karte.reiter = 'karte'; dispatch({ type: 'NAVIGATION', modul: 'karte' });
     if (wahl) setTimeout(function () { if (typeof karteWaehlen === 'function') karteWaehlen(wahl, true); }, 0);
@@ -5124,12 +5172,20 @@ function sichtungKnopf(e) {
       if (letzte) { zurKarte(letzte.ll, 14, letzte.s.id); return; }             /* vorhandene Sichtung: dorthin verweisen */
       const s2 = sichtungsStart(e);
       if (!s2) { VIEW.dtab = 'sichtungen'; renderModule(); meldung('Kein bekannter Standort. Mit "Sichtung platzieren" einen Punkt auf der Karte setzen oder die Sichtung mit Ortsangabe im Reiter Sichtungen eintragen.'); return; }
+      if(PROFIL.v===3)return v3AktionDanach({type:'PIN_ANGELEGT',ll:s2.ll,name:sichtungsPinName(),dossier:e.id,notiz:'Sichtungsentwurf zu '+e.id+' '+e.name+' (Ausgangspunkt: '+s2.bez+')'},
+        r=>!!r.id&&!!zielZugang(r.id)&&!zielZugang(r.id).gesperrt, r=>zurKarte(s2.ll,14,r.id));
       dispatch({ type: 'PIN_ANGELEGT', ll: s2.ll, name: sichtungsPinName(), dossier: e.id, notiz: 'Sichtungsentwurf zu ' + e.id + ' ' + e.name + ' (Ausgangspunkt: ' + s2.bez + ')' });
       const pid = VIEW.karte.auswahl;
       zurKarte(s2.ll, 14, pid);
     } }, 'Sichtung auf der Karte'),
     h('button', { type: 'button', id: 'btn-dk-platzieren', onclick: function () {
       const K = VIEW.karte, s2 = sichtungsStart(e);
+      if(PROFIL.v===3)return v3ModulDanach('karte',()=>!!entitaet(e.id)&&!dossierGesperrt(entitaet(e.id)),()=>{
+        Object.assign(K,{pick:'SI:'+e.id,auswahl:null,reiter:'karte'});
+        const ort=sichtungsStart(entitaet(e.id));
+        if(ort)Object.assign(K,{lat:ort.ll[0],lon:ort.ll[1],zoom:Math.max(K.zoom,11),init:true});
+        renderModule();
+      });
       K.pick = 'SI:' + e.id; K.auswahl = null; K.reiter = 'karte';
       if (s2) { K.lat = s2.ll[0]; K.lon = s2.ll[1]; K.zoom = Math.max(K.zoom, 11); }
       dispatch({ type: 'NAVIGATION', modul: 'karte' }); renderModule();
