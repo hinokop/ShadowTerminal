@@ -72,7 +72,12 @@ const {APP_STANDARD}=require('./_pfad');
       const before=reads,w=writes,t=performance.now(),ll=[52.1+i*.001,13.1+i*.001];
       const r=await dispatch({type:'DOSSIER_ORT',id:'P-0003',ll});
       ms.push(performance.now()-t);
-      if(r?.ok===false||JSON.stringify(PROFIL.koord['P-0003'])!==JSON.stringify(ll)||!bildSchreibRohGleich(bildSchreibPaar()))throw Error(r?.grund||'Metadata write failed');
+      // DOSSIER_ORT stores coordinates rounded to five decimal places.
+      // Compare against that contract, not the binary sum used as input.
+      const expected=ll.map(x=>Math.round(x*1e5)/1e5),actual=PROFIL.koord['P-0003'];
+      const exact=bildSchreibRohGleich(bildSchreibPaar());
+      if(r?.ok===false||JSON.stringify(actual)!==JSON.stringify(expected)||!exact)
+       throw Error('Metadata write failed: '+JSON.stringify({version:PROFIL.v,i,expected,actual,exact,reason:r?.grund||null}));
       counts.push({reads:reads-before,writes:writes-w});
      }
     }finally{IDBObjectStore.prototype.get=get;IDBObjectStore.prototype.put=put;IDBObjectStore.prototype.add=add;}
