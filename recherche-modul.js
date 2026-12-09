@@ -673,14 +673,16 @@ function rchZusammenfuehren(inh, opt, R=PROFIL.recherche) {
     R.seq[k] = Math.max(reserve[art],hoechst,opt.kennungsreserve?(inh.seq?.[k]||0):0);
   });
   const inhaltVon = function (y, art) { const c = rchKopie(y); if (art === 'fall' && !opt.pin) delete c.pins; delete c.id; delete c.importVon; delete c.aktuelleFassung; delete c._af; return rchKanon(c); };
+  const passt=(y,c,x,art)=>inhaltVon(y,art)===inhaltVon(c,art)&&
+    (art!=='quelle'||!opt.quelleGleich||opt.quelleGleich(y,x));
   const schritt = function (art, umbau) {
     (inh[RCH_PLURAL[art]] || []).forEach(function (x) {
       const liste = R[RCH_PLURAL[art]], c = umbau(rchKopie(x));
       if (!c) { z.verworfen += 1; return; }
       const lokal = liste.find(function (y) { return y.id === x.id; });
       if (!lokal&&(!opt.kennungsreserve||Number(x.id.slice(RCH_ID[art][0].length))>reserve[art])) { liste.push(c); map[art][x.id] = c.id; z.neu += 1; return; }
-      if (lokal&&inhaltVon(lokal, art) === inhaltVon(c, art)) { map[art][x.id] = lokal.id; z.gleich += 1; return; }
-      const kopie = liste.find(function (y) { return y.importVon === x.id && inhaltVon(y, art) === inhaltVon(c, art); });
+      if (lokal&&passt(lokal,c,x,art)) { map[art][x.id] = lokal.id; z.gleich += 1; return; }
+      const kopie = liste.find(function (y) { return y.importVon === x.id && passt(y,c,x,art); });
       if (kopie) { map[art][x.id] = kopie.id; z.gleich += 1; return; }
       if(opt.kennungsreserve&&(R.seq[RCH_ID[art][1]]>=Number.MAX_SAFE_INTEGER-1||Object.hasOwn(c,'importVon')))throw Error('Recherchekennungsreserve oder Herkunft nicht eindeutig');
       c.id = rchNr(art,R); c.importVon = x.id; liste.push(c); map[art][x.id] = c.id; z.neueNr += 1;
@@ -759,8 +761,214 @@ ACTIONS.RECHERCHE_PAKET_IMPORT = function (a) {
   if (!(z.neu || z.neueNr || neueDossiers.length)) return null;
   return { modul: 'Dossier', aktion: 'Fallpaket geladen', detail: a.datei + ': Fall ' + i.fall.id + ' ' + kuerzen(String(i.fall.titel || ''), 60) + ': ' + rchZusammenfassung(z) + (neueDossiers.length ? '; ' + neueDossiers.length + ' Dossier(s) neu angelegt' : '') };
 };
-function rchPaketLaden(file) {
-  if(PROFIL.v===3){meldung('Fallpaketimport für Format 3 noch nicht freigegeben.');return;}
+/* V3 package admission: verified v1 input, detached merge and immutable
+   side-store staging after explicit confirmation. No legacy dispatch. */
+async function rchPaketImportPlanV3(vor,text,datei,gate,outbox,zeit=nowIso()){
+  const fail=grund=>({ok:false,grund});
+  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  try{
+    if(gate()!==true||typeof text!=='string'||typeof datei!=='string'||!datei.length||datei.length>1024)return fail('Importauftrag nicht freigegeben');
+    const {st,pr,sicher}=datenwechselBasisV3(vor,outbox,zeit),alt=JSON.parse(vor.profil);
+    if(pr.gesperrt.length||!profilImportRechercheGraphV3(pr.recherche))return fail('Gesperrte Dossiers oder ungültiger Recherchebestand');
+    const o=JSON.parse(text),i=o?.inhalt,m=o?.manifest;
+    if(!obj(o)||!sicher(o)||o.format!=='fieldterminal-fallpaket'||o.v!==1||!obj(i)||!obj(m)||
+       !obj(i.fall)||!obj(o.dateien)||!Array.isArray(m.dateien)||
+       !['quellen','fassungen','beobachtungen','aussagen','dossiers'].every(k=>Array.isArray(i[k]))||
+       !profilImportRechercheGraphV3({...i,faelle:[i.fall]})||
+       typeof i.fall.titel!=='string'||!i.fall.titel.trim()||i.fall.titel.length>120||Object.hasOwn(i.fall,'pins'))
+      return fail('Fallpaketstruktur ungültig');
+    const dosRx=/^[POL]-\d{4}$/,ids=new Set(),typPrefix={Person:'P',Organisation:'O',Ort:'L'};
+    const strList=(x,max=200)=>Array.isArray(x)&&x.length<=30&&x.every(s=>typeof s==='string'&&s.length<=max);
+    for(const d of i.dossiers){
+      if(!obj(d)||!dosRx.test(d.id||'')||ids.has(d.id)||typeof d.name!=='string'||!d.name.trim()||d.name.length>120||
+         !Object.hasOwn(typPrefix,d.typ)||(!d.fehlt&&typPrefix[d.typ]!==d.id[0])||
+         (d.aliase!==undefined&&!strList(d.aliase))||(d.eckdaten!==undefined&&!strList(d.eckdaten))||
+         (d.rolle!==undefined&&(typeof d.rolle!=='string'||d.rolle.length>500))||
+         (d.koord!==undefined&&(!Array.isArray(d.koord)||d.koord.length!==2||!d.koord.every(Number.isFinite)||Math.abs(d.koord[0])>85||Math.abs(d.koord[1])>180))||
+         (d.bedrohung!=null&&(!obj(d.bedrohung)||!Number.isFinite(d.bedrohung.stufe)||d.bedrohung.stufe<1||d.bedrohung.stufe>5||typeof d.bedrohung.begruendung!=='string'||d.bedrohung.begruendung.length>300)))
+        return fail('Dossierangaben ungültig oder mehrdeutig');
+      ids.add(d.id);
+    }
+    for(const x of [i.fall,...i.beobachtungen,...i.aussagen]){
+      if(x.dossiers!==undefined&&(!Array.isArray(x.dossiers)||x.dossiers.some(id=>!ids.has(id))||new Set(x.dossiers).size!==x.dossiers.length))
+        return fail('Dossierbezug im Paket nicht eindeutig');
+    }
+    // The historic validator checks hashes and graph edges. Before calling
+    // it, independently bind every manifest row to a real source version.
+    const groups=new Map(),entries=new Map(),safeKey=k=>typeof k==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,1023}$/.test(k)&&!(k in Object.prototype);
+    for(const q of i.quellen)if(Object.hasOwn(q,'_af'))return fail('Interner Quellenmarker im Paket');
+    for(const q of pr.recherche.quellen)if(Object.hasOwn(q,'_af'))return fail('Interner lokaler Quellenmarker');
+    for(const x of i.fassungen){
+      if(Object.hasOwn(x,'dateiAusstehend'))return fail('Interner Dateimarker im Fallpaket');
+      if([false,null,undefined].includes(x.anhang))continue;
+      if(!safeKey(x.anhang)||!profilImportDateimetadatenV3(x))return fail('Dateimetadaten ungültig');
+      if(!groups.has(x.anhang))groups.set(x.anhang,[]);
+      groups.get(x.anhang).push(x);
+    }
+    for(const d of m.dateien){
+      if(!obj(d)||!groups.has(d.key)||!['ok','fehlt'].includes(d.status)||
+         (d.status==='fehlt'?d.sha256!==null:!(/^[a-f0-9]{64}$/.test(d.sha256||''))))
+        return fail('Dateimanifest ungültig; abweichende oder ungeprüfte Belegbytes nicht übernommen');
+      if(!entries.has(d.key))entries.set(d.key,[]);
+      entries.get(d.key).push(d);
+    }
+    if(Object.keys(o.dateien).some(k=>!entries.has(k)||entries.get(k)[0].status!=='ok')||
+       groups.size!==entries.size)return fail('Dateiliste widersprüchlich');
+    for(const [key,fs] of groups){
+      const ds=entries.get(key);
+      if(!ds||ds.length!==fs.length||ds.some(d=>d.status!==ds[0].status||d.sha256!==ds[0].sha256)||
+         fs.some(x=>x.groesse!==fs[0].groesse||x.typ!==fs[0].typ)||
+         (ds[0].status==='ok'&&fs.some(x=>x.hash!==null&&x.hash!==ds[0].sha256)))
+        return fail('Mehrdeutige Dateibindung');
+      const sig=x=>rchKanon([x.dateiname,x.groesse,x.typ,x.hash??null]);
+      if(!same(fs.map(sig).sort(),ds.map(x=>sig({...x,hash:x.hashImBeleg})).sort()))return fail('Dateimetadaten stimmen nicht mit Manifest überein');
+      if(ds[0].status==='ok'&&(!Object.hasOwn(o.dateien,key)||typeof o.dateien[key]!=='string'||o.dateien[key].length>4*Math.ceil(RCH_MAX/3)+4))
+        return fail('Datei fehlt oder überschreitet die Beleggrenze');
+    }
+    const p=await rchPaketPruefen(o);
+    if(gate()!==true)return fail('Fallpaketimport widerrufen');
+    if(p.fehler.length)return fail(p.fehler.join('; '));
+    // Plan keys deterministically; never trust a package's local storage
+    // key to access an unrelated file. Only a matching active reference
+    // can reuse its original key; new copies get a dedicated namespace.
+    const zugelassen=new Set(),fehlend=new Set(),dateien=new Map();
+    const lesbar=()=>{if(gate()!==true)throw Error('Fallpaketimport widerrufen');};
+    const bytesGleich=async(a,b)=>{
+      if(!(a instanceof Blob)||a.size!==b.size||rchDateiTyp(a)!==rchDateiTyp(b))return false;
+      const [ab,bb]=await Promise.all([a.arrayBuffer(),b.arrayBuffer()]);lesbar();return rchBytesGleich(ab,bb);
+    };
+    for(const [key,fs] of groups){
+      if(entries.get(key)[0].status==='fehlt'){
+        for(const x of fs){x.dateiAusstehend={v:1,grund:'nicht-mitgeliefert',quellschluessel:key};x.anhang=false;
+          fehlend.add(JSON.stringify([x.dateiAusstehend,...profilImportDateibindungV3(x)]));}
+        continue;
+      }
+      const b=p.blobs[key];if(!b||b.blob.size!==fs[0].groesse||rchDateiTyp(b.blob)!==fs[0].typ)throw Error('Belegbytes nicht bestätigt');
+      const originOK=key.startsWith('ANH-')&&!key.startsWith('ANH-ID-')&&
+        (!key.startsWith('ANH-V3-')||/^ANH-V3-[a-f0-9]{32}$/.test(key)&&fs.every(x=>x.hash===b.hash));
+      const lokale=alt.recherche.fassungen.filter(x=>x.anhang===key);
+      const passende=originOK&&lokale.length>0&&lokale.every(x=>x.groesse===b.blob.size&&x.typ===rchDateiTyp(b.blob)&&(x.hash===null||x.hash===b.hash))&&
+        fs.every(x=>lokale.some(l=>same(profilImportDateibindungV3(x),profilImportDateibindungV3(l))));
+      let ziel=null,vorhanden;
+      if(passende){
+        vorhanden=await RIDB.get(key);lesbar();
+        if(await bytesGleich(vorhanden,b.blob)||vorhanden===undefined&&lokale.every(x=>x.hash===b.hash))ziel=key;
+      }
+      if(!ziel){
+        ziel='ANH-PAKET-'+await rchTextHash(rchKanon([key,b.hash,fs[0].typ]));lesbar();
+        vorhanden=await RIDB.get(ziel);lesbar();
+        if(vorhanden!==undefined&&!await bytesGleich(vorhanden,b.blob))throw Error('Fallpaket-Ersatzschlüssel kollidiert; keine Datei überschrieben');
+      }
+      if(dateien.has(ziel)&&!await bytesGleich(dateien.get(ziel).blob,b.blob))throw Error('Dateischlüssel nicht eindeutig');
+      dateien.set(ziel,{blob:b.blob,hash:b.hash,neu:vorhanden===undefined});
+      for(const x of fs){x.anhang=ziel;if(ziel!==key)x.hash=b.hash;zugelassen.add(JSON.stringify(profilImportDateibindungV3(x)));}
+    }
+    const dmap=Object.create(null),belegt=idBelegtLokal(alleEntitaeten().concat(pr.eigene)),neuDos=[];
+    for(const id of dossierKennungenV3(st,pr))belegt.add(id);
+    for(const d of i.dossiers){
+      if(d.fehlt){dmap[d.id]=null;continue;}
+      const lid=ID_STD[d.id]||d.id,lokal=entitaet(lid),matches=new Set();
+      if(lokal&&lokal.name===d.name&&lokal.typ===d.typ)matches.add(lokal.id);
+      for(const x of st.dossiers.eigene)if(x.importVon?.id===d.id&&x.importVon.name===d.name&&x.typ===d.typ)matches.add(x.id);
+      if(matches.size>1)return fail('Dossieridentität mehrdeutig');
+      if(matches.size===1){dmap[d.id]=[...matches][0];continue;}
+      const prefix=typPrefix[d.typ],id=idNaechste(prefix,belegt),n=Number(id.slice(2));
+      if(n>=9000||!Number.isSafeInteger(st.seq.eigen)||st.seq.eigen>=Number.MAX_SAFE_INTEGER)return fail('Dossierkennungsreserve erschöpft');
+      st.seq.eigen++;pr.seq['dossier'+prefix]=Math.max(pr.seq['dossier'+prefix]||0,n);
+      st.dossiers.eigene.push({id,typ:d.typ,land:Object.hasOwn(SCENARIO.laender,d.land)?d.land:'DE',mission:'STD',name:d.name,bild:null,
+        aliase:d.aliase||[],reg:'ohne',verteiler:'Eigener Eintrag',rolle:d.rolle||'Aus Fallpaket übernommen.',eckdaten:d.eckdaten||[],
+        bedrohung:d.bedrohung||{stufe:2,begruendung:'Aus Fallpaket übernommen.'},nachtraege:[],eigen:true,importVon:{id:d.id,name:d.name}});
+      st.dossiers.entitaeten[id]={status:null,statusAm:null,notizen:[],aktualisiert:zeit};
+      if(d.koord)pr.koord[id]=d.koord;
+      dmap[d.id]=id;neuDos.push(id);
+    }
+    // A changed current version is a source conflict, not a reason to
+    // repoint an existing local source. Preserve existing record bytes.
+    const fSign=x=>{const c=rchKopie(x);delete c.id;delete c.quelle;delete c.importVon;return rchKanon(c);};
+    const quelleGleich=(y,x)=>{
+      if(!y.aktuelleFassung||!x.aktuelleFassung)return !y.aktuelleFassung&&!x.aktuelleFassung;
+      const a=pr.recherche.fassungen.find(f=>f.id===y.aktuelleFassung),b=i.fassungen.find(f=>f.id===x.aktuelleFassung);
+      return !!a&&!!b&&(a.id===b.id||a.importVon===b.id)&&fSign(a)===fSign(b);
+    };
+    const z=rchZusammenfuehren(i,{kennungsreserve:true,dossier:id=>dmap[id]||null,quelleGleich},pr.recherche);
+    if(z.verworfen||z.verlorenVerkn)return fail('Recherchebezüge nicht vollständig übernommen');
+    for(const k of RCH_LISTEN)for(const x of alt.recherche[k]){
+      if(!same(x,pr.recherche[k].find(y=>y.id===x.id)))return fail('Lokaler Recherchedatensatz würde verändert');
+    }
+    for(const q of i.quellen){
+      const lokal=pr.recherche.quellen.find(x=>x.id===z.map.quelle[q.id]);
+      if(!lokal||(lokal.aktuelleFassung||null)!==(z.map.fassung[q.aktuelleFassung]||null))return fail('Quellenfassung nicht eindeutig zuordenbar');
+    }
+    if(!profilImportRechercheGraphV3(pr.recherche)||!profilImportDateirefsV3(alt,pr,zugelassen)||
+       !profilImportFehlendeErhaltenV3(alt,pr,fehlend)||!PROFIL_ZUSTAND_VALIDIERUNG.dateireferenzen([alt,pr]))
+      return fail('Importziel enthält ungültige Dateibindungen oder Recherchebezüge');
+    const umfang={art:'fallpaket-import',fall:z.map.fall[i.fall.id],neu:z.neu,gleich:z.gleich,neueNr:z.neueNr,ohneDossier:z.ohneDossier,
+      dossiers:neuDos.length,dateien:dateien.size,neueDateien:[...dateien.values()].filter(x=>x.neu).length,fehlendeDateien:p.fehlend.length};
+    if(z.neu||z.neueNr||neuDos.length||!same(alt.recherche.seq,pr.recherche.seq)){
+      k5ProtokollEintrag(st,pr,{modul:'Dossier',aktion:'Fallpaket geladen',detail:datei+': '+i.fall.id+'; '+rchZusammenfassung(z),t:zeit},'RECHERCHE_PAKET_IMPORT');
+    }
+    const plan=datenwechselZielV3(vor,st,pr,outbox,umfang);
+    if(!plan.ok||gate()!==true)return plan.ok?fail('Fallpaketimport widerrufen'):plan;
+    // Private closure, not part of the portable or persistent plan.
+    // Readback all planned bytes immediately before the pair writer.
+    const staging=async()=>{
+      for(const [key,x] of dateien){
+        lesbar();const aktuell=await RIDB.get(key);lesbar();
+        if(aktuell===undefined){
+          if(!x.neu)throw Error('Vorhandene Datei nicht mehr verfügbar');
+          await RIDB.add(key,x.blob);lesbar();
+        }else if(!await bytesGleich(aktuell,x.blob))throw Error('Belegdatei kollidiert');
+        const gelesen=await RIDB.get(key);lesbar();
+        if(!await bytesGleich(gelesen,x.blob)||await rchHash(gelesen)!==x.hash)throw Error('Beleg-Readback nicht bestätigt');
+        lesbar();
+      }
+      return true;
+    };
+    return {...plan,staging};
+  }catch(e){return fail('Fallpaket nicht vorbereitet: '+(e.message||'Bestand nicht bestätigt'));}
+}
+async function rchPaketImportLiveV3(text,datei,bestaetigen){
+  if(typeof bestaetigen!=='function')return {ok:false,grund:'Importbestätigung fehlt'};
+  let plan,grund=null;
+  const r=await datenwechselAusfuehrenV3('fallpaket-import',async(vor,gate,outbox)=>{
+    plan=await rchPaketImportPlanV3(vor,text,datei,gate,outbox);return plan;
+  },async umfang=>{
+    if(await bestaetigen(umfang)!==true)return false;
+    try{return await plan.staging()===true;}
+    catch(e){grund=e.message||'Dateibestand nicht bestätigt';return false;}
+  });
+  return !r.ok&&grund?{...r,grund}:r;
+}
+async function rchPaketImportUiV3(file,auswahlKontext){
+  if(PROFIL_AUSTAUSCH_UI_AKTIV)return {ok:false,grund:'Datenaustausch läuft bereits'};
+  PROFIL_AUSTAUSCH_UI_AKTIV=true;
+  const ep=BILD_SCHREIB_EPOCHE;
+  const melden=r=>{
+    if(!document.body.classList.contains('locked')&&!Zugang.beendet()&&(r.ok||ep===BILD_SCHREIB_EPOCHE))
+      meldung(r.ok?'Fallpaket übernommen: '+r.umfang.fall+'; '+r.umfang.neu+' neu, '+r.umfang.neueNr+' Konfliktkopien, '+r.umfang.gleich+' vorhanden. Fehlende Dateien: '+r.umfang.fehlendeDateien+'.':
+        (r.grund||'Fallpaket nicht bestätigt')+(r.sperren||r.gespeichert?'. Anwendung neu laden; nicht wiederholen.':''));
+    return r;
+  };
+  try{
+    const k=auswahlKontext===undefined?profilAustauschKontextV3():auswahlKontext;
+    const aktuell=()=>!!k&&k.freigabe()&&bildSchreibRohGleich(k.vor);
+    if(!aktuell()||!(file instanceof File))return melden({ok:false,grund:'Dateiauswahl nicht freigegeben'});
+    let text;
+    try{text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}
+    catch(e){return melden({ok:false,grund:'Fallpaket nicht als UTF-8 lesbar'});}
+    if(!aktuell())return melden({ok:false,grund:'Dateiauswahl veraltet'});
+    return melden(await rchPaketImportLiveV3(text,file.name,s=>profilAustauschDialogV3('Fallpaket übernehmen',
+      h('div',null,h('p',null,'Fall '+s.fall+': '+s.neu+' neue Datensätze, '+s.neueNr+' Konfliktkopien, '+s.gleich+' vorhanden; '+s.dossiers+' neue Dossiers.'),
+        h('p',null,'Belegdateien: '+s.dateien+' geprüft, '+s.neueDateien+' neu abzulegen; '+s.fehlendeDateien+' fehlen im Paket.'),
+        h('p',null,'Nicht zuordenbare Dossierverknüpfungen: '+s.ohneDossier+'. Vorhandene Datensätze und Dateien bleiben erhalten.'),
+        h('p',{class:'note'},'Bei einem Abbruch nach Dateiablage bleiben ungebundene Kopien bis zur gesonderten Bereinigung erhalten.')),
+      'Fallpaket übernehmen')));
+  }catch(e){return melden({ok:false,grund:'Fallpaketimport nicht bestätigt'});}
+  finally{PROFIL_AUSTAUSCH_UI_AKTIV=false;}
+}
+function rchPaketLaden(file,auswahlKontext) {
+  if(PROFIL.v===3)return rchPaketImportUiV3(file,auswahlKontext);
   const r = new FileReader();
   r.onerror = function () { meldung('Fallpaket nicht lesbar.'); };
   r.onload = function () {
@@ -811,6 +1019,7 @@ function rchPaketLaden(file) {
   r.readAsText(file);
 }
 function rechercheFallpaket() {
+  let auswahlKontext;
   const R = PROFIL.recherche;
   return panel('Fallpaket', [h('span', { class: 'badge' }, String(R.faelle.length))],
     h('div', { class: 'pad' }, h('p', { class: 'note' }, 'Ein Fall mit allen Quellen, Unterlagen, Dateien und den benötigten Dossierangaben als eine Datei. Beim Laden wird vor jeder Änderung geprüft; Vorhandenes wird nie überschrieben.' + (R.aussagen.length ? ' Frühere Aussagen (' + R.aussagen.length + ') sind nicht mehr bearbeitbar und reisen unverändert im Paket mit.' : '')),
@@ -819,5 +1028,5 @@ function rechercheFallpaket() {
           [h('option', { value: '' }, '– Fall wählen –')].concat(R.faelle.map(function (f) { return h('option', { value: f.id, selected: f.id === VIEW.draft['rch-fp-fall'] }, f.id + ' ' + f.titel); }))),
         h('button', { type: 'button', id: 'rfp-ex', onclick: function () { rchPaketSichern(VIEW.draft['rch-fp-fall'] || ''); } }, 'Fallpaket sichern'),
         h('label', { for: 'rfp-in' }, 'Fallpaket laden'),
-        h('input', { type: 'file', id: 'rfp-in', accept: 'application/json,.json', onchange: function (ev) { const fl = ev.target.files && ev.target.files[0]; ev.target.value = ''; if (fl) rchPaketLaden(fl); } }))));
+        h('input', { type: 'file', id: 'rfp-in', accept: 'application/json,.json', onclick: function(ev){if(PROFIL.v===3){auswahlKontext=profilAustauschKontextV3();if(!auswahlKontext){ev.preventDefault();meldung('Offene Eingaben zuerst abschließen');}}}, onchange: function (ev) { const fl = ev.target.files && ev.target.files[0],k=auswahlKontext;auswahlKontext=undefined;ev.target.value = ''; if (fl) rchPaketLaden(fl,k); } }))));
 }

@@ -3522,10 +3522,10 @@ async function profilExportLiveV3(bestaetigen,ausgeben){
 }
 async function datenwechselAusfuehrenV3(art,planen,bestaetigen){
   const k=profilAustauschKontextV3();
-  if(!k||typeof bestaetigen!=='function'||typeof planen!=='function'||!['profil-import','zustand-reset','profil-leeren','zustandsimport-v5'].includes(art))
+  if(!k||typeof bestaetigen!=='function'||typeof planen!=='function'||!['profil-import','fallpaket-import','zustand-reset','profil-leeren','zustandsimport-v5'].includes(art))
     return {ok:false,grund:'Austausch nicht freigegeben; offene Eingaben zuerst abschließen'};
   BILD_SCHREIB_AKTIV=true;
-  const name=({'profil-import':'Profilimport','zustand-reset':'Reset','profil-leeren':'Profilbereinigung','zustandsimport-v5':'Zustandsimport'})[art];
+  const name=({'profil-import':'Profilimport','fallpaket-import':'Fallpaketimport','zustand-reset':'Reset','profil-leeren':'Profilbereinigung','zustandsimport-v5':'Zustandsimport'})[art];
   let committed=false;
   try{
     const r=await PROFIL_BILD_IMPORT.ausfuehren(localStorage,indexedDB,{
@@ -3555,7 +3555,7 @@ async function datenwechselAusfuehrenV3(art,planen,bestaetigen){
     if(p.zustand!==r.paar.zustand||p.profil!==r.paar.profil||!bildSchreibRohGleich(p))throw Error('Live readback');
     aenderungenAnwenden();SPERRE_MASKE.stand='';
     Store.geometrieBestaetigt();
-    if(art!=='profil-import'){
+    if(!['profil-import','fallpaket-import'].includes(art)){
       // Old state timers and view selections belong to the retired pair.
       // Never clear physical side stores as part of this publication.
       planeAlle();
@@ -4504,7 +4504,8 @@ function zustandImportPlanV3(vor,quelltext,datei,rohOutbox,zeit=nowIso()){
     const {st:alt,pr,sicher}=datenwechselBasisV3(vor,rohOutbox,zeit);
     if(pr.gesperrt.length||typeof quelltext!=='string'||typeof datei!=='string'||!datei.length||datei.length>1024)return fail('Zustandsimport nicht freigegeben');
     const st=JSON.parse(quelltext);
-    if(!st||st.version!==5||!sicher(st))return fail('Nur geprüfter Zustand Format 5 freigegeben');
+    if(!st||!sicher(st))return fail('Zustandsdatei ungültig');
+    if(st.version!==5)return fail('Nur Zustandsformat 5 freigegeben; historische Formate 2–4 benötigen eine gesondert geprüfte Überführung');
     const fremderNachweis=Object.hasOwn(st,'authNachweis');
     delete st.authNachweis;
     if(!isValidState(st)||!Object.values(st.seq).every(n=>Number.isSafeInteger(n)&&n>=0))return fail('Importzustand ungültig');

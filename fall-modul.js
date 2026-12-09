@@ -540,12 +540,13 @@ function xBriefing(f) {
 }
 /* Fallpaket in X: "sichern" gilt dem geöffneten Fall, "importieren" ist auch ohne Fall verfügbar. Beides nutzt die Paketlogik der Recherche. */
 function xPaketPanel(f) {
+  let auswahlKontext;
   return panel('Fallpaket', null, h('div', { class: 'pad' },
     h('p', { class: 'note' }, 'Ein einzelner Fall mit Quellen, Unterlagen, Dateien und den benötigten Dossierangaben als eine Datei. Das Profil insgesamt sichert die Schaltfläche „Export“ in der Leiste.'),
     f ? h('div', { class: 'row' }, xBtn('x-paket-sichern', 'Fallpaket sichern (' + f.id + ')', function () { rchPaketSichern(f.id); })) : null,
     h('div', { class: 'row top' }, h('label', { for: 'x-paket-laden' }, 'Fallpaket importieren')),
-    h('div', { class: 'row' }, h('input', { type: 'file', id: 'x-paket-laden', accept: 'application/json,.json', onchange: function (ev) {
-      const fl = ev.target.files && ev.target.files[0]; ev.target.value = ''; if (fl) rchPaketLaden(fl);
+    h('div', { class: 'row' }, h('input', { type: 'file', id: 'x-paket-laden', accept: 'application/json,.json', onclick: function(ev){if(PROFIL.v===3){auswahlKontext=profilAustauschKontextV3();if(!auswahlKontext){ev.preventDefault();meldung('Offene Eingaben zuerst abschließen');}}}, onchange: function (ev) {
+      const fl = ev.target.files && ev.target.files[0],k=auswahlKontext; auswahlKontext=undefined;ev.target.value = ''; if (fl) rchPaketLaden(fl,k);
     } }))));
 }
 /* Einmalige Übernahme des früheren Einzelfelds "Nächster Schritt" (Testpaket mit PR #50) als datierter Eintrag.

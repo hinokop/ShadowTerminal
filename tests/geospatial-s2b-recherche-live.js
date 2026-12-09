@@ -13,7 +13,7 @@ const {APP_STANDARD}=require('./_pfad');
    dispatch({type:'OZONE_ANGELEGT',ll:[52,13],name:'S2b Schreibgrenze'});
    const lock=await K5_SCHREIBZUGRIFF.exklusivWechseln(()=>true);
    if(!lock.ok)throw Error('Fixture lease unavailable');
-   const dateiKey='s2b-fall-fixture';await RIDB.put(dateiKey,new Blob(['Beleg'],{type:'text/plain'}));
+   const dateiKey='ANH-s2b-fall-fixture';await RIDB.put(dateiKey,new Blob(['Beleg'],{type:'text/plain'}));
    dispatch({type:'RECHERCHE_BELEG',dossier:'P-0003',neuerFall:{titel:'Fall mit Beleg'},art:'Datei',fassung:{dateiname:'beleg.txt',groesse:5,typ:'text/plain',hash:null,anhang:dateiKey}});
    const fixtureFall=PROFIL.recherche.faelle.at(-1),fixtureBeob=PROFIL.recherche.beobachtungen.at(-1);
    if(!fixtureFall||!fixtureBeob)throw Error('Belegfixture fehlt');
@@ -83,6 +83,42 @@ const {APP_STANDARD}=require('./_pfad');
    const retained=!!await RIDB.get(bad.anhang)&&!akEingangSichtbar(akEingangLesen()).some(x=>x.anhang===bad.anhang);
    const stale=await bildAktionV3({type:'RECHERCHE_BELEG',dossier:dos,fall:id,art:'Datei',dateiBlob:file},()=>false);
    const revoked=!stale.ok&&exact();
+   // External package with colliding research IDs and source file key.
+   const incoming=JSON.parse(paketText);
+   incoming.inhalt.fall.titel='Importkonflikt';
+   const ff=incoming.inhalt.fassungen.find(f=>f.anhang===key);
+   const payload=new Blob(['Andere Originalbytes'],{type:'text/plain'}),hash=await rchHash(payload);
+   ff.groesse=payload.size;ff.hash=hash;
+   const md=incoming.manifest.dateien.find(d=>d.key===key);
+   Object.assign(md,{groesse:payload.size,sha256:hash,hashImBeleg:hash,status:'ok'});
+   incoming.dateien[key]=await rchBase64(payload);
+   // One explicitly missing legacy file; same key must never be read as a
+   // local binding even though the original bytes exist.
+   const missing=incoming.inhalt.fassungen.find(f=>f.anhang===dateiKey);
+   const mm=incoming.manifest.dateien.find(d=>d.key===dateiKey);
+   mm.status='fehlt';mm.sha256=null;delete incoming.dateien[dateiKey];
+   incoming.manifest.zaehler.dateien=Object.keys(incoming.dateien).length;
+   incoming.manifest.fall.titel=incoming.inhalt.fall.titel;
+   incoming.manifest.inhaltHash=await rchTextHash(rchKanon({inhalt:incoming.inhalt,dateien:incoming.manifest.dateien}));
+   const importText=JSON.stringify(incoming),importBefore=snapshot(),keysBefore=await RIDB.schluessel();
+   const cancelled=await rchPaketImportLiveV3(importText,'case.json',()=>false);
+   if(cancelled.ok||!exact()||JSON.stringify(snapshot())!==JSON.stringify(importBefore)||JSON.stringify(await RIDB.schluessel())!==JSON.stringify(keysBefore))throw Error('S4 cancelled package changed data');
+   const damaged=JSON.parse(importText);damaged.dateien[key]='YQ==';
+   const invalid=await rchPaketImportLiveV3(JSON.stringify(damaged),'bad.json',()=>true);
+   if(invalid.ok||!exact()||JSON.stringify(snapshot())!==JSON.stringify(importBefore))throw Error('S4 damaged package imported');
+   let failWrite=true;Storage.prototype.setItem=function(k,v){if(failWrite&&k===PROFIL_KEY){failWrite=false;throw new DOMException('Quota','QuotaExceededError');}return rawSet.call(this,k,v);};
+   let failed;try{failed=await rchPaketImportLiveV3(importText,'case.json',()=>true);}finally{Storage.prototype.setItem=rawSet;}
+   if(failed.ok||!exact()||JSON.stringify(snapshot())!==JSON.stringify(importBefore)||!((await RIDB.schluessel()).length>keysBefore.length))throw Error('S4 package quota/retained stage: '+failed.grund);
+   const imported=await rchPaketImportLiveV3(importText,'case.json',()=>true);
+   if(!imported.ok||!exact()||imported.umfang.fall===id||imported.umfang.fehlendeDateien!==1)throw Error('S4 package import: '+(imported.grund||'scope'));
+   const sources=PROFIL.recherche.quellen.filter(q=>q.fall===imported.umfang.fall).map(q=>q.id);
+   const versions=PROFIL.recherche.fassungen.filter(f=>sources.includes(f.quelle));
+   const replacement=versions.find(f=>f.hash===hash),missingVersion=versions.find(f=>f.dateiAusstehend?.quellschluessel===dateiKey);
+   if(!replacement||replacement.anhang===key||await (await RIDB.get(replacement.anhang)).text()!=='Andere Originalbytes'||await (await RIDB.get(key)).text()!=='Bytegenau'||
+      !missingVersion||missingVersion.anhang!==false)throw Error('S4 import bytes/missing provenance');
+   const repeatedBefore=snapshot(),repeatKeys=await RIDB.schluessel(),repeated=await rchPaketImportLiveV3(importText,'case.json',()=>true);
+   if(!repeated.ok||repeated.umfang.fall!==imported.umfang.fall||repeated.status!=='unveraendert'||!exact()||
+      JSON.stringify(snapshot())!==JSON.stringify(repeatedBefore)||JSON.stringify(await RIDB.schluessel())!==JSON.stringify(repeatKeys))throw Error('S4 repeated package: '+(repeated.grund||'duplicate'));
    await call({type:'DOSSIER_SPERREN',id:dos});
    let lockedOutput=0;
    const deniedPackage=await rchPaketExportLiveV3(id,()=>{lockedOutput++;return true;});

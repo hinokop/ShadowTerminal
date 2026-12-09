@@ -49,6 +49,11 @@ const {APP_STANDARD}=require('./_pfad');
     Storage.prototype.setItem=function(k,v){if(exportFault&&k===STORAGE_KEY){exportFault=false;throw new DOMException('Quota','QuotaExceededError');}return exportSet.call(this,k,v);};
     let failedExport;try{failedExport=await zustandExportLiveV3(()=>{exportCalls++;return true;});}finally{Storage.prototype.setItem=exportSet;}
     if(failedExport.ok||exportCalls||!exact()||JSON.stringify(snapshot())!==JSON.stringify(vorExport))throw Error('S4 state export quota');
+    const historical=JSON.parse(snapshot().zustand);historical.version=4;
+    const oldImport=zustandImportPlanV3(snapshot(),JSON.stringify(historical),'old.json',localStorage.getItem(AUTH_V3_OUTBOX_KEY));
+    const foreign=JSON.parse(snapshot().zustand);foreign.dossiers.entitaeten['P-0003'].notizen.push({id:'DN-999',text:'Fremd'});
+    const foreignImport=zustandImportPlanV3(snapshot(),JSON.stringify(foreign),'foreign.json',localStorage.getItem(AUTH_V3_OUTBOX_KEY));
+    if(oldImport.ok||foreignImport.ok||!exact())throw Error('S4 historical/different dossier import must stay protected');
     const expected=JSON.parse(orig.profil).bilder;
     const bindings=JSON.stringify(PROFIL.bilder)===JSON.stringify(expected);
     const previous=snapshot(),rawSet=Storage.prototype.setItem;let fault=true;
