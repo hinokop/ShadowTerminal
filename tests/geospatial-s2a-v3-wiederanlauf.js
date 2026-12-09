@@ -35,10 +35,11 @@ const {APP_STANDARD}=require('./_pfad');
    localStorage.setItem(k,pair.zustand);localStorage.setItem(pk,pair.profil);localStorage.setItem(jk,journal);
    if(marker===null)localStorage.removeItem(mk);else localStorage.setItem(mk,marker);
   },{k,pk,jk,mk,pair,marker,journal});
-  const read=()=>p.evaluate(({k,pk,jk,mk})=>({zustand:localStorage.getItem(k),profil:localStorage.getItem(pk),journal:localStorage.getItem(jk),marker:localStorage.getItem(mk),loaded:typeof APP_BEREIT,reason:document.getElementById('gate-msg').textContent}),{k,pk,jk,mk});
+  const read=()=>p.evaluate(({k,pk,jk,mk})=>({zustand:localStorage.getItem(k),profil:localStorage.getItem(pk),journal:localStorage.getItem(jk),marker:localStorage.getItem(mk),loaded:typeof APP_BEREIT,reason:window.K5_STARTSTATUS||document.getElementById('gate-msg').textContent}),{k,pk,jk,mk});
   async function restart(expected,pair,journal=null,marker=null){
-   await p.goto(APP_STANDARD);await p.waitForFunction(()=>K5_SCHREIBZUGRIFF.modus==='gesperrt');
-   const x=await read();assert.deepEqual({zustand:x.zustand,profil:x.profil,journal:x.journal,marker:x.marker,loaded:x.loaded},{...pair,journal,marker,loaded:'undefined'});
+   const good=['Referenzbestand geprüft','Vorheriger Primärstand wiederhergestellt','modulübergreifende Bezüge sind nicht auflösbar'].includes(expected);
+   await p.goto(APP_STANDARD);await p.waitForFunction(good=>good?!!window.K5_STARTSTATUS:K5_SCHREIBZUGRIFF.modus==='gesperrt',good);
+   const x=await read();assert.deepEqual({zustand:x.zustand,profil:x.profil,journal:x.journal,marker:x.marker,loaded:x.loaded},{...pair,journal,marker,loaded:good?'boolean':'undefined'});
    assert.ok(x.reason.includes(expected),x.reason);
   }
   for(const zustand of [base.vor.zustand,base.nach.zustand])for(const profil of [base.vor.profil,base.nach.profil]){
@@ -174,7 +175,7 @@ const {APP_STANDARD}=require('./_pfad');
   assert.ok(!(await read()).reason.includes(files.research.f.anhang));
   await writeFiles([files.research]);
   await restart('Vorheriger Primärstand wiederhergestellt',files.vor);
-  assert.match((await read()).reason,/Referenzbestand geprüft; v3-Anwendung noch nicht freigegeben/);
+  assert.match((await read()).reason,/Referenzbestand geprüft/);
   const stats=await p.evaluate(async()=>{
    const r=await PROFIL_BILD_START.v3Laden(localStorage,indexedDB,{scenario:SCENARIO,freigabe:()=>true});
    return {ok:r.ok,dateien:r.dateien};

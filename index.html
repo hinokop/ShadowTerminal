@@ -1083,6 +1083,7 @@ function einsatzLaeuft() { const d = LM(); return !!d && Date.now() >= einsatzBe
    PERSISTENZ (localStorage, jeder Zugriff in try/catch)
    ===================================================================== */
 const ALTSTAND_SICHERUNG_KEY = STORAGE_KEY + '.v4-sicherung';   /* roher Text des gespeicherten Zustands vor einer Formatüberführung, wird nie überschrieben */
+let V3_MIGRATION_AKTIV=false;
 const Store = (function () {
   let ok = false, lastSaved = null, probeOk = false;
   try {
@@ -1096,7 +1097,7 @@ const Store = (function () {
     /* Ergebnis der Schreibprobe beim Start (unabhängig von späteren Schreibfehlern) */
     sondeOk: function () { return probeOk; },
     isPersistent: function () { return ok && !Store.sperrgrund && K5_SCHREIBZUGRIFF.schreibbar; },
-    schreibenErlaubt: function () { return !Store.sperrgrund && K5_SCHREIBZUGRIFF.schreibbar; },
+    schreibenErlaubt: function () { return !V3_MIGRATION_AKTIV&&!Store.sperrgrund && K5_SCHREIBZUGRIFF.schreibbar; },
     lastSaved: function () { return lastSaved; },
     /* Only after the raw two-key journal has confirmed the commit. */
     geometrieBestaetigt: function () { lastSaved = new Date(); ok = true; },
@@ -1184,6 +1185,7 @@ const PROFIL_KEY = STORAGE_KEY + '.profil';
    Bei unklarem Journal darf auch der In-Memory-Ersatz nicht als
    regulärer Datenbestand behandelt oder in den Speicher geschrieben werden. */
 const K5_WIEDERANLAUF = (function () {
+  if(window.K5_V3_START){if(!window.K5_V3_START.aktuell())throw Error('v3 Startstand verändert');return {ok:true,status:window.K5_V3_START.wiederhergestellt?'zurueckgenommen':'sauber'};}
   let r;
   try {
     if(!K5_SCHREIBZUGRIFF.exklusiv && window.localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')!==null)
@@ -1284,6 +1286,9 @@ function idMigrieren(obj, karte, opaque=false) {
 }
 const PROFIL = (function () {
   const leer = function () { return { v: 1, eigene: [], eigeneKanten: [], ausgeblendeteKanten: [], daten: {}, seq: { eigen: 0, kante: 0, ausgang: 0 }, bilder: {}, galerie: {}, koord: {}, ausgang: [], pins: [], zonen: [], idv: 2, idmap: {}, karteBlanko: false, gesperrt: [], aenderungen: {}, dossierDaten: {}, tausch: {}, identitaet: null, dokFristen: {}, xmpp: null }; };
+  if(window.K5_V3_START){
+    const p=JSON.parse(window.K5_V3_START.paar.profil);p.leer=leer;return p;
+  }
   let p = leer();
   /* Nicht lesbare/unbekannte Profile dürfen nie durch ein leeres
      Profil ersetzt werden. v2 nur unter bestätigtem exklusivem Zugriff;
@@ -4543,6 +4548,7 @@ function k5Reset(){
   return {ok:true,status:r.status};
 }
 function dispatch(action, opt) {
+  if(V3_MIGRATION_AKTIV)return {ok:false,grund:'Bildmigration aktiv; Anwendung nach Abschluss neu laden'};
   if(PROFIL.v===3){
     if(action?.type==='V3_AUTH_NACHFUEHRUNG')return {ok:false,grund:'Zugangsauftrag nur über Zwischenspeichergrenze'};
     if(action?.type==='V3_IDENTITAET_ANLAGE')return {ok:false,grund:'Anlagenauftrag nur über Dateigrenze'};
@@ -5740,6 +5746,42 @@ async function datenwechselUiV3(art,file,auswahlKontext){
   }catch(e){return ergebnis({ok:false,grund:'Datenwechsel nicht bestätigt'});}
   finally{PROFIL_AUSTAUSCH_UI_AKTIV=false;}
 }
+// No legacy normalization of an admitted v3 pair. If a historical
+// shape cannot be opened without mutation, keep it protected.
+function profilStartZielV3(st,pr){
+  try{
+    if(!bildSchreibValidieren(st,pr)||st.idv!==2||
+       !ARBEITSMODULE.some(m=>m.id===st.ui.modul)||
+       !profilImportRechercheGraphV3(pr.recherche)||!profilImportPinsGueltigV3(pr)||
+       !pr.profiltexte||!pr.kartenProtokoll||!Array.isArray(pr.ausgang))return false;
+    const spiegel=JSON.parse(JSON.stringify(pr));
+    profilSpiegeln(st,spiegel);
+    return JSON.stringify(spiegel)===JSON.stringify(pr);
+  }catch(e){return false;}
+}
+function profilMigrationUiV3(){
+  if(![1,2].includes(PROFIL.v)||V3_MIGRATION_AKTIV||!APP_BEREIT||!Store.schreibenErlaubt()||K5_FREMDSTAND)return meldung('Profilumstellung nicht freigegeben.');
+  const ruhig=()=>!document.body.classList.contains('locked')&&!Zugang.beendet()&&!Object.keys(VIEW.draft).length&&
+    !VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert&&!AK_EINGANG.arbeit;
+  const vor=Object.freeze(bildSchreibPaar()),auth=localStorage.getItem(AUTH_KEY),outbox=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
+  const aktuell=()=>ruhig()&&!Store.sperrgrund&&!K5_FREMDSTAND&&localStorage.getItem(AUTH_KEY)===auth&&
+    localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outbox&&JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
+  const alt=()=>aktuell()&&bildSchreibRohGleich(vor)&&localStorage.getItem(STORAGE_KEY+'.bildmigration')===null&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
+  if(!alt())return meldung('Offene Eingaben zuerst abschließen; Speicherstand muss bestätigt sein.');
+  bestaetigen('Bildspeicher umstellen','Das lokale Profil wird nach Format 3 umgestellt. Der ursprüngliche Zustand und das Profil werden im Migrationsmanifest gesichert; Bilddaten werden unverändert ausgelagert. Andere Fenster schließen. Nach erfolgreicher Umstellung wird neu geladen. Ältere Anwendungen können Format 3 nicht öffnen. Eine separate Sicherung des Profilordners wird empfohlen.','Umstellen',async()=>{
+    if(!alt()||V3_MIGRATION_AKTIV)return meldung('Migrationsstand nicht mehr bestätigt.');
+    V3_MIGRATION_AKTIV=true;
+    try{
+      const lock=await K5_SCHREIBZUGRIFF.exklusivWechseln(alt);
+      if(!lock.ok||!alt()){meldung('Exklusiver Profilzugriff nicht bestätigt. Andere Fenster schließen und Anwendung neu laden.');return;}
+      const r=await PROFIL_BILD_START.migrieren(localStorage,indexedDB,{vor,id:zufallHex(16),scenario:SCENARIO,
+        freigabe:()=>V3_MIGRATION_AKTIV&&K5_SCHREIBZUGRIFF.exklusiv&&aktuell(),zielPruefen:profilStartZielV3});
+      if(r.ok){Store.sperren('Profilumstellung bestätigt; Neustart erforderlich');window.location.reload();return;}
+      Store.sperren('Profilumstellung nicht bestätigt');meldung((r.grund||'Migration nicht bestätigt')+'. Profilordner sichern und Anwendung neu laden.');
+    }catch(e){Store.sperren('Profilumstellung nicht bestätigt');meldung('Profilordner sichern und Anwendung neu laden.');}
+    finally{V3_MIGRATION_AKTIV=false;}
+  },{pflicht:'Profilformat 3 ausdrücklich aktivieren.'});
+}
 function profilPanel() {
   let auswahlKontext;
   const n = PROFIL.eigene.length, f = Object.keys(PROFIL.galerie).reduce(function (a, k) { return a + PROFIL.galerie[k].length; }, 0);
@@ -5748,6 +5790,7 @@ function profilPanel() {
       ') liegen im Profil und bleiben beim Zurücksetzen erhalten. '+(PROFIL.v===3?'Bilddaten liegen separat im lokalen Bildspeicher. Der kompatible Export enthält keine externen Dateien und ist keine Vollsicherung. Austauschdateien: höchstens 64 MiB.':'Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.')+(PROFIL.v===2?' Profilformat 2: nur mit einer kompatiblen Anwendung und exklusivem Profilzugriff öffnen. Bei der ersten lokalen Umstellung wird der v1-Rohstand gesichert.':'')),
     h('div', { class: 'row top' },
       h('button', { type: 'button', id: 'btn-profil-ex', onclick: profilExportieren }, 'Profil sichern'),
+      [1,2].includes(PROFIL.v)?h('button',{type:'button',id:'btn-profil-v3',onclick:profilMigrationUiV3},'Bildspeicher umstellen'):null,
       h('label', { for: 'file-profil' }, 'Profil laden'),
       h('input', { type: 'file', id: 'file-profil', accept: 'application/json,.json', onclick: function(ev) { if(PROFIL.v===3){auswahlKontext=profilAustauschKontextV3();if(!auswahlKontext){ev.preventDefault();meldung('Austausch nicht freigegeben; offene Eingaben zuerst abschließen');}} }, onchange: function (ev) { const fl = ev.target.files && ev.target.files[0], k=auswahlKontext; auswahlKontext=undefined; ev.target.value = ''; if (fl&&ev.target.isConnected) profilImportieren(fl,k); } }),
       h('button', { type: 'button', id: 'btn-profil-leer', onclick: function () {
@@ -6672,6 +6715,12 @@ function szenarioFehlt() {
 }
 function init() {
   SESSION_START = Date.now();
+  let neu=false,ueberfuehrt=false,sicherung=null;
+  if(PROFIL.v===3){
+    if(!bildSchreibRohGleich(bildSchreibPaar())||!profilStartZielV3(STATE,JSON.parse(dossierProfilText()))||!Store.schreibenErlaubt()){
+      document.body.classList.add('locked');$('gate-box').hidden=false;$('gate-seq').hidden=true;$('gate-form').hidden=true;$('gate-msg').hidden=false;$('gate-msg').textContent='Startstand verändert oder nicht bestätigt. Profilordner sichern; Anwendung neu laden.';Store.sperren('v3-Startstand nicht bestätigt');return;
+    }
+  }else{
   /* Phase 5c1b: Ein Zustand älteren Formats wird vor jeder Änderung als Rohtext gesichert und erst nach geprüfter Sicherung
      überführt gespeichert. Scheitert die Sicherung oder das Speichern, läuft die Sitzung ohne Speichern des Zustands;
      der gespeicherte Stand bleibt unverändert. */
@@ -6683,10 +6732,10 @@ function init() {
     if (!Store.defektGesichert) Store.sperren('Der gespeicherte Zustand ist nicht lesbar und konnte nicht gesichert werden');
   } else if (L.status === 'vorhanden' && !Store.sondeOk()) Store.sperren('Die Schreibprobe des Browserspeichers ist fehlgeschlagen');
   const altFormat = !!gelesen && typeof gelesen === 'object' && gelesen.version !== STATE_VERSION;
-  const sicherung = altFormat && !Store.sperrgrund ? Store.altstandSichern(roh) : null;
+  sicherung = altFormat && !Store.sperrgrund ? Store.altstandSichern(roh) : null;
   if (altFormat && !sicherung && !Store.sperrgrund) Store.sperren('Der gespeicherte Zustand (Format ' + gelesen.version + ') konnte nicht gesichert werden');
   const geladen = migrate(gelesen);
-  const neu = !isValidState(geladen);
+  neu = !isValidState(geladen);
   if (neu && gelesen) {
     Store.sichereDefekt(typeof roh === 'string' ? roh : JSON.stringify(gelesen));
     if (!Store.defektGesichert && !sicherung) Store.sperren('Der gespeicherte Zustand ist nicht verwendbar und konnte nicht gesichert werden');
@@ -6702,7 +6751,7 @@ function init() {
   profiltexteSpiegeln(STATE);
   const idNeu = identitaetUebernehmen(STATE);
   if (idNeu) { if (!neu) profilEinspielen(STATE); profilSpeichern(); }       /* erst nach dem Einspielen des Profils speichern */
-  const ueberfuehrt = altFormat && !neu && !Store.sperrgrund;
+  ueberfuehrt = altFormat && !neu && !Store.sperrgrund;
   if (ueberfuehrt) {
     const erg = Store.saveGeprueft(STATE);
     if (erg === 'nicht-geschrieben') Store.sperren('Der überführte Zustand konnte nicht gespeichert werden');
@@ -6717,6 +6766,7 @@ function init() {
   const profilOffen = PROFIL_AUFSCHUB.offen, profilGespeichert = profilFreigeben();
   if (profilOffen && !profilGespeichert && !Store.sperrgrund && profiltextNeu) meldung('Profil konnte nicht gespeichert werden (Speicher voll?). Notizen und Operative Einschränkungen sind nur bis zum Schließen gesichert.');
 
+  }
   renderBanner(); buildNav(); buildLogFilter();
 
   const protokollUmschalten = function () { VIEW.logOpen = !VIEW.logOpen; renderHeader(); renderLog(); };
@@ -6782,14 +6832,15 @@ function init() {
     const titel = $('mod-title'); if (titel) titel.focus();
   });
 
-  dispatch({ type: 'SITZUNG_START', neu: neu });
+  if(PROFIL.v!==3)dispatch({ type: 'SITZUNG_START', neu: neu });
   planeAlle();
   APP_BEREIT = true;
+  if(PROFIL.v===3){render();authLog('Sitzung geöffnet','Gespeicherter Zustand geladen');}
   if (Store.sperrgrund) meldung(Store.sperrgrund + '. ' + (Store.sperrzusatz || 'Änderungen am Zustand und am Profil werden in dieser Sitzung nicht gespeichert; der gespeicherte Stand bleibt unverändert. Vor dem nächsten Start Export anlegen und Speicherplatz prüfen.'));
   else if (K5_WIEDERANLAUF.status === 'zurueckgenommen') meldung('Eine nicht bestätigte Geometrietransaktion wurde zurückgenommen. Der vorherige Speicherstand wurde bestätigt.');
   else if (ueberfuehrt) meldung('Gespeicherter Zustand in das Format ' + STATE_VERSION + ' überführt. Der bisherige Stand liegt unverändert unter "' + sicherung + '" im Browserspeicher.');
   if (Store.defektGesichert) meldung('Der gespeicherte Spielstand war nicht lesbar. Der alte Inhalt liegt unter "' + STORAGE_KEY + '.defekt" im Browserspeicher, ein neuer Zustand wurde angelegt.');
-  if(PROFIL.v===3)void authNachfuehrenV3();
+  if(PROFIL.v===3){if(window.K5_STARTSTATUS)meldung(window.K5_STARTSTATUS);void authNachfuehrenV3();}
   else if (AUTH_PENDING.length) dispatch({ type: 'AUTH_EREIGNIS', liste: AUTH_PENDING.splice(0) });
   tick();
   setInterval(tick, 1000);
@@ -6798,7 +6849,16 @@ function init() {
    have loaded under the document-lifetime writer lock. */
 function shadowAnwendungStarten() {
   if (typeof SCENARIO === 'undefined' || !SCENARIO || !Array.isArray(SCENARIO.missionen) || !SCENARIO.missionen.length) szenarioFehlt();
-  else Zugang.start(init);
+  else {
+    if(window.K5_V3_START){
+      const r=window.K5_V3_START;
+      if(!r.aktuell()||!K5_SCHREIBZUGRIFF.exklusiv||!Store.sondeOk())throw Error('v3-Startstand nicht bestätigt');
+      STATE=JSON.parse(r.paar.zustand);
+      if(!bildSchreibRohGleich(bildSchreibPaar())||!profilStartZielV3(STATE,JSON.parse(dossierProfilText()))||!authLaden())throw Error('v3-Startbestand nicht kompatibel');
+      Store.geometrieBestaetigt();
+    }
+    Zugang.start(init);
+  }
 }
 </script>
 <script type="application/x-shadow-start" src="karte-modul.js"></script>

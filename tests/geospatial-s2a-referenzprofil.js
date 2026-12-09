@@ -22,9 +22,10 @@ const {APP_STANDARD}=require('./_pfad');
    return {state:vor.zustand,profile:plan.manifest.nach,record:plan.datensaetze[0]};
   },k);
   async function blocked(expected,profile=base.profile){
-   await p.goto(APP_STANDARD);await p.waitForFunction(()=>K5_SCHREIBZUGRIFF.modus==='gesperrt');
-   const x=await p.evaluate(k=>({state:localStorage.getItem(k),profile:localStorage.getItem(k+'.profil'),marker:localStorage.getItem(k+'.bildmigration'),loaded:typeof APP_BEREIT,reason:document.getElementById('gate-msg').textContent}),k);
-   assert.deepEqual({state:x.state,profile:x.profile,marker:x.marker,loaded:x.loaded},{state:base.state,profile,marker:null,loaded:'undefined'});
+   const good=expected==='Referenzbestand geprüft';
+   await p.goto(APP_STANDARD);await p.waitForFunction(good=>good?!!window.K5_STARTSTATUS:K5_SCHREIBZUGRIFF.modus==='gesperrt',good);
+   const x=await p.evaluate(k=>({state:localStorage.getItem(k),profile:localStorage.getItem(k+'.profil'),marker:localStorage.getItem(k+'.bildmigration'),loaded:typeof APP_BEREIT,reason:window.K5_STARTSTATUS||document.getElementById('gate-msg').textContent}),k);
+   assert.deepEqual({state:x.state,profile:x.profile,marker:x.marker,loaded:x.loaded},{state:base.state,profile,marker:null,loaded:good?'boolean':'undefined'});
    assert.ok(x.reason.includes(expected),x.reason);
   }
   await blocked('Referenzbestand geprüft');

@@ -165,9 +165,33 @@
    const dateien=await dateibestandPruefen(idb,[p.profil],aktuell);
    if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
    if(!dateien)return fail('Dateibestand nicht bestätigt','FILE_UNCONFIRMED');
-   return {ok:true,status:'v3-geprueft',profil:p.profil,bindungen:p.bindungen,referenzen:x.anzahl,dateien,querbezuege:V.querbezuege(st,p.profil,scenario).length};
+   return {ok:true,status:'v3-geprueft',profil:p.profil,paar:Object.freeze(paar),aktuell,bindungen:p.bindungen,referenzen:x.anzahl,dateien,querbezuege:V.querbezuege(st,p.profil,scenario).length};
   }catch(e){return fail('Referenzprofil nicht vollständig prüfbar','START_UNCONFIRMED');}
   finally{if(db)db.close();}
  }
- return Object.freeze({vorbereiten,wiederanlauf,v3Wiederanlauf,v3Laden});
+ // Explicit authenticated caller only; the coordinator owns the marker
+ // and exact primary transition. Check active file/auth contracts first.
+ async function migrieren(s,idb,{vor,id,scenario,freigabe,zielPruefen}={}){
+  let db;
+  try{
+   const gate=()=>typeof freigabe==='function'&&freigabe()===true;
+   if(!gate()||s.getItem(k.marker)!==null||s.getItem(k.k5)!==null)return fail('Migrationsgrenze nicht bestätigt','LEASE_OR_MARKER');
+   const auth=authSnapshot(s);
+   const aktuell=()=>gate()&&authGleich(s,auth);
+   const alt=()=>aktuell()&&s.getItem(k.marker)===null&&s.getItem(k.k5)===null&&s.getItem(k.zustand)===vor.zustand&&s.getItem(k.profil)===vor.profil;
+   if(!alt())return fail('Migrationsstand verändert','SNAPSHOT_CHANGED');
+   const p=vorbereiten(vor,id,scenario);
+   if(!p.ok)return p;
+   const st=JSON.parse(vor.zustand),pr=JSON.parse(p.manifest.nach);
+   if(!V.authOutboxPruefen(auth.outbox,st)||!V.v3BezuegeGueltig(pr)||!C.galerieReserven(pr)||
+      typeof zielPruefen!=='function'||zielPruefen(st,pr)!==true)return fail('Migrationsziel nicht kompatibel','PROFILE_INVALID');
+   const dateien=await dateibestandPruefen(idb,[pr],alt);
+   if(!dateien||!alt())return fail('Aktiver Dateibestand nicht bestätigt','FILE_UNCONFIRMED');
+   db=await I.oeffnen(idb);
+   if(!alt())return fail('Migrationsstand verändert','SNAPSHOT_CHANGED');
+   return await K.migrieren(s,{staging:p=>I.staging(db,p),abschliessen:(...a)=>I.abschliessen(db,...a)},{vor,id,freigabe:aktuell});
+  }catch(e){return fail('Migration nicht bestätigt; Rohstand und Sicherung prüfen');}
+  finally{if(db)db.close();}
+ }
+ return Object.freeze({vorbereiten,wiederanlauf,v3Wiederanlauf,v3Laden,migrieren});
 });

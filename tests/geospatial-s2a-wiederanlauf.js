@@ -43,10 +43,13 @@ const {APP_STANDARD}=require('./_pfad');
   await p.goto(APP_STANDARD);await p.waitForFunction(()=>K5_SCHREIBZUGRIFF.modus==='gesperrt');
   assert.deepEqual(await p.evaluate(k=>({state:localStorage.getItem(k),marker:localStorage.getItem(k+'.bildmigration'),loaded:typeof APP_BEREIT}),k),{state:'{"version":5}',marker:invalid.marker,loaded:'undefined'});
   const neu=await stage('c'.repeat(32),'neu');
-  await p.goto(APP_STANDARD);await p.waitForFunction(()=>K5_SCHREIBZUGRIFF.modus==='gesperrt');
-  assert.deepEqual(await p.evaluate(k=>({state:localStorage.getItem(k),profile:localStorage.getItem(k+'.profil'),marker:localStorage.getItem(k+'.bildmigration'),loaded:typeof APP_BEREIT}),k),{state:base.vor.zustand,profile:neu.profile,marker:null,loaded:'undefined'});
-  await p.goto(APP_STANDARD);await p.waitForFunction(()=>K5_SCHREIBZUGRIFF.modus==='gesperrt');
+  await p.goto(APP_STANDARD);await p.waitForFunction(()=>!!window.K5_STARTSTATUS);
+  assert.deepEqual(await p.evaluate(k=>({state:localStorage.getItem(k),profile:localStorage.getItem(k+'.profil'),marker:localStorage.getItem(k+'.bildmigration'),loaded:APP_BEREIT}),k),{state:base.vor.zustand,profile:neu.profile,marker:null,loaded:false});
+  await p.goto(APP_STANDARD);await p.waitForFunction(()=>!!window.K5_STARTSTATUS);
   assert.equal(await p.evaluate(k=>localStorage.getItem(k+'.profil'),k),neu.profile);
+  await p.fill('#gate-pw','pw-test-123');await p.click('#gate-go');
+  await p.waitForFunction(()=>APP_BEREIT&&!document.body.classList.contains('locked')&&!BILD_SCHREIB_AKTIV&&!AUTH_V3_AKTIV);
+  assert.deepEqual(await p.evaluate(()=>({v:PROFIL.v,exact:bildSchreibRohGleich(bildSchreibPaar()),ref:PROFIL_BILD_CODEC.refOk(PROFIL.bilder['P-0003'])})),{v:3,exact:true,ref:true});
   assert.deepEqual(errors,[]);
   console.log('S2a-1: actual state schema, verified legacy recovery, invalid state and protected v3 restart');
  }finally{await b.close();}

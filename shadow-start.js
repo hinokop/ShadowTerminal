@@ -36,7 +36,8 @@
   const startDiagnose=r=>Object.hasOwn(START_DIAG,r?.code)?START_DIAG[r.code]:START_DIAG.START_UNCONFIRMED;
   // Classic scripts (including the main inline script) must retain their
   // shared global lexical scope, execution order and normal src base URL.
-  async function laden(){
+  async function laden(v3=null){
+    if(v3){if(!v3.aktuell())throw Error('Startstand verändert');root.K5_V3_START=Object.freeze(v3);}
     for(const alt of doc.querySelectorAll('script[type="application/x-shadow-start"]')){
       const s=doc.createElement('script'),src=alt.getAttribute('src');
       if(src){
@@ -48,8 +49,10 @@
         s.textContent=alt.textContent;alt.replaceWith(s);
       }
     }
+    if(v3&&!v3.aktuell())throw Error('Startstand verändert');
     form.hidden=false;
     root.shadowAnwendungStarten();
+    if(v3){delete root.K5_V3_START;root.K5_STARTSTATUS=v3.hinweis;}
   }
   // Only inspect format/journal under a shared lock. No recovery or
   // application initialization runs until the appropriate lock is held.
@@ -112,10 +115,12 @@
           const r=await root.PROFIL_BILD_START.v3Laden(s,root.indexedDB,{
             scenario:typeof SCENARIO==='object'?SCENARIO:null,freigabe:()=>modus==='exklusiv'
           });
-          // Do not publish even a verified profile to old consumers.
           const hinweis=(r.ok&&r.dateien&&(r.dateien.ohneHash||r.dateien.fehlend)?' Historische Dateien ohne Prüfsumme oder nicht mitgelieferte Belegdateien sind vom vollständigen Inhaltsnachweis ausgenommen.':'')+
             (r.ok&&r.querbezuege?' Einzelne vorhandene modulübergreifende Bezüge sind nicht auflösbar; der Bestand wurde nicht verändert.':'');
-          sperre('Bildmigration oder Profilformat 3 erkannt. '+(wiederhergestellt?'Vorheriger Primärstand wiederhergestellt. ':'')+(r.ok?'Referenzbestand geprüft; v3-Anwendung noch nicht freigegeben.'+hinweis:'Referenzbestand nicht bestätigt. '+startDiagnose(r)+' Profilordner sichern; keine Daten löschen.'));
+          if(!r.ok){sperre('Bildmigration oder Profilformat 3 erkannt. Referenzbestand nicht bestätigt. '+startDiagnose(r)+' Profilordner sichern; keine Daten löschen.');return;}
+          const text=(wiederhergestellt?'Vorheriger Primärstand wiederhergestellt. ':'')+'Referenzbestand geprüft.'+hinweis;
+          try{await laden({...r,hinweis:text,wiederhergestellt});}catch(e){delete root.K5_V3_START;sperre('Bildmigration oder Profilformat 3 erkannt. Startstand nicht kompatibel. Profilordner sichern; keine Daten löschen.');return;}
+          await new Promise(frei=>{freigeben=frei;});freigeben=null;
           return;
         }
       }catch(e){bildmigrationSperre();return;}
