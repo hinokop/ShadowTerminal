@@ -3395,7 +3395,7 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
     if(!r.ok||!bildSchreibValidieren(st,r.profil)||!sicher(st)||!sicher(r.profil)||!obj(q)||!sicher(q)||
        ![1,2].includes(q.v)||!Array.isArray(q.eigene)||!Array.isArray(q.eigeneKanten))return fail('Importbestand ungültig');
     const pr=r.profil;
-    if(pr.gesperrt.length||q.gesperrt!==undefined&&(!Array.isArray(q.gesperrt)||q.gesperrt.length))return fail('Import mit gesperrten Dossiers noch nicht freigegeben');
+    if(pr.gesperrt.length||q.gesperrt!==undefined&&(!Array.isArray(q.gesperrt)||q.gesperrt.length))return fail('Profilimport bei gesperrten Dossiers nicht möglich; Dossiers zuvor entsperren');
     if(q.identitaetAnlagen!==undefined&&(!obj(q.identitaetAnlagen)||Object.keys(q.identitaetAnlagen).length))return fail('Anlagenimport erfordert eigenen Dateivertrag');
     if(!profilImportPinsGueltigV3(pr)||!profilImportPinsGueltigV3(q)||!profilImportRechercheGraphV3(pr.recherche))return fail('Lokaler oder eingehender Bezugsbestand ungültig');
     if(!profilImportDossierQuellenV3(q,SCENARIO))return fail('Aktiver Dossierbezug ohne eindeutiges Quellobjekt');
@@ -4512,7 +4512,7 @@ function zustandImportPlanV3(vor,quelltext,datei,rohOutbox,zeit=nowIso()){
     // No implicit replacement of local dossier identity or data. Broader
     // legacy remapping needs its own conflict matrix before admission.
     const gleich=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-    if(!['entitaeten','eigene','eigeneKanten'].every(k=>gleich(alt.dossiers[k],st.dossiers[k])))return fail('Abweichender Dossierbestand: Profilimport separat durchführen');
+    if(!['entitaeten','eigene','eigeneKanten'].every(k=>gleich(alt.dossiers[k],st.dossiers[k])))return fail('Dossierbestand weicht vom Export ab: Zustandsimport nur ohne zwischenzeitliche Dossieränderung möglich');
     if(st.idv!==undefined&&st.idv!==2)return fail('Abweichender Dossierkennungsvertrag');
     if(!Object.hasOwn(alt.dossiers.entitaeten,st.dossiers.auswahl))st.dossiers.auswahl=alt.dossiers.auswahl;
     if(Object.hasOwn(alt,'idv'))st.idv=alt.idv;
@@ -4833,13 +4833,14 @@ function dokFristenPlanenV3(d){
 function dokZeile(d, now) {
   /* Fristen liegen im Profil: sie überstehen Neustart und Zurücksetzen. Erster Wert aus dem Altstand, sonst ab heute gerechnet. */
   if(PROFIL.v===3&&!Object.hasOwn(PROFIL.dokFristen,d.id))dokFristenPlanenV3(d);
-  else if (!(d.id in PROFIL.dokFristen)) {
+  // S4: no live mutation while the migration coordinator owns the pair.
+  else if (!V3_MIGRATION_AKTIV && !(d.id in PROFIL.dokFristen)) {
     const alt = STATE.agent.dokumente[d.id];
     PROFIL.dokFristen[d.id] = alt ? alt.gueltigBis : (d.gueltigTage == null ? null : new Date(Date.now() + d.gueltigTage * 86400000).toISOString());
     profilSpeichern();
   }
   const g = PROFIL.dokFristen[d.id];
-  let frist = PROFIL.v===3&&!Object.hasOwn(PROFIL.dokFristen,d.id)?'noch nicht bestätigt':'unbefristet', cls = '';
+  let frist = (PROFIL.v===3||V3_MIGRATION_AKTIV)&&!Object.hasOwn(PROFIL.dokFristen,d.id)?'noch nicht bestätigt':'unbefristet', cls = '';
   if (g) {
     const rest = Date.parse(g) - now, tage = Math.ceil(rest / 86400000);
     frist = fmtDatum(g) + ' (' + (rest < 0 ? 'abgelaufen' : tage + (tage === 1 ? ' Tag' : ' Tage')) + ')';
@@ -5841,7 +5842,16 @@ function profilMigrationUiV3(){
     localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outbox&&JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
   const alt=()=>aktuell()&&bildSchreibRohGleich(vor)&&localStorage.getItem(STORAGE_KEY+'.bildmigration')===null&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
   if(!alt())return meldung('Offene Eingaben und Terminalvorgänge zuerst abschließen, Terminal schließen; Speicherstand muss bestätigt sein.');
-  bestaetigen('Bildspeicher umstellen','Das lokale Profil wird nach Format 3 umgestellt. Der ursprüngliche Zustand und das Profil werden im Migrationsmanifest gesichert; Bilddaten werden unverändert ausgelagert. Andere Fenster schließen. Nach erfolgreicher Umstellung wird neu geladen. Ältere Anwendungen können Format 3 nicht öffnen. Entfernte Bild- und Dateiverknüpfungen geben bis zur gesonderten geprüften Speicherbereinigung keine physische Nutzlast frei. Eine separate Sicherung des Profilordners bei geschlossener Anwendung wird empfohlen.','Umstellen',async()=>{
+  // S4 2.1: name every lasting functional limit before a one-way step.
+  bestaetigen('Bildspeicher umstellen',h('div',{id:'dlg-v3-grenzen'},
+    h('p',null,'Das lokale Profil wird nach Format 3 umgestellt. Der ursprüngliche Zustand und das Profil werden im Migrationsmanifest gesichert; Bilddaten werden unverändert ausgelagert. Andere Fenster schließen. Nach erfolgreicher Umstellung wird neu geladen.'),
+    h('p',{class:'warn'},'Die Umstellung ist nicht umkehrbar. Ältere Anwendungen können Format 3 nicht öffnen. Der Profilexport ist keine vollständige Sicherung und ermöglicht keine vollständige Rückkehr zu Format 1 oder 2.'),
+    h('p',null,'Danach gilt:'),
+    h('ul',null,
+      h('li',null,'Zustandsimport nur noch im Format 5 und nur, wenn der Dossierbestand dem des Exports genau entspricht. Eine zwischenzeitliche Notiz, Status- oder Dossieränderung führt zur Ablehnung; Exporte anderer Installationen erfüllen das in der Regel nicht. Ältere Formate werden abgelehnt.'),
+      h('li',null,'Solange ein Dossier gesperrt ist: kein Zustandsexport, kein Fallpaketimport, kein Profilexport oder -import.'),
+      h('li',null,'Entfernte Bild- und Dateiverknüpfungen geben bis zur gesonderten geprüften Speicherbereinigung keine physische Nutzlast frei.')),
+    h('p',null,'Eine separate Sicherung des Profilordners bei geschlossener Anwendung wird empfohlen.')),'Umstellen',async()=>{
     if(!alt()||V3_MIGRATION_AKTIV)return meldung('Migrationsstand nicht mehr bestätigt.');
     V3_MIGRATION_AKTIV=true;
     try{
