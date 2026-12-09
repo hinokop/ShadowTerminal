@@ -5859,19 +5859,30 @@ async function sicherungenUiOeffnen(anchor,exklusivBestaetigt=false){
     const info=h('p',{id:'sicherung-info',class:'note'}),status=h('p',{id:'sicherung-status',role:'status',class:'note'});
     const ex=h('button',{id:'sicherung-export',type:'button'},'Sicherung herunterladen');
     const file=h('input',{id:'sicherung-datei',type:'file',accept:'.json,application/json','aria-label':'Externe Sicherungsdatei auswählen'});
-    let busy=false;
+    const pflicht=h('input',{id:'sicherung-loeschpflicht',type:'checkbox'});
+    const entfernen=h('button',{id:'sicherung-entfernen',type:'button'},'Lokale Sicherung entfernen');
+    const anzahl=h('p',null);
+    let busy=false,nachweis=null;
     const eintrag=()=>r.eintraege.find(e=>e.id===auswahl.value);
+    const nachweisAktuell=e=>!!e&&!!nachweis&&nachweis.id===e.id&&nachweis.art===e.art;
+    const nachweisVerwerfen=()=>{nachweis=null;pflicht.checked=false;};
     const aktualisieren=()=>{
       const e=eintrag();
       info.textContent=e?(e.version===null?'Format unbekannt':'Herkunftsformat '+e.version)+' · '+
         (e.bytesUtf16===null?'Umfang nicht bestätigt':e.bytesUtf16.toLocaleString('de-DE')+' Bytes UTF-16-Textumfang')+' · '+e.status+
         (e.exportierbar?'':' · Export nicht freigegeben'):'Keine bekannten Sicherungen vorhanden.';
+      anzahl.textContent='Bekannte lokale Sicherungen: '+r.eintraege.length+'. Bildspeicher: '+r.bildspeicher+'. Nicht zuordenbare Datensätze: '+r.unbekannte+'.';
       ex.disabled=file.disabled=busy||!e?.exportierbar;
       auswahl.disabled=busy||!r.eintraege.length;
+      pflicht.disabled=busy||!e?.entfernbar||!nachweisAktuell(e);
+      entfernen.disabled=pflicht.disabled||!pflicht.checked;
     };
     const lauf=async(aktion,gewaehlt)=>{
       const e=eintrag();if(busy||!e?.exportierbar||!gate())return;
-      const selection={art:e.art,id:e.id};busy=true;status.textContent='Sicherung wird geprüft …';aktualisieren();
+      const selection={art:e.art,id:e.id};
+      const erlaubt=aktion==='freigeben'&&e.entfernbar&&nachweisAktuell(e)&&pflicht.checked&&gewaehlt===nachweis.datei;
+      if(aktion==='freigeben'&&!erlaubt)return;
+      nachweisVerwerfen();busy=true;status.textContent='Sicherung wird geprüft …';aktualisieren();
       try{
         if(aktion==='export'){
           const result=await PROFIL_SICHERUNGEN.exportieren(localStorage,indexedDB,selection,opt);
@@ -5891,23 +5902,41 @@ async function sicherungenUiOeffnen(anchor,exklusivBestaetigt=false){
           if(!(gewaehlt instanceof File)||gewaehlt.size>PROFIL_AUSTAUSCH_MAX_BYTES)throw Error('Datei fehlt oder überschreitet 64 MiB.');
           const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await gewaehlt.arrayBuffer());
           if(!gate())return;
-          const result=await PROFIL_SICHERUNGEN.wiederlesen(localStorage,indexedDB,selection,text,opt);
-          if(!gate())return;
-          status.textContent=result.ok?'Externe Datei stimmt exakt mit der aktuellen Sicherung überein.':(result.grund||'Externe Datei nicht bestätigt.');
+          if(aktion==='freigeben'){
+            const result=await PROFIL_SICHERUNGEN.platzFreigeben(localStorage,indexedDB,selection,text,{
+              ...opt,einzelfreigabe:x=>erlaubt&&gate()&&x.art===selection.art&&x.id===selection.id&&eintrag()===e
+            });
+            if(result.sperren){Store.sperren(result.grund);if(!document.body.classList.contains('locked')&&!Zugang.beendet())meldung(result.grund);return;}
+            if(!gate())return;
+            if(!result.ok)throw Error(result.grund);
+            r.eintraege.splice(r.eintraege.indexOf(e),1);
+            Array.from(auswahl.options).find(o=>o.value===selection.id)?.remove();
+            status.textContent='Lokale Sicherung entfernt und Entfernung bestätigt. Primärdaten und Bilddateien bleiben erhalten.';
+          }else{
+            const result=await PROFIL_SICHERUNGEN.wiederlesen(localStorage,indexedDB,selection,text,opt);
+            if(!gate())return;
+            if(result.ok&&result.umfang.entfernbar&&e.entfernbar)nachweis={...selection,datei:gewaehlt};
+            status.textContent=result.ok?'Externe Datei stimmt exakt mit der aktuellen Sicherung überein.':(result.grund||'Externe Datei nicht bestätigt.');
+          }
         }
       }catch(e){if(gate())status.textContent='Sicherung nicht bestätigt: '+(e.message||'Fehler');}
       finally{busy=false;if(gate())aktualisieren();else if(SICHERUNGEN_UI===k)sicherungenWiderrufen();}
     };
-    auswahl.addEventListener('change',()=>{status.textContent='';file.value='';aktualisieren();});
+    auswahl.addEventListener('change',()=>{nachweisVerwerfen();status.textContent='';file.value='';aktualisieren();});
+    pflicht.addEventListener('change',aktualisieren);
+    entfernen.addEventListener('click',()=>{if(nachweisAktuell(eintrag()))void lauf('freigeben',nachweis.datei);});
     ex.addEventListener('click',()=>void lauf('export'));
     file.addEventListener('change',()=>{const f=file.files?.[0];file.value='';if(f)void lauf('wiederlesen',f);});
     const host=h('div',{id:'sicherungen-verwaltung'},
-      h('p',null,'Bekannte lokale Sicherungen: '+r.eintraege.length+'. Bildspeicher: '+r.bildspeicher+'. Nicht zuordenbare Datensätze: '+r.unbekannte+'.'),
+      anzahl,
       h('p',{class:'warn'},'Sicherung einzelner Bestände, keine vollständige Profilordner-Sicherung. Dateien sind nicht verschlüsselt. Alte Zustände ohne nachweisbaren Sperrstatus, defekte und gesperrte Bestände werden nicht ausgegeben. Sichern Sie solche Bestände separat über den Profilordner.'),
       h('label',{for:'sicherung-auswahl'},'Lokale Sicherung'),auswahl,info,
       h('div',{class:'row'},ex),
       h('label',{for:'sicherung-datei'},'Heruntergeladene Datei zur Wiederleseprüfung auswählen'),file,status,
-      h('p',{class:'note'},'Höchstens 64 MiB je Datei. Die Wiederleseprüfung bestätigt die Übereinstimmung zum Prüfzeitpunkt; sie erteilt keine Löschfreigabe.'));
+      h('p',{class:'note'},'Höchstens 64 MiB je Datei. Die Wiederleseprüfung allein erteilt keine Löschfreigabe.'),
+      h('div',{class:'note'},h('p',null,'Platzfreigabe nur für geeignete Profilsicherungen und abgeschlossene Bildmigrationen. Die ausgewählte externe Datei wird nochmals vollständig geprüft. Keine Bilddateien werden gelöscht.'),
+        h('div',{class:'row'},pflicht,h('label',{for:'sicherung-loeschpflicht'},'Ich bestätige, dass die externe Sicherungsdatei dauerhaft separat aufbewahrt wird, und möchte genau die ausgewählte lokale Sicherung entfernen.')),
+        entfernen));
     aktualisieren();
     // The host belongs to this invocation only. Native close is queued.
     bestaetigen('Sicherungen verwalten',host,'Schließen',()=>{if(SICHERUNGEN_UI===k)sicherungenWiderrufen();});

@@ -1,6 +1,6 @@
-/* S3a: read-only inventory and exact portable backup proof.
-   Caller supplies authenticated exclusive lease and content access policy.
-   No UI, primary mutation, restore or deletion. */
+/* S3: allowlisted inventory, exact portable backup proof and explicitly
+   confirmed single-backup retirement. No primary mutation, restore or
+   physical image cleanup. Caller owns the authenticated exclusive lease. */
 (function(root,factory){
  'use strict';
  if(typeof module==='object'&&module.exports)module.exports=factory(require('./karte-geometrie-profil'),require('./profil-bild-migration'),require('./profil-bild-idb'),require('./profil-bild-koordinator'));
@@ -70,6 +70,20 @@
   check();return result;
  }
  function inhaltErlaubt(opt,typ,daten){try{return typeof opt.inhaltFreigabe==='function'&&opt.inhaltFreigabe(typ,daten)===true;}catch(e){return false;}}
+ // Retire only recognizable complete legacy profiles or confirmed
+ // migration attempts. An exportable opaque raw text is not deletable.
+ function entfernbar(typ,daten){
+  try{
+   if(typ==='bildmigration')return !!daten.abschluss&&['alt','neu'].includes(daten.abschluss.status)&&
+      M.pruefen(daten.manifest,daten.journal,daten.datensaetze).ok;
+   if(typ!=='profil-v1')return false;
+   const p=JSON.parse(daten.roh);
+   return p.v===1&&p.idv===2&&Array.isArray(p.gesperrt)&&!p.gesperrt.length&&
+    ['eigene','eigeneKanten','ausgang','pins','zonen'].every(f=>Array.isArray(p[f]))&&
+    ['seq','bilder','galerie','daten','koord','dossierDaten'].every(f=>obj(p[f]))&&
+    M.vorbereiten({zustand:'{"version":5}',profil:daten.roh},'0'.repeat(32)).ok;
+  }catch(e){return false;}
+ }
  function pack(typ,id,daten){
   const roh=JSON.stringify(daten);
   return JSON.stringify({format,v:1,art:typ,id,daten,pruefsumme:{verfahren:'SHA-256 UTF-16LE',...fp(roh)}});
@@ -82,7 +96,8 @@
    const eintraege=[];
    for(const key of [...new Set(keys)].sort()){
     check();const roh=s.getItem(key);if(typeof roh!=='string')throw Error('Sicherung verändert');
-    eintraege.push({...metaRoh(key,roh),exportierbar:inhaltErlaubt(opt,art(key),{roh})});
+    const exportierbar=inhaltErlaubt(opt,art(key),{roh});
+    eintraege.push({...metaRoh(key,roh),exportierbar,entfernbar:exportierbar&&entfernbar(art(key),{roh})});
    }
    let bildspeicher='nicht vorhanden',unbekannte=0;
    try{db=await dbVorhanden(idb,check);}catch(e){check();bildspeicher='nicht bestätigt';}
@@ -94,9 +109,10 @@
     for(const id of ids.filter(idOk).sort()){
      try{
       const data=await migration(db,id,check),zeichen=JSON.stringify(data).length;
+      const exportierbar=inhaltErlaubt(opt,'bildmigration',data);
       eintraege.push({art:'bildmigration',id,version:version(data.manifest.vor.profil,'profil-v1'),zeichen,bytesUtf16:zeichen*2,
-       status:data.abschluss?'Manifest und Payloads bestätigt ('+data.abschluss.status+')':'Staging bestätigt; Abschluss fehlt',exportierbar:inhaltErlaubt(opt,'bildmigration',data)});
-     }catch(e){check();eintraege.push({art:'bildmigration',id,version:null,zeichen:null,bytesUtf16:null,status:'Nicht bestätigt; geschützt',exportierbar:false});}
+       status:data.abschluss?'Manifest und Payloads bestätigt ('+data.abschluss.status+')':'Staging bestätigt; Abschluss fehlt',exportierbar,entfernbar:exportierbar&&entfernbar('bildmigration',data)});
+     }catch(e){check();eintraege.push({art:'bildmigration',id,version:null,zeichen:null,bytesUtf16:null,status:'Nicht bestätigt; geschützt',exportierbar:false,entfernbar:false});}
     }
    }
    check();return {ok:true,eintraege,bildspeicher,unbekannte};
@@ -120,7 +136,7 @@
    if(!inhaltErlaubt(opt,typ,daten))return fail('Sicherungsinhalt nicht freigegeben');
    const text=pack(typ,id,daten);check();
    if(typ!=='bildmigration'&&s.getItem(id)!==daten.roh)return fail('Sicherung verändert');
-   return {ok:true,text,umfang:{art:typ,id,zeichen:text.length,bytesUtf16:text.length*2,vollsicherung:false}};
+   return {ok:true,text,umfang:{art:typ,id,zeichen:text.length,bytesUtf16:text.length*2,vollsicherung:false,entfernbar:entfernbar(typ,daten)}};
   }catch(e){return fail('Sicherungsexport nicht bestätigt');}
   finally{if(db)db.close();}
  }
@@ -131,5 +147,78 @@
   if(!r.ok||r.text!==text)return fail('Externe Datei stimmt nicht exakt mit der aktuellen Sicherung überein');
   return {ok:true,status:'extern-wiederlesen-bestaetigt',umfang:r.umfang};
  }
- return Object.freeze({art,inventar,exportieren,wiederlesen});
+ // Separate one-shot operation. No persisted proof/token, no bulk action.
+ // Caller must re-read the explicitly selected external File immediately
+ // before invocation. Recompute the exact envelope from current storage.
+ const laufend=new WeakSet();
+ async function platzFreigeben(s,idb,auswahl,text,opt){
+  if(!s||typeof s!=='object'||laufend.has(s))return fail('Platzfreigabe bereits aktiv oder Speicher fehlt');
+  laufend.add(s);
+  let db,versucht=false;
+  try{
+   const typ=auswahl?.art,id=auswahl?.id,selection=Object.freeze({art:typ,id});
+   const basis=kontext(s,opt);
+   const check=()=>{
+    basis();
+    if(typeof opt.einzelfreigabe!=='function'||opt.einzelfreigabe(selection)!==true)throw Error('Einzelfreigabe fehlt oder widerrufen');
+   };
+   check();
+   if(typeof text!=='string'||!['profil-v1','bildmigration'].includes(typ))return fail('Sicherung nicht zur Platzfreigabe vorgesehen');
+   const r=await exportieren(s,idb,selection,opt);check();
+   if(!r.ok||r.text!==text||!r.umfang.entfernbar)return fail('Externe Datei oder Sicherung nicht zur Platzfreigabe bestätigt');
+   const daten=JSON.parse(r.text).daten;
+   const zugriff=()=>{check();if(!inhaltErlaubt(opt,typ,daten))throw Error('Inhaltsfreigabe widerrufen');};
+   zugriff();
+   if(typ==='profil-v1'){
+    // Exact backup key only; neither primary nor any journal is eligible.
+    if(art(id)!==typ||s.getItem(id)!==daten.roh)throw Error('Sicherung verändert');
+    zugriff();versucht=true;s.removeItem(id);
+    zugriff();if(s.getItem(id)!==null)throw Error('Entfernung nicht bestätigt');
+   }else{
+    if(!idOk(id)||!daten.abschluss)throw Error('Abgeschlossene Migration erforderlich');
+    db=await dbVorhanden(idb,zugriff);if(!db)throw Error('Bildspeicher fehlt');
+    zugriff();
+    // Atomic removal of the selected manifest AND completion. Re-read
+    // both and every required image in the SAME transaction. Never
+    // delete an image, even if it is currently unbound. The exclusive
+    // lease + absent journals exclude all cooperating recovery users.
+    await new Promise((ok,no)=>{
+     const tx=db.transaction(['migrationen','abschluesse','bilder'],'readwrite',{durability:'strict'});
+     const m=tx.objectStore('migrationen'),a=tx.objectStore('abschluesse'),b=tx.objectStore('bilder');
+     const expected=daten.datensaetze,actual=[];
+     let problem=null;
+     const stop=e=>{problem=e;try{tx.abort();}catch(err){}};
+     tx.onabort=()=>{versucht=false;no(problem||tx.error||Error('Platzfreigabe abgebrochen'));};
+     tx.oncomplete=ok;
+     const step=(fn)=>{try{zugriff();fn();}catch(e){stop(e);}};
+     const qm=m.get(id);
+     qm.onsuccess=()=>step(()=>{
+      if(JSON.stringify(qm.result)!==JSON.stringify(daten.manifest))throw Error('Manifest verändert');
+      const qa=a.get(id);
+      qa.onsuccess=()=>step(()=>{
+       if(JSON.stringify(qa.result)!==JSON.stringify(daten.abschluss))throw Error('Abschluss verändert');
+       function weiter(){
+        if(actual.length===expected.length){
+         if(!M.pruefen(qm.result,daten.journal,actual).ok||
+            JSON.stringify(actual)!==JSON.stringify(expected))throw Error('Bildbestand verändert');
+         zugriff();versucht=true;m.delete(id);a.delete(id);return;
+        }
+        const q=b.get(expected[actual.length].ref.id);
+        q.onsuccess=()=>step(()=>{actual.push(q.result);weiter();});
+       }
+       weiter();
+      });
+     });
+    });
+    // Independent readback; on uncertain outcome never compensate/retry.
+    zugriff();const m=await read(db,'migrationen',id);zugriff();
+    const a=await read(db,'abschluesse',id);zugriff();
+    if(m!==undefined||a!==undefined)throw Error('Entfernung nicht bestätigt');
+   }
+   return {ok:true,status:'lokale-sicherung-entfernt',art:typ,id};
+  }catch(e){
+   return versucht?{ok:false,sperren:true,grund:'Platzfreigabe nicht bestätigt; Bestand nach Neustart prüfen, nicht wiederholen'}:fail('Platzfreigabe abgelehnt; keine bestätigte Entfernung');
+  }finally{if(db)db.close();laufend.delete(s);}
+ }
+ return Object.freeze({art,inventar,exportieren,wiederlesen,platzFreigeben});
 });

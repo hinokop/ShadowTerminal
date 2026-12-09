@@ -11,7 +11,7 @@ const {APP_STANDARD}=require('./_pfad');
   for(const f of ['karte-geometrie.js','karte-geometrie-profil.js','profil-bild-codec.js','profil-bild-migration.js','profil-bild-koordinator.js','profil-bild-idb.js','profil-sicherungen.js'])await p.addScriptTag({path:path.join(__dirname,'..',f)});
   const result=await p.evaluate(async()=>{
    const S=PROFIL_SICHERUNGEN,M=PROFIL_BILD_MIGRATION,I=PROFIL_BILD_IDB,P=KARTE_GEOMETRIE_PROFIL,k=PROFIL_BILD_KOORDINATOR.schluessel;
-   const q={v:1,bilder:{'P-0003':'data:image/jpeg;base64,YQ=='},galerie:{},zonen:[],seq:{zone:0}},vor={zustand:'{"version":5}',profil:JSON.stringify(q)};
+   const q={v:1,idv:2,eigene:[],eigeneKanten:[],ausgang:[],pins:[],gesperrt:[],daten:{},dossierDaten:{},koord:{},bilder:{'P-0003':'data:image/jpeg;base64,YQ=='},galerie:{},zonen:[],seq:{zone:0}},vor={zustand:'{"version":5}',profil:JSON.stringify(q)};
    localStorage.setItem(k.zustand,vor.zustand);localStorage.setItem(k.profil,vor.profil);
    const v1=k.profil+'.v1-sicherung.99',alt=k.zustand+'.v4-sicherung.1760000000000',def=k.zustand+'.defekt';
    const rawAlt=' { "version":4, "text":"Ä" } ',broken='not JSON \u0000';
@@ -58,9 +58,35 @@ const {APP_STANDARD}=require('./_pfad');
    }
    const bad=await I.oeffnen(indexedDB);await new Promise((ok,no)=>{const t=bad.transaction('bilder','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('bilder').delete(plan.datensaetze[0].ref.id);});bad.close();
    const corrupt=await S.inventar(localStorage,indexedDB,opt),blocked=await S.exportieren(localStorage,indexedDB,selection,opt);
-   return {legacy,migrated,unchanged,revoked,markers,changed,corrupt:corrupt.ok&&corrupt.eintraege.find(x=>x.id===id).status.includes('Nicht bestätigt')&&!blocked.ok&&!Object.hasOwn(blocked,'text')};
+   const allow={...opt,einzelfreigabe:()=>true},sel={art:'profil-v1',id:v1};
+   const v1export=await S.exportieren(localStorage,indexedDB,sel,opt);
+   const beforeRemove=snap();
+   const noConfirm=await S.platzFreigeben(localStorage,indexedDB,sel,v1export.text,opt);
+   const badProof=await S.platzFreigeben(localStorage,indexedDB,sel,v1export.text+' ',allow);
+   const foreign=await S.platzFreigeben(localStorage,indexedDB,{art:'profil-v1',id:k.profil},v1export.text,allow);
+   const opaqueDenied=await S.platzFreigeben(localStorage,indexedDB,d,opaque.text,allow);
+   const corruptDenied=await S.platzFreigeben(localStorage,indexedDB,selection,'{}',allow);
+   const deniedAll=[noConfirm,badProof,foreign,opaqueDenied,corruptDenied].every(x=>!x.ok)&&snap()===beforeRemove;
+   const freed=await S.platzFreigeben(localStorage,indexedDB,sel,v1export.text,allow);
+   const localOnly=freed.ok&&localStorage.getItem(v1)===null&&localStorage.getItem(k.profil)===vor.profil&&
+     localStorage.getItem(k.zustand)===vor.zustand&&localStorage.getItem(def)===broken&&localStorage.getItem(alt)===rawAlt;
+   // Re-stage only the deliberately removed test image, then test atomic
+   // manifest/completion retirement and a failure on its second delete.
+   const restore=await I.oeffnen(indexedDB);await I.bilderStaging(restore,plan.datensaetze);restore.close();
+   const good=await S.exportieren(localStorage,indexedDB,selection,opt);
+   const originalDelete=IDBObjectStore.prototype.delete;
+   let failed;
+   IDBObjectStore.prototype.delete=function(key){if(this.name==='abschluesse')throw Error('fixture second delete');return originalDelete.call(this,key);};
+   try{failed=await S.platzFreigeben(localStorage,indexedDB,selection,good.text,allow);}finally{IDBObjectStore.prototype.delete=originalDelete;}
+   const preserved=await S.exportieren(localStorage,indexedDB,selection,opt);
+   const atomicAbort=!failed.ok&&preserved.ok&&preserved.text===good.text;
+   const done=await S.platzFreigeben(localStorage,indexedDB,selection,good.text,allow);
+   const after=await S.inventar(localStorage,indexedDB,opt),db2=await I.oeffnen(indexedDB);
+   const image=await I.bildLesen(db2,plan.datensaetze[0].ref);db2.close();
+   const atomicOnly=done.ok&&after.ok&&after.unbekannte===0&&!after.eintraege.some(x=>x.id===id)&&image.roh===plan.datensaetze[0].roh&&localStorage.getItem(k.profil)===vor.profil;
+   return {legacy,migrated,unchanged,revoked,markers,changed,corrupt:corrupt.ok&&corrupt.eintraege.find(x=>x.id===id).status.includes('Nicht bestätigt')&&!blocked.ok&&!Object.hasOwn(blocked,'text'),deniedAll,localOnly,atomicAbort,atomicOnly};
   });
-  assert.deepEqual(result,{legacy:true,migrated:true,unchanged:true,revoked:true,markers:true,changed:true,corrupt:true});assert.deepEqual(errors,[]);
+  assert.deepEqual(result,{legacy:true,migrated:true,unchanged:true,revoked:true,markers:true,changed:true,corrupt:true,deniedAll:true,localOnly:true,atomicAbort:true,atomicOnly:true});assert.deepEqual(errors,[]);
   console.log('S3a: readonly allowlisted inventory, exact raw and verified migration export, external readback, revocation and corrupt payload');
   // Real application, normal legacy start and explicit migration.
   const real=await b.newContext({viewport:{width:1400,height:1000},reducedMotion:'reduce'}),page=await real.newPage(),errs=[];
@@ -101,6 +127,14 @@ const {APP_STANDARD}=require('./_pfad');
   await page.waitForFunction(()=>$('sicherung-status')?.textContent.includes('nicht exakt'));
   await choose(raw);await page.waitForFunction(()=>$('sicherung-status')?.textContent.includes('stimmt exakt'));
   assert.deepEqual(await primary(),baseline);
+  assert.equal(await page.locator('#sicherung-entfernen').isEnabled(),false);
+  await page.check('#sicherung-loeschpflicht');assert.equal(await page.locator('#sicherung-entfernen').isEnabled(),true);
+  await pick(ids.locked);await pick(ids.good);assert.equal(await page.locator('#sicherung-entfernen').isEnabled(),false);
+  await choose(raw);await page.waitForFunction(()=>$('sicherung-status')?.textContent.includes('stimmt exakt'));
+  await page.check('#sicherung-loeschpflicht');await page.click('#sicherung-entfernen');
+  await page.waitForFunction(()=>$('sicherung-status')?.textContent.includes('Entfernung bestätigt'));
+  assert.deepEqual(await primary(),baseline);
+  assert.deepEqual(await page.evaluate(ids=>({removed:localStorage.getItem(ids.good)===null,locked:localStorage.getItem(ids.locked)!==null,old:localStorage.getItem(ids.old)!==null}),ids),{removed:true,locked:true,old:true});
   await page.click('#dlg-ok');await page.waitForFunction(()=>!SICHERUNGEN_UI&&!$('sicherungen-verwaltung'));
   // Migration via the actual production control; no live v3 fixture.
   await page.click('#btn-profil-v3');await page.check('#dlg-pflicht');await page.click('#dlg-ok');
@@ -111,17 +145,33 @@ const {APP_STANDARD}=require('./_pfad');
   const data=JSON.parse(migrated.toString()).daten;
   assert.equal(data.manifest.vor.profil,baseline.profil);assert.equal(data.abschluss.status,'neu');
   await choose(migrated);await page.waitForFunction(()=>$('sicherung-status')?.textContent.includes('stimmt exakt'));
-  // Delay the external file read, revoke the session, then release the
-  // result. No stale dialog or verification may be published.
+  // Delay the second read required for removal, revoke the session,
+  // then release the result. The backup must remain present.
+  await page.check('#sicherung-loeschpflicht');
   await page.evaluate(()=>{
-    const f=File.prototype.arrayBuffer;
+    const f=File.prototype.arrayBuffer;window.__s3Original=f;
     File.prototype.arrayBuffer=function(){const read=f.call(this);return new Promise(resolve=>{window.__s3Release=()=>read.then(resolve);});};
   });
-  await choose(migrated);await page.waitForFunction(()=>typeof window.__s3Release==='function');
+  await page.click('#sicherung-entfernen');await page.waitForFunction(()=>typeof window.__s3Release==='function');
   await page.evaluate(()=>Zugang.sperren('S3 Regression'));
   await page.evaluate(()=>window.__s3Release());
   await page.waitForFunction(()=>!SICHERUNGEN_UI&&!$('sicherungen-verwaltung')&&!$('dlg').open);
+  await page.evaluate(()=>{File.prototype.arrayBuffer=window.__s3Original;});
+  await unlock();await page.click('#btn-profil-sicherungen');await page.locator('#sicherung-auswahl').waitFor({state:'visible'});
+  await pick(mig);const again=await download();assert.deepEqual(again,migrated);
+  await choose(migrated);await page.waitForFunction(()=>$('sicherung-status')?.textContent.includes('stimmt exakt'));
+  const v3=await primary();
+  await page.check('#sicherung-loeschpflicht');await page.click('#sicherung-entfernen');
+  await page.waitForFunction(()=>$('sicherung-status')?.textContent.includes('Entfernung bestätigt'));
+  assert.deepEqual(await primary(),v3);
+  assert.equal(await page.locator('#sicherung-auswahl option').evaluateAll((nodes,id)=>nodes.some(n=>n.value===id),mig),false);
+  await page.click('#dlg-ok');await page.reload();await page.waitForFunction(()=>!!window.K5_STARTSTATUS);await unlock();
+  const afterRestart=await page.evaluate(async()=>{
+    const r=await PROFIL_BILD_EXPORT.planen(localStorage,indexedDB,{vor:bildSchreibPaar(),umfang:'legacy-profil-v2',validieren:bildSchreibValidieren,freigabe:()=>true});
+    return {v:PROFIL.v,exact:bildSchreibRohGleich(bildSchreibPaar()),image:r.ok&&JSON.parse(r.text).bilder['P-0003']};
+  });
+  assert.deepEqual(afterRestart,{v:3,exact:true,image:'data:image/jpeg;base64,YQ=='});
   assert.deepEqual(errs,[]);await real.close();
-  console.log('S3b: actual legacy and v3 profile dialog, historical lock refusal, download, external readback and session revocation');
+  console.log('S3b/c: actual legacy/v3 dialog, historical lock refusal, exact file readback, one-backup retirement, revoked removal and restart');
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
