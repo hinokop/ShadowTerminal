@@ -692,7 +692,7 @@ function rchZusammenfuehren(inh, opt, R=PROFIL.recherche) {
     }
     R.seq[k] = Math.max(reserve[art],hoechst,opt.kennungsreserve?(inh.seq?.[k]||0):0);
   });
-  const inhaltVon = function (y, art) { const c = rchKopie(y); if (art === 'fall' && !opt.pin) delete c.pins; delete c.id; delete c.importVon; if(opt.kennungsreserve)delete c.importKette; delete c.aktuelleFassung; delete c._af; return rchKanon(c); };
+  const inhaltVon = function (y, art) { const c = rchKopie(y); if (art === 'fall' && !opt.pin) delete c.pins; delete c.id; delete c.importVon; if(opt.kennungsreserve||rchHerkunft(y,art)!==null)delete c.importKette; delete c.aktuelleFassung; delete c._af; return rchKanon(c); };
   const passt=(y,c,x,art)=>inhaltVon(y,art)===inhaltVon(c,art)&&
     (art!=='quelle'||!opt.quelleGleich||opt.quelleGleich(y,x));
   const schritt = function (art, umbau) {
@@ -702,9 +702,11 @@ function rchZusammenfuehren(inh, opt, R=PROFIL.recherche) {
       const lokal = liste.find(function (y) { return y.id === x.id; }),herkunft=rchHerkunft(x,art);
       if(opt.kennungsreserve&&herkunft===null)throw Error('Rechercheherkunft nicht eindeutig');
       if (!lokal&&(!opt.kennungsreserve||Number(x.id.slice(RCH_ID[art][0].length))>reserve[art])) { liste.push(c); map[art][x.id] = c.id; z.neu += 1; return; }
-      if (lokal&&passt(lokal,c,x,art)&&(!opt.kennungsreserve||rchHerkunftPasst(lokal,x,art,false))) { map[art][x.id] = lokal.id; z.gleich += 1; return; }
+      const herkunftPasst=(y,weitergabe)=>!(opt.kennungsreserve||Object.hasOwn(x,'importKette')||Object.hasOwn(y,'importKette'))||
+        rchHerkunftPasst(y,x,art,weitergabe);
+      if (lokal&&passt(lokal,c,x,art)&&herkunftPasst(lokal,false)) { map[art][x.id] = lokal.id; z.gleich += 1; return; }
       const kopien = liste.filter(function (y) { return y.importVon === x.id && passt(y,c,x,art)&&
-        (!opt.kennungsreserve||rchHerkunftPasst(y,x,art,true)); });
+        herkunftPasst(y,true); });
       if(opt.kennungsreserve&&kopien.length>1)throw Error('Rechercheherkunft mehrdeutig');
       const kopie=kopien[0];
       if (kopie) { map[art][x.id] = kopie.id; z.gleich += 1; return; }

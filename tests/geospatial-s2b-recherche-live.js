@@ -121,6 +121,12 @@ const {APP_STANDARD}=require('./_pfad');
    const repeatedBefore=snapshot(),repeatKeys=await RIDB.schluessel(),repeated=await rchPaketImportLiveV3(importText,'case.json',()=>true);
    if(!repeated.ok||repeated.umfang.fall!==imported.umfang.fall||repeated.status!=='unveraendert'||!exact()||
       JSON.stringify(snapshot())!==JSON.stringify(repeatedBefore)||JSON.stringify(await RIDB.schluessel())!==JSON.stringify(repeatKeys))throw Error('S4 repeated package: '+(repeated.grund||'duplicate'));
+   // The unchanged legacy profile path must also reuse a forwarded copy.
+   const legacyR={faelle:[{id:'F-002',titel:'Lokaler Fall'}],quellen:[],fassungen:[],beobachtungen:[],aussagen:[],seq:{fall:2,quelle:0,fassung:0,beobachtung:0,aussage:0}};
+   const legacyI={fall:{id:'F-002',titel:'Weitergereichter Fall',importVon:'F-001'},quellen:[],fassungen:[],beobachtungen:[],aussagen:[]};
+   const legacyOne=rchZusammenfuehren(legacyI,{dossier:()=>null},legacyR),legacyBefore=JSON.stringify(legacyR),
+     legacyTwo=rchZusammenfuehren(legacyI,{dossier:()=>null},legacyR);
+   if(legacyOne.neueNr!==1||legacyTwo.gleich!==1||JSON.stringify(legacyR)!==legacyBefore)throw Error('S4 legacy forwarded repeat');
    // A->B was the import above. Export B, then use an existing local
    // conflicting B case as the receiving fixture (all related IDs occupied).
    let forwardedText;
