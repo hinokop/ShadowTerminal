@@ -5760,7 +5760,7 @@ function profilStartZielV3(st,pr){
   }catch(e){return false;}
 }
 function profilMigrationUiV3(){
-  if(![1,2].includes(PROFIL.v)||V3_MIGRATION_AKTIV||!APP_BEREIT||!Store.schreibenErlaubt()||K5_FREMDSTAND)return meldung('Profilumstellung nicht freigegeben.');
+  if(![1,2].includes(PROFIL.v)||V3_MIGRATION_AKTIV||!APP_BEREIT||!Store.schreibenErlaubt()||K5_FREMDSTAND||typeof $('dlg')?.showModal!=='function')return meldung('Profilumstellung nicht freigegeben.');
   const ruhig=()=>!document.body.classList.contains('locked')&&!Zugang.beendet()&&!Object.keys(VIEW.draft).length&&
     !VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert&&!AK_EINGANG.arbeit;
   const vor=Object.freeze(bildSchreibPaar()),auth=localStorage.getItem(AUTH_KEY),outbox=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
