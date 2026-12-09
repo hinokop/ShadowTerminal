@@ -31,6 +31,7 @@ function arbeitsProfilPlanV3(pr,a){
   return {modul:'Profil',aktion:'Arbeitsprofil gespeichert',detail:f,leicht:true};
 }
 function arbeitsProfilSpeichern(feldName, wert) {
+  if(V3_MIGRATION_AKTIV)return false;
   if(PROFIL.v===3)return Promise.resolve(dispatch({type:'V3_ARBEITSPROFIL',modulDaten:{feld:feldName,wert}})).then(r=>{if(!r?.ok)meldung('Änderung konnte nicht gespeichert werden.');return !!r?.ok;});
   const alt = PROFIL[feldName];
   PROFIL[feldName] = wert;
@@ -2528,6 +2529,12 @@ function terminalXmppFehlerV3(chat,fenster){
   if(terminalXmppChatAktuellV3(chat))terminalPppChatLog(chat,'Local profile storage unavailable; operation not confirmed.',fenster,{stumm:true,zeichen:'!'});
 }
 function terminalXmppProfil() {
+  // An old scheduled reader can initialize a contact. During migration
+  // even a read must not normalize the old live profile.
+  if(V3_MIGRATION_AKTIV){
+    const x=PROFIL.xmpp||{};
+    return JSON.parse(JSON.stringify({kontakt:x.kontakt||null,omemo:x.omemo||{},sitzungen:Array.isArray(x.sitzungen)?x.sitzungen:[],ausstehend:Array.isArray(x.ausstehend)?x.ausstehend:[]}));
+  }
   if(PROFIL.v===3)return terminalXmppStandV3(PROFIL.xmpp)?PROFIL.xmpp:Object.freeze({kontakt:null,omemo:Object.freeze({}),sitzungen:Object.freeze([]),ausstehend:Object.freeze([])});
   if (!PROFIL.xmpp || typeof PROFIL.xmpp !== 'object') PROFIL.xmpp = {};
   const x = PROFIL.xmpp;
@@ -2540,19 +2547,20 @@ function terminalXmppProfil() {
   if (neu) terminalXmppSpeichern();
   return x;
 }
-function terminalXmppSpeichern() { if(PROFIL.v===3)return false; if (typeof profilSpeichern === 'function') return profilSpeichern(); }
+function terminalXmppSpeichern() { if(PROFIL.v===3||V3_MIGRATION_AKTIV)return false; if (typeof profilSpeichern === 'function') return profilSpeichern(); }
 const TERMINAL_OMEMO_SITZUNGEN = {
   has: function (jid) { return terminalXmppProfil().sitzungen.includes(jid); },
-  add: function (jid) { if(PROFIL.v===3)return false;const x = terminalXmppProfil(); if (!x.sitzungen.includes(jid)) { x.sitzungen.push(jid); terminalXmppSpeichern(); } }
+  add: function (jid) { if(PROFIL.v===3||V3_MIGRATION_AKTIV)return false;const x = terminalXmppProfil(); if (!x.sitzungen.includes(jid)) { x.sitzungen.push(jid); terminalXmppSpeichern(); } }
 };
-function terminalOmemoMerken(jid, an,chat,fenster) { if(PROFIL.v===3)return terminalXmppAktionV3({op:'omemo',jid,an},()=>terminalXmppChatAktuellV3(chat)&&chat.fenster.includes(fenster)&&fenster.kontakt===jid);terminalXmppProfil().omemo[jid] = an; terminalXmppSpeichern(); }
+function terminalOmemoMerken(jid, an,chat,fenster) { if(V3_MIGRATION_AKTIV)return false; if(PROFIL.v===3)return terminalXmppAktionV3({op:'omemo',jid,an},()=>terminalXmppChatAktuellV3(chat)&&chat.fenster.includes(fenster)&&fenster.kontakt===jid);terminalXmppProfil().omemo[jid] = an; terminalXmppSpeichern(); }
 // omemo_start_session: Bundle des Kontakts über den Link holen; "ready" nur, wenn dabei eine neue Sitzung entsteht.
 function terminalPppOmemoAufbau(chat, fenster) {
+  if(V3_MIGRATION_AKTIV)return;
   const t = TERMINAL_ZUSTAND, kontakt = fenster.kontakt;
   if (TERMINAL_OMEMO_SITZUNGEN.has(kontakt)) return;
   fenster.omemoAufbau = setTimeout(async function () {
     fenster.omemoAufbau = null;
-    if (t.kanal !== chat || chat.phase === 'offline' || !terminalSatLinkAktiv(chat.link)) return;
+    if (V3_MIGRATION_AKTIV||t.kanal !== chat || chat.phase === 'offline' || !terminalSatLinkAktiv(chat.link)) return;
     if(PROFIL.v===3){
       const gate=()=>terminalXmppChatAktuellV3(chat)&&chat.fenster.includes(fenster)&&fenster.kontakt===kontakt&&fenster.omemo===true;
       const r=await terminalXmppAktionV3({op:'session',jid:kontakt},gate);
@@ -2669,6 +2677,7 @@ function terminalPppFalscheNutzung(chat, fenster, befehl) {
 /* Nachricht senden (cl_ev_send_msg). Im OMEMO-Gespräch ohne Bundle findet omemo_on_message_send keinen Schlüssel, die
    Nachricht geht nicht hinaus. Rückgabe: ob sie gesendet wurde. */
 function terminalPppNachricht(chat, fenster, text, schutz) {
+  if(V3_MIGRATION_AKTIV)return false;
   const t = TERMINAL_ZUSTAND;
   if (fenster.omemo && !TERMINAL_OMEMO_SITZUNGEN.has(fenster.kontakt)) {
     const fehler = { stumm: true, zeichen: '!' };
@@ -2701,6 +2710,7 @@ function terminalPppNachricht(chat, fenster, text, schutz) {
    bleiben sie gespeichert (XEP-0160) und folgen nach der nächsten Anmeldung mit Verzögerungsvermerk (XEP-0203). */
 const TERMINAL_XMPP_OFFLINE_MS = 500; // Zustellung gespeicherter Nachrichten nach der Anmeldung (angenommen)
 function terminalXmppZustellungPlanen(chat, mindestens = 0) {
+  if(V3_MIGRATION_AKTIV)return;
   const t = TERMINAL_ZUSTAND;
   clearTimeout(chat.zustellung);
   chat.zustellung = null;
@@ -2709,7 +2719,7 @@ function terminalXmppZustellungPlanen(chat, mindestens = 0) {
   const naechste = Math.min.apply(null, offen.map(function (n) { return n.zeit; }));
   chat.zustellung = setTimeout(async function () {
     chat.zustellung = null;
-    if (t.kanal !== chat || chat.phase !== 'eingabe' || !terminalSatLinkAktiv(chat.link)) return;
+    if (V3_MIGRATION_AKTIV||t.kanal !== chat || chat.phase !== 'eingabe' || !terminalSatLinkAktiv(chat.link)) return;
     const x = terminalXmppProfil(), jetzt = Date.now();
     const faellig = x.ausstehend.filter(function (n) { return n.zeit <= jetzt; }).sort(function (a, b) { return a.zeit - b.zeit; });
     if(PROFIL.v===3){
@@ -4130,6 +4140,7 @@ async function terminalKetteAusfuehren(folge) {
   }
 }
 function terminalBefehl(zeile) {
+  if(V3_MIGRATION_AKTIV)return;
   const t = TERMINAL_ZUSTAND;
   if (zeile === 'exit' && (t.kanal || t.orbitLive || t.kette)) { void terminalEinzelbefehl(['exit']); return; }
   if (t.satLink) terminalSatLinkAktiv(t.satLink);
@@ -4826,7 +4837,12 @@ function terminalKonsoleZeiger(griff, fenster, groesse) {
 }
 window.addEventListener('resize', terminalKonsoleLayout);
 function terminalKonsoleDialogOffen() { return !!($('dlg')?.open || $('regie')?.open); }
+function terminalMigrationRuhig(){
+  const t=TERMINAL_ZUSTAND;
+  return !t.offen&&!t.kanal&&!t.kette&&!t.editor&&!t.sudo&&!t.orbitLive&&!t.dateiLaeuft&&!t.prueft&&!t.nmap&&!t.modem&&!t.wgSat;
+}
 function terminalKonsoleOeffnen() {
+  if(V3_MIGRATION_AKTIV)return;
   if (typeof APP_BEREIT === 'undefined' || !APP_BEREIT || document.body.classList.contains('locked') || terminalKonsoleDialogOffen()) return;
   let konsole = $('profil-terminal');
   if (!konsole) {

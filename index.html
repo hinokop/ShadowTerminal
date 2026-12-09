@@ -1381,7 +1381,11 @@ function profilSpiegeln(zustand, profil) {
   }
 }
 function profilSpeichern() {
-  if(PROFIL.v===3)return false; // never bypass v3 pair transaction
+  // The legacy live profile survives until reload, even after the
+  // migration coordinator has installed the v3 primary. Stop before
+  // touching the live mirror or storage, not merely in dispatch.
+  if(PROFIL.v===3||!Store.schreibenErlaubt())return false;
+  try{if(localStorage.getItem(STORAGE_KEY+'.bildmigration')!==null)return false;}catch(e){return false;}
   if(!K5_SCHREIBZUGRIFF.schreibbar||(PROFIL.v===2&&!K5_SCHREIBZUGRIFF.exklusiv))return false;
   profilSpiegeln(STATE,PROFIL);
   /* Phase 5c1b (Review #111): Solange der Zustand nicht geprüft gespeichert ist, wird das Profil nicht fortgeschrieben (Aufschub); ist die
@@ -2340,12 +2344,14 @@ const ACTIONS = {
     const out = [];
     return startVorziehen(out) ? out : null;
   },
-  KANTE_BESTAETIGT: function (a) {
+  KANTE_BESTAETIGT: function (a,st=STATE,pr=PROFIL,zeit=nowIso()) {
+    // The live authorized edge lookup is bound to the exact source pair
+    // by the v3 caller; write only to the detached state passed here.
     const v = dossierRechercheKanten().find(function (x) { return x.id === a.id; });
     if (!v) return null;
-    if (!STATE.dossiers.kantenStand) STATE.dossiers.kantenStand = {};
+    if (!st.dossiers.kantenStand) st.dossiers.kantenStand = {};
     const vor = bewertungEff(v);
-    STATE.dossiers.kantenStand[v.id] = nowIso();
+    st.dossiers.kantenStand[v.id] = zeit;
     return { modul: 'Dossier', aktion: 'Verbindung bestätigt', detail: v.id + ' ' + v.von + ' → ' + v.nach + ': Stand erneuert (zuvor ' + vor.fr.text + ', ' + vor.fr.stufe + ')' };
   },
   TEXT_GEAENDERT: function (a,st=STATE,pr=PROFIL,t=nowIso()) {
@@ -3947,7 +3953,7 @@ function bildAktionsplanV3(vor,action,zeit=nowIso()){
   });
 }
 const V3_DOSSIER_AKTIONEN=new Set(['DOSSIER_ANGELEGT','DOSSIER_GELOESCHT']);
-const V3_ZUSTAND_AKTIONEN=new Set(['V3_AUTH_NACHFUEHRUNG','V3_TEXT_BATCH','V3_DOKFRISTEN','NAVIGATION','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT','ARBEITSSTAND_GESPEICHERT','ARBEITSSTAND_WIEDERHERGESTELLT']);
+const V3_ZUSTAND_AKTIONEN=new Set(['V3_AUTH_NACHFUEHRUNG','V3_TEXT_BATCH','V3_DOKFRISTEN','NAVIGATION','KANTE_BESTAETIGT','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT','ARBEITSSTAND_GESPEICHERT','ARBEITSSTAND_WIEDERHERGESTELLT']);
 const V3_PIN_AKTIONEN=new Set(['PIN_ANGELEGT','PIN_GEAENDERT','PIN_ENTFERNT']);
 const V3_SICHTUNG_AKTIONEN=new Set(['SICHTUNG_HINZU','SICHTUNG_BEWERTET','SICHTUNG_ENTFERNT','SICHTUNG_KENNUNG']);
 const V3_NOTIZ_AKTIONEN=new Set(['DOSSIER_NOTIZ','DOSSIER_NOTIZ_GELOESCHT']);
@@ -4015,6 +4021,7 @@ function zustandAktionsplanV3(vor,a,zeit=nowIso()){
     if(a.type==='AUTH_EREIGNIS'&&(!Array.isArray(a.liste)||!a.liste.every(e=>e&&e.modul==='System'&&
       typeof e.aktion==='string'&&typeof e.detail==='string'&&typeof e.t==='string'&&Number.isFinite(Date.parse(e.t)))))
       return {ok:false,grund:'Zugangsprotokoll ungültig'};
+    if(a.type==='KANTE_BESTAETIGT'&&!dossierRechercheKanten().some(v=>v.id===a.id))return {ok:false,grund:'Verbindung nicht verfügbar'};
     const stand=a.type.startsWith('ARBEITSSTAND_')?asPlanV3(st,pr,a,zeit):null;
     if(a.type.startsWith('ARBEITSSTAND_')&&!stand)return {ok:false,grund:'Kein gültiger Arbeitsstand verfügbar'};
     let x;
@@ -4258,6 +4265,7 @@ async function bildAktionV3(action,nochAktuell=()=>true){
       if(zustand){
         if(a.type==='V3_AUTH_NACHFUEHRUNG')STATE.authNachweis=st.authNachweis;
         if(a.type==='NAVIGATION')STATE.ui.modul=st.ui.modul;
+        if(a.type==='KANTE_BESTAETIGT')STATE.dossiers.kantenStand=st.dossiers.kantenStand;
         if(a.type==='V3_DOKFRISTEN')PROFIL.dokFristen=pr.dokFristen;
         if(a.type==='ARBEITSSTAND_GESPEICHERT')PROFIL.arbeitsstand=pr.arbeitsstand;
         if(a.type==='ARBEITSSTAND_WIEDERHERGESTELLT'){STATE.ui.modul=st.ui.modul;STATE.dossiers.auswahl=st.dossiers.auswahl;}
@@ -4557,7 +4565,7 @@ function dispatch(action, opt) {
     if(action?.type==='V3_XMPP')return {ok:false,grund:'XMPP-Auftrag nur über Sitzungsgrenze'};
     if(action?.type==='V3_GEOMETRIE')return {ok:false,grund:'Geometrieauftrag nur über Editorgrenze'};
     if(PROFIL_BILD_AKTION.TYPEN.includes(action?.type)||V3_DOSSIER_AKTIONEN.has(action?.type)||V3_ZUSTAND_AKTIONEN.has(action?.type)||V3_META_AKTIONEN.has(action?.type))return bildAktionV3(action);
-    return {ok:false,grund:'Produktive v3-Aktionsgrenze noch nicht freigegeben'};
+    return {ok:false,grund:'Diese Aktion ist für das aktuelle Profilformat nicht verfügbar.'};
   }
   // An ordinary action must not mutate live state while its writes are
   // disabled in the asynchronous lease handover.
@@ -5764,13 +5772,13 @@ function profilStartZielV3(st,pr){
 function profilMigrationUiV3(){
   if(![1,2].includes(PROFIL.v)||V3_MIGRATION_AKTIV||!APP_BEREIT||!Store.schreibenErlaubt()||K5_FREMDSTAND||typeof $('dlg')?.showModal!=='function')return meldung('Profilumstellung nicht freigegeben.');
   const ruhig=()=>!document.body.classList.contains('locked')&&!Zugang.beendet()&&!Object.keys(VIEW.draft).length&&
-    !VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert&&!AK_EINGANG.arbeit;
+    !VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert&&!AK_EINGANG.arbeit&&terminalMigrationRuhig();
   const vor=Object.freeze(bildSchreibPaar()),auth=localStorage.getItem(AUTH_KEY),outbox=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
   const aktuell=()=>ruhig()&&!Store.sperrgrund&&!K5_FREMDSTAND&&localStorage.getItem(AUTH_KEY)===auth&&
     localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outbox&&JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
   const alt=()=>aktuell()&&bildSchreibRohGleich(vor)&&localStorage.getItem(STORAGE_KEY+'.bildmigration')===null&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
-  if(!alt())return meldung('Offene Eingaben zuerst abschließen; Speicherstand muss bestätigt sein.');
-  bestaetigen('Bildspeicher umstellen','Das lokale Profil wird nach Format 3 umgestellt. Der ursprüngliche Zustand und das Profil werden im Migrationsmanifest gesichert; Bilddaten werden unverändert ausgelagert. Andere Fenster schließen. Nach erfolgreicher Umstellung wird neu geladen. Ältere Anwendungen können Format 3 nicht öffnen. Eine separate Sicherung des Profilordners wird empfohlen.','Umstellen',async()=>{
+  if(!alt())return meldung('Offene Eingaben und Terminalvorgänge zuerst abschließen, Terminal schließen; Speicherstand muss bestätigt sein.');
+  bestaetigen('Bildspeicher umstellen','Das lokale Profil wird nach Format 3 umgestellt. Der ursprüngliche Zustand und das Profil werden im Migrationsmanifest gesichert; Bilddaten werden unverändert ausgelagert. Andere Fenster schließen. Nach erfolgreicher Umstellung wird neu geladen. Ältere Anwendungen können Format 3 nicht öffnen. Entfernte Bild- und Dateiverknüpfungen geben bis zur gesonderten geprüften Speicherbereinigung keine physische Nutzlast frei. Eine separate Sicherung des Profilordners bei geschlossener Anwendung wird empfohlen.','Umstellen',async()=>{
     if(!alt()||V3_MIGRATION_AKTIV)return meldung('Migrationsstand nicht mehr bestätigt.');
     V3_MIGRATION_AKTIV=true;
     try{

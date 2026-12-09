@@ -34,7 +34,7 @@
   let status='Rohtext; ursprüngliche Prüfsumme fehlt';
   if(typ==='zustand-defekt')status='Defekter Rohstand; geschützt';
   else if(typ==='profil-v1'){
-   try{if(v!==1||!P.vorbereiten(JSON.parse(roh)).ok)status='Unbekannt oder beschädigt; geschützt';}catch(e){status='Unbekannt oder beschädigt; geschützt';}
+   try{if(v!==1||!P.vorbereiten(JSON.parse(roh)).ok)status='Unbekannt oder beschädigt; geschützt'; else if(!altstruktur(JSON.parse(roh)))status='Struktur nicht vollständig bestätigt; geschützt';}catch(e){status='Unbekannt oder beschädigt; geschützt';}
   }else if(![2,3,4].includes(v))status='Unbekannt oder beschädigt; geschützt';
   return {art:typ,id:key,version:v,zeichen:roh.length,bytesUtf16:roh.length*2,status};
  }
@@ -70,18 +70,30 @@
   check();return result;
  }
  function inhaltErlaubt(opt,typ,daten){try{return typeof opt.inhaltFreigabe==='function'&&opt.inhaltFreigabe(typ,daten)===true;}catch(e){return false;}}
+ // A roundtrip proves image/geometry encoding, not the contents of
+ // every historical record. Keep unrecognized or unusable structures
+ // protected from retirement, while allowing exact raw preservation.
+ function altstruktur(p){
+  const id=x=>obj(x)&&typeof x.id==='string'&&x.id.length>0;
+  const text=x=>typeof x==='string'&&x.length>0;
+  const record=d=>obj(d)&&['notizen','sichtungen'].every(k=>d[k]===undefined||Array.isArray(d[k])&&d[k].every(id));
+  return obj(p)&&[1,2].includes(p.v)&&p.idv===2&&Array.isArray(p.gesperrt)&&!p.gesperrt.length&&
+    ['eigene','eigeneKanten','ausgang','pins','zonen'].every(f=>Array.isArray(p[f])&&p[f].every(id)&&new Set(p[f].map(x=>x.id)).size===p[f].length)&&
+    p.eigene.every(e=>text(e.name)&&['Person','Organisation','Ort'].includes(e.typ))&&
+    p.eigeneKanten.every(e=>text(e.von)&&text(e.nach)&&text(e.bewertung))&&
+    ['seq','bilder','galerie','daten','koord','dossierDaten'].every(f=>obj(p[f]))&&
+    Object.values(p.seq).every(n=>Number.isSafeInteger(n)&&n>=0)&&
+    Object.values(p.daten).every(record)&&Object.values(p.dossierDaten).every(record);
+ }
  // Retire only recognizable complete legacy profiles or confirmed
  // migration attempts. An exportable opaque raw text is not deletable.
  function entfernbar(typ,daten){
   try{
    if(typ==='bildmigration')return !!daten.abschluss&&['alt','neu'].includes(daten.abschluss.status)&&
-      M.pruefen(daten.manifest,daten.journal,daten.datensaetze).ok;
+      altstruktur(JSON.parse(daten.manifest.vor.profil))&&M.pruefen(daten.manifest,daten.journal,daten.datensaetze).ok;
    if(typ!=='profil-v1')return false;
    const p=JSON.parse(daten.roh);
-   return p.v===1&&p.idv===2&&Array.isArray(p.gesperrt)&&!p.gesperrt.length&&
-    ['eigene','eigeneKanten','ausgang','pins','zonen'].every(f=>Array.isArray(p[f]))&&
-    ['seq','bilder','galerie','daten','koord','dossierDaten'].every(f=>obj(p[f]))&&
-    M.vorbereiten({zustand:'{"version":5}',profil:daten.roh},'0'.repeat(32)).ok;
+   return p.v===1&&altstruktur(p)&&M.vorbereiten({zustand:'{"version":5}',profil:daten.roh},'0'.repeat(32)).ok;
   }catch(e){return false;}
  }
  function pack(typ,id,daten){

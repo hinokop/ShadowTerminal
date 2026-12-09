@@ -80,7 +80,7 @@
   }
   function bildmigrationSperre(){
     if(!bildmigrationBlockiert())return false;
-    sperre('Bildmigration oder Profilformat 3 erkannt. Dieser Entwicklungsstand kann den Bestand noch nicht sicher öffnen. Profilordner sichern; keine Daten löschen.');
+    sperre('Bildmigration oder Profilformat 3 erkannt. Der erforderliche sichere Profilzugriff konnte nicht bestätigt werden. Profilordner sichern; keine Daten löschen.');
     return true;
   }
   async function halten(m){

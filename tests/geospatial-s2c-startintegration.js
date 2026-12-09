@@ -91,10 +91,33 @@ const {APP_STANDARD}=require('./_pfad');
    // No native confirmation fallback may bypass the required checkbox.
    await p.evaluate(()=>{const d=$('dlg'),f=d.showModal;d.showModal=undefined;try{profilMigrationUiV3();}finally{d.showModal=f;}});
    assert.deepEqual(await raw(),before);
+   // A live terminal/chat is incompatible with migration; no primaries
+   // change. Inject the real legacy XMPP reader and writer immediately
+   // after the coordinator's v3 write, at the dangerous boundary.
+   const quiet=await p.evaluate(()=>{
+     TERMINAL_ZUSTAND.offen=true;
+     try{profilMigrationUiV3();return !$('dlg').open;}finally{TERMINAL_ZUSTAND.offen=false;}
+   });
+   assert.equal(quiet,true);assert.deepEqual(await raw(),before);
    await migrationDialog();await p.check('#dlg-pflicht');assert.equal(await p.locator('#dlg-ok').isEnabled(),true);
+   await p.evaluate(()=>{
+     const set=Storage.prototype.setItem;
+     Storage.prototype.setItem=function(key,value){
+       const result=set.call(this,key,value);
+       if(this===localStorage&&key===PROFIL_KEY&&JSON.parse(value).v===3&&V3_MIGRATION_AKTIV){
+         Storage.prototype.setItem=set;
+         const before=dossierProfilText();
+         const x=terminalXmppProfil();x.ausstehend.push({text:'fixture must stay detached'});
+         const refused=profilSpeichern()===false;
+         sessionStorage.setItem('S4-migration-race',JSON.stringify({refused,unchanged:dossierProfilText()===before,primary:localStorage.getItem(PROFIL_KEY)===value,marker:localStorage.getItem(STORAGE_KEY+'.bildmigration')!==null}));
+       }
+       return result;
+     };
+   });
    await p.click('#dlg-ok');
    await p.waitForFunction(()=>!!window.K5_STARTSTATUS,{},{timeout:60000});
    const compact=await raw();
+   assert.deepEqual(await p.evaluate(()=>JSON.parse(sessionStorage.getItem('S4-migration-race'))),{refused:true,unchanged:true,primary:true,marker:true});
    assert.equal(compact.zustand,before.zustand);assert.equal(compact.marker,null);assert.equal(compact.journal,null);
    assert.equal(JSON.parse(compact.profil).v,3);assert.ok(!compact.profil.includes('data:image/jpeg;base64,'));
    assert.ok(compact.profil.length<before.profil.length/2);
@@ -125,6 +148,11 @@ const {APP_STANDARD}=require('./_pfad');
     return {exact:bildSchreibRohGleich(q),v:PROFIL.v,pics:Object.values(ex.bilder).concat(ex.galerie['P-0003'].map(f=>f.bild)),note:STATE.dossiers.entitaeten['P-0003'].notizen.some(n=>n.text==='ROUNDTRIP_NOTE'),pin:PROFIL.pins.some(x=>x.name==='ROUNDTRIP_PIN'),side:await side.text(),gallery:ex.galerie['P-0003'].length};
    });
    assert.deepEqual(await check(),{exact:true,v:3,pics:seed.pics,note:true,pin:true,side:'side payload',gallery:1});
+   const edge=await p.evaluate(async()=>{
+    const v=dossierRechercheKanten()[0],before=STATE.seq.log,r=await dispatch({type:'KANTE_BESTAETIGT',id:v.id});
+    return {ok:r.ok,exact:bildSchreibRohGleich(bildSchreibPaar()),stand:typeof STATE.dossiers.kantenStand[v.id]==='string',log:STATE.seq.log===before+1&&STATE.log.at(-1).aktion==='Verbindung bestätigt'};
+   });
+   assert.deepEqual(edge,{ok:true,exact:true,stand:true,log:true});
    // The actual portable download, followed by old and new exports
    // through the existing file picker and confirmation.
    await p.click('#btn-profil-ex');await modal.waitFor({state:'visible'});

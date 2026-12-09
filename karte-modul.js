@@ -1611,7 +1611,7 @@ function karteAuswahlAnzeige() {
     const a = entitaet(v.von), b = entitaet(v.nach);
     fertig('Verbindung ' + v.id, [h('dl', { class: 'fields' }, feld('Art', v.typ), feld('Richtung', v.richtung === 'beidseitig' ? 'beidseitig' : 'gerichtet'), feld('Bewertung', [bewertungAnzeige(v)]), feld('Stand', bewertungEff(v).fr.text + ' (' + bewertungEff(v).fr.stufe + ')'), feld('Quelle', v.quelle || '–', 'full')),
       h('div', { class: 'k-pop-akt' }, dossierLink(a, 'Karte', 'k-dl-' + a.id), dossierLink(b, 'Karte', 'k-dl-' + b.id),
-        h('button', { type: 'button', class: 'link', id: 'k-kante-best', title: 'Bestätigt, dass die Verbindung weiterhin besteht (setzt den Stand zurück)', onclick: function () { dispatch({ type: 'KANTE_BESTAETIGT', id: v.id }); } }, 'Bestand bestätigen'))]);
+        h('button', { type: 'button', class: 'link', id: 'k-kante-best', title: 'Bestätigt, dass die Verbindung weiterhin besteht (setzt den Stand zurück)', onclick: async function () { const r=await dispatch({ type: 'KANTE_BESTAETIGT', id: v.id }); if(PROFIL.v===3&&!r?.ok)meldung(r?.grund||'Bestätigung nicht gespeichert.'); } }, 'Bestand bestätigen'))]);
     return;
   }
   const pin = (!gemeinsam || objekt.art==='marker'&&objekt.objekt.kat==='pin') ? (PROFIL.pins || []).find(function (y) { return y.id === id; }) : null;
@@ -2619,6 +2619,7 @@ function kartenProtokollErfassen(eintrag, ereignis, typ, profil=PROFIL) {
 /* räumt abgelaufene Einträge auf und speichert, wenn tatsächlich etwas entfernt wurde */
 let KP_V3_VERFALL_GEPLANT=false;
 function kpAufraeumen() {
+  if(V3_MIGRATION_AKTIV)return 0;
   if(PROFIL.v===3){
     if(!KP_V3_VERFALL_GEPLANT&&kpVerfall(undefined,true)&&bildSchreibFreigabe()){
       KP_V3_VERFALL_GEPLANT=true;
