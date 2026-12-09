@@ -19,7 +19,20 @@ const AGENT_RADAR = [
 function arbeitsProfilStatus() {
   return ARBEITS_STATUS.includes(PROFIL.arbeitsstatus) ? PROFIL.arbeitsstatus : 'Offline';
 }
+// v3 accepts only the known work-profile fields, never an arbitrary key.
+function arbeitsProfilPlanV3(pr,a){
+  const d=a.modulDaten,f=d?.feld,w=d?.wert;
+  if(!d)return null;
+  const skala=(liste)=>w&&typeof w==='object'&&!Array.isArray(w)&&Object.keys(w).length===liste.length&&liste.every(k=>Object.hasOwn(w,k[0])&&assessmentWertGueltig(w[k[0]]));
+  if(!(f==='arbeitsstatus'&&ARBEITS_STATUS.includes(w)||f==='agentRadar'&&skala(AGENT_RADAR)||f==='agentPsycho'&&skala(PSYCH_FAKTOREN)||
+    f==='assessmentRotation'&&assessmentRotationGueltig(w)&&Object.keys(w).length===2))return null;
+  if(JSON.stringify(pr[f])===JSON.stringify(w))return {unveraendert:true};
+  pr[f]=w;
+  return {modul:'Profil',aktion:'Arbeitsprofil gespeichert',detail:f,leicht:true};
+}
 function arbeitsProfilSpeichern(feldName, wert) {
+  if(V3_MIGRATION_AKTIV)return false;
+  if(PROFIL.v===3)return Promise.resolve(dispatch({type:'V3_ARBEITSPROFIL',modulDaten:{feld:feldName,wert}})).then(r=>{if(!r?.ok)meldung('Änderung konnte nicht gespeichert werden.');return !!r?.ok;});
   const alt = PROFIL[feldName];
   PROFIL[feldName] = wert;
   if (profilSpeichern()) return true;
@@ -67,12 +80,12 @@ function agentRadarPanel(stand) {
       }))),
     stand.quelle !== 'eigen' ? null : h('details', { class: 'pad' }, h('summary', null, 'Werte bearbeiten'),
       h('p', { class: 'note' }, 'Deine Startwerte sind vorbelegt. Änderungen bleiben in diesem Browser und lösen nichts aus.'),
-      h('form', { class: 'profil-radar-formular', onsubmit: function (ev) {
+      h('form', { class: 'profil-radar-formular', onsubmit: async function (ev) {
         ev.preventDefault();
         const neu = {};
         AGENT_RADAR.forEach(function (a) { neu[a[0]] = ev.target.elements[a[0]].valueAsNumber; });
         if (AGENT_RADAR.every(function (a) { const n = neu[a[0]]; return Number.isInteger(n) && n >= 0 && n <= 100; }) &&
-            arbeitsProfilSpeichern('agentRadar', neu)) {
+            await arbeitsProfilSpeichern('agentRadar', neu)) {
           renderModule();
           $('profil-radar-speichern').closest('details').querySelector('summary').focus();
         }
@@ -104,11 +117,20 @@ function assessmentRotationGueltig(r) {
 let assessmentRotationErsatz;
 function assessmentRotation(now) {
   if (assessmentRotationGueltig(PROFIL.assessmentRotation)) return PROFIL.assessmentRotation;
-  if (assessmentRotationErsatz) return assessmentRotationErsatz;
+  if (assessmentRotationErsatz&&PROFIL.v!==3) return assessmentRotationErsatz;
+  if(PROFIL.v===3&&assessmentRotationErsatz){assessmentRotationV3Planen();return assessmentRotationErsatz;}
   const start = new Date(now).toISOString().slice(0, 10);
   const neu = { start: start, bZuerst: Math.random() < .5 };
-  if (!arbeitsProfilSpeichern('assessmentRotation', neu)) assessmentRotationErsatz = neu;
+  if(PROFIL.v===3){assessmentRotationErsatz=neu;assessmentRotationV3Planen();}
+  else if (!arbeitsProfilSpeichern('assessmentRotation', neu)) assessmentRotationErsatz = neu;
   return neu;
+}
+let ASSESSMENT_V3_GEPLANT=false;
+function assessmentRotationV3Planen(){
+  if(ASSESSMENT_V3_GEPLANT||!bildSchreibFreigabe()||BILD_SCHREIB_AKTIV)return;
+  ASSESSMENT_V3_GEPLANT=true;
+  const epoche=BILD_SCHREIB_EPOCHE,wert=assessmentRotationErsatz;
+  queueMicrotask(async()=>{try{if(epoche===BILD_SCHREIB_EPOCHE&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV&&!assessmentRotationGueltig(PROFIL.assessmentRotation))await arbeitsProfilSpeichern('assessmentRotation',wert);}finally{ASSESSMENT_V3_GEPLANT=false;}});
 }
 function assessmentTermin(start, periode) {
   const d = new Date(start), tag = d.getUTCDate();
@@ -147,11 +169,11 @@ function psychoPanel(stand) {
         h('span', { class: 'mono' }, String(werte[i]))));
     })),
     stand.quelle !== 'eigen' ? null : h('details', { class: 'pad' }, h('summary', null, 'Psychologische Werte bearbeiten'),
-      h('form', { class: 'profil-radar-formular', onsubmit: function (ev) {
+      h('form', { class: 'profil-radar-formular', onsubmit: async function (ev) {
         ev.preventDefault();
         const neu = {};
         PSYCH_FAKTOREN.forEach(function (a) { neu[a[0]] = ev.target.elements[a[0]].valueAsNumber; });
-        if (Object.values(neu).every(assessmentWertGueltig) && arbeitsProfilSpeichern('agentPsycho', neu)) {
+        if (Object.values(neu).every(assessmentWertGueltig) && await arbeitsProfilSpeichern('agentPsycho', neu)) {
           renderModule();
           $('profil-psycho-speichern').closest('details').querySelector('summary').focus();
         }
@@ -480,6 +502,12 @@ function terminalSchutzFiltern(zeile, meta, sicht) {
   return { zeile: rein.join('\n'), meta: neu };
 }
 /* Nach jeder Zustandsänderung (index.html, dispatch) */
+// Separate generation for closing/reopening the console without resetting the shell.
+let TERMINAL_BILD_GENERATION=0;
+function terminalBildWiderrufen(){
+  TERMINAL_BILD_GENERATION++;
+  if(terminalSchutzBereinigen())terminalAusgabe([]);
+}
 function terminalSchutzPruefen() { terminalSperrstandPruefen(); terminalPppSchutzBereinigen(); terminalTabSchutzPruefen(); if (terminalSchutzBereinigen()) terminalAusgabe([]); }
 /* Name am Zeilenende einer ls-Ausgabe (kurz: ganze Zeile; lang: letztes Feld nach zwei oder mehr Leerzeichen), ohne Ordnerzeichen und
    ohne Pfad: Dateioperanden erscheinen so, wie sie eingegeben wurden (absolut, relativ, mit ./ oder ../), geprüft wird der Basisname.
@@ -708,7 +736,7 @@ const TERMINAL_ANBIETER = {
     name: 'intel', schreibFehler: 'EROFS',
     stat: async function (seg) { return INTEL.stat(seg.slice(1)); },
     readdir: async function (seg) { return INTEL.readdir(seg.slice(1)); },
-    readFile: async function (seg) { return INTEL.readFile(seg.slice(1)); },
+    readFile: async function (seg) { return INTEL.readFileAsync(seg.slice(1)); },
     readlink: async function (seg) { return INTEL.readlink(seg.slice(1)); }
   },
   archiv: {
@@ -1220,7 +1248,7 @@ async function terminalBefehlLs(ctx) {
   };
   const zeile = function (name, dir, e, adapter) {
     if (opt.format !== 'l' || adapter === 'virtuell' || !e) return marke(name, dir, e && e.link && opt.format !== 'l');
-    return modus(adapter, dir, e) + '  ' + (opt.h ? terminalLsGroesse(e.bytes) : String(e.bytes)).padStart(8) + '  ' + fmtZ(e.mtime * 1000) + '  ' + marke(name, dir) + (e.link ? ' -> ' + e.ziel : '');
+    return modus(adapter, dir, e) + '  ' + (e.bytes===null?'-':opt.h ? terminalLsGroesse(e.bytes) : String(e.bytes)).padStart(8) + '  ' + fmtZ(e.mtime * 1000) + '  ' + marke(name, dir) + (e.link ? ' -> ' + e.ziel : '');
   };
   /* Schutzmetadaten je Ausgabezeile für /intel (E4): eine spätere Sperre entfernt genau die betroffenen Zeilen aus dem Scrollback */
   const schutz = [];
@@ -2261,6 +2289,12 @@ async function terminalPppShell(befehl, arg, args = []) {
     if (arg) { terminalAusgabe('usage: profanity'); return 2; }
     if (!t.modem?.bereit || !t.wgSat?.bereit || link?.modus !== 'ppp' || !terminalSatLinkAktiv(link)) { terminalAusgabe('profanity: Network unreachable'); return 1; }
     {
+      if(PROFIL.v===3){
+        const version=t.version,kette=t.kette;
+        const gate=()=>t.version===version&&t.kette===kette&&!kette?.abgebrochen&&!t.kanal&&t.satLink===link&&Date.now()<link.bis&&!!t.modem?.bereit&&!!t.wgSat?.bereit;
+        const x=await terminalXmppAktionV3({op:'init'},gate);
+        if(!x.ok||!gate()){if(t.version===version&&!kette?.abgebrochen)terminalAusgabe('profanity: Local profile storage unavailable');return 1;}
+      }
       const domain = TERMINAL_XMPP_DOMAIN;
       // Konto wie /account add: Ressource "profanity." + 4 Zeichen (jid_random_resource), danach in accounts gespeichert;
       // hier aus dem Konto abgeleitet, damit sie über Neustarts gleich bleibt.
@@ -2432,7 +2466,76 @@ function terminalPppFensterNr(i) { return i === 9 ? 0 : i + 1; }
    omemo: OMEMO je Kontakt gemerkt (accounts_add_omemo_state, true nach /omemo start, false nach /omemo end);
    sitzungen: Kontakte mit aufgebauter OMEMO-Sitzung (session_store): "ready" erscheint nur beim ersten Aufbau;
    ausstehend: Nachrichten des Kontakts beim Server (XEP-0160), je { kontakt, text, zeit (Sendezeit), omemo }. */
+// Simulation-only persistence. The planner works on the detached profile;
+// no general-purpose profile write or network/crypto session is created.
+function terminalXmppJidV3(jid){
+  return typeof jid==='string'&&jid.length>0&&jid.length<=1024&&!/\s/.test(jid)&&!['__proto__','constructor','prototype'].includes(jid);
+}
+function terminalXmppStandV3(x){
+  return !!x&&typeof x==='object'&&!Array.isArray(x)&&/^[a-z]{14}$/.test(x.kontakt||'')&&
+    !!x.omemo&&typeof x.omemo==='object'&&!Array.isArray(x.omemo)&&Object.keys(x.omemo).every(k=>terminalXmppJidV3(k)&&typeof x.omemo[k]==='boolean')&&
+    Array.isArray(x.sitzungen)&&new Set(x.sitzungen).size===x.sitzungen.length&&x.sitzungen.every(terminalXmppJidV3)&&
+    Array.isArray(x.ausstehend)&&x.ausstehend.every(n=>n&&terminalXmppJidV3(n.kontakt)&&typeof n.text==='string'&&Number.isSafeInteger(n.zeit)&&n.zeit>=0&&typeof n.omemo==='boolean');
+}
+function terminalXmppPlanV3(pr,a){
+  const d=a.modulDaten;if(!d||typeof d!=='object')return null;
+  let x=pr.xmpp;
+  if(d.op==='init'){
+    if(terminalXmppStandV3(x))return {unveraendert:true};
+    // Only a genuinely absent/empty record can be initialized. Do not
+    // silently discard malformed historical state or offline messages.
+    if(x!=null&&(typeof x!=='object'||Array.isArray(x)||Object.keys(x).length))return null;
+    if(typeof d.kontakt!=='string'||!/^[a-z]{14}$/.test(d.kontakt))return null;
+    pr.xmpp={kontakt:d.kontakt,omemo:{},sitzungen:[],ausstehend:[]};
+  }else{
+    if(!terminalXmppStandV3(x))return null;
+    if(d.op==='omemo'||d.op==='session'||d.op==='queue'){
+      if(!terminalXmppJidV3(d.jid))return null;
+      if(d.op==='omemo'){
+        if(typeof d.an!=='boolean')return null;
+        if(Object.hasOwn(x.omemo,d.jid)&&x.omemo[d.jid]===d.an)return {unveraendert:true};
+        Object.defineProperty(x.omemo,d.jid,{value:d.an,enumerable:true,writable:true,configurable:true});
+      }else if(d.op==='session'){
+        if(x.omemo[d.jid]!==true)return null;
+        if(x.sitzungen.includes(d.jid))return {unveraendert:true};
+        x.sitzungen.push(d.jid);
+      }else{
+        if(!Number.isSafeInteger(d.zeit)||d.zeit<0||typeof d.omemo!=='boolean')return null;
+        if(d.omemo&&!x.sitzungen.includes(d.jid))return null;
+        x.ausstehend.push({kontakt:d.jid,text:'Verstanden.',zeit:d.zeit,omemo:d.omemo});
+      }
+    }else if(d.op==='deliver'){
+      if(!Number.isSafeInteger(d.zeit)||d.zeit<0||d.zeit>Date.now())return null;
+      const rest=x.ausstehend.filter(n=>n.zeit>d.zeit);
+      if(rest.length===x.ausstehend.length)return {unveraendert:true};
+      x.ausstehend=rest;
+    }else return null;
+  }
+  if(!terminalXmppStandV3(pr.xmpp))return null;
+  // Do not copy contact identifiers or message contents into the general log.
+  return {modul:'System',aktion:'XMPP-Simulationsstand gespeichert',detail:d.op,leicht:true};
+}
+function terminalXmppChatAktuellV3(chat){
+  const t=TERMINAL_ZUSTAND;
+  return !!chat&&t.kanal===chat&&chat.phase==='eingabe'&&t.satLink===chat.link&&!!chat.link&&Date.now()<chat.link.bis;
+}
+function terminalXmppAktionV3(d,gate){
+  if(typeof gate!=='function'||!gate())return Promise.resolve({ok:false,grund:'XMPP-Sitzung nicht freigegeben'});
+  const daten={...d};
+  if(daten.op==='init')daten.kontakt=terminalKanalZeichen('abcdefghijklmnopqrstuvwxyz',14);
+  return bildAktionV3({type:'V3_XMPP',modulDaten:daten},gate);
+}
+function terminalXmppFehlerV3(chat,fenster){
+  if(terminalXmppChatAktuellV3(chat))terminalPppChatLog(chat,'Local profile storage unavailable; operation not confirmed.',fenster,{stumm:true,zeichen:'!'});
+}
 function terminalXmppProfil() {
+  // An old scheduled reader can initialize a contact. During migration
+  // even a read must not normalize the old live profile.
+  if(V3_MIGRATION_AKTIV){
+    const x=PROFIL.xmpp||{};
+    return JSON.parse(JSON.stringify({kontakt:x.kontakt||null,omemo:x.omemo||{},sitzungen:Array.isArray(x.sitzungen)?x.sitzungen:[],ausstehend:Array.isArray(x.ausstehend)?x.ausstehend:[]}));
+  }
+  if(PROFIL.v===3)return terminalXmppStandV3(PROFIL.xmpp)?PROFIL.xmpp:Object.freeze({kontakt:null,omemo:Object.freeze({}),sitzungen:Object.freeze([]),ausstehend:Object.freeze([])});
   if (!PROFIL.xmpp || typeof PROFIL.xmpp !== 'object') PROFIL.xmpp = {};
   const x = PROFIL.xmpp;
   const neu = typeof x.kontakt !== 'string' || !/^[a-z]{14}$/.test(x.kontakt);
@@ -2444,20 +2547,26 @@ function terminalXmppProfil() {
   if (neu) terminalXmppSpeichern();
   return x;
 }
-function terminalXmppSpeichern() { if (typeof profilSpeichern === 'function') profilSpeichern(); }
+function terminalXmppSpeichern() { if(PROFIL.v===3||V3_MIGRATION_AKTIV)return false; if (typeof profilSpeichern === 'function') return profilSpeichern(); }
 const TERMINAL_OMEMO_SITZUNGEN = {
   has: function (jid) { return terminalXmppProfil().sitzungen.includes(jid); },
-  add: function (jid) { const x = terminalXmppProfil(); if (!x.sitzungen.includes(jid)) { x.sitzungen.push(jid); terminalXmppSpeichern(); } }
+  add: function (jid) { if(PROFIL.v===3||V3_MIGRATION_AKTIV)return false;const x = terminalXmppProfil(); if (!x.sitzungen.includes(jid)) { x.sitzungen.push(jid); terminalXmppSpeichern(); } }
 };
-function terminalOmemoMerken(jid, an) { terminalXmppProfil().omemo[jid] = an; terminalXmppSpeichern(); }
+function terminalOmemoMerken(jid, an,chat,fenster) { if(V3_MIGRATION_AKTIV)return false; if(PROFIL.v===3)return terminalXmppAktionV3({op:'omemo',jid,an},()=>terminalXmppChatAktuellV3(chat)&&chat.fenster.includes(fenster)&&fenster.kontakt===jid);terminalXmppProfil().omemo[jid] = an; terminalXmppSpeichern(); }
 // omemo_start_session: Bundle des Kontakts über den Link holen; "ready" nur, wenn dabei eine neue Sitzung entsteht.
 function terminalPppOmemoAufbau(chat, fenster) {
+  if(V3_MIGRATION_AKTIV)return;
   const t = TERMINAL_ZUSTAND, kontakt = fenster.kontakt;
   if (TERMINAL_OMEMO_SITZUNGEN.has(kontakt)) return;
-  fenster.omemoAufbau = setTimeout(function () {
+  fenster.omemoAufbau = setTimeout(async function () {
     fenster.omemoAufbau = null;
-    if (t.kanal !== chat || chat.phase === 'offline' || !terminalSatLinkAktiv(chat.link)) return;
-    TERMINAL_OMEMO_SITZUNGEN.add(kontakt);
+    if (V3_MIGRATION_AKTIV||t.kanal !== chat || chat.phase === 'offline' || !terminalSatLinkAktiv(chat.link)) return;
+    if(PROFIL.v===3){
+      const gate=()=>terminalXmppChatAktuellV3(chat)&&chat.fenster.includes(fenster)&&fenster.kontakt===kontakt&&fenster.omemo===true;
+      const r=await terminalXmppAktionV3({op:'session',jid:kontakt},gate);
+      if(!r.ok){terminalXmppFehlerV3(chat,fenster);return;}
+      if(!gate()||r.status==='unveraendert')return;
+    }else TERMINAL_OMEMO_SITZUNGEN.add(kontakt);
     terminalPppChatLog(chat, 'OMEMO session with ' + kontakt + ' (device ' + terminalPppGeraet(kontakt) + ') ready.', fenster, { stumm: true, zeichen: '!' });
   }, 3000);
 }
@@ -2495,7 +2604,7 @@ async function terminalPppChatMeldung(zeile, chat) {
         if (omemo) terminalPppOmemoAufbau(chat, chat.fenster[i]);
       }
       terminalPppFensterWechsel(chat, i);
-      if (m[2]) terminalPppNachricht(chat, chat.fenster[i], m[2]);
+      if (m[2]) {const r=terminalPppNachricht(chat,chat.fenster[i],m[2]);if(PROFIL.v===3)await r;}
       return;
     }
     if (befehl === 'omemo') {
@@ -2519,14 +2628,25 @@ async function terminalPppChatMeldung(zeile, chat) {
         terminalPppChatLog(chat, 'You must be in a regular chat window to start an OMEMO session.', fenster, still);
       } else if (unter === 'end') {
         if (!fenster.omemo) terminalPppChatLog(chat, 'You are not currently in an OMEMO session.', fenster, hinweis);
-        else { fenster.omemo = false; clearTimeout(fenster.omemoAufbau); fenster.omemoAufbau = null; terminalOmemoMerken(fenster.kontakt, false); terminalPppAnzeige(); }
+        else {
+          if(PROFIL.v===3){
+            const r=await terminalOmemoMerken(fenster.kontakt,false,chat,fenster);
+            if(!r.ok){terminalXmppFehlerV3(chat,fenster);return;}
+            if(!terminalXmppChatAktuellV3(chat))return;
+          }else terminalOmemoMerken(fenster.kontakt,false);
+          fenster.omemo=false;clearTimeout(fenster.omemoAufbau);fenster.omemoAufbau=null;terminalPppAnzeige();
+        }
       } else if (fenster.omemo) {
         terminalPppChatLog(chat, 'You are already in an OMEMO session.', fenster, hinweis);
       } else {
         // is_omemo gilt sofort (Titel [OMEMO]); die Sitzung steht, sobald das Bundle des Kontakts über den Link da ist.
         const kontakt = fenster.kontakt;
+        if(PROFIL.v===3){
+          const r=await terminalOmemoMerken(kontakt,true,chat,fenster);
+          if(!r.ok){terminalXmppFehlerV3(chat,fenster);return;}
+          if(!terminalXmppChatAktuellV3(chat))return;
+        }else terminalOmemoMerken(kontakt,true);
         fenster.omemo = true;
-        terminalOmemoMerken(kontakt, true);
         terminalPppChatLog(chat, 'Initiating OMEMO session with ' + kontakt + '...', fenster, hinweis);
         terminalPppOmemoAufbau(chat, fenster);
       }
@@ -2545,7 +2665,7 @@ async function terminalPppChatMeldung(zeile, chat) {
   const text = zeile.startsWith('//') ? zeile.slice(1) : zeile;
   if (!fenster.kontakt) { terminalPppChatLog(chat, 'Unknown command: ' + text, konsole); return; }
   if (!verbunden) { terminalPppChatLog(chat, 'You are not currently connected.', fenster, still); return; }
-  terminalPppNachricht(chat, fenster, text);
+  const r=terminalPppNachricht(chat,fenster,text);if(PROFIL.v===3)await r;
 }
 // ui_invalid_command_usage: Leerzeile und Hinweis in der Konsole; steht man im Gespräch, dort zusätzlich der Hinweis.
 function terminalPppFalscheNutzung(chat, fenster, befehl) {
@@ -2557,6 +2677,7 @@ function terminalPppFalscheNutzung(chat, fenster, befehl) {
 /* Nachricht senden (cl_ev_send_msg). Im OMEMO-Gespräch ohne Bundle findet omemo_on_message_send keinen Schlüssel, die
    Nachricht geht nicht hinaus. Rückgabe: ob sie gesendet wurde. */
 function terminalPppNachricht(chat, fenster, text, schutz) {
+  if(V3_MIGRATION_AKTIV)return false;
   const t = TERMINAL_ZUSTAND;
   if (fenster.omemo && !TERMINAL_OMEMO_SITZUNGEN.has(fenster.kontakt)) {
     const fehler = { stumm: true, zeichen: '!' };
@@ -2565,6 +2686,15 @@ function terminalPppNachricht(chat, fenster, text, schutz) {
     return false;
   }
   const zeichen = fenster.omemo ? '~' : '-';
+  if(PROFIL.v===3&&/^auftrag (erledigt|gescheitert)\.?$/i.test(text)){
+    const omemo=fenster.omemo===true,jid=fenster.kontakt,zeit=Date.now()+7000;
+    const gate=()=>terminalXmppChatAktuellV3(chat)&&chat.fenster.includes(fenster)&&fenster.kontakt===jid&&fenster.omemo===omemo;
+    return terminalXmppAktionV3({op:'queue',jid,zeit,omemo},gate).then(r=>{
+      if(!r.ok){terminalXmppFehlerV3(chat,fenster);return false;}
+      if(gate()){terminalPppChatLog(chat,'me: '+text,fenster,{stumm:true,zeichen,schutz});terminalXmppZustellungPlanen(chat);}
+      return true;
+    });
+  }
   terminalPppChatLog(chat, 'me: ' + text, fenster, { stumm: true, zeichen, schutz });
   if (/^auftrag (erledigt|gescheitert)\.?$/i.test(text)) {
     // Die Nachricht ist beim Server; der Kontakt antwortet nach 7 s, gleich ob wir dann noch verbunden sind. Die Antwort
@@ -2580,22 +2710,48 @@ function terminalPppNachricht(chat, fenster, text, schutz) {
    bleiben sie gespeichert (XEP-0160) und folgen nach der nächsten Anmeldung mit Verzögerungsvermerk (XEP-0203). */
 const TERMINAL_XMPP_OFFLINE_MS = 500; // Zustellung gespeicherter Nachrichten nach der Anmeldung (angenommen)
 function terminalXmppZustellungPlanen(chat, mindestens = 0) {
+  if(V3_MIGRATION_AKTIV)return;
   const t = TERMINAL_ZUSTAND;
   clearTimeout(chat.zustellung);
   chat.zustellung = null;
   const offen = terminalXmppProfil().ausstehend;
   if (!offen.length || chat.phase !== 'eingabe') return;
   const naechste = Math.min.apply(null, offen.map(function (n) { return n.zeit; }));
-  chat.zustellung = setTimeout(function () {
+  chat.zustellung = setTimeout(async function () {
     chat.zustellung = null;
-    if (t.kanal !== chat || chat.phase !== 'eingabe' || !terminalSatLinkAktiv(chat.link)) return;
+    if (V3_MIGRATION_AKTIV||t.kanal !== chat || chat.phase !== 'eingabe' || !terminalSatLinkAktiv(chat.link)) return;
     const x = terminalXmppProfil(), jetzt = Date.now();
     const faellig = x.ausstehend.filter(function (n) { return n.zeit <= jetzt; }).sort(function (a, b) { return a.zeit - b.zeit; });
-    x.ausstehend = x.ausstehend.filter(function (n) { return n.zeit > jetzt; });
-    terminalXmppSpeichern();
-    faellig.forEach(function (n) { terminalXmppEingang(chat, n); });
-    terminalXmppZustellungPlanen(chat);
+    if(PROFIL.v===3){
+      if(!faellig.length){terminalXmppZustellungPlanen(chat);return;}
+      const r=await terminalXmppFaelligeV3(chat,jetzt);
+      if(!r.ok){
+        // Busy is transient; a real persistence failure leaves the server
+        // queue intact and waits for another login or new queued message.
+        if(terminalXmppChatAktuellV3(chat)){
+          if(BILD_SCHREIB_AKTIV||/läuft/.test(r.grund||''))terminalXmppZustellungPlanen(chat,1000);
+          else terminalXmppFehlerV3(chat,chat.fenster[0]);
+        }
+        return;
+      }
+    }else{
+      x.ausstehend=x.ausstehend.filter(n=>n.zeit>jetzt);
+      terminalXmppSpeichern();
+      faellig.forEach(n=>terminalXmppEingang(chat,n));
+    }
+    if(t.kanal===chat&&chat.phase==='eingabe')terminalXmppZustellungPlanen(chat);
   }, Math.max(mindestens, naechste - Date.now()));
+}
+// Commit dequeue before exposing incoming lines. A crash between commit
+// and volatile UI publication can lose the display, not duplicate delivery.
+async function terminalXmppFaelligeV3(chat,jetzt=Date.now()){
+  const gate=()=>terminalXmppChatAktuellV3(chat);
+  if(!gate())return {ok:false,grund:'XMPP offline'};
+  const faellig=terminalXmppProfil().ausstehend.filter(n=>n.zeit<=jetzt).sort((a,b)=>a.zeit-b.zeit);
+  if(!faellig.length)return {ok:true,status:'unveraendert'};
+  const r=await terminalXmppAktionV3({op:'deliver',zeit:jetzt},gate);
+  if(r.ok&&r.status!=='unveraendert'&&gate())faellig.forEach(n=>terminalXmppEingang(chat,n));
+  return r;
 }
 /* sv_ev_incoming_message: ohne Fenster für den Kontakt öffnet chatwin_new eines (ohne Fokus; OMEMO still, falls gemerkt);
    die Zeile trägt die Sendezeit (stanza_get_oldest_delay); steht man nicht im Fenster, meldet die Konsole die Nachricht
@@ -2709,7 +2865,7 @@ async function terminalSendQuelle(pfad) {
     let r = INTEL.versand(seg.slice(1), p.deps);
     /* Sichtung ohne dauerhafte Kennung (Altbestand): Kennung einmalig vergeben wie beim Kartenexport (SICHTUNG_KENNUNG), dann neu darstellen */
     const ohne = r.bindung ? r.bindung.filter(function (x) { return x.art === 'sichtung' && !x.uid; }) : [];
-    if (ohne.length) { ohne.forEach(function (x) { dispatch({ type: 'SICHTUNG_KENNUNG', id: x.dossier, sid: x.id }); }); r = INTEL.versand(seg.slice(1), p.deps); }
+    if (ohne.length) { for(const x of ohne){const erg=await dispatch({type:'SICHTUNG_KENNUNG',id:x.dossier,sid:x.id});if(PROFIL.v===3&&!erg?.ok)return fehlt;} r = INTEL.versand(seg.slice(1), p.deps); }
     if (r.fehler === 'EISDIR') return keineDatei;
     if (r.fehler || p.endeVerzeichnis) return fehlt;
     /* fehlende oder mehrdeutige Identität: kein Versand (fail closed) */
@@ -3328,6 +3484,10 @@ function terminalPinZeigen(px) {
   const si = px.sichtung && px.dossier && typeof pinSichtung === 'function' ? pinSichtung(px) : null;
   const ueberSichtung = si && karteMarker().some(function (m) { return m.kat === 'sichtung' && m.entId === px.dossier && m.id === si.id; });
   if (!ueberSichtung) {           /* kartenObjektZeigen wählt und zentriert, öffnet das Fenster aber nicht */
+    if(PROFIL.v===3)return Promise.resolve(kartenObjektZeigen(px.id)).then(ok=>{
+      if(!ok||STATE.ui.modul!=='karte'||!zielZugang(px.id)||zielZugang(px.id).gesperrt||!bildSchreibFreigabe())return false;
+      karteAuswahlAnzeige();return true;
+    });
     if (!kartenObjektZeigen(px.id)) return false;
     karteAuswahlAnzeige();
     return true;
@@ -3581,9 +3741,11 @@ async function terminalVaultOeffnen(args, sudo = false) {
   let objekt = kandidaten[0];
   if (objekt.gesperrt) {
     if (!sudo) { terminalAusgabe('VAULT: ' + objekt.id + ': Permission denied'); return 1; }
-    const ok = await terminalSudoKennwort();
-    if (ok !== true) return ok === 'abbruch' ? 130 : 1;
-    dispatch({ type: 'DOSSIER_ENTSPERREN', id: objekt.objekt.dossier });
+    const id= objekt.objekt.dossier,v3=PROFIL.v===3;
+    const ok = await terminalSudoKennwort(v3?id:null);
+    if (v3?(!ok||typeof ok!=='object'):ok!==true) return ok === 'abbruch' ? 130 : 1;
+    const r=await dispatch({ type: 'DOSSIER_ENTSPERREN', id, freigabe:v3?ok:undefined });
+    if(v3&&!r?.ok){terminalAusgabe('VAULT: access denied');return 1;}
     objekt = terminalVaultObjekte().find(function (x) { return x.id === objekt.id; });
     if (!objekt || objekt.gesperrt) { terminalAusgabe('VAULT: access denied'); return 1; }
   }
@@ -3630,6 +3792,18 @@ async function terminalVaultOeffnen(args, sudo = false) {
 function terminalNavigationPfad(args) { return args.length === 1 && (args[0] === '.' || args[0] === '..' || /^[.~/]/.test(args[0]) || args[0].includes('/')); }
 /* Sichtung auf der Karte zeigen (Mittelpunkt ihrer Ortsangabe) */
 function terminalSichtungZeigen(dossierId, siId) {
+  if(PROFIL.v===3){
+    const lesen=()=>{
+      const e=entitaet(dossierId),treffer=(STATE.dossiers.entitaeten[dossierId]?.sichtungen||[]).filter(x=>x.id===siId);
+      return e&&!dossierGesperrt(e)&&treffer.length===1?sichtungKoord(treffer[0])?.ll:null;
+    };
+    if(!lesen())return false;
+    return v3ModulDanach('karte',()=>!!lesen(),()=>{
+      const K=VIEW.karte,ll=lesen();
+      Object.assign(K,{pick:null,lat:ll[0],lon:ll[1],zoom:Math.max(K.zoom,15),reiter:'karte',init:true});
+      renderModule();
+    });
+  }
   const d = STATE.dossiers.entitaeten[dossierId], si = d && (d.sichtungen || []).find(function (x) { return x.id === siId; });
   const k = si && typeof sichtungKoord === 'function' ? sichtungKoord(si) : null;
   if (!k) return false;
@@ -3663,15 +3837,19 @@ async function terminalIntelNavigation(befehl, pfad, sudo) {
     if (befehl === 'open') return terminalNavigation('open', [o.id], sudo);
     const e = entitaet(o.id), ll = e && typeof karteKoord === 'function' ? karteKoord(e.id) : null;
     if (!ll) return raus('no position on the map');
-    kartenSprung(e, ll); terminalNachNavigation(); return 0;
+    if(PROFIL.v===3){if(!await kartenSprung(e,ll))return raus('Input/output error');}
+    else kartenSprung(e,ll);
+    terminalNachNavigation(); return 0;
   }
   if (o.art === 'fall') {
     if (befehl === 'map') return raus('not a map object');
-    xOeffnen(o.id); terminalNachNavigation(); return 0;
+    if(PROFIL.v===3){if(!await xOeffnen(o.id))return raus('Input/output error');}
+    else xOeffnen(o.id);
+    terminalNachNavigation(); return 0;
   }
   if (o.art === 'sichtung') {
     if (befehl === 'open') { VIEW.dtab = 'sichtungen'; return terminalNavigation('open', [o.dossier], sudo); }
-    if (!terminalSichtungZeigen(o.dossier, o.id)) return raus('no position on the map');
+    if (!await terminalSichtungZeigen(o.dossier, o.id)) return raus(PROFIL.v===3?'navigation not confirmed':'no position on the map');
     terminalNachNavigation(); return 0;
   }
   return raus('not a research object');
@@ -3694,6 +3872,11 @@ async function terminalNavigation(befehl, args, sudo = false) {
   if (befehl === 'open' && args[0] === 'export') return terminalVaultOeffnen(args.slice(1), sudo);
   if (terminalNavigationPfad(args)) return terminalIntelNavigation(befehl, args[0], sudo);
   if (befehl === 'map' && !args.length) {
+    if(PROFIL.v===3){
+      const ok=await v3ModulDanach('karte',()=>true,()=>{VIEW.karte.reiter='karte';renderModule();});
+      if(!ok){terminalAusgabe('map: Input/output error');return 1;}
+      terminalNachNavigation();return 0;
+    }
     const vorherKarte=STATE.ui.modul==='karte', vorherReiter=VIEW.karte.reiter;
     VIEW.karte.reiter = 'karte';
     dispatch({ type: 'NAVIGATION', modul: 'karte' });
@@ -3718,15 +3901,17 @@ async function terminalNavigation(befehl, args, sudo = false) {
   if (z.gesperrt) {
     if (!sudo) { terminalAusgabe(befehl + ': ' + z.id + ': Permission denied'); return 1; }
     /* sudo: Zugangskennung der Oberfläche, dann dieselbe dauerhafte Dossierentsperrung */
-    const ok = await terminalSudoKennwort();
-    if (ok !== true) return ok === 'abbruch' ? 130 : 1;
-    dispatch({ type: 'DOSSIER_ENTSPERREN', id: z.dossier });
+    const id=z.dossier,v3=PROFIL.v===3;
+    const ok = await terminalSudoKennwort(v3?id:null);
+    if (v3?(!ok||typeof ok!=='object'):ok!==true) return ok === 'abbruch' ? 130 : 1;
+    const r=await dispatch({ type: 'DOSSIER_ENTSPERREN', id, freigabe:v3?ok:undefined });
+    if(v3&&!r?.ok){terminalAusgabe(befehl+': '+z.id+': Permission denied');return 1;}
     z = zielZugang(z.id);
     if (!z || z.gesperrt) { terminalAusgabe(befehl + ': ' + (z?.id || eingabe) + ': Permission denied'); return 1; }
   }
   if (befehl === 'map') {
-    const ok = z.art === 'pin' ? terminalPinZeigen(z.objekt) : kartenObjektZeigen(z.id);
-    if (!ok) { terminalAusgabe('map: ' + z.id + ': No such file or directory'); return 1; }
+    const ok = await (z.art === 'pin' ? terminalPinZeigen(z.objekt) : kartenObjektZeigen(z.id));
+    if (!ok) { terminalAusgabe('map: ' + z.id + (PROFIL.v===3?': navigation not confirmed':': No such file or directory')); return 1; }
     if (z.art === 'zone') karteAuswahlAnzeige();
   } else {
     const dossier = z.art === 'dossier' ? z : zielZugang(z.dossier);
@@ -3738,7 +3923,11 @@ async function terminalNavigation(befehl, args, sudo = false) {
       terminalAusgabe('open: ' + z.id + ': Permission denied');
       return 1;
     }
-    dispatch({ type: 'DOSSIER_GEOEFFNET', id: dossier.id, navigieren: true, ueber: 'Terminal' });
+    if(PROFIL.v===3){
+      const ok=await v3AktionDanach({type:'DOSSIER_GEOEFFNET',id:dossier.id,navigieren:true,ueber:'Terminal'},
+        ()=>STATE.ui.modul==='dossier'&&STATE.dossiers.auswahl===dossier.id&&!!entitaet(dossier.id)&&!dossierGesperrt(entitaet(dossier.id)),()=>true);
+      if(!ok){terminalAusgabe('open: '+dossier.id+': Input/output error');return 1;}
+    }else dispatch({ type: 'DOSSIER_GEOEFFNET', id: dossier.id, navigieren: true, ueber: 'Terminal' });
   }
   terminalNachNavigation();
   return 0;
@@ -3774,9 +3963,11 @@ async function terminalSudo(args) {
 }
 const TERMINAL_SUDO_ADMIN = new Set(['nano', 'cp', 'mv', 'rm', 'mkdir', 'rmdir', 'touch', 'cat', 'head', 'tail', 'ls']);
 /* Verdeckte Eingabe: die Zeichen landen nur in TERMINAL_ZUSTAND.sudo.puffer, nie im Eingabefeld, im Verlauf oder in der Ausgabe. */
-function terminalSudoKennwort() {
+function terminalSudoKennwort(dossier=null) {
+  const kontext=dossier?DOSSIER_ENTSPERR_AUTH_V3.kontext(dossier):null;
+  if(dossier&&!kontext)return Promise.resolve(false);
   return new Promise(function (fertig) {
-    TERMINAL_ZUSTAND.sudo = { puffer: '', versuche: 0, pruefen: false, fertig };
+    TERMINAL_ZUSTAND.sudo = { puffer: '', versuche: 0, pruefen: false, fertig, kontext };
     const input = $('profil-terminal-eingabe');
     if (input) { terminalEingabeSetzen(input, ''); input.setAttribute('aria-label', 'Kennwort'); input.parentElement?.classList.add('verdeckt'); }
     terminalKanalPromptSync();
@@ -3800,10 +3991,10 @@ async function terminalSudoEingabe() {
   s.puffer = ''; s.pruefen = true;
   terminalAusgabe(terminalSudoPrompt() + ' ');
   terminalKanalPromptSync();
-  const ok = await kennungPruefen(kennwort);
+  const ok = s.kontext?await DOSSIER_ENTSPERR_AUTH_V3.pruefen(s.kontext,kennwort,()=>TERMINAL_ZUSTAND.sudo===s):await kennungPruefen(kennwort);
   if (TERMINAL_ZUSTAND.sudo !== s) return;
   s.pruefen = false;
-  if (ok) { terminalSudoEnde(true); return; }
+  if (ok) { terminalSudoEnde(s.kontext?ok:true); return; }
   if (++s.versuche >= TERMINAL_SUDO_VERSUCHE) { terminalAusgabe('sudo: ' + s.versuche + ' incorrect password attempts'); terminalSudoEnde(false); return; }
   terminalAusgabe('Sorry, try again.');
   terminalKanalPromptSync();
@@ -3920,13 +4111,13 @@ const TERMINAL_TABELLE = [
   { name: 'readlink', hilfe: [[0, 6.975, 'readlink <link>']], tab: { art: 'pfad' }, aus: TERMINAL_DATEI('readlink') },
   /* Dossiernotiz löschen (Paket 3, Ergänzung): nur im Verzeichnis eines Dossiers unter /intel, gezielt nach Kennung; dieselbe geprüfte Aktion wie
      in der Oberfläche (Sperre, dauerhafte Speicherung mit Rücknahme, Protokoll). Die Datei notes bleibt schreibgeschützt (außer Anhängen). */
-  { name: 'notes', hilfe: [[0, 6.976, 'notes delete <DN-nnn>']], tab: { art: 'fest', werte: ['delete DN-'] }, aus: function (args) {
+  { name: 'notes', hilfe: [[0, 6.976, 'notes delete <DN-nnn>']], tab: { art: 'fest', werte: ['delete DN-'] }, aus: async function (args) {
     if (args.length !== 2 || args[0] !== 'delete' || !/^DN-\d{3,}$/.test(args[1])) return terminalUsage('notes delete <DN-nnn>');
     const seg = terminalArbeitsverzeichnis().split('/').filter(Boolean), dn = args[1];
     const o = seg[0] === 'intel' && seg[1] === 'dossiers' && seg.length >= 4 ? INTEL.objekt(seg.slice(1)) : null;
     if (o && o.fehler) { terminalAusgabe('notes: ' + dn + ': Permission denied'); return 1; }
     if (!o || !o.objekt || o.objekt.art !== 'dossier') { terminalAusgabe('notes: not in a dossier directory (cd /intel/dossiers/<type>/<ID>)'); return 1; }
-    const r = dossierNotizLoeschenDauerhaft(o.objekt.id, dn, 'Terminal');
+    const r = await dossierNotizLoeschenDauerhaft(o.objekt.id, dn, 'Terminal');
     if (!r.fehler) return 0;
     terminalAusgabe(r.inkonsistent ? 'notes: ' + dn + ': Input/output error (storage could not be restored; the saved state may be inconsistent)'
       : 'notes: ' + dn + ': ' + (r.fehler === 'ENOENT' ? 'No such note' : TERMINAL_VFS.fehlerText(r.fehler)));
@@ -3976,6 +4167,7 @@ async function terminalKetteAusfuehren(folge) {
   }
 }
 function terminalBefehl(zeile) {
+  if(V3_MIGRATION_AKTIV)return;
   const t = TERMINAL_ZUSTAND;
   if (zeile === 'exit' && (t.kanal || t.orbitLive || t.kette)) { void terminalEinzelbefehl(['exit']); return; }
   if (t.satLink) terminalSatLinkAktiv(t.satLink);
@@ -4672,7 +4864,12 @@ function terminalKonsoleZeiger(griff, fenster, groesse) {
 }
 window.addEventListener('resize', terminalKonsoleLayout);
 function terminalKonsoleDialogOffen() { return !!($('dlg')?.open || $('regie')?.open); }
+function terminalMigrationRuhig(){
+  const t=TERMINAL_ZUSTAND;
+  return !t.offen&&!t.kanal&&!t.kette&&!t.editor&&!t.sudo&&!t.orbitLive&&!t.dateiLaeuft&&!t.prueft&&!t.nmap&&!t.modem&&!t.wgSat;
+}
 function terminalKonsoleOeffnen() {
+  if(V3_MIGRATION_AKTIV)return;
   if (typeof APP_BEREIT === 'undefined' || !APP_BEREIT || document.body.classList.contains('locked') || terminalKonsoleDialogOffen()) return;
   let konsole = $('profil-terminal');
   if (!konsole) {
@@ -4692,6 +4889,7 @@ function terminalKonsoleOeffnen() {
 }
 function terminalKonsoleSchliessen(fokus = true) {
   if (!TERMINAL_ZUSTAND.offen) return;
+  if(PROFIL.v===3)terminalBildWiderrufen();
   if (TERMINAL_ZUSTAND.sudo) terminalKetteAbbrechen(130); /* Schließen verwirft Kennwort und offenen Auftrag */
   TERMINAL_ZUSTAND.offen = false;
   $('profil-terminal').hidden = true;
@@ -4788,20 +4986,79 @@ new MutationObserver(function () {
 }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
 function identitaetDateiSchluessel(id, nr) { return 'identitaet:' + id + ':' + nr; }
+// v3: absent binding means the legacy immutable fallback remains visible;
+// false is an explicit removal. Never fall back on a damaged new binding.
+function identitaetAnlageZielV3(d){
+  return !!d&&typeof d.id==='string'&&typeof d.nr==='string'&&Object.hasOwn(ARBEITS_IDENTITAETEN,d.id)&&ARBEITS_IDENTITAETEN[d.id].anlagen.some(a=>a[0]===d.nr);
+}
+function identitaetAnlageRefV3(f){
+  return PROFIL_ZUSTAND_VALIDIERUNG.identitaetAnlageRef(f);
+}
+function identitaetAnlagenGueltigV3(pr){
+  const keys=Object.entries(ARBEITS_IDENTITAETEN).flatMap(([id,x])=>x.anlagen.map(d=>identitaetDateiSchluessel(id,d[0])));
+  return PROFIL_ZUSTAND_VALIDIERUNG.identitaetAnlagenGueltig(pr,keys);
+}
+async function identitaetAnlageVorbereitenV3(a,action,gate){
+  const d=a.modulDaten;
+  if(!identitaetAnlageZielV3(d)||!identitaetAnlagenGueltigV3(PROFIL)||gate()!==true)throw Error('Anlagenziel ungültig');
+  if(d.op==='entfernen'&&action.dateiBlob==null){d.ref=false;return;}
+  if(d.op!=='setzen'||!(action.dateiBlob instanceof File)||action.dateiBlob.name.length>1024||rchDateiTyp(action.dateiBlob).length>1024)throw Error('Datei fehlt oder ungültig');
+  d.ref=await rchDateiStagingV3(action.dateiBlob,gate,'ANH-ID-');
+  if(!identitaetAnlageRefV3(d.ref)||gate()!==true)throw Error('Anlagenversion nicht bestätigt');
+}
+function identitaetAnlagenPlanV3(pr,a){
+  const d=a.modulDaten;
+  if(!identitaetAnlageZielV3(d)||!identitaetAnlagenGueltigV3(pr)||
+     !(d.op==='entfernen'&&d.ref===false||d.op==='setzen'&&identitaetAnlageRefV3(d.ref)))return null;
+  const k=identitaetDateiSchluessel(d.id,d.nr);
+  if(d.ref===false&&pr.identitaetAnlagen?.[k]===false)return {unveraendert:true};
+  if(!pr.identitaetAnlagen)pr.identitaetAnlagen={};
+  pr.identitaetAnlagen[k]=d.ref;
+  if(!identitaetAnlagenGueltigV3(pr))return null;
+  return {modul:'Profil',aktion:d.ref===false?'Identitätsanlage entfernt':'Identitätsanlage gespeichert',detail:d.nr,objekt:d.nr};
+}
+function identitaetAnlageAktionV3(id,nr,op,datei,gate){
+  if(typeof gate!=='function'||!gate())return Promise.resolve({ok:false,grund:'Anlagenauftrag nicht freigegeben'});
+  return bildAktionV3({type:'V3_IDENTITAET_ANLAGE',modulDaten:{id,nr,op},dateiBlob:datei},gate);
+}
+async function identitaetDateiLesenV3(id,nr,gate){
+  const aktuell=()=>gate()===true&&bildSchreibRohGleich(bildSchreibPaar());
+  if(!identitaetAnlageZielV3({id,nr})||!identitaetAnlagenGueltigV3(PROFIL)||!aktuell())throw Error('Anlage nicht freigegeben');
+  const key=identitaetDateiSchluessel(id,nr),m=PROFIL.identitaetAnlagen;
+  if(m&&Object.hasOwn(m,key)){
+    const f=m[key];if(f===false)return null;
+    const x=await rchDateiPruefenV3(f,aktuell);
+    if(!(x.blob instanceof File)||x.blob.name!==f.dateiname||!aktuell())throw Error('Anlagendatei nicht bestätigt');
+    return x.blob;
+  }
+  const b=await RIDB.get(key);
+  if(!aktuell()||(b!=null&&!(b instanceof Blob)))throw Error('Altanlage nicht bestätigt');
+  return b||null;
+}
 function identitaetDateiZeile(id, d) {
   const nr = d[0], key = identitaetDateiSchluessel(id, nr);
   const name = h('span', { class: 'dim', 'aria-live': 'polite' }, 'Wird geladen …');
   let datei;
-  const laden = h('button', { type: 'button', hidden: true, onclick: function () {
-    if (!datei) return;
-    const url = URL.createObjectURL(datei);
-    const a = h('a', { href: url, download: datei.name || nr });
+  const v3=PROFIL.v===3;
+  const kontext=()=>{const aktuell=rchKontextV3();return ()=>name.isConnected&&aktuell();};
+  const laden = h('button', { type: 'button', hidden: true, onclick: async function () {
+    let f=datei;
+    if(v3){
+      const gate=kontext();
+      try{f=await identitaetDateiLesenV3(id,nr,gate);if(!gate())return;}
+      catch(e){if(name.isConnected)meldung('Anlage nicht lesbar: '+(e.message||''));return;}
+    }
+    if (!f||!name.isConnected) return;
+    const url = URL.createObjectURL(f);
+    const a = h('a', { href: url, download: f.name || nr });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
   } }, 'Herunterladen');
   const entfernen = h('button', { type: 'button', hidden: true, class: 'link', onclick: function () {
-    bestaetigen('Anlage entfernen', 'Die lokale Datei zu ' + nr + ' wird entfernt.', 'Entfernen', function () {
-      aendern(function () { return RIDB.del(key).then(function () { anzeigen(null); }); });
+    const gate=v3?kontext():()=>true;
+    bestaetigen('Anlage entfernen', v3?'Die aktive Zuordnung zu '+nr+' wird entfernt. Der bisherige Dateibestand bleibt für die Sicherungsprüfung erhalten.':'Die lokale Datei zu '+nr+' wird entfernt.', 'Entfernen', function () {
+      if(v3)aendernV3('entfernen',null,gate);
+      else aendern(function () { return RIDB.del(key).then(function () { anzeigen(null); }); });
     });
   } }, 'Entfernen');
   const input = h('input', { type: 'file', hidden: true, id: 'id-datei-' + nr, onchange: function () {
@@ -4809,7 +5066,8 @@ function identitaetDateiZeile(id, d) {
     input.value = '';
     if (!f) return;
     if (f.size > 20 * 1024 * 1024) { meldung('Die Anlage darf höchstens 20 MB groß sein.'); return; }
-    aendern(function () { return RIDB.put(key, f).then(function () { anzeigen(f); }); });
+    if(v3)aendernV3('setzen',f,kontext());
+    else aendern(function () { return RIDB.put(key, f).then(function () { anzeigen(f); }); });
   } });
   const nrKnopf = h('button', { type: 'button', id: 'id-nr-' + nr, class: 'link mono', disabled: true,
     title: 'Datei für ' + nr + ' auswählen oder ersetzen', onclick: function () { input.click(); } }, nr);
@@ -4819,11 +5077,26 @@ function identitaetDateiZeile(id, d) {
     laden.hidden = entfernen.hidden = !datei;
   }
   function aendern(fn) {
+    if(PROFIL.v===3)return;
     nrKnopf.disabled = entfernen.disabled = true;
     fn().catch(function () { meldung('Anlage konnte nicht geändert werden.'); })
       .finally(function () { nrKnopf.disabled = entfernen.disabled = false; });
   }
-  RIDB.get(key).then(function (f) { anzeigen(f); nrKnopf.disabled = false; })
+  async function aendernV3(op,f,gate){
+    nrKnopf.disabled=entfernen.disabled=laden.disabled=true;
+    try{
+      const r=await identitaetAnlageAktionV3(id,nr,op,f,gate);
+      if(!r?.ok)meldung(r?.grund||'Anlage konnte nicht bestätigt werden.');
+      // The confirmed transaction renders the new row. Do not publish into
+      // the detached old row after a successful commit.
+    }finally{if(name.isConnected){nrKnopf.disabled=entfernen.disabled=laden.disabled=false;}}
+  }
+  if(v3)queueMicrotask(async()=>{
+    const gate=kontext();
+    try{const f=await identitaetDateiLesenV3(id,nr,gate);if(!gate())return;anzeigen(f);nrKnopf.disabled=false;}
+    catch(e){if(gate())name.textContent='Lokale Anlage nicht bestätigt';}
+  });
+  else RIDB.get(key).then(function (f) { anzeigen(f); nrKnopf.disabled = false; })
     .catch(function () { name.textContent = 'Lokaler Dateispeicher nicht verfügbar'; });
   return [td('nw', [nrKnopf, input]), d[1], td('txt', name), h('div', { class: 'profil-datei-aktionen' }, laden, entfernen)];
 }
@@ -4858,8 +5131,8 @@ function renderArbeitsprofil(m) {
   const kennung = panel('Agentenkennung', null, h('dl', { class: 'fields' }, feld('Codename', A.codename), feld('Interne ID', A.id),
     feld('Aktive Identität', id ? id.name + ' · ' + id.bezeichnung : '–', 'full'), feld('Status', statusLabel(status), 'full')),
     h('div', { class: 'row top' }, h('label', { for: 'sel-status' }, 'Status setzen'),
-      h('select', { id: 'sel-status', value: status, onchange: function (ev) {
-        arbeitsProfilSpeichern('arbeitsstatus', ev.target.value);
+      h('select', { id: 'sel-status', value: status, onchange: async function (ev) {
+        await arbeitsProfilSpeichern('arbeitsstatus', ev.target.value);
         renderHeader(); renderModule();
       } }, ARBEITS_STATUS.map(function (x) { return h('option', { value: x }, x); }))));
   kennung.id = 'profil-kennung';

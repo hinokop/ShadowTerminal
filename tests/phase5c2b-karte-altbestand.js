@@ -31,6 +31,10 @@ async function anmelden(p) {
     p.on('pageerror', e => fehler.push(e.message));
     await p.route(/^https?:/, r => r.abort());
     await p.goto(APP);
+    // shadow-start loads the application scripts asynchronously under its lease.
+    // Wait for the completed script loading before seeding the legacy fixture.
+    await p.waitForFunction(() => typeof STORAGE_KEY === 'string' && typeof PROFIL_KEY === 'string' &&
+      typeof shadowAnwendungStarten === 'function' && !document.getElementById('gate-form').hidden);
     const s = JSON.parse(JSON.stringify(FIX.state)), pr = JSON.parse(JSON.stringify(FIX.profil));
     s.infozugang = Object.assign({}, s.infozugang, { 'P-0001': { status: 'bekannt' }, 'P-0002': { status: 'frei' } });
     s.aussagen = [{ id: 'AS-001', t: '2026-11-15T05:00:00.000Z', entitaet: 'P-0001', wert: true, text: 'alte Aussage', status: 'gilt' }];

@@ -1,12 +1,9 @@
 name: Geospatial CI
 
-# Fast map feedback; the full CI remains independent and mandatory for
-# project acceptance. No production key or external live service is needed.
+# Optional manual focused regression. The mandatory CI runs this same
+# selection once, in parallel with its disjoint complement.
 
 on:
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -41,6 +38,14 @@ jobs:
         env:
           FT_PARALLEL: '4'
         run: node tests/runall.js --geospatial
+      - name: Upload timing report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geospatial-ci-timings
+          path: /tmp/ft-out/timings.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

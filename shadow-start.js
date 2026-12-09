@@ -19,9 +19,25 @@
     modus='gesperrt';form.hidden=true;
     msg.textContent=text;msg.setAttribute('role','alert');
   };
+  // Pre-authentication diagnostics: fixed public categories only.
+  const START_DIAG=Object.freeze({
+    LEASE_OR_MARKER:'Exklusive Speichergrenze nicht bestätigt.',
+    JOURNAL_INVALID:'Transaktionsjournal ungültig.',
+    PROFILE_INVALID:'Profilstruktur ungültig.',
+    REFERENCE_INVALID:'Recherche- oder Kartenbezüge nicht bestätigt.',
+    STATE_INVALID:'Zustandsstruktur ungültig.',
+    AUTH_OUTBOX:'Lokaler Zugangs-Zwischenspeicher widersprüchlich.',
+    SNAPSHOT_CHANGED:'Speicherstand während der Prüfung verändert.',
+    IMAGE_UNCONFIRMED:'Bildspeicher oder Bildreferenzen nicht bestätigt.',
+    FILE_UNCONFIRMED:'Aktive Dateireferenzen nicht bestätigt.',
+    ROLLBACK_UNCONFIRMED:'Rücknahme nicht bestätigt.',
+    START_UNCONFIRMED:'Vorstartprüfung nicht vollständig bestätigt.'
+  });
+  const startDiagnose=r=>Object.hasOwn(START_DIAG,r?.code)?START_DIAG[r.code]:START_DIAG.START_UNCONFIRMED;
   // Classic scripts (including the main inline script) must retain their
   // shared global lexical scope, execution order and normal src base URL.
-  async function laden(){
+  async function laden(v3=null){
+    if(v3){if(!v3.aktuell())throw Error('Startstand verändert');root.K5_V3_START=Object.freeze(v3);}
     for(const alt of doc.querySelectorAll('script[type="application/x-shadow-start"]')){
       const s=doc.createElement('script'),src=alt.getAttribute('src');
       if(src){
@@ -33,8 +49,10 @@
         s.textContent=alt.textContent;alt.replaceWith(s);
       }
     }
+    if(v3&&!v3.aktuell())throw Error('Startstand verändert');
     form.hidden=false;
     root.shadowAnwendungStarten();
+    if(v3){delete root.K5_V3_START;root.K5_STARTSTATUS=v3.hinweis;}
   }
   // Only inspect format/journal under a shared lock. No recovery or
   // application initialization runs until the appropriate lock is held.
@@ -43,14 +61,71 @@
   function brauchtExklusiv(){
     try{
       const s=root.localStorage;
-      if(s.getItem(BASIS+'.geometrie-transaktion')!==null)return true;
+      if(s.getItem(BASIS+'.bildmigration')!==null||s.getItem(BASIS+'.geometrie-transaktion')!==null)return true;
       const raw=s.getItem(BASIS+'.profil');
       if(raw===null)return false;
-      try{return JSON.parse(raw)?.v===2;}catch(e){return false;}
+      try{return [2,3].includes(JSON.parse(raw)?.v);}catch(e){return false;}
     }catch(e){return true;}
+  }
+  // S2a-0: until the v3 loader/recovery path exists, no ordinary
+  // loader may open a migration marker or v3 profile, even without locks.
+  // Leave the entire raw pair and both journal kinds untouched.
+  function bildmigrationBlockiert(){
+    try{
+      if(root.localStorage.getItem(BASIS+'.bildmigration')!==null)return true;
+    }catch(e){return true;}
+    // Existing K5 profile read failures/corruption retain their diagnostic.
+    try{return JSON.parse(root.localStorage.getItem(BASIS+'.profil'))?.v===3;}
+    catch(e){return false;}
+  }
+  function bildmigrationSperre(){
+    if(!bildmigrationBlockiert())return false;
+    sperre('Bildmigration oder Profilformat 3 erkannt. Der erforderliche sichere Profilzugriff konnte nicht bestätigt werden. Profilordner sichern; keine Daten löschen.');
+    return true;
   }
   async function halten(m){
     modus=m;
+    if(bildmigrationBlockiert()){
+      // Recovery is the only allowed operation before the normal loader.
+      // Keep the exclusive Web Lock continuously throughout all awaits.
+      if(m!=='exklusiv'){bildmigrationSperre();return;}
+      try{
+        const s=root.localStorage,marker=s.getItem(BASIS+'.bildmigration');
+        if(marker!==null&&root.PROFIL_BILD_START&&root.indexedDB){
+          const r=await root.PROFIL_BILD_START.wiederanlauf(s,root.indexedDB,{
+            scenario:typeof SCENARIO==='object'?SCENARIO:null,
+            freigabe:()=>modus==='exklusiv'
+          });
+          // Only a verified OLD pair may enter the legacy loaders.
+          // A verified v3 stays blocked until its own consumers exist.
+          if(!r.ok||!['alt','neu'].includes(r.status)){sperre('Bildmigration oder Profilformat 3 erkannt. Wiederanlauf nicht bestätigt. Profilordner sichern; keine Daten löschen.');return;}
+        }
+      }catch(e){bildmigrationSperre();return;}
+      try{
+        const s=root.localStorage;
+        if(s.getItem(BASIS+'.bildmigration')===null&&JSON.parse(s.getItem(BASIS+'.profil'))?.v===3&&root.PROFIL_BILD_START&&root.indexedDB){
+          let wiederhergestellt=false;
+          if(s.getItem(BASIS+'.geometrie-transaktion')!==null){
+            const w=await root.PROFIL_BILD_START.v3Wiederanlauf(s,root.indexedDB,{
+              scenario:typeof SCENARIO==='object'?SCENARIO:null,freigabe:()=>modus==='exklusiv'
+            });
+            if(!w.ok){sperre('Bildmigration oder Profilformat 3 erkannt. v3-Transaktionsjournal nicht bestätigt. '+startDiagnose(w)+' Profilordner sichern; keine Daten löschen.');return;}
+            wiederhergestellt=w.status==='zurueckgenommen';
+          }
+          const r=await root.PROFIL_BILD_START.v3Laden(s,root.indexedDB,{
+            scenario:typeof SCENARIO==='object'?SCENARIO:null,freigabe:()=>modus==='exklusiv'
+          });
+          const hinweis=(r.ok&&r.dateien&&(r.dateien.ohneHash||r.dateien.fehlend)?' Historische Dateien ohne Prüfsumme oder nicht mitgelieferte Belegdateien sind vom vollständigen Inhaltsnachweis ausgenommen.':'')+
+            (r.ok&&r.querbezuege?' Einzelne vorhandene modulübergreifende Bezüge sind nicht auflösbar; der Bestand wurde nicht verändert.':'');
+          if(!r.ok){sperre('Bildmigration oder Profilformat 3 erkannt. Referenzbestand nicht bestätigt. '+startDiagnose(r)+' Profilordner sichern; keine Daten löschen.');return;}
+          const text=(wiederhergestellt?'Vorheriger Primärstand wiederhergestellt. ':'')+'Referenzbestand geprüft.'+hinweis;
+          try{await laden({...r,hinweis:text,wiederhergestellt});}catch(e){delete root.K5_V3_START;sperre('Bildmigration oder Profilformat 3 erkannt. Startstand nicht kompatibel. Profilordner sichern; keine Daten löschen.');return;}
+          await new Promise(frei=>{freigeben=frei;});freigeben=null;
+          return;
+        }
+      }catch(e){bildmigrationSperre();return;}
+      if(bildmigrationSperre())return;
+    }
     try{await laden();}catch(e){sperre('Start fehlgeschlagen. Alle Anwendungsdateien prüfen und neu laden.');return;}
     // Browser releases the lock on document destruction, not on logout.
     // Only the explicit upgrade may release an ordinary shared lease.
@@ -99,7 +174,7 @@
   }
   // Only for a newly upgraded, still unchanged v1 session. The caller
   // validates the exact original pair and journal absence under the new
-  // shared lease. Never downgrade a durable v2 session.
+  // shared lease. Never downgrade a durable v2/v3 session or an open marker.
   async function geteiltWechseln(pruefen){
     if(typeof pruefen!=='function'||modus!=='exklusiv'||!freigeben||!exklusivFertig||brauchtExklusiv())return {ok:false,status:'nicht-verfuegbar'};
     modus='wechsel';
@@ -111,7 +186,7 @@
   }
   async function starten(){
     if(!root.navigator?.locks?.request){
-      modus='altbrowser';await laden();return;
+      modus='altbrowser';if(!bildmigrationSperre())await laden();return;
     }
     const belegt=()=>sperre('Exklusiver Profilzugriff ist in einem anderen Fenster belegt oder erforderlich. Andere Fenster schließen und hier neu laden.');
     let exklusivNoetig=false;

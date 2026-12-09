@@ -1154,7 +1154,7 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
     h('p', { class: 'note' }, 'Der Exportspeicher wird nicht gesichert (nicht in Profilexport, Fallpaket und home-backup) und bleibt im Browserprofil dieses Rechners.'),
     bereinigen],
     'TXT speichern', async function () {
-      if (art === 'sichtung') dispatch({ type: 'SICHTUNG_KENNUNG', id: entId, sid: id });          /* Altbestand: Kennung einmalig vergeben; ein vorhandener Vermerk ohne Kennung kann nie passen */
+      if (art === 'sichtung') {const r=await dispatch({type:'SICHTUNG_KENNUNG',id:entId,sid:id});if(PROFIL.v===3&&!r?.ok){meldung('Sichtungskennung nicht bestätigt; Export abgebrochen.');return;}}          /* Altbestand: Kennung einmalig vergeben; ein vorhandener Vermerk ohne Kennung kann nie passen */
       if(art==='zone'&&(!karteArchivSitzungAktuell(generation)||Store.sperrgrund)){meldung('TXT-Export abgebrochen. Sitzung oder Speicherstand geändert.');return;}
       const aktuell = pruefen();
       if (!aktuell) return;
@@ -1167,7 +1167,7 @@ function kartenTxtExport(art, id, entId, zielVorgabe) {
         meldung(antwort.error?'Archivexport nicht bestätigt. Sitzung oder Objekt geändert.':'Archivexport abgeschlossen, aber nicht bereitgestellt. Sitzung oder Objekt geändert.');return;
       }
       if (antwort.error) { meldung('TXT-Export nicht gespeichert. ' + antwort.error); return; }
-      if (antwort.sha256 && antwort.mode !== 'unveraendert' && (!si || si.uid)) dispatch({ type: 'EXPORT_VERMERKT', schluessel: schluessel, name: antwort.name, sha: antwort.sha256 });
+      if (antwort.sha256 && antwort.mode !== 'unveraendert' && (!si || si.uid)) {const r=await dispatch({type:'EXPORT_VERMERKT',schluessel,name:antwort.name,sha:antwort.sha256});if(PROFIL.v===3&&!r?.ok){meldung('Archivdatei gespeichert, Exportvermerk nicht bestätigt.');return;}}
       const ziel = '/' + TERMINAL_DB + '/' + antwort.folder + '/' + antwort.name;
       meldung(antwort.mode === 'ersetzt' ? 'TXT ersetzt · ' + ziel : antwort.mode === 'unveraendert' ? 'TXT unverändert, keine neue Datei · ' + ziel
         : antwort.mode === 'version' ? 'Vorhandene Datei wurde nicht ersetzt, da sie verändert wurde. Neue Version gespeichert · ' + ziel : 'TXT gespeichert · ' + ziel);
@@ -1611,7 +1611,7 @@ function karteAuswahlAnzeige() {
     const a = entitaet(v.von), b = entitaet(v.nach);
     fertig('Verbindung ' + v.id, [h('dl', { class: 'fields' }, feld('Art', v.typ), feld('Richtung', v.richtung === 'beidseitig' ? 'beidseitig' : 'gerichtet'), feld('Bewertung', [bewertungAnzeige(v)]), feld('Stand', bewertungEff(v).fr.text + ' (' + bewertungEff(v).fr.stufe + ')'), feld('Quelle', v.quelle || '–', 'full')),
       h('div', { class: 'k-pop-akt' }, dossierLink(a, 'Karte', 'k-dl-' + a.id), dossierLink(b, 'Karte', 'k-dl-' + b.id),
-        h('button', { type: 'button', class: 'link', id: 'k-kante-best', title: 'Bestätigt, dass die Verbindung weiterhin besteht (setzt den Stand zurück)', onclick: function () { dispatch({ type: 'KANTE_BESTAETIGT', id: v.id }); } }, 'Bestand bestätigen'))]);
+        h('button', { type: 'button', class: 'link', id: 'k-kante-best', title: 'Bestätigt, dass die Verbindung weiterhin besteht (setzt den Stand zurück)', onclick: async function () { const r=await dispatch({ type: 'KANTE_BESTAETIGT', id: v.id }); if(PROFIL.v===3&&!r?.ok)meldung(r?.grund||'Bestätigung nicht gespeichert.'); } }, 'Bestand bestätigen'))]);
     return;
   }
   const pin = (!gemeinsam || objekt.art==='marker'&&objekt.objekt.kat==='pin') ? (PROFIL.pins || []).find(function (y) { return y.id === id; }) : null;
@@ -1703,6 +1703,25 @@ function dossierOptionen(gewaehlt) {
 /* Zone oder Pin auf der Karte zeigen (aus Dossier, Unterlage und Terminal); wählt das Objekt und zentriert. false: kein Ziel mit
    Position oder Pin eines gesperrten Dossiers (zielZugang) */
 function kartenObjektZeigen(id) {
+  if(PROFIL.v===3){
+    const lesen=()=>{
+      const z=zielZugang(id);
+      if(!z||z.gesperrt||!['pin','zone'].includes(z.art))return null;
+      const geo=z.art==='zone'?KARTE_GEOMETRIE.normalisieren(z.objekt):null;
+      if(geo&&!geo.ok)return null;
+      const ll=geo?geo.ll:z.objekt.ll;
+      return ll?{geo,ll}:null;
+    };
+    if(!lesen())return false;
+    return v3ModulDanach('karte',()=>!!lesen(),()=>{
+      const K=VIEW.karte,{geo,ll}=lesen();
+      Object.assign(K,{pick:null,lat:ll[0],lon:ll[1],zoom:Math.max(K.zoom,15),reiter:'karte',auswahl:id,popupVersatz:null,init:true});
+      if(typeof karteBezugSetzen==='function')karteBezugSetzen(id);
+      renderModule();
+      if(geo&&K.ebenen.zonen!==false)karteZoneZentrieren(id,karteAuswahlAnzeige);
+      else if(K.ansicht3d)karteFlug(ll[0],ll[1],K.zoom,null,id);
+    });
+  }
   const K = VIEW.karte, ziel = (PROFIL.zonen || []).concat(PROFIL.pins || []).find(function (x) { return x.id === id; });
   if (!ziel || !zielZugang(id) || zielZugang(id).gesperrt) return false;
   const geo=zielZugang(id).art==='zone'?KARTE_GEOMETRIE.normalisieren(ziel):null;
@@ -1816,6 +1835,22 @@ function karteWaehlen(id, zentrieren, renderKey) {
 /* Gezielter Sprung aus anderen Modulen: erst Berechtigung und tatsächlichen Eintrag prüfen,
    dann die Ansicht öffnen. Bei gleicher SI-Nummer niemals ein anderes Dossier wählen. */
 function karteSichtungZeigen(entId, sid, zoom) {
+  if(PROFIL.v===3){
+    const lesen=()=>{
+      const e=entitaet(entId);
+      if(!e||dossierGesperrt(e))return null;
+      const treffer=(STATE.dossiers.entitaeten[entId]?.sichtungen||[]).filter(x=>x.id===sid);
+      return treffer.length===1?sichtungKoord(treffer[0])?.ll:null;
+    };
+    if(!lesen())return false;
+    return v3ModulDanach('karte',()=>!!lesen(),()=>{
+      const K=VIEW.karte,ll=lesen(),key=karteRenderSchluessel('sichtung',sid,entId);
+      Object.assign(K,{pick:null,reiter:'karte',sichtungFokus:key,init:true,lat:ll[0],lon:ll[1],zoom:Math.max(K.zoom,zoom||14),auswahl:sid,auswahlIdentitaet:{id:sid,key},popupVersatz:null});
+      renderModule();
+      if(!karteMarkerFinden(sid,key))return false;
+      karteWaehlen(sid,true,key);
+    });
+  }
   const e = entitaet(entId);
   if (!e || dossierGesperrt(e)) return false;
   const d = STATE.dossiers.entitaeten[entId], treffer = ((d && d.sichtungen) || []).filter(function (x) { return x.id === sid; });
@@ -2359,6 +2394,12 @@ function karteKlickVerarbeiten(eingabe, neu) {
   }
   if (typeof K.pick === 'string' && K.pick.indexOf('SI:') === 0) {      /* Sichtung platzieren: Entwurfs-Pin zum Dossier */
     const eid = K.pick.slice(3), de = entitaet(eid);
+    if(PROFIL.v===3){
+      const pick=K.pick;
+      if(!de||dossierGesperrt(de))return;
+      return v3AktionDanach({type:'PIN_ANGELEGT',ll,name:sichtungsPinName(),dossier:eid,notiz:''},
+        ()=>STATE.ui.modul==='karte'&&K.pick===pick&&!!entitaet(eid)&&!dossierGesperrt(entitaet(eid)),()=>{K.pick=null;renderModule();});
+    }
     K.pick = null;
     if (de && (typeof dossierGesperrt !== 'function' || !dossierGesperrt(de))) {
       dispatch({ type: 'PIN_ANGELEGT', ll: ll, name: sichtungsPinName(), dossier: de.id, notiz: '' });
@@ -2368,12 +2409,15 @@ function karteKlickVerarbeiten(eingabe, neu) {
   }
   if (typeof K.pick === 'string' && K.pick.startsWith('X:')) {
     const id = K.pick.slice(2);
+    if(PROFIL.v===3)return xPinSetzen(id,ll);
     K.pick = null;
     xPinSetzen(id, ll);
     return;
   }
   if (K.pick) {                                                      /* Position für ein Dossier festlegen */
     const id = K.pick;
+    if(PROFIL.v===3)return v3AktionDanach({type:id.startsWith('AO-')?'AUSGANG_ORT':id.startsWith('ZP-')?'ZUGRIFF_ORT':'DOSSIER_ORT',id,ll},
+      ()=>STATE.ui.modul==='karte'&&K.pick===id,()=>{K.pick=null;K.auswahl=id;renderModule();});
     K.pick = null;
     dispatch({ type: id.indexOf('AO-') === 0 ? 'AUSGANG_ORT' : id.indexOf('ZP-') === 0 ? 'ZUGRIFF_ORT' : 'DOSSIER_ORT', id: id, ll: ll });
     K.auswahl = id;
@@ -2617,14 +2661,27 @@ function kartenProtokollErfassen(eintrag, ereignis, typ, profil=PROFIL) {
   return true;
 }
 /* räumt abgelaufene Einträge auf und speichert, wenn tatsächlich etwas entfernt wurde */
+let KP_V3_VERFALL_GEPLANT=false;
 function kpAufraeumen() {
+  if(V3_MIGRATION_AKTIV)return 0;
+  if(PROFIL.v===3){
+    if(!KP_V3_VERFALL_GEPLANT&&kpVerfall(undefined,true)&&bildSchreibFreigabe()){
+      KP_V3_VERFALL_GEPLANT=true;
+      const epoche=BILD_SCHREIB_EPOCHE;
+      queueMicrotask(async()=>{
+        try{if(epoche===BILD_SCHREIB_EPOCHE&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV)await dispatch({type:'KARTENPROTOKOLL_VERFALL'});}
+        finally{KP_V3_VERFALL_GEPLANT=false;}
+      });
+    }
+    return 0;
+  }
   const n = kpVerfall();
   if (n) profilSpeichern();
   return n;
 }
 /* Beim Laden: abgelaufene Einträge entfernen und nur das Protokoll im gespeicherten Profil nachziehen. profilSpeichern() ist hier
    nicht zulässig, weil es den Stand der Dossiers aus STATE übernähme, bevor die Anwendung gestartet ist. */
-if (kpVerfall() && Store.schreibenErlaubt()) {
+if (PROFIL.v!==3 && kpVerfall() && Store.schreibenErlaubt()) {
   try {
     const roh = window.localStorage.getItem(PROFIL_KEY), o = roh ? JSON.parse(roh) : null;
     if (o && o.v === PROFIL.v && (o.v === 1 || (o.v === 2 && K5_SCHREIBZUGRIFF.exklusiv && KARTE_GEOMETRIE_PROFIL.vorbereiten(o,{v2:true}).ok))) {
@@ -2633,17 +2690,22 @@ if (kpVerfall() && Store.schreibenErlaubt()) {
     }
   } catch (ex) { /* bleibt im Arbeitsspeicher; die nächste Speicherung zieht es nach */ }
 }
-ACTIONS.KARTENPROTOKOLL_FRIST = function (a) {
-  const f = Number(a.stunden), P = PROFIL.kartenProtokoll;
+ACTIONS.KARTENPROTOKOLL_FRIST = function (a,st=STATE,pr=PROFIL,zeit=nowIso()) {
+  const f = Number(a.stunden), P = pr.kartenProtokoll;
   if (!KP_FRISTEN.some(function (x) { return x[0] === f; }) || f === P.frist) return null;
-  const alt = P.frist; P.frist = f; const weg = kpVerfall();
+  const alt = P.frist; P.frist = f; const weg = kpVerfall(undefined,false,pr,Date.parse(zeit));
   return { modul: 'Karte', aktion: 'Protokollfrist geändert', detail: (alt ? alt + ' h' : 'nie') + ' → ' + (f ? f + ' h' : 'nie') + (weg ? '; ' + weg + ' abgelaufene Einträge entfernt' : '') };
 };
-ACTIONS.KARTENPROTOKOLL_LEEREN = function () {
-  const P = PROFIL.kartenProtokoll, n = P.eintraege.length;
+ACTIONS.KARTENPROTOKOLL_LEEREN = function (a,st=STATE,pr=PROFIL) {
+  const P = pr.kartenProtokoll, n = P.eintraege.length;
   if (!n) return null;
   P.eintraege = [];
   return { modul: 'Karte', aktion: 'Protokoll geleert', detail: n + ' Einträge des Kartenprotokolls entfernt' };
+};
+ACTIONS.KARTENPROTOKOLL_VERFALL=function(a,st=STATE,pr=PROFIL,zeit=nowIso()){
+  if(pr.v!==3||pr===PROFIL)return null;
+  const n=kpVerfall(undefined,false,pr,Date.parse(zeit));
+  return n?{modul:'Karte',aktion:'Protokollverfall',detail:n+' abgelaufene Einträge entfernt'}:null;
 };
 function kartenProtokollReiterText() {
   return 'Protokoll (' + (PROFIL.kartenProtokoll?.eintraege?.length || 0) + ')';

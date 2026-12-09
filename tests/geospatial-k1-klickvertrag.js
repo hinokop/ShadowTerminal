@@ -10,7 +10,7 @@ function ausschnitt(von, bis) {
   assert.ok(a >= 0 && b > a, 'Produktionsfunktion gefunden: ' + von);
   return src.slice(a, b);
 }
-const fabrik = new Function('VIEW', 'dispatch', 'renderModule', 'entitaet', 'sichtungsPinName', 'xPinSetzen',
+const fabrik = new Function('VIEW', 'PROFIL', 'dispatch', 'renderModule', 'entitaet', 'sichtungsPinName', 'xPinSetzen',
   'karteZoneFinden', 'karteWaehlen', 'karteMarker', 'karteAuswahlAnzeige', '$', 'karte3dSenden',
   'karteProj', 'requestAnimationFrame', 'KW', 'KH', 'svg', 'karteRendererDatenAktualisieren', 'KARTE_3D_ADAPTER',
   ausschnitt('function karteRenderSchluessel(', 'function karteRenderModell(') +
@@ -23,7 +23,7 @@ function umgebung(patch) {
   const VIEW = { karte: K, draft: {} }, aktionen = [], nachrichten = [];
   const listeners = {}, svg = { addEventListener(name, fn) { (listeners[name] ||= []).push(fn); }, getBoundingClientRect() { return { left: 20, top: 30, width: 960, height: 540 }; } };
   const marker = [{ id: 'PIN-001', ll: [51, 11] }];
-  const a = fabrik(VIEW, a => aktionen.push(a), () => {}, id => ({ id }), () => 'Entwurf',
+  const a = fabrik(VIEW, {v:1}, a => aktionen.push(a), () => {}, id => ({ id }), () => 'Entwurf',
     (id, ll) => aktionen.push({ type: 'FALL_PIN', id, ll }),
     id => id === 'ZO-001' ? { id, profil: true } : /^ZN-[12]$/.test(id) ? { id, profil: false } : null,
     id => { K.auswahl = id; }, () => marker, () => {}, () => svg,

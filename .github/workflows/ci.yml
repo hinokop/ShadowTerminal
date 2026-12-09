@@ -21,10 +21,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: Syntax, Python bridge and standard test selection
+  preflight:
+    name: Syntax, Python bridge and test partition
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax of application scripts and geospatial tests
+        run: |
+          for f in szenario.js shadow-start.js karte-geometrie*.js karte-messung.js karte-modul.js karte-v2-*.js akten-modul.js recherche-modul.js terminal-locale.js terminal-vfs.js terminal-dateibefehle.js terminal-intel.js terminal-exporte.js terminal-recherche.js terminal-sys.js profil-modul.js fall-modul.js arbeitsstand-modul.js profil-bild-*.js profil-zustand-validierung.js tests/runall.js tests/geospatial-*.js; do node --check "$f" || exit 1; done
+      - name: Python local archive bridge tests
+        run: python3 tests/terminal_bridge_pagination.py
+      - name: Validate complete disjoint test selection
+        run: node tests/runall.js --plan
+  tests:
+    name: Regression (${{ matrix.suite }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [geospatial, rest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,20 +58,46 @@ jobs:
       - name: Create non-secret CARTO fixture
         run: |
           printf 'window.KARTEN_SCHLUESSEL = {carto: "cb1_ci_fixture_not_a_real_token"};\n' > kartenschluessel.js
-      - name: Python local archive bridge tests
-        run: python3 tests/terminal_bridge_pagination.py
-      - name: Syntax of all application scripts
-        run: |
-          for f in szenario.js shadow-start.js karte-geometrie*.js karte-messung.js karte-modul.js akten-modul.js recherche-modul.js terminal-locale.js terminal-vfs.js terminal-dateibefehle.js terminal-intel.js terminal-exporte.js terminal-recherche.js terminal-sys.js profil-modul.js fall-modul.js arbeitsstand-modul.js; do node --check "$f"; done
-      - name: Standard test selection
+      - name: Run disjoint test selection
         env:
           FT_PARALLEL: '4'
-        run: node tests/runall.js
-      - name: Upload failure diagnostics
-        if: failure()
+          FT_SUITE: ${{ matrix.suite }}
+        run: node tests/runall.js --"$FT_SUITE"
+      # Telemetry is optional; do not turn a successful regression into a
+      # failed gate or spend the artifact service's full retry budget here.
+      - name: Upload timing report
+        id: timings
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
         uses: actions/upload-artifact@v4
         with:
-          name: ci-test-logs
+          name: ci-timings-${{ matrix.suite }}
+          path: /tmp/ft-out/timings.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Warn if timing report is unavailable
+        if: ${{ !cancelled() && steps.timings.outcome == 'failure' }}
+        run: echo '::warning::Optional timing artifact could not be uploaded; test result is unchanged.'
+      - name: Upload failure diagnostics
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-test-logs-${{ matrix.suite }}
           path: /tmp/ft-out/*.txt
           if-no-files-found: ignore
           retention-days: 3
+  verify:
+    name: Complete CI gate
+    runs-on: ubuntu-24.04
+    needs: [preflight, tests]
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - name: Require all mandatory jobs
+        env:
+          PREFLIGHT: ${{ needs.preflight.result }}
+          TESTS: ${{ needs.tests.result }}
+        run: test "$PREFLIGHT" = success && test "$TESTS" = success

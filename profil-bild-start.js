@@ -1,0 +1,197 @@
+/* S2a-1: verified migration recovery before the normal application loader.
+   No v3 publication or new migration is enabled here. */
+(function(root,factory){
+ 'use strict';
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./profil-zustand-validierung'),require('./profil-bild-migration'),require('./profil-bild-koordinator'),require('./profil-bild-idb'),require('./profil-bild-codec'),require('./karte-geometrie-profil'));
+ else root.PROFIL_BILD_START=factory(root.PROFIL_ZUSTAND_VALIDIERUNG,root.PROFIL_BILD_MIGRATION,root.PROFIL_BILD_KOORDINATOR,root.PROFIL_BILD_IDB,root.PROFIL_BILD_CODEC,root.KARTE_GEOMETRIE_PROFIL);
+})(typeof globalThis==='object'?globalThis:this,function(V,M,K,I,C,P){
+ 'use strict';
+ const own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
+ const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+ const fail=(grund,code='START_UNCONFIRMED')=>({ok:false,grund,sperren:true,code});
+ const k=K.schluessel;
+ const authKey=k.zustand+'.auth',outboxKey=k.zustand+'.auth-ausstehend';
+ const authSnapshot=s=>({auth:s.getItem(authKey),outbox:s.getItem(outboxKey)});
+ const authGleich=(s,a)=>s.getItem(authKey)===a.auth&&s.getItem(outboxKey)===a.outbox;
+ // Migration admission is deliberately narrower than ordinary legacy load.
+ // Preserve unknown fields; validate known outer containers and use the
+ // existing exact K5 geometry + image codec/roundtrip checks.
+ function strukturOk(p){
+  return obj(p)&&p.idv===2&&Array.isArray(p.eigene)&&Array.isArray(p.eigeneKanten)&&obj(p.seq)&&
+   ['ausgeblendeteKanten','ausgang','pins','zonen','gesperrt'].every(f=>!own(p,f)||Array.isArray(p[f]))&&
+   ['daten','bilder','galerie','koord','idmap','aenderungen','dossierDaten','tausch','dokFristen'].every(f=>!own(p,f)||obj(p[f]))&&
+   p.eigene.every(e=>obj(e)&&typeof e.id==='string')&&p.eigeneKanten.every(obj);
+ }
+ function vorbereiten(vor,id,scenario){
+  try{
+   if(!V.gueltig(JSON.parse(vor.zustand),scenario))return fail('Zustand entspricht nicht dem produktiven Format 5');
+   const p=JSON.parse(vor.profil);
+   if(!strukturOk(p))return fail('Profilstruktur ungültig');
+   return M.vorbereiten(vor,id);
+  }catch(e){return fail('Migrationsbestand nicht prüfbar');}
+ }
+ async function wiederanlauf(s,idb,{scenario,freigabe}={}){
+  let db;
+  try{
+   if(typeof freigabe!=='function'||freigabe()!==true||s.getItem(k.k5)!==null)return fail('Exklusive Wiederanlaufgrenze fehlt');
+   const marker=s.getItem(k.marker);
+   if(typeof marker!=='string'||marker.length>512)return fail('Bildmarker ungültig');
+   const j=JSON.parse(marker);
+   if(!j||j.v!==1||typeof j.id!=='string'||!/^[a-f0-9]{32}$/.test(j.id))return fail('Bildmarker ungültig');
+   const paar={zustand:s.getItem(k.zustand),profil:s.getItem(k.profil)};
+   const gate=()=>freigabe()===true&&s.getItem(k.k5)===null;
+   const unveraendert=()=>gate()&&s.getItem(k.marker)===marker&&s.getItem(k.zustand)===paar.zustand&&s.getItem(k.profil)===paar.profil;
+   if(!unveraendert())return fail('Rohstand nicht bestätigt');
+   db=await I.oeffnen(idb,undefined,{nurVorhanden:true});
+   if(!unveraendert())return fail('Rohstand während Datenbanköffnung geändert');
+   const adapter={
+    async lesen(id,raw){
+     const x=await I.lesen(db,id,raw);
+     const p=vorbereiten(x.manifest.vor,id,scenario);
+     if(!p.ok||p.journal!==raw||p.manifest.nach!==x.manifest.nach)throw new Error('Produktiver Ausgangsstand ungültig');
+     return x;
+    },
+    abschliessen:(...args)=>I.abschliessen(db,...args)
+   };
+   return await K.wiederanlauf(s,adapter,{freigabe:gate});
+  }catch(e){return fail('Bildmigration konnte nicht sicher abgeschlossen werden');}
+  finally{if(db)db.close();}
+ }
+ // Only active explicit bindings require a physical payload. Missing
+ // import metadata and identity tombstones never trigger a database read.
+ // The legacy identity fallback is optional, not an explicit v3 binding.
+ async function dateibestandPruefen(idb,profile,aktuell){
+  let db;
+  try{
+   const plan=V.dateireferenzen(profile);
+   if(!plan||aktuell()!==true)return null;
+   const refs=plan.referenzen;
+   if(refs.length){
+    db=await new Promise((ok,no)=>{
+     const q=idb.open('fieldterminal.recherche',1);let block=false;
+     q.onupgradeneeded=()=>q.transaction.abort();
+     q.onblocked=()=>{block=true;no(Error('Dateispeicher belegt'));};
+     q.onerror=()=>no(q.error||Error('Dateispeicher fehlt'));
+     q.onsuccess=()=>{if(block)q.result.close();else ok(q.result);};
+    });
+    if(!aktuell()||db.objectStoreNames.length!==1||!db.objectStoreNames.contains('dateien'))return null;
+    for(const ref of refs){
+     if(!aktuell())return null;
+     const blob=await new Promise((ok,no)=>{
+      const t=db.transaction('dateien','readonly'),q=t.objectStore('dateien').get(ref.key);
+      t.oncomplete=()=>ok(q.result);t.onabort=t.onerror=()=>no(t.error||Error('Dateilesung fehlgeschlagen'));
+     });
+     if(!aktuell()||!(blob instanceof Blob)||blob.size!==ref.groesse||(blob.type||'application/octet-stream')!==ref.typ)return null;
+     const bytes=await blob.arrayBuffer();
+     if(!aktuell()||bytes.byteLength!==ref.groesse)return null;
+     const digest=await crypto.subtle.digest('SHA-256',bytes);
+     if(!aktuell())return null;
+     const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+     if(ref.hash!==null&&hash!==ref.hash)return null;
+    }
+   }
+   if(!aktuell())return null;
+   return {dateien:refs.length,ohneHash:plan.ohneHash,fehlend:plan.fehlend,anlagen:plan.anlagen};
+  }catch(e){return null;}
+  finally{if(db)db.close();}
+ }
+ // S2a-4: verify both sides of a v3 K5 undo journal, including
+ // references no longer present in the current primary. No migration
+ // journal, no DB creation, no authorization or normal loader.
+ async function v3Wiederanlauf(s,idb,{scenario,freigabe}={}){
+  let db;
+  try{
+   const gate=()=>typeof freigabe==='function'&&freigabe()===true&&s.getItem(k.marker)===null;
+   if(!gate())return fail('Exklusive v3-Wiederanlaufgrenze fehlt','LEASE_OR_MARKER');
+   const zustandGueltig=z=>V.gueltig(z,scenario);
+   const p=P.journalVorbereiten(s,k.zustand,{v3:true,zustandGueltig});
+   if(!p.ok||p.status!=='vorbereitet'||p.j.v!==3)return fail('v3-Transaktionsjournal ungültig','JOURNAL_INVALID');
+   const profile=[],querbezuege=[];
+   for(const paar of [p.j.vor,p.j.nach]){
+    const pr=C.referenzen(paar.profil);
+    if(!pr.ok||!strukturOk(pr.profil))return fail('Journalprofil ungültig','PROFILE_INVALID');
+    if(!V.v3BezuegeGueltig(pr.profil)||!C.galerieReserven(pr.profil))return fail('Journalbezugsbestand ungültig','REFERENCE_INVALID');
+    profile.push(pr.profil);
+    querbezuege.push(V.querbezuege(JSON.parse(paar.zustand),pr.profil,scenario).length);
+   }
+   const auth=authSnapshot(s);
+   if(!V.authJournalGueltig(auth.outbox,JSON.parse(p.j.vor.zustand),JSON.parse(p.j.nach.zustand)))return fail('Zugangs-Zwischenspeicher widerspricht Journal','AUTH_OUTBOX');
+   const aktuell=()=>gate()&&authGleich(s,auth)&&s.getItem(k.k5)===p.raw&&s.getItem(k.zustand)===p.ist.zustand&&s.getItem(k.profil)===p.ist.profil;
+   if(!aktuell())return fail('Journalstand geändert','SNAPSHOT_CHANGED');
+   try{db=await I.oeffnen(idb,undefined,{nurVorhanden:true});}catch(e){return fail('Bildspeicher nicht bestätigt','IMAGE_UNCONFIRMED');}
+   if(!aktuell())return fail('Journalstand während Datenbanköffnung geändert','SNAPSHOT_CHANGED');
+   const x=await I.referenzenPruefen(db,p.referenzen);
+   if(!aktuell())return fail('Journalstand geändert','SNAPSHOT_CHANGED');
+   if(!x.ok||x.anzahl!==p.referenzen.length)return fail('Journalbildbestand nicht bestätigt','IMAGE_UNCONFIRMED');
+   const dateien=await dateibestandPruefen(idb,profile,aktuell);
+   if(!aktuell())return fail('Journalstand geändert','SNAPSHOT_CHANGED');
+   if(!dateien)return fail('Journaldateibestand nicht bestätigt','FILE_UNCONFIRMED');
+   // Exact same journal and primary pair, not just equal reference count.
+   // Core reconstructs again and uses the verified union synchronously.
+   const bestaetigt=new Map(p.referenzen.map(r=>[r.id,r.laenge]));
+   const bilderGueltig=refs=>aktuell()&&refs.length===bestaetigt.size&&
+     refs.every(r=>bestaetigt.get(r.id)===r.laenge);
+   const ergebnis=P.wiederanlauf(s,k.zustand,{v3:true,zustandGueltig,bilderGueltig});
+   if(!ergebnis.ok)return fail('v3-Rücknahme nicht bestätigt','ROLLBACK_UNCONFIRMED');
+   if(!gate()||!authGleich(s,auth)||s.getItem(k.k5)!==null||s.getItem(k.zustand)!==p.j.vor.zustand||s.getItem(k.profil)!==p.j.vor.profil)
+    return fail('v3-Rücknahme nicht bestätigt','ROLLBACK_UNCONFIRMED');
+   return {ok:true,status:'zurueckgenommen',dateien,querbezuege:{vor:querbezuege[0],nach:querbezuege[1]}};
+  }catch(e){return fail('v3-Transaktionsjournal konnte nicht sicher zurückgenommen werden','ROLLBACK_UNCONFIRMED');}
+  finally{if(db)db.close();}
+ }
+ // Protected v3 preloader: only return a detached compact profile.
+ // No live publication, no authorization, no legacy loader or writes.
+ async function v3Laden(s,idb,{scenario,freigabe}={}){
+  let db;
+  try{
+   const gate=()=>typeof freigabe==='function'&&freigabe()===true&&s.getItem(k.k5)===null&&s.getItem(k.marker)===null;
+   if(!gate())return fail('Exklusive Profilgrenze fehlt','LEASE_OR_MARKER');
+   const paar={zustand:s.getItem(k.zustand),profil:s.getItem(k.profil)};
+   const auth=authSnapshot(s);
+   const aktuell=()=>gate()&&authGleich(s,auth)&&s.getItem(k.zustand)===paar.zustand&&s.getItem(k.profil)===paar.profil;
+   let st;
+   try{st=JSON.parse(paar.zustand);}catch(e){return fail('Zustand nicht lesbar','STATE_INVALID');}
+   if(!V.gueltig(st,scenario))return fail('Zustand ungültig','STATE_INVALID');
+   if(!V.authOutboxPruefen(auth.outbox,st))return fail('Zugangs-Zwischenspeicher widersprüchlich','AUTH_OUTBOX');
+   const p=C.referenzen(paar.profil);
+   if(!p.ok||!strukturOk(p.profil))return fail('Referenzprofil ungültig','PROFILE_INVALID');
+   if(!V.v3BezuegeGueltig(p.profil)||!C.galerieReserven(p.profil))return fail('Bezugsbestand ungültig','REFERENCE_INVALID');
+   if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
+   try{db=await I.oeffnen(idb,undefined,{nurVorhanden:true});}catch(e){return fail('Bildspeicher nicht bestätigt','IMAGE_UNCONFIRMED');}
+   if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
+   const x=await I.referenzenPruefen(db,p.referenzen);
+   if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
+   if(!x.ok||x.anzahl!==p.referenzen.length)return fail('Bildbestand nicht bestätigt','IMAGE_UNCONFIRMED');
+   const dateien=await dateibestandPruefen(idb,[p.profil],aktuell);
+   if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
+   if(!dateien)return fail('Dateibestand nicht bestätigt','FILE_UNCONFIRMED');
+   return {ok:true,status:'v3-geprueft',profil:p.profil,paar:Object.freeze(paar),aktuell,bindungen:p.bindungen,referenzen:x.anzahl,dateien,querbezuege:V.querbezuege(st,p.profil,scenario).length};
+  }catch(e){return fail('Referenzprofil nicht vollständig prüfbar','START_UNCONFIRMED');}
+  finally{if(db)db.close();}
+ }
+ // Explicit authenticated caller only; the coordinator owns the marker
+ // and exact primary transition. Check active file/auth contracts first.
+ async function migrieren(s,idb,{vor,id,scenario,freigabe,zielPruefen}={}){
+  let db;
+  try{
+   const gate=()=>typeof freigabe==='function'&&freigabe()===true;
+   if(!gate()||s.getItem(k.marker)!==null||s.getItem(k.k5)!==null)return fail('Migrationsgrenze nicht bestätigt','LEASE_OR_MARKER');
+   const auth=authSnapshot(s);
+   const aktuell=()=>gate()&&authGleich(s,auth);
+   const alt=()=>aktuell()&&s.getItem(k.marker)===null&&s.getItem(k.k5)===null&&s.getItem(k.zustand)===vor.zustand&&s.getItem(k.profil)===vor.profil;
+   if(!alt())return fail('Migrationsstand verändert','SNAPSHOT_CHANGED');
+   const p=vorbereiten(vor,id,scenario);
+   if(!p.ok)return p;
+   const st=JSON.parse(vor.zustand),pr=JSON.parse(p.manifest.nach);
+   if(!V.authOutboxPruefen(auth.outbox,st)||!V.v3BezuegeGueltig(pr)||!C.galerieReserven(pr)||
+      typeof zielPruefen!=='function'||zielPruefen(st,pr)!==true)return fail('Migrationsziel nicht kompatibel','PROFILE_INVALID');
+   const dateien=await dateibestandPruefen(idb,[pr],alt);
+   if(!dateien||!alt())return fail('Aktiver Dateibestand nicht bestätigt','FILE_UNCONFIRMED');
+   db=await I.oeffnen(idb);
+   if(!alt())return fail('Migrationsstand verändert','SNAPSHOT_CHANGED');
+   return await K.migrieren(s,{staging:p=>I.staging(db,p),abschliessen:(...a)=>I.abschliessen(db,...a)},{vor,id,freigabe:aktuell});
+  }catch(e){return fail('Migration nicht bestätigt; Rohstand und Sicherung prüfen');}
+  finally{if(db)db.close();}
+ }
+ return Object.freeze({vorbereiten,wiederanlauf,v3Wiederanlauf,v3Laden,migrieren});
+});
