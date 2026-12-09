@@ -54,6 +54,7 @@ const {APP_STANDARD}=require('./_pfad');
     const foreign=JSON.parse(snapshot().zustand);foreign.dossiers.entitaeten['P-0003'].notizen.push({id:'DN-999',text:'Fremd'});
     const foreignImport=zustandImportPlanV3(snapshot(),JSON.stringify(foreign),'foreign.json',localStorage.getItem(AUTH_V3_OUTBOX_KEY));
     if(oldImport.ok||foreignImport.ok||!exact())throw Error('S4 historical/different dossier import must stay protected');
+    if(!/^Dossierbestand weicht vom Export ab: Zustandsimport nur ohne zwischenzeitliche Dossieränderung möglich$/.test(foreignImport.grund))throw Error('S4 dossier import reason: '+foreignImport.grund);
     const expected=JSON.parse(orig.profil).bilder;
     const bindings=JSON.stringify(PROFIL.bilder)===JSON.stringify(expected);
     const previous=snapshot(),rawSet=Storage.prototype.setItem;let fault=true;

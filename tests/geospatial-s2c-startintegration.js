@@ -21,6 +21,11 @@ const {APP_STANDARD}=require('./_pfad');
    const migrationDialog=async()=>{
     await p.click('#btn-profil-v3');await modal.waitFor({state:'visible'});
     assert.match(await p.locator('#dlg-title').innerText(),/Bildspeicher umstellen/);
+    // S4 2.1: lasting limits of the one-way step are named before consent.
+    const grenzen=await p.locator('#dlg-v3-grenzen').innerText();
+    for(const rx of [/nicht umkehrbar/,/keine vollständige Sicherung/,/Zustandsimport nur noch im Format 5/,/Dossierbestand dem des Exports genau entspricht/,
+      /Ältere Formate werden abgelehnt/,/Solange ein Dossier gesperrt ist: kein Zustandsexport, kein Fallpaketimport, kein Profilexport oder -import/,
+      /keine physische Nutzlast/])assert.match(grenzen,rx);
     assert.equal(await p.locator('#dlg-ok').isEnabled(),false);
    };
    await p.goto(APP_STANDARD);await unlock();
@@ -108,14 +113,17 @@ const {APP_STANDARD}=require('./_pfad');
          Storage.prototype.setItem=set;
          const before=dossierProfilText();
          const x=terminalXmppProfil();x.ausstehend.push({text:'fixture must stay detached'});
+         // Legacy document deadline path (writes a missing deadline).
+         dokZeile({id:'DOK-S4-MIGRATION',dokument:'Prüfdokument',land:'DE',nummer:'S4',gueltigTage:30,zustand:'gültig'},Date.now());
          const refused=profilSpeichern()===false;
-         sessionStorage.setItem('S4-migration-race',JSON.stringify({refused,unchanged:dossierProfilText()===before,primary:localStorage.getItem(PROFIL_KEY)===value,marker:localStorage.getItem(STORAGE_KEY+'.bildmigration')!==null}));
+         sessionStorage.setItem('S4-migration-race',JSON.stringify({refused,unchanged:dossierProfilText()===before&&!Object.hasOwn(PROFIL.dokFristen,'DOK-S4-MIGRATION'),primary:localStorage.getItem(PROFIL_KEY)===value,marker:localStorage.getItem(STORAGE_KEY+'.bildmigration')!==null}));
        }
        return result;
      };
    });
    await p.click('#dlg-ok');
-   await p.waitForFunction(()=>!!window.K5_STARTSTATUS,{},{timeout:60000});
+   // An unconfirmed outcome does not reload; report the race record then.
+   await p.waitForFunction(()=>!!window.K5_STARTSTATUS||(typeof Store!=='undefined'&&Store.sperrgrund==='Profilumstellung nicht bestätigt'),{},{timeout:60000});
    const compact=await raw();
    assert.deepEqual(await p.evaluate(()=>JSON.parse(sessionStorage.getItem('S4-migration-race'))),{refused:true,unchanged:true,primary:true,marker:true});
    assert.equal(compact.zustand,before.zustand);assert.equal(compact.marker,null);assert.equal(compact.journal,null);
