@@ -823,6 +823,7 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 <script src="profil-bild-start.js"></script>
 <script src="profil-bild-export.js"></script>
 <script src="profil-bild-import.js"></script>
+<script src="profil-sicherungen.js"></script>
 <script src="karte-geometrie-entwurf.js"></script>
 <script src="karte-messung.js"></script>
 <script type="application/x-shadow-start">
@@ -1170,7 +1171,7 @@ const Store = (function () {
     /* Speichern des Zustands für diese Sitzung aussetzen; der gespeicherte Stand bleibt, wie er ist */
     sperrgrund: null, sperrzusatz: null,
     /* Der erste Grund bleibt maßgeblich. zusatz: abweichender Hinweis zum Stand des gespeicherten Zustands (Vorgabe: unverändert). */
-    sperren: function (grund, zusatz) { if (!Store.sperrgrund) { Store.sperrgrund = grund; Store.sperrzusatz = zusatz || null; } ok = false; try{if(APP_BEREIT&&PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}}catch(e){} }
+    sperren: function (grund, zusatz) { if (!Store.sperrgrund) { Store.sperrgrund = grund; Store.sperrzusatz = zusatz || null; } ok = false; try{sicherungenWiderrufen();if(APP_BEREIT&&PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}}catch(e){} }
   };
 })();
 
@@ -2165,7 +2166,7 @@ function bildUiBindung(b){
   return {ref,revision:BILD_UI_REVISION};
 }
 function bildUiWiderrufen(bereich){
-  if(!bereich){BILD_UI_REVISION++;profilAustauschDialogAbbrechenV3();if(typeof terminalBildWiderrufen==='function')terminalBildWiderrufen();}
+  if(!bereich){BILD_UI_REVISION++;sicherungenWiderrufen();profilAustauschDialogAbbrechenV3();if(typeof terminalBildWiderrufen==='function')terminalBildWiderrufen();}
   for(const [el,b] of BILD_UI_SLOTS){
     if(bereich&&b.bereich!==bereich)continue;
     BILD_UI_SLOTS.delete(el);
@@ -3601,6 +3602,7 @@ let K5_FREMDSTAND = false, K5_FREMDSPERRE = false;
 window.addEventListener('storage',function(ev){
   if(ev.storageArea!==window.localStorage||!(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===STORAGE_KEY+'.bildmigration'))return;
   K5_FREMDSTAND=true; // stale editor/commit baseline even in shared v1
+  sicherungenWiderrufen();
   if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
   let fremdProfil=false;
   if(ev.key===PROFIL_KEY){
@@ -5782,6 +5784,140 @@ function profilMigrationUiV3(){
     finally{V3_MIGRATION_AKTIV=false;}
   },{pflicht:'Profilformat 3 ausdrücklich aktivieren.'});
 }
+// S3b: one revocable, read-only dialog in the existing profile panel.
+// Historical state-only backups have no corresponding historical lock
+// list. Do not infer access from the currently unlocked session.
+let SICHERUNGEN_UI=null;
+function sicherungenInhaltFreigabe(art,daten){
+  try{
+    if(!Array.isArray(PROFIL.gesperrt)||PROFIL.gesperrt.length)return false;
+    const profilFrei=(roh,versionen)=>{
+      const p=JSON.parse(roh);
+      return versionen.includes(p.v)&&Array.isArray(p.gesperrt)&&p.gesperrt.length===0&&
+        KARTE_GEOMETRIE_PROFIL.vorbereiten(p,{v2:true,v3:p.v===3}).ok;
+    };
+    if(art==='profil-v1')return profilFrei(daten.roh,[1]);
+    if(art==='bildmigration')return profilFrei(daten.manifest.vor.profil,[1,2])&&
+      profilFrei(daten.manifest.nach,[3])&&isValidState(JSON.parse(daten.manifest.vor.zustand));
+    return false;
+  }catch(e){return false;}
+}
+function sicherungenWiderrufen(){
+  const k=SICHERUNGEN_UI;
+  if(!k)return;
+  SICHERUNGEN_UI=null;
+  const dlg=$('dlg');
+  if(k.close)dlg?.removeEventListener('close',k.close);
+  // A queued close from an old dialog must never close/clear another one.
+  if(k.host&&$('dlg-body')?.contains(k.host)){
+    if(dlg.open)dlg.close();
+    $('dlg-body').replaceChildren();$('dlg-title').textContent='';
+    $('dlg-ok').onclick=null;$('dlg-cancel').onclick=null;
+  }
+}
+async function sicherungenUiOeffnen(anchor,exklusivBestaetigt=false){
+  const dlg=$('dlg');
+  const frei=()=>APP_BEREIT&&!!STATE&&[1,2,3].includes(PROFIL.v)&&
+    !document.body.classList.contains('locked')&&!Zugang.beendet()&&!Store.sperrgrund&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
+    !V3_MIGRATION_AKTIV&&!BILD_SCHREIB_AKTIV&&!BILD_TEXT_AKTIV&&!AUTH_V3_AKTIV&&!PROFIL_AUSTAUSCH_UI_AKTIV&&
+    !AK_EINGANG.arbeit&&!Object.keys(VIEW.draft).length&&!VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert&&
+    (PROFIL.v!==3||!authOutboxOffenV3())&&anchor?.isConnected;
+  if(SICHERUNGEN_UI||!dlg||dlg.open||typeof dlg.showModal!=='function'||!frei())return meldung('Sicherungsverwaltung nicht freigegeben; offene Eingaben zuerst abschließen.');
+  if(!K5_SCHREIBZUGRIFF.exklusiv){
+    if(PROFIL.v!==1||K5_SCHREIBZUGRIFF.modus!=='geteilt')return meldung('Exklusiver Profilzugriff erforderlich.');
+    if(!exklusivBestaetigt)return bestaetigen('Sicherungen verwalten','Für die Sicherungsverwaltung wird exklusiver Profilzugriff bis zum nächsten Neustart benötigt. Andere Fenster schließen. Das Profilformat wird nicht geändert.','Exklusiv öffnen',()=>void sicherungenUiOeffnen(anchor,true));
+  }
+  let k;
+  try{
+    const vor=Object.freeze(bildSchreibPaar()),auth=localStorage.getItem(AUTH_KEY),outbox=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
+    if(!auth||!bildSchreibRohGleich(vor))return meldung('Sicherungsstand nicht bestätigt.');
+    k={host:null,close:null};SICHERUNGEN_UI=k;
+    const basis=()=>{
+      try{
+        const p=bildSchreibPaar();
+        return SICHERUNGEN_UI===k&&frei()&&localStorage.getItem(AUTH_KEY)===auth&&
+          localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outbox&&p.zustand===vor.zustand&&p.profil===vor.profil&&
+          bildSchreibRohGleich(vor)&&localStorage.getItem(STORAGE_KEY+'.bildmigration')===null&&
+          localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
+      }catch(e){return false;}
+    };
+    if(!basis())throw Error('Stand nicht bestätigt');
+    if(!K5_SCHREIBZUGRIFF.exklusiv){
+      const lock=await K5_SCHREIBZUGRIFF.exklusivWechseln(basis);
+      if(!lock.ok){
+        if(K5_SCHREIBZUGRIFF.modus==='gesperrt')Store.sperren('Exklusiver Profilzugriff nicht bestätigt');
+        throw Error('Andere Fenster schließen und Anwendung neu laden');
+      }
+    }
+    const gate=()=>basis()&&K5_SCHREIBZUGRIFF.exklusiv&&(k.host?dlg.open&&k.host.isConnected:!dlg.open);
+    const opt={vor,freigabe:gate,inhaltFreigabe:sicherungenInhaltFreigabe};
+    if(!gate())throw Error('Sicherungszugriff widerrufen');
+    const r=await PROFIL_SICHERUNGEN.inventar(localStorage,indexedDB,opt);
+    if(!r.ok||!gate())throw Error(r.grund||'Sicherungszugriff widerrufen');
+    const titel={'profil-v1':'Altes Profil','zustand-alt':'Alter Zustand','zustand-defekt':'Defekter Zustand','bildmigration':'Bildmigration'};
+    const auswahl=h('select',{id:'sicherung-auswahl','aria-label':'Sicherung auswählen'},r.eintraege.map(e=>h('option',{value:e.id},titel[e.art]+' · '+e.id)));
+    const info=h('p',{id:'sicherung-info',class:'note'}),status=h('p',{id:'sicherung-status',role:'status',class:'note'});
+    const ex=h('button',{id:'sicherung-export',type:'button'},'Sicherung herunterladen');
+    const file=h('input',{id:'sicherung-datei',type:'file',accept:'.json,application/json','aria-label':'Externe Sicherungsdatei auswählen'});
+    let busy=false;
+    const eintrag=()=>r.eintraege.find(e=>e.id===auswahl.value);
+    const aktualisieren=()=>{
+      const e=eintrag();
+      info.textContent=e?(e.version===null?'Format unbekannt':'Herkunftsformat '+e.version)+' · '+
+        (e.bytesUtf16===null?'Umfang nicht bestätigt':e.bytesUtf16.toLocaleString('de-DE')+' Bytes UTF-16-Textumfang')+' · '+e.status+
+        (e.exportierbar?'':' · Export nicht freigegeben'):'Keine bekannten Sicherungen vorhanden.';
+      ex.disabled=file.disabled=busy||!e?.exportierbar;
+      auswahl.disabled=busy||!r.eintraege.length;
+    };
+    const lauf=async(aktion,gewaehlt)=>{
+      const e=eintrag();if(busy||!e?.exportierbar||!gate())return;
+      const selection={art:e.art,id:e.id};busy=true;status.textContent='Sicherung wird geprüft …';aktualisieren();
+      try{
+        if(aktion==='export'){
+          const result=await PROFIL_SICHERUNGEN.exportieren(localStorage,indexedDB,selection,opt);
+          if(!gate())return;
+          if(!result.ok)throw Error(result.grund);
+          const blob=new Blob([result.text],{type:'application/json'});
+          if(blob.size>PROFIL_AUSTAUSCH_MAX_BYTES)throw Error('Sicherung überschreitet 64 MiB.');
+          if(!gate())return;
+          const url=URL.createObjectURL(blob);let link;
+          try{
+            link=h('a',{href:url,download:'shadow-sicherung-'+e.art+'-'+dtg(new Date())+'.json'});
+            document.body.appendChild(link);
+            if(!gate())return;
+            link.click();status.textContent='Download ausgegeben. Externe Speicherung noch nicht bestätigt.';
+          }finally{if(link)link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+        }else{
+          if(!(gewaehlt instanceof File)||gewaehlt.size>PROFIL_AUSTAUSCH_MAX_BYTES)throw Error('Datei fehlt oder überschreitet 64 MiB.');
+          const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await gewaehlt.arrayBuffer());
+          if(!gate())return;
+          const result=await PROFIL_SICHERUNGEN.wiederlesen(localStorage,indexedDB,selection,text,opt);
+          if(!gate())return;
+          status.textContent=result.ok?'Externe Datei stimmt exakt mit der aktuellen Sicherung überein.':(result.grund||'Externe Datei nicht bestätigt.');
+        }
+      }catch(e){if(gate())status.textContent='Sicherung nicht bestätigt: '+(e.message||'Fehler');}
+      finally{busy=false;if(gate())aktualisieren();else if(SICHERUNGEN_UI===k)sicherungenWiderrufen();}
+    };
+    auswahl.addEventListener('change',()=>{status.textContent='';file.value='';aktualisieren();});
+    ex.addEventListener('click',()=>void lauf('export'));
+    file.addEventListener('change',()=>{const f=file.files?.[0];file.value='';if(f)void lauf('wiederlesen',f);});
+    const host=h('div',{id:'sicherungen-verwaltung'},
+      h('p',null,'Bekannte lokale Sicherungen: '+r.eintraege.length+'. Bildspeicher: '+r.bildspeicher+'. Nicht zuordenbare Datensätze: '+r.unbekannte+'.'),
+      h('p',{class:'warn'},'Sicherung einzelner Bestände, keine vollständige Profilordner-Sicherung. Dateien sind nicht verschlüsselt. Alte Zustände ohne nachweisbaren Sperrstatus, defekte und gesperrte Bestände werden nicht ausgegeben. Sichern Sie solche Bestände separat über den Profilordner.'),
+      h('label',{for:'sicherung-auswahl'},'Lokale Sicherung'),auswahl,info,
+      h('div',{class:'row'},ex),
+      h('label',{for:'sicherung-datei'},'Heruntergeladene Datei zur Wiederleseprüfung auswählen'),file,status,
+      h('p',{class:'note'},'Höchstens 64 MiB je Datei. Die Wiederleseprüfung bestätigt die Übereinstimmung zum Prüfzeitpunkt; sie erteilt keine Löschfreigabe.'));
+    aktualisieren();
+    // The host belongs to this invocation only. Native close is queued.
+    bestaetigen('Sicherungen verwalten',host,'Schließen',()=>{if(SICHERUNGEN_UI===k)sicherungenWiderrufen();});
+    k.host=host;k.close=()=>{if(!dlg.open&&SICHERUNGEN_UI===k)sicherungenWiderrufen();};
+    dlg.addEventListener('close',k.close);
+    if(!gate())sicherungenWiderrufen();
+  }catch(e){
+    if(k&&SICHERUNGEN_UI===k){sicherungenWiderrufen();if(!document.body.classList.contains('locked')&&!Zugang.beendet())meldung('Sicherungsverwaltung nicht bestätigt: '+(e.message||'Fehler'));}
+  }
+}
 function profilPanel() {
   let auswahlKontext;
   const n = PROFIL.eigene.length, f = Object.keys(PROFIL.galerie).reduce(function (a, k) { return a + PROFIL.galerie[k].length; }, 0);
@@ -5790,6 +5926,7 @@ function profilPanel() {
       ') liegen im Profil und bleiben beim Zurücksetzen erhalten. '+(PROFIL.v===3?'Bilddaten liegen separat im lokalen Bildspeicher. Der kompatible Export enthält keine externen Dateien und ist keine Vollsicherung. Austauschdateien: höchstens 64 MiB.':'Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.')+(PROFIL.v===2?' Profilformat 2: nur mit einer kompatiblen Anwendung und exklusivem Profilzugriff öffnen. Bei der ersten lokalen Umstellung wird der v1-Rohstand gesichert.':'')),
     h('div', { class: 'row top' },
       h('button', { type: 'button', id: 'btn-profil-ex', onclick: profilExportieren }, 'Profil sichern'),
+      h('button',{type:'button',id:'btn-profil-sicherungen',onclick:ev=>void sicherungenUiOeffnen(ev.currentTarget)},'Sicherungen verwalten'),
       [1,2].includes(PROFIL.v)?h('button',{type:'button',id:'btn-profil-v3',onclick:profilMigrationUiV3},'Bildspeicher umstellen'):null,
       h('label', { for: 'file-profil' }, 'Profil laden'),
       h('input', { type: 'file', id: 'file-profil', accept: 'application/json,.json', onclick: function(ev) { if(PROFIL.v===3){auswahlKontext=profilAustauschKontextV3();if(!auswahlKontext){ev.preventDefault();meldung('Austausch nicht freigegeben; offene Eingaben zuerst abschließen');}} }, onchange: function (ev) { const fl = ev.target.files && ev.target.files[0], k=auswahlKontext; auswahlKontext=undefined; ev.target.value = ''; if (fl&&ev.target.isConnected) profilImportieren(fl,k); } }),
@@ -5872,6 +6009,7 @@ const RENDER = {
 };
 
 function renderModule() {
+  sicherungenWiderrufen();
   if(PROFIL.v===3)bildUiWiderrufen('main');
   if (STATE.ui.modul !== 'karte' && VIEW.karte) { if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen(); if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen(); if (VIEW.karte.pick && VIEW.karte.pick.startsWith('X:')) VIEW.karte.pick = null; VIEW.karte.messen = false; VIEW.karte.pinSetzen = false; VIEW.karte.zoneSetzen = false; VIEW.karte.zugriffSetzen = false; VIEW.karte.mehr = []; VIEW.karte.mehrModus = false; VIEW.karte.messPts = []; if (VIEW.karte.spiel) { clearInterval(VIEW.karte.spiel); VIEW.karte.spiel = null; } }
   const m = ARBEITSMODULE.find(function (x) { return x.id === STATE.ui.modul; }) || ARBEITSMODULE[0];   /* Phase 5b8: nur Arbeitsmodule haben Renderer */
@@ -6469,6 +6607,7 @@ const Zugang = (function () {
   }
   function sperren(grund) {
     if (!APP_BEREIT || document.body.classList.contains('locked')) return;
+    sicherungenWiderrufen();
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
     document.body.classList.add('locked');
     if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
@@ -6571,6 +6710,7 @@ const Zugang = (function () {
   function beenden() {
     if (beendet || !APP_BEREIT) return;
     beendet = true;
+    sicherungenWiderrufen();
     if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
     clearTimeout(seqTimer);
     const v3=PROFIL.v===3;

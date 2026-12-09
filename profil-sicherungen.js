@@ -69,6 +69,7 @@
   if(JSON.stringify(a)!==JSON.stringify(await read(db,'abschluesse',id)))throw Error('Migrationsabschluss verändert');
   check();return result;
  }
+ function inhaltErlaubt(opt,typ,daten){try{return typeof opt.inhaltFreigabe==='function'&&opt.inhaltFreigabe(typ,daten)===true;}catch(e){return false;}}
  function pack(typ,id,daten){
   const roh=JSON.stringify(daten);
   return JSON.stringify({format,v:1,art:typ,id,daten,pruefsumme:{verfahren:'SHA-256 UTF-16LE',...fp(roh)}});
@@ -81,7 +82,7 @@
    const eintraege=[];
    for(const key of [...new Set(keys)].sort()){
     check();const roh=s.getItem(key);if(typeof roh!=='string')throw Error('Sicherung verändert');
-    eintraege.push(metaRoh(key,roh));
+    eintraege.push({...metaRoh(key,roh),exportierbar:inhaltErlaubt(opt,art(key),{roh})});
    }
    let bildspeicher='nicht vorhanden',unbekannte=0;
    try{db=await dbVorhanden(idb,check);}catch(e){check();bildspeicher='nicht bestätigt';}
@@ -94,8 +95,8 @@
      try{
       const data=await migration(db,id,check),zeichen=JSON.stringify(data).length;
       eintraege.push({art:'bildmigration',id,version:version(data.manifest.vor.profil,'profil-v1'),zeichen,bytesUtf16:zeichen*2,
-       status:data.abschluss?'Manifest und Payloads bestätigt ('+data.abschluss.status+')':'Staging bestätigt; Abschluss fehlt'});
-     }catch(e){check();eintraege.push({art:'bildmigration',id,version:null,zeichen:null,bytesUtf16:null,status:'Nicht bestätigt; geschützt'});}
+       status:data.abschluss?'Manifest und Payloads bestätigt ('+data.abschluss.status+')':'Staging bestätigt; Abschluss fehlt',exportierbar:inhaltErlaubt(opt,'bildmigration',data)});
+     }catch(e){check();eintraege.push({art:'bildmigration',id,version:null,zeichen:null,bytesUtf16:null,status:'Nicht bestätigt; geschützt',exportierbar:false});}
     }
    }
    check();return {ok:true,eintraege,bildspeicher,unbekannte};
@@ -116,7 +117,7 @@
     daten={roh};
    }else return fail('Unbekannter Sicherungstyp');
    check();
-   if(opt.inhaltFreigabe(typ,daten)!==true)return fail('Sicherungsinhalt nicht freigegeben');
+   if(!inhaltErlaubt(opt,typ,daten))return fail('Sicherungsinhalt nicht freigegeben');
    const text=pack(typ,id,daten);check();
    if(typ!=='bildmigration'&&s.getItem(id)!==daten.roh)return fail('Sicherung verändert');
    return {ok:true,text,umfang:{art:typ,id,zeichen:text.length,bytesUtf16:text.length*2,vollsicherung:false}};

@@ -1,6 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),path=require('node:path');
 const {chromium}=require('playwright');
+const {APP_STANDARD}=require('./_pfad');
 (async()=>{
  const b=await chromium.launch({args:['--no-sandbox']});
  try{
@@ -61,5 +62,66 @@ const {chromium}=require('playwright');
   });
   assert.deepEqual(result,{legacy:true,migrated:true,unchanged:true,revoked:true,markers:true,changed:true,corrupt:true});assert.deepEqual(errors,[]);
   console.log('S3a: readonly allowlisted inventory, exact raw and verified migration export, external readback, revocation and corrupt payload');
+  // Real application, normal legacy start and explicit migration.
+  const real=await b.newContext({viewport:{width:1400,height:1000},reducedMotion:'reduce'}),page=await real.newPage(),errs=[];
+  page.on('pageerror',e=>errs.push(e.message));await page.route(/^https?:/,r=>r.abort());
+  const idle=()=>page.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked')&&!BILD_SCHREIB_AKTIV&&!AUTH_V3_AKTIV&&!AUTH_PENDING.length&&!PROFIL_AUSTAUSCH_UI_AKTIV);
+  const unlock=async()=>{
+    await page.locator('#gate-pw').waitFor({state:'visible'});
+    await page.fill('#gate-pw','pw-test-123');if(await page.isVisible('#gate-pw2'))await page.fill('#gate-pw2','pw-test-123');await page.click('#gate-go');await idle();
+  };
+  await page.goto(APP_STANDARD);await unlock();
+  const ids=await page.evaluate(()=>{
+    dispatch({type:'DOSSIER_BILD',id:'P-0003',bild:'data:image/jpeg;base64,YQ=='});
+    dispatch({type:'NAVIGATION',modul:'dossier'});
+    const orig=dossierProfilText(),good=PROFIL_KEY+'.v1-sicherung',locked=good+'.1',old=STORAGE_KEY+'.v4-sicherung';
+    localStorage.setItem(good,orig);localStorage.setItem(locked,JSON.stringify({...JSON.parse(orig),gesperrt:['P-0003']}));
+    localStorage.setItem(old,'{"version":4}');
+    return {good,locked,old,orig};
+  });
+  const primary=()=>page.evaluate(()=>bildSchreibPaar()),baseline=await primary();
+  await page.click('#btn-profil-sicherungen');await page.locator('#dlg').waitFor({state:'visible'});
+  assert.match(await page.locator('#dlg-body').innerText(),/exklusiver Profilzugriff/);
+  await page.click('#dlg-ok');await page.locator('#sicherung-auswahl').waitFor({state:'visible'});
+  assert.equal(await page.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'exklusiv');
+  const pick=async id=>page.selectOption('#sicherung-auswahl',id);
+  await pick(ids.locked);assert.equal(await page.locator('#sicherung-export').isEnabled(),false);
+  await pick(ids.old);assert.equal(await page.locator('#sicherung-export').isEnabled(),false);
+  await pick(ids.good);assert.equal(await page.locator('#sicherung-export').isEnabled(),true);
+  const download=async()=>{
+    const dl=page.waitForEvent('download');await page.click('#sicherung-export');
+    const d=await dl,stream=await d.createReadStream(),parts=[];for await(const chunk of stream)parts.push(chunk);
+    await page.waitForFunction(()=>$('sicherung-export')&&!$('sicherung-export').disabled);
+    return Buffer.concat(parts);
+  };
+  const raw=await download();assert.equal(JSON.parse(raw.toString()).daten.roh,ids.orig);
+  assert.match(await page.locator('#sicherung-status').innerText(),/noch nicht bestätigt/);
+  const choose=buffer=>page.locator('#sicherung-datei').setInputFiles({name:'Sicherung.json',mimeType:'application/json',buffer});
+  await choose(Buffer.concat([raw,Buffer.from(' ')]));
+  await page.waitForFunction(()=>$('sicherung-status')?.textContent.includes('nicht exakt'));
+  await choose(raw);await page.waitForFunction(()=>$('sicherung-status')?.textContent.includes('stimmt exakt'));
+  assert.deepEqual(await primary(),baseline);
+  await page.click('#dlg-ok');await page.waitForFunction(()=>!SICHERUNGEN_UI&&!$('sicherungen-verwaltung'));
+  // Migration via the actual production control; no live v3 fixture.
+  await page.click('#btn-profil-v3');await page.check('#dlg-pflicht');await page.click('#dlg-ok');
+  await page.waitForFunction(()=>!!window.K5_STARTSTATUS,{},{timeout:60000});await unlock();
+  await page.click('#btn-profil-sicherungen');await page.locator('#sicherung-auswahl').waitFor({state:'visible'});
+  const mig=await page.locator('#sicherung-auswahl option').evaluateAll(nodes=>nodes.find(n=>n.textContent.startsWith('Bildmigration')).value);
+  await pick(mig);const migrated=await download();
+  const data=JSON.parse(migrated.toString()).daten;
+  assert.equal(data.manifest.vor.profil,baseline.profil);assert.equal(data.abschluss.status,'neu');
+  await choose(migrated);await page.waitForFunction(()=>$('sicherung-status')?.textContent.includes('stimmt exakt'));
+  // Delay the external file read, revoke the session, then release the
+  // result. No stale dialog or verification may be published.
+  await page.evaluate(()=>{
+    const f=File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer=function(){const read=f.call(this);return new Promise(resolve=>{window.__s3Release=()=>read.then(resolve);});};
+  });
+  await choose(migrated);await page.waitForFunction(()=>typeof window.__s3Release==='function');
+  await page.evaluate(()=>Zugang.sperren('S3 Regression'));
+  await page.evaluate(()=>window.__s3Release());
+  await page.waitForFunction(()=>!SICHERUNGEN_UI&&!$('sicherungen-verwaltung')&&!$('dlg').open);
+  assert.deepEqual(errs,[]);await real.close();
+  console.log('S3b: actual legacy and v3 profile dialog, historical lock refusal, download, external readback and session revocation');
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
