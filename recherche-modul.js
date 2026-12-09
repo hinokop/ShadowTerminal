@@ -5,7 +5,7 @@
    Dateien liegen bytegetreu in einer eigenen IndexedDB ('fieldterminal.recherche'), die das Zurücksetzen des Zustands nicht leert.
    Klassisches Skript, wird nach dem Hauptskript geladen; vom Hauptskript nur zur Laufzeit referenziert.
    ===================================================================== */
-VIEW.recherche = Object.assign({ fall: '', offen: false, datei: null, weitere: false, unterlagenOffen: new Set(), sprungziel: new Map() }, VIEW.recherche || {});
+VIEW.recherche = Object.assign({ fall: '', paketFall: '', offen: false, datei: null, weitere: false, unterlagenOffen: new Set(), sprungziel: new Map() }, VIEW.recherche || {});
 PROFIL.recherche = PROFIL.recherche || { faelle: [], quellen: [], fassungen: [], beobachtungen: [], aussagen: [], seq: { fall: 0, quelle: 0, fassung: 0, beobachtung: 0, aussage: 0 } };
 ['faelle', 'quellen', 'fassungen', 'beobachtungen', 'aussagen'].forEach(function (k) { PROFIL.recherche[k] = PROFIL.recherche[k] || []; });
 PROFIL.recherche.seq = Object.assign({ fall: 0, quelle: 0, fassung: 0, beobachtung: 0, aussage: 0 }, PROFIL.recherche.seq || {});
@@ -561,7 +561,7 @@ function rchPaketBauen(fallId,aufruferGate=()=>true) {
         return rchHash(blob).then(function (hash) {
           pruefen();
           eintrag.sha256 = hash; eintrag.groesse = blob.size;
-          eintrag.status = !hash ? 'ohne Prüfsumme' : f.hash && f.hash !== hash ? 'abweichend' : 'ok';
+          eintrag.status = !hash ? 'ohne Prüfsumme' : (f.hash && f.hash !== hash || v3&&(blob.size!==f.groesse||rchDateiTyp(blob)!==f.typ)) ? 'abweichend' : 'ok';
           liste.push(eintrag);
           return rchBase64(blob).then(function (b64) { pruefen();dateien[f.anhang] = b64; });
         });
@@ -576,7 +576,9 @@ function rchPaketBauen(fallId,aufruferGate=()=>true) {
       dateien: liste, inhaltHash: inhaltHash,
       hinweis: 'Das Paket enthält nur die für den Fall benötigten Dossierangaben (ohne Bilder und Notizen) und die Belegdateien. Die Dateien sind einzeln mit SHA-256 gesichert.' };
     const warn = liste.filter(function (x) { return x.status !== 'ok'; });
-    return { text: JSON.stringify({ format: 'fieldterminal-fallpaket', v: 1, manifest: manifest, inhalt: inhalt, dateien: dateien }), manifest: manifest, warnungen: warn };
+    const nurSicherung=v3&&warn.some(x=>x.status!=='fehlt');
+    if(nurSicherung)manifest.hinweis+=' ACHTUNG: Beweiserhalt, nicht in Profilformat 3 importierbar (abweichende oder ungeprüfte Belegdateien).';
+    return { nurSicherung, text: JSON.stringify({ format: 'fieldterminal-fallpaket', v: 1, manifest: manifest, inhalt: inhalt, dateien: dateien }), manifest: manifest, warnungen: warn };
   });
 }
 async function rchPaketExportLiveV3(fallId,ausgeben){
@@ -587,7 +589,7 @@ async function rchPaketExportLiveV3(fallId,ausgeben){
     if(!gate())return {ok:false,grund:'Fallpaketexport widerrufen'};
     const datei='fallpaket-'+fallId+'-'+dtg(new Date())+'.json';
     if(ausgeben(p.text,datei)!==true)return {ok:false,grund:'Fallpaket-Ausgabe nicht bestätigt'};
-    return {ok:true,status:'ausgegeben',datei,umfang:p.manifest.zaehler,warnungen:p.warnungen};
+    return {ok:true,status:'ausgegeben',datei,umfang:p.manifest.zaehler,warnungen:p.warnungen,nurSicherung:p.nurSicherung};
   }catch(e){return {ok:false,grund:'Fallpaket nicht ausgegeben: '+(e.message||'Bestand nicht bestätigt')};}
 }
 async function rchPaketExportUiV3(fallId){
@@ -595,7 +597,8 @@ async function rchPaketExportUiV3(fallId){
   const r=await rchPaketExportLiveV3(fallId,jsonDownloadV3);
   if(ep===BILD_SCHREIB_EPOCHE&&rev===BILD_UI_REVISION&&!document.body.classList.contains('locked')&&!Zugang.beendet())
     meldung(r.ok?'Fallpaket ausgegeben: '+r.datei+'. Externe Speicherung nicht bestätigt.'+
-      (r.warnungen.length?' ACHTUNG: '+r.warnungen.map(x=>x.key+' '+x.status).join(', ')+' (im Manifest vermerkt).':''):r.grund);
+      (r.warnungen.length?' ACHTUNG: '+r.warnungen.map(x=>x.key+' '+x.status).join(', ')+' (im Manifest vermerkt).':'')+
+      (r.nurSicherung?' Nur Beweiserhalt; nicht in Profilformat 3 importierbar.':''):r.grund);
   return r;
 }
 function rchPaketSichern(fallId) {
@@ -655,6 +658,23 @@ function rchPaketPruefen(o) {
 
 /* ---------- Zusammenführen (gemeinsam für Fallpaket und Profilimport) ---------- */
 let RCH_LETZTER = null;
+/* Import provenance is descriptive, not an identity or authorization.
+   importVon keeps the historic immediate-source meaning; importKette
+   preserves older generations in order. Never use these IDs as live refs. */
+function rchHerkunft(x,art){
+  const prefix=RCH_ID[art][0],valid=id=>typeof id==='string'&&id.startsWith(prefix)&&
+    /^\d+$/.test(id.slice(prefix.length))&&Number.isSafeInteger(Number(id.slice(prefix.length)))&&
+    Number(id.slice(prefix.length))>0&&id===prefix+p3(Number(id.slice(prefix.length)));
+  if(!Object.hasOwn(x,'importVon'))return Object.hasOwn(x,'importKette')?null:[];
+  if(!valid(x.importVon))return null;
+  if(!Object.hasOwn(x,'importKette'))return [x.importVon];
+  if(!Array.isArray(x.importKette)||!x.importKette.length||!x.importKette.every(valid))return null;
+  return [...x.importKette,x.importVon];
+}
+function rchHerkunftPasst(y,x,art,weitergabe){
+  const a=rchHerkunft(y,art),b=rchHerkunft(x,art);
+  return !!a&&!!b&&rchKanon(a)===rchKanon(weitergabe?[...b,x.id]:b);
+}
 function rchZusammenfuehren(inh, opt, R=PROFIL.recherche) {
   if (!inh.faelle && inh.fall) inh = Object.assign({}, inh, { faelle: [inh.fall] });             /* Fallpaket: ein Fall; Profil: Liste */
   const z = { neu: 0, gleich: 0, neueNr: 0, ohneDossier: 0, verlorenVerkn: 0, verworfen: 0 };
@@ -672,20 +692,26 @@ function rchZusammenfuehren(inh, opt, R=PROFIL.recherche) {
     }
     R.seq[k] = Math.max(reserve[art],hoechst,opt.kennungsreserve?(inh.seq?.[k]||0):0);
   });
-  const inhaltVon = function (y, art) { const c = rchKopie(y); if (art === 'fall' && !opt.pin) delete c.pins; delete c.id; delete c.importVon; delete c.aktuelleFassung; delete c._af; return rchKanon(c); };
+  const inhaltVon = function (y, art) { const c = rchKopie(y); if (art === 'fall' && !opt.pin) delete c.pins; delete c.id; delete c.importVon; if(opt.kennungsreserve)delete c.importKette; delete c.aktuelleFassung; delete c._af; return rchKanon(c); };
   const passt=(y,c,x,art)=>inhaltVon(y,art)===inhaltVon(c,art)&&
     (art!=='quelle'||!opt.quelleGleich||opt.quelleGleich(y,x));
   const schritt = function (art, umbau) {
     (inh[RCH_PLURAL[art]] || []).forEach(function (x) {
       const liste = R[RCH_PLURAL[art]], c = umbau(rchKopie(x));
       if (!c) { z.verworfen += 1; return; }
-      const lokal = liste.find(function (y) { return y.id === x.id; });
+      const lokal = liste.find(function (y) { return y.id === x.id; }),herkunft=rchHerkunft(x,art);
+      if(opt.kennungsreserve&&herkunft===null)throw Error('Rechercheherkunft nicht eindeutig');
       if (!lokal&&(!opt.kennungsreserve||Number(x.id.slice(RCH_ID[art][0].length))>reserve[art])) { liste.push(c); map[art][x.id] = c.id; z.neu += 1; return; }
-      if (lokal&&passt(lokal,c,x,art)) { map[art][x.id] = lokal.id; z.gleich += 1; return; }
-      const kopie = liste.find(function (y) { return y.importVon === x.id && passt(y,c,x,art); });
+      if (lokal&&passt(lokal,c,x,art)&&(!opt.kennungsreserve||rchHerkunftPasst(lokal,x,art,false))) { map[art][x.id] = lokal.id; z.gleich += 1; return; }
+      const kopien = liste.filter(function (y) { return y.importVon === x.id && passt(y,c,x,art)&&
+        (!opt.kennungsreserve||rchHerkunftPasst(y,x,art,true)); });
+      if(opt.kennungsreserve&&kopien.length>1)throw Error('Rechercheherkunft mehrdeutig');
+      const kopie=kopien[0];
       if (kopie) { map[art][x.id] = kopie.id; z.gleich += 1; return; }
-      if(opt.kennungsreserve&&(R.seq[RCH_ID[art][1]]>=Number.MAX_SAFE_INTEGER-1||Object.hasOwn(c,'importVon')))throw Error('Recherchekennungsreserve oder Herkunft nicht eindeutig');
-      c.id = rchNr(art,R); c.importVon = x.id; liste.push(c); map[art][x.id] = c.id; z.neueNr += 1;
+      if(opt.kennungsreserve&&R.seq[RCH_ID[art][1]]>=Number.MAX_SAFE_INTEGER-1)throw Error('Recherchekennungsreserve erschöpft');
+      c.id = rchNr(art,R);
+      if(herkunft?.length)c.importKette=herkunft;  // also retain known provenance on legacy forwarding
+      c.importVon = x.id; liste.push(c); map[art][x.id] = c.id; z.neueNr += 1;
     });
   };
   const dos = function (l) { const aus = []; (l || []).forEach(function (d) { const n = opt.dossier(d); if (n) { if (aus.indexOf(n) < 0) aus.push(n); } else z.ohneDossier += 1; }); return aus; };
@@ -885,11 +911,11 @@ async function rchPaketImportPlanV3(vor,text,datei,gate,outbox,zeit=nowIso()){
     }
     // A changed current version is a source conflict, not a reason to
     // repoint an existing local source. Preserve existing record bytes.
-    const fSign=x=>{const c=rchKopie(x);delete c.id;delete c.quelle;delete c.importVon;return rchKanon(c);};
+    const fSign=x=>{const c=rchKopie(x);delete c.id;delete c.quelle;delete c.importVon;delete c.importKette;return rchKanon(c);};
     const quelleGleich=(y,x)=>{
       if(!y.aktuelleFassung||!x.aktuelleFassung)return !y.aktuelleFassung&&!x.aktuelleFassung;
       const a=pr.recherche.fassungen.find(f=>f.id===y.aktuelleFassung),b=i.fassungen.find(f=>f.id===x.aktuelleFassung);
-      return !!a&&!!b&&(a.id===b.id||a.importVon===b.id)&&fSign(a)===fSign(b);
+      return !!a&&!!b&&((a.id===b.id&&rchHerkunftPasst(a,b,'fassung',false))||(a.importVon===b.id&&rchHerkunftPasst(a,b,'fassung',true)))&&fSign(a)===fSign(b);
     };
     const z=rchZusammenfuehren(i,{kennungsreserve:true,dossier:id=>dmap[id]||null,quelleGleich},pr.recherche);
     if(z.verworfen||z.verlorenVerkn)return fail('Recherchebezüge nicht vollständig übernommen');
@@ -1024,9 +1050,9 @@ function rechercheFallpaket() {
   return panel('Fallpaket', [h('span', { class: 'badge' }, String(R.faelle.length))],
     h('div', { class: 'pad' }, h('p', { class: 'note' }, 'Ein Fall mit allen Quellen, Unterlagen, Dateien und den benötigten Dossierangaben als eine Datei. Beim Laden wird vor jeder Änderung geprüft; Vorhandenes wird nie überschrieben.' + (R.aussagen.length ? ' Frühere Aussagen (' + R.aussagen.length + ') sind nicht mehr bearbeitbar und reisen unverändert im Paket mit.' : '')),
       h('div', { class: 'row' }, h('label', { for: 'rfp-fall' }, 'Fall'),
-        h('select', { id: 'rfp-fall', 'aria-label': 'Fall für das Fallpaket', onchange: function (ev) { VIEW.draft['rch-fp-fall'] = ev.target.value; } },
-          [h('option', { value: '' }, '– Fall wählen –')].concat(R.faelle.map(function (f) { return h('option', { value: f.id, selected: f.id === VIEW.draft['rch-fp-fall'] }, f.id + ' ' + f.titel); }))),
-        h('button', { type: 'button', id: 'rfp-ex', onclick: function () { rchPaketSichern(VIEW.draft['rch-fp-fall'] || ''); } }, 'Fallpaket sichern'),
+        h('select', { id: 'rfp-fall', 'aria-label': 'Fall für das Fallpaket', onchange: function (ev) { VIEW.recherche.paketFall = ev.target.value; } },
+          [h('option', { value: '' }, '– Fall wählen –')].concat(R.faelle.map(function (f) { return h('option', { value: f.id, selected: f.id === VIEW.recherche.paketFall }, f.id + ' ' + f.titel); }))),
+        h('button', { type: 'button', id: 'rfp-ex', onclick: function () { rchPaketSichern(VIEW.recherche.paketFall || ''); } }, 'Fallpaket sichern'),
         h('label', { for: 'rfp-in' }, 'Fallpaket laden'),
         h('input', { type: 'file', id: 'rfp-in', accept: 'application/json,.json', onclick: function(ev){if(PROFIL.v===3){auswahlKontext=profilAustauschKontextV3();if(!auswahlKontext){ev.preventDefault();meldung('Offene Eingaben zuerst abschließen');}}}, onchange: function (ev) { const fl = ev.target.files && ev.target.files[0],k=auswahlKontext;auswahlKontext=undefined;ev.target.value = ''; if (fl) rchPaketLaden(fl,k); } }))));
 }

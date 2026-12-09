@@ -5850,8 +5850,10 @@ function profilMigrationUiV3(){
     h('ul',null,
       h('li',null,'Zustandsimport nur noch im Format 5 und nur, wenn der Dossierbestand dem des Exports genau entspricht. Eine zwischenzeitliche Notiz, Status- oder Dossieränderung führt zur Ablehnung; Exporte anderer Installationen erfüllen das in der Regel nicht. Ältere Formate werden abgelehnt.'),
       h('li',null,'Solange ein Dossier gesperrt ist: kein Zustandsexport, kein Fallpaketimport, kein Profilexport oder -import.'),
+      h('li',null,'Profilexport als JSON ist bei Identitätsanlagen (auch entfernten Anlagenplätzen) oder ausdrücklich fehlenden Belegdateien nicht möglich. Der Profilimport übernimmt keine Identitätsanlagen; externe Belegdateien benötigen eine geprüfte lokale Bindung oder werden ausdrücklich als fehlend behandelt.'),
+      h('li',null,'Fallpakete mit abweichenden oder ungeprüften Belegdateien können zur Beweiserhaltung ausgegeben, aber nicht in Format 3 importiert werden. Fehlende Dateien werden als fehlend gekennzeichnet.'),
       h('li',null,'Entfernte Bild- und Dateiverknüpfungen geben bis zur gesonderten geprüften Speicherbereinigung keine physische Nutzlast frei.')),
-    h('p',null,'Eine separate Sicherung des Profilordners bei geschlossener Anwendung wird empfohlen.')),'Umstellen',async()=>{
+    h('p',null,'Vorher den vollständigen Profilordner bei geschlossener Anwendung separat sichern. Für ältere Zustandsimporte die unberührte Kopie mit einer passenden älteren Programmversion verwenden; nie das umgestellte Profil mit einer Altversion öffnen.')),'Umstellen',async()=>{
     if(!alt()||V3_MIGRATION_AKTIV)return meldung('Migrationsstand nicht mehr bestätigt.');
     V3_MIGRATION_AKTIV=true;
     try{

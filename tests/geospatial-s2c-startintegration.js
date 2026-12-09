@@ -25,7 +25,7 @@ const {APP_STANDARD}=require('./_pfad');
     const grenzen=await p.locator('#dlg-v3-grenzen').innerText();
     for(const rx of [/nicht umkehrbar/,/keine vollständige Sicherung/,/Zustandsimport nur noch im Format 5/,/Dossierbestand dem des Exports genau entspricht/,
       /Ältere Formate werden abgelehnt/,/Solange ein Dossier gesperrt ist: kein Zustandsexport, kein Fallpaketimport, kein Profilexport oder -import/,
-      /keine physische Nutzlast/])assert.match(grenzen,rx);
+      /Identitätsanlagen/,/ausdrücklich fehlenden Belegdateien/,/nicht in Format 3 importiert werden/,/älteren Programmversion/,/keine physische Nutzlast/])assert.match(grenzen,rx);
     assert.equal(await p.locator('#dlg-ok').isEnabled(),false);
    };
    await p.goto(APP_STANDARD);await unlock();

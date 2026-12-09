@@ -97,6 +97,8 @@ const {APP_STANDARD}=require('./_pfad');
    const missing=incoming.inhalt.fassungen.find(f=>f.anhang===dateiKey);
    const mm=incoming.manifest.dateien.find(d=>d.key===dateiKey);
    mm.status='fehlt';mm.sha256=null;delete incoming.dateien[dateiKey];
+   incoming.inhalt.aussagen.push({id:'A-001',fall:incoming.inhalt.fall.id,text:'Historische Aussage',dossiers:[dos],stuetzend:[{beob:incoming.inhalt.beobachtungen[0].id}],widersprechend:[]});
+   incoming.manifest.zaehler.aussagen=incoming.inhalt.aussagen.length;
    incoming.manifest.zaehler.dateien=Object.keys(incoming.dateien).length;
    incoming.manifest.fall.titel=incoming.inhalt.fall.titel;
    incoming.manifest.inhaltHash=await rchTextHash(rchKanon({inhalt:incoming.inhalt,dateien:incoming.manifest.dateien}));
@@ -119,6 +121,47 @@ const {APP_STANDARD}=require('./_pfad');
    const repeatedBefore=snapshot(),repeatKeys=await RIDB.schluessel(),repeated=await rchPaketImportLiveV3(importText,'case.json',()=>true);
    if(!repeated.ok||repeated.umfang.fall!==imported.umfang.fall||repeated.status!=='unveraendert'||!exact()||
       JSON.stringify(snapshot())!==JSON.stringify(repeatedBefore)||JSON.stringify(await RIDB.schluessel())!==JSON.stringify(repeatKeys))throw Error('S4 repeated package: '+(repeated.grund||'duplicate'));
+   // A->B was the import above. Export B, then use an existing local
+   // conflicting B case as the receiving fixture (all related IDs occupied).
+   let forwardedText;
+   const forward=await rchPaketExportLiveV3(imported.umfang.fall,t=>{forwardedText=t;return true;});
+   if(!forward.ok||!forwardedText)throw Error('S4 forward export: '+forward.grund);
+   const fromB=JSON.parse(forwardedText);
+   if(!fromB.inhalt.fall.importVon)throw Error('S4 missing first provenance');
+   await call({type:'V3_FALL_BEARBEITEN',modulDaten:{id:imported.umfang.fall,titel:'Lokaler B-Konflikt',html:'',zustand:'sammlung',bewertung:'unbewertet',begruendung:''}});
+   const beforeC=JSON.parse(snapshot().profil).recherche;
+   const intoC=await rchPaketImportLiveV3(forwardedText,'forward.json',()=>true);
+   if(!intoC.ok||intoC.umfang.fall===imported.umfang.fall||!exact())throw Error('S4 forwarded collision: '+intoC.grund);
+   const cFall=xFall(intoC.umfang.fall),cQ=PROFIL.recherche.quellen.filter(q=>q.fall===cFall.id),
+     cF=PROFIL.recherche.fassungen.filter(f=>cQ.some(q=>q.id===f.quelle)),
+     cB=PROFIL.recherche.beobachtungen.filter(b=>cF.some(f=>f.id===b.fassung)),
+     cA=PROFIL.recherche.aussagen.filter(a=>a.fall===cFall.id);
+   for(const [kind,from,to] of [['fall',[fromB.inhalt.fall],[cFall]],['quelle',fromB.inhalt.quellen,cQ],['fassung',fromB.inhalt.fassungen,cF],['beobachtung',fromB.inhalt.beobachtungen,cB],['aussage',fromB.inhalt.aussagen,cA]]){
+     if(!from.length||from.length!==to.length||!from.every(x=>to.some(y=>y.importVon===x.id&&rchHerkunftPasst(y,x,kind,true))))throw Error('S4 forwarded provenance '+kind);
+   }
+   for(const list of RCH_LISTEN)for(const x of beforeC[list])if(JSON.stringify(x)!==JSON.stringify(PROFIL.recherche[list].find(y=>y.id===x.id)))throw Error('S4 local record changed');
+   if(await (await RIDB.get(cF.find(f=>f.hash===hash).anhang)).text()!=='Andere Originalbytes')throw Error('S4 forwarded bytes');
+   const cPair=snapshot(),cKeys=await RIDB.schluessel(),againC=await rchPaketImportLiveV3(forwardedText,'forward.json',()=>true);
+   if(!againC.ok||againC.status!=='unveraendert'||againC.umfang.fall!==cFall.id||JSON.stringify(snapshot())!==JSON.stringify(cPair)||JSON.stringify(await RIDB.schluessel())!==JSON.stringify(cKeys))throw Error('S4 forwarded repeat: '+againC.grund);
+   // Corrupt local fixture bytes temporarily, not metadata. Export is
+   // useful for evidence retention but clearly not reimportable in v3.
+   const badKey=cF.find(f=>f.hash===hash).anhang,goodBlob=await RIDB.get(badKey);
+   let retainedText,badExport;
+   await RIDB.put(badKey,new Blob(['abweichend'],{type:'text/plain'}));
+   try{badExport=await rchPaketExportLiveV3(cFall.id,t=>{retainedText=t;return true;});}
+   finally{await RIDB.put(badKey,goodBlob);}
+   if(!badExport.ok||!badExport.nurSicherung||!JSON.parse(retainedText).manifest.hinweis.includes('nicht in Profilformat 3 importierbar')||
+      (await rchPaketPruefen(JSON.parse(retainedText))).fehler.length)throw Error('S4 evidence-only warning');
+   if((await rchPaketImportLiveV3(retainedText,'evidence-only.json',()=>true)).ok||JSON.stringify(snapshot())!==JSON.stringify(cPair)||!exact())throw Error('S4 evidence-only imported');
+   // Exercise the real panel's change and file picker event handlers.
+   const panel1=rechercheFallpaket(),sel=panel1.querySelector('#rfp-fall');
+   sel.value=cFall.id;sel.dispatchEvent(new Event('change'));
+   const panel2=rechercheFallpaket(),pick=panel2.querySelector('#rfp-in');
+   if(panel2.querySelector('#rfp-fall').value!==cFall.id||Object.hasOwn(VIEW.draft,'rch-fp-fall')||!profilAustauschKontextV3())throw Error('S4 case selection draft');
+   const click=()=>{const ev=new MouseEvent('click',{cancelable:true});pick.dispatchEvent(ev);return ev.defaultPrevented;};
+   if(click())throw Error('S4 file picker blocked by selection');
+   VIEW.draft['s4-test-real-draft']='unconfirmed';
+   try{if(!click()||profilAustauschKontextV3())throw Error('S4 real draft bypassed');}finally{delete VIEW.draft['s4-test-real-draft'];}
    await call({type:'DOSSIER_SPERREN',id:dos});
    let lockedOutput=0;
    const deniedPackage=await rchPaketExportLiveV3(id,()=>{lockedOutput++;return true;});
