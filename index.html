@@ -2270,6 +2270,14 @@ function bildGueltig(b) { return typeof b === 'string' && b.indexOf(BILD_PREFIX)
    Das Merkmal krit kennzeichnet kritische Ereignisse (Auswertung in Modul 5 und im Protokoll).
    ===================================================================== */
 /* dauerhafte Kennung einer konkreten Sichtung (unabhängig von der Nummer SI-nnn, die nach dem Löschen neu vergeben werden kann) */
+function sichtungKennungFreiV3(belegt){
+  for(let i=0;i<32;i++){const uid=sichtungKennung();if(!belegt(uid))return uid;}
+  throw Error('Sichtungskennung nicht eindeutig');
+}
+function sichtungKennungLokalV3(st){
+  const ids=new Set(Object.values(st.dossiers.entitaeten).flatMap(d=>(d.sichtungen||[]).map(si=>si.uid)));
+  return sichtungKennungFreiV3(uid=>ids.has(uid));
+}
 function sichtungKennung() {
   const b = new Uint8Array(6);
   if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(b); else for (let i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256);
@@ -2857,7 +2865,7 @@ const ACTIONS = {
     const guete = SCENARIO.guete[a.guete] ? a.guete : 'unbewertet';
     const pinX = a.pin ? (pr.pins || []).find(function (y) { return y.id === a.pin && y.dossier === e.id; }) : null;
     if(pr.v===3&&a.pin&&(!pinX||pinX.sichtung))return null;
-    d.sichtungen.push({ id: id, uid: sichtungKennung(), t: t, ort: ort, text: text, guete: guete, quelle: a.quelle || 'Eintrag', zone: a.zone || undefined, pin: pinX ? pinX.id : undefined });
+    d.sichtungen.push({ id: id, uid: pr.v===3?sichtungKennungLokalV3(st):sichtungKennung(), t: t, ort: ort, text: text, guete: guete, quelle: a.quelle || 'Eintrag', zone: a.zone || undefined, pin: pinX ? pinX.id : undefined });
     if (pinX) pinX.sichtung = id;                                 /* der Entwurf ist damit als Sichtung eingetragen */
     dossierStempel(d, t);
     if(st===STATE){delete VIEW.draft['si-ort-' + e.id]; delete VIEW.draft['si-text-' + e.id];}
@@ -2933,7 +2941,7 @@ const ACTIONS = {
   SICHTUNG_KENNUNG: function (a,st=STATE,pr=PROFIL) {      /* Altbestand ohne Kennung: einmalig vergeben, damit ein Export einer konkreten Sichtung zugeordnet werden kann */
     const d = st.dossiers.entitaeten[a.id], si = d && (d.sichtungen || []).find(function (x) { return x.id === a.sid; });
     if (!si || si.uid) return null;
-    si.uid = sichtungKennung();
+    si.uid = pr.v===3?sichtungKennungLokalV3(st):sichtungKennung();
     return { modul: 'Dossier', aktion: 'Sichtungskennung vergeben', leicht: true, detail: a.id + ', ' + a.sid };
   },
   SICHTUNG_ENTFERNT: function (a,st=STATE,pr=PROFIL) {
@@ -3073,10 +3081,15 @@ function profilImportPinSichtungGleichV3(q,st,quelle,ziel){
   keys.delete('id');keys.delete('pin');
   return [...keys].every(k=>JSON.stringify(a[k])===JSON.stringify(b[k]));
 }
-function profilImportKantenV3(st,pr,q){
-  const n=id=>typeof id==='string'&&/^V-E[1-9]\d*$/.test(id)&&Number.isSafeInteger(Number(id.slice(3)))?Number(id.slice(3)):null;
-  const lokal=pr.eigeneKanten,alt=new Map(),eing=new Set();
-  const zaehler=[st.seq.kante??0,pr.seq.kante??0,q.seq?.kante??0];
+function profilImportKantenV3(st,pr,q,ausgang=false){
+  const prefix=ausgang?'AO-':'V-E',key=ausgang?'ausgang':'kante',list=ausgang?'ausgang':'eigeneKanten';
+  const nummer=n=>prefix+String(n).padStart(ausgang?2:1,'0');
+  const n=id=>{
+    if(typeof id!=='string'||!id.startsWith(prefix)||!/^\d+$/.test(id.slice(3)))return null;
+    const k=Number(id.slice(3));return Number.isSafeInteger(k)&&k>0&&id===nummer(k)?k:null;
+  };
+  const lokal=pr[list],alt=new Map(),eing=new Set();
+  const zaehler=[ausgang?0:st.seq[key]??0,pr.seq[key]??0,q.seq?.[key]??0];
   if(zaehler.some(x=>!Number.isSafeInteger(x)||x<0))throw Error('Kantenzähler ungültig');
   let reserve=Math.max(zaehler[0],zaehler[1]);
   for(const e of lokal){
@@ -3085,14 +3098,16 @@ function profilImportKantenV3(st,pr,q){
     alt.set(e.id,e);reserve=Math.max(reserve,nr);
   }
   let hoch=Math.max(reserve,zaehler[2]);
-  for(const e of q.eigeneKanten){
+  const quelle=q[list]===undefined?[]:q[list];
+  if(!Array.isArray(quelle))throw Error('Importierte Liste ungültig');
+  for(const e of quelle){
     const nr=n(e?.id);
     if(nr===null||eing.has(e.id))throw Error('Importierte Kantenkennung mehrdeutig');
     eing.add(e.id);hoch=Math.max(hoch,nr);
   }
   const inhalt=e=>{const x={...e};delete x.id;delete x.importVon;return JSON.stringify(x);};
   let neu=0,konflikte=0,doppelt=0;
-  for(const e of q.eigeneKanten){
+  for(const e of quelle){
     const vorhanden=alt.get(e.id);
     if(vorhanden&&JSON.stringify(vorhanden)===JSON.stringify(e)){doppelt++;continue;}
     const kopien=lokal.filter(x=>x.importVon===e.id&&inhalt(x)===inhalt(e));
@@ -3101,10 +3116,37 @@ function profilImportKantenV3(st,pr,q){
     if(!vorhanden&&n(e.id)>reserve){lokal.push(e);neu++;continue;}
     // Existing provenance must not be overwritten on a second remap.
     if(Object.hasOwn(e,'importVon')||hoch>=Number.MAX_SAFE_INTEGER)throw Error('Kantenherkunft oder Kennungsreserve nicht eindeutig');
-    lokal.push({...e,id:'V-E'+(++hoch),importVon:e.id});neu++;konflikte++;
+    lokal.push({...e,id:nummer(++hoch),importVon:e.id});neu++;konflikte++;
   }
-  pr.seq.kante=hoch;
+  pr.seq[key]=hoch;
   return {neu,konflikte,doppelt};
+}
+function profilImportNotizreserveV3(st,q,uebernommen){
+  const nr=x=>{
+    if(!x||typeof x.id!=='string'||!/^DN-\d+$/.test(x.id))throw Error('Notizkennung ungültig');
+    const n=Number(x.id.slice(3));
+    if(!Number.isSafeInteger(n)||n<1||x.id!=='DN-'+p3(n))throw Error('Notizkennung ungültig');
+    return n;
+  };
+  let reserve=st.seq.notiz??0,quelle=q.seq?.notiz??0;
+  if(![reserve,quelle].every(x=>Number.isSafeInteger(x)&&x>=0))throw Error('Notizzähler ungültig');
+  for(const d of Object.values(st.dossiers.entitaeten))for(const x of d.notizen||[])reserve=Math.max(reserve,nr(x));
+  let hoch=Math.max(reserve,quelle);
+  const neu=[];
+  for(const u of uebernommen){
+    if(st.dossiers.entitaeten[u.id]?.notizen?.length)continue;
+    for(const x of u.daten.notizen||[]){hoch=Math.max(hoch,nr(x));neu.push(x);}
+  }
+  const belegt=new Set();
+  for(const x of neu){
+    const n=nr(x);
+    if(n<=reserve||belegt.has(n)){
+      if(hoch>=Number.MAX_SAFE_INTEGER)throw Error('Notizzähler erschöpft');
+      x.id='DN-'+p3(++hoch);
+    }
+    belegt.add(n);
+  }
+  st.seq.notiz=hoch;
 }
 function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
   let standardAnwenden=false;
@@ -3138,7 +3180,8 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
         if(hoechst)profil.seq[sk]=hoechst;
       }else galerieZusammenfuehren(l, q.galerie[k]);
     });
-    (Array.isArray(q.ausgang) ? q.ausgang : []).forEach(function (x) { if (x && x.id && !profil.ausgang.some(function (y) { return y.id === x.id; })) profil.ausgang.push(x); });
+    const ausgangImport=opaque?profilImportKantenV3(zustand,profil,q,true):null;
+    if(!opaque)(Array.isArray(q.ausgang) ? q.ausgang : []).forEach(function (x) { if (x && x.id && !profil.ausgang.some(function (y) { return y.id === x.id; })) profil.ausgang.push(x); });
     profil.pins = profil.pins || [];
     let pinKonflikt = 0, pinDoppelt = 0;
     const pinNr = function (y) { const k = /^PIN-(\d+)$/.exec(y.id || ''); return k ? Number(k[1]) : 0; };
@@ -3183,7 +3226,10 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
         (u.daten.sichtungen || []).forEach(function (n) {
           const altNr = n.id;
           if (n.pin && pinNeu[n.pin]) n.pin = pinNeu[n.pin];
-          if (n.uid && (uids[n.uid] || !/^[0-9a-f]{12}$/.test(n.uid))) n.uid = sichtungKennung();
+          if (n.uid && (uids[n.uid] || !/^[0-9a-f]{12}$/.test(n.uid))) {
+            if(opaque&&n.pin)throw Error('Gekoppelte Sichtungs-UID nicht eindeutig');
+            n.uid=opaque?sichtungKennungFreiV3(uid=>!!uids[uid]):sichtungKennung();
+          }
           if (n.uid) uids[n.uid] = true;
           if (belegt[n.id]) { if(opaque&&(!Number.isSafeInteger(hoechst)||hoechst>=999999999999999))throw Error('Sichtungsnummern erschöpft'); hoechst += 1; n.id = 'SI-' + p3(hoechst); }
           belegt[n.id] = true;
@@ -3191,6 +3237,7 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
         });
       });
     })();
+    if(opaque)profilImportNotizreserveV3(zustand,q,uebernommen);
     if(live) aenderungenAnwenden();
     else standardAnwenden=true;
     ['eigen', 'kante', 'ausgang'].forEach(function (k) { profil.seq[k] = Math.max(profil.seq[k] || 0, (q.seq && q.seq[k]) || 0); });
@@ -3216,7 +3263,7 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
     let abbildung=null;
     if(q.recherche&&typeof rchProfilImportKern==='function'){
       if(live){rchText=rchProfilZusammenfuehren(q.recherche,q,pinNeu);abbildung=rchProfilZusammenfuehren.abbildung;}
-      else{const x=rchProfilImportKern(q.recherche,q,pinNeu,profil.recherche,finden);rchText=x.text;abbildung=x.abbildung;}
+      else{const x=rchProfilImportKern(q.recherche,q,pinNeu,profil.recherche,finden,opaque);rchText=x.text;abbildung=x.abbildung;}
     }
     let zr;
     if(live)zr=zonenImportieren(q,abbildung);
@@ -3231,7 +3278,7 @@ function profilImportKern(zustand,profil,q,datei,live=false,opaque=false){
       profil.zonen=z.profil.zonen;profil.seq.zone=z.profil.seq.zone;profil.v=z.profil.v;
       zr=(z.neu?'; '+z.neu+' Zone(n) übernommen':'')+(z.konflikte?'; '+z.konflikte+' Zone(n) mit gleicher Kennung, aber abweichendem Inhalt unter neuer Kennung übernommen':'')+(z.doppelt?'; '+z.doppelt+' Zone(n) bereits vorhanden':'')+(z.verworfen?'; '+z.verworfen+' Bezug/Bezüge zu Dossier oder Unterlage nicht eindeutig zuzuordnen und weggelassen':'');
     }
-    return { modul: 'Dossier', aktion: 'Profil geladen', detail: datei + ': ' + neu + ' neue eigene Dossiers, Bilder und Aufnahmen zusammengeführt' + (pinKonflikt ? '; ' + pinKonflikt + ' Pin(s) mit gleicher Nummer, aber abweichendem Inhalt unter neuer Nummer übernommen' : '') + (pinDoppelt ? '; ' + pinDoppelt + ' Pin(s) bereits vorhanden' : '') + zr + rchText + (kantenImport?'; Kanten: '+kantenImport.neu+' neu, '+kantenImport.konflikte+' unter neuer Kennung, '+kantenImport.doppelt+' bereits vorhanden':'') + (ptN ? '; ' + ptN + ' abweichende(r) Profiltext(e) erhalten, vorhandener Text unverändert' : '') };
+    return { modul: 'Dossier', aktion: 'Profil geladen', detail: datei + ': ' + neu + ' neue eigene Dossiers, Bilder und Aufnahmen zusammengeführt' + (pinKonflikt ? '; ' + pinKonflikt + ' Pin(s) mit gleicher Nummer, aber abweichendem Inhalt unter neuer Nummer übernommen' : '') + (pinDoppelt ? '; ' + pinDoppelt + ' Pin(s) bereits vorhanden' : '') + zr + rchText + (kantenImport?'; Kanten: '+kantenImport.neu+' neu, '+kantenImport.konflikte+' unter neuer Kennung, '+kantenImport.doppelt+' bereits vorhanden':'') + (ausgangImport?'; Ausgangsorte: '+ausgangImport.neu+' neu, '+ausgangImport.konflikte+' unter neuer Kennung, '+ausgangImport.doppelt+' bereits vorhanden':'') + (ptN ? '; ' + ptN + ' abweichende(r) Profiltext(e) erhalten, vorhandener Text unverändert' : '') };
 }
 /* Prepare the WHOLE candidate from an explicit raw pair. No Store call,
    dispatch, renderer, global remap, or live object publication. A future
@@ -4387,7 +4434,7 @@ function profilLeerenPlanV3(vor,rohOutbox,zeit=nowIso()){
         seq[k]=Math.max(seq[k]||0,Number(m[1]));
       }
     };
-    reserve(pr.seq,'pin',pr.pins,/^PIN-(\d+)$/);
+    pr.seq.pin=pinKennungsreserveV3(st,pr);
     reserve(pr.seq,'zone',pr.zonen,/^ZO-(\d+)$/);
     reserve(pr.seq,'ausgang',pr.ausgang,/^AO-(\d+)$/);
     reserve(st.seq,'kante',st.dossiers.eigeneKanten,/^V-E(\d+)$/);

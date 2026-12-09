@@ -604,9 +604,18 @@ function rchZusammenfuehren(inh, opt, R=PROFIL.recherche) {
   if (!inh.faelle && inh.fall) inh = Object.assign({}, inh, { faelle: [inh.fall] });             /* Fallpaket: ein Fall; Profil: Liste */
   const z = { neu: 0, gleich: 0, neueNr: 0, ohneDossier: 0, verlorenVerkn: 0, verworfen: 0 };
   const map = { fall: {}, quelle: {}, fassung: {}, beobachtung: {}, aussage: {} };
+  const reserve={};
   Object.keys(RCH_PLURAL).forEach(function (art) {                   /* eingehende Nummern vorab reservieren, damit Ersatznummern nie kollidieren */
     const k = RCH_ID[art][1], hoechst = (inh[RCH_PLURAL[art]] || []).reduce(function (mx, x) { const n = /^[A-Z]-(\d+)$/.exec(x && x.id || ''); return n ? Math.max(mx, Number(n[1])) : mx; }, 0);
-    R.seq[k] = Math.max(R.seq[k] || 0, hoechst);
+    reserve[art]=R.seq[k]||0;
+    if(opt.kennungsreserve){
+      const prefix=RCH_ID[art][0],nummer=x=>Number(x.id.slice(prefix.length));
+      for(const liste of [R[RCH_PLURAL[art]],inh[RCH_PLURAL[art]]||[]])for(const x of liste){
+        if(x.id!==prefix+p3(nummer(x)))throw Error('Recherchekennung nicht kanonisch');
+      }
+      reserve[art]=R[RCH_PLURAL[art]].reduce((m,x)=>Math.max(m,nummer(x)),reserve[art]);
+    }
+    R.seq[k] = Math.max(reserve[art],hoechst,opt.kennungsreserve?(inh.seq?.[k]||0):0);
   });
   const inhaltVon = function (y, art) { const c = rchKopie(y); if (art === 'fall' && !opt.pin) delete c.pins; delete c.id; delete c.importVon; delete c.aktuelleFassung; delete c._af; return rchKanon(c); };
   const schritt = function (art, umbau) {
@@ -614,10 +623,11 @@ function rchZusammenfuehren(inh, opt, R=PROFIL.recherche) {
       const liste = R[RCH_PLURAL[art]], c = umbau(rchKopie(x));
       if (!c) { z.verworfen += 1; return; }
       const lokal = liste.find(function (y) { return y.id === x.id; });
-      if (!lokal) { liste.push(c); map[art][x.id] = c.id; z.neu += 1; return; }
-      if (inhaltVon(lokal, art) === inhaltVon(c, art)) { map[art][x.id] = lokal.id; z.gleich += 1; return; }
+      if (!lokal&&(!opt.kennungsreserve||Number(x.id.slice(RCH_ID[art][0].length))>reserve[art])) { liste.push(c); map[art][x.id] = c.id; z.neu += 1; return; }
+      if (lokal&&inhaltVon(lokal, art) === inhaltVon(c, art)) { map[art][x.id] = lokal.id; z.gleich += 1; return; }
       const kopie = liste.find(function (y) { return y.importVon === x.id && inhaltVon(y, art) === inhaltVon(c, art); });
       if (kopie) { map[art][x.id] = kopie.id; z.gleich += 1; return; }
+      if(opt.kennungsreserve&&(R.seq[RCH_ID[art][1]]>=Number.MAX_SAFE_INTEGER-1||Object.hasOwn(c,'importVon')))throw Error('Recherchekennungsreserve oder Herkunft nicht eindeutig');
       c.id = rchNr(art,R); c.importVon = x.id; liste.push(c); map[art][x.id] = c.id; z.neueNr += 1;
     });
   };
@@ -650,13 +660,13 @@ function rchZusammenfassung(z) {
     (z.verworfen ? ', ' + z.verworfen + ' Datensatz/Datensätze unvollständig, nicht übernommen' : '');
 }
 /* Profilimport: Dossiernummern gelten nur, wenn das lokale Dossier dasselbe ist */
-function rchProfilImportKern(rq,q,pinNeu,R,finden) {
+function rchProfilImportKern(rq,q,pinNeu,R,finden,kennungsreserve=false) {
   if (!rq || !['faelle', 'quellen', 'fassungen', 'beobachtungen', 'aussagen'].every(function (k) { return Array.isArray(rq[k] || []); })) return {text:'; Recherchedaten im Profil unlesbar, nicht übernommen',abbildung:null};
   const eing = {}; (q.eigene || []).forEach(function (e) { eing[e.id] = e; });
-  const z = rchZusammenfuehren(rq, { dossier: function (id) {
+  const z = rchZusammenfuehren(rq, { kennungsreserve, dossier: function (id) {
     const lok = finden(id), e = eing[id];
     if (e) return lok && lok.name === e.name && lok.typ === e.typ ? id : null;
-    return lok ? id : null;
+    return lok&&(!kennungsreserve||SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers).some(d=>d.id===id)) ? id : null;
   }, pin: function (id) {
     return Array.isArray(q.pins) && q.pins.some(function (p) { return p && p.id === id && Array.isArray(p.ll); }) ? ((pinNeu || {})[id] || id) : null;
   } },R);

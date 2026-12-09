@@ -927,3 +927,21 @@ Eine spätere Reparaturausführung benötigt bestätigten exklusiven Zugriff, Au
 ### 59.2 Grenzen und nächstes Gate
 
 Weitere Prüfung vor produktiver Freigabe: verbleibende ID-Kreise (Ausgangsorte, Recherche-/Notizkennungen), bestehende UID-Kollisionen, Umgang mit reservierten PIN-Kennungen beim Profil-Leeren sowie die Kompatibilitätsentscheidung für historische aktive Verwaisungen. Reparaturvertrag vor Umsetzung bzw. Freigabe prüfen; keine eigenmächtige Produktsemantik. Kein produktiver Loader, Migration, physische Löschung oder Merge. B1-Fassung 2 und Reihenfolge unverändert.
+
+
+## 60. S2c-3e3c2b6 – abschließende Integritätsabsicherung
+
+[CI 48188988874](https://github.com/hinokop/ShadowTerminal/actions/runs/48188988874) auf `cc8d691`: alle vier Jobs erfolgreich. Testzahl nicht separat aus Logs nachgezählt. §59 bestätigt.
+
+- Profil leeren reserviert auch Pin-Kennungen aus aktiven, bereits verwaisten Fall-/Sichtungsbezügen, bevor diese durch den ausdrücklichen Leervorgang gelöst werden.
+- Ausgangsorte verwenden im abgetrennten v3-Import dieselbe kollisions- und wiederholungsfeste Kennungsvergabe wie eigene Kanten (kanonische AO-Kennung, Zähler, lokale/Quellreserve, Herkunft, Neu-/Konflikt-/Doppelmeldung). Legacy-Verhalten bleibt erhalten.
+- Rechercheimport: opt-in v3-Modus berücksichtigt lokale vorhandene Nummern und beide Zählerstände, erkennt Wiederholungsimporte auch nach Stilllegung der ursprünglichen Nummer, lehnt nichtkanonische Nummern und unklare erneute Provenienzzuordnung ab. Eigene Dossiernummer ohne Quellobjekt wird wie ein nicht zuordenbarer optionaler Bezug behandelt (bestehende Meldung), nicht an ein zufälliges lokales Dossier gekoppelt. Bestehende Fallpaket- und v1/v2-Pfade unverändert.
+- Importierte neu zu übernehmende Dossiernotizen werden oberhalb der lokalen DN-Reserve neu nummeriert, wenn die Nummer verbraucht oder doppelt ist; Zähler aus vorhandenem Bestand und Quelle fortschreiben. Keine Änderung lokaler Notizen oder der historischen Prioritätsregeln bei vorhandenen Dossiers.
+- Neue Sichtungs-UIDs werden gegen bereits aktive UIDs geprüft, begrenzte Wiederholungen bei Zufallskollision. Importierte gekoppelte Sichtung mit ungültiger oder bereits verwendeter UID wird nicht still neu identifiziert. Fehlende alte UID und nicht gekoppelte Altformate bleiben im bisherigen Kompatibilitätsrahmen; keine automatische Reparatur existierender UID-Dubletten.
+- Regression erweitert um AO-/Recherche-/DN-Reserve, Wiederholung, verwaiste PIN-Reserve beim Leeren und gekoppelte UID-Kollision. Syntax und isolierte AO-/DN-Kennungsprüfungen erfolgreich; kein vollständiger lokaler Browserlauf. Keine neue Testgruppe.
+
+### Abschlussgrenze
+
+Nach grünem Gesamtgate ist die b-Serie beendet; keine weitere Unterteilung zur optionalen Optimierung vorgesehen. Bekannte historische Mehrdeutigkeiten werden nicht still repariert; relative Prüfung und geschützte Warnung bleiben, fehlende aktive Dateipayloads blockieren. Reparaturvertrag §59.1 bleibt zustimmungspflichtiger Entwurf; eine komfortable Reparatur-UI kann nach gesicherter Backupverwaltung separat folgen. Noch nicht freigegebene Importfälle werden konservativ abgelehnt, nicht als universell unterstützt bezeichnet. Vor produktiver Startintegration sind die Kompatibilitäts-/Recovery-Gates ausdrücklich zu prüfen, einschließlich bestätigter Migration und Start ohne stillen Datenverlust. Keine produktive Umschaltung, Migration, physische Löschung oder Merge in diesem Paket.
+
+Nächste Pakete: S2c-3 Abschluss (Kompatibilitätsentscheidung, Startintegration), S2c-4 (Neustart-/Roundtrip-/Integrationsregressionen und Vergleichsmessungen), S3 (V5), S4 (Review/Windows-Abnahme), B1, K6. Unterbezeichnungen ab hier ausschließlich in GitHub; Chatstatus anhand verständlicher Paketnamen. Reihenfolge unverändert.
