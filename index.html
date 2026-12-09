@@ -3953,7 +3953,7 @@ function bildAktionsplanV3(vor,action,zeit=nowIso()){
   });
 }
 const V3_DOSSIER_AKTIONEN=new Set(['DOSSIER_ANGELEGT','DOSSIER_GELOESCHT']);
-const V3_ZUSTAND_AKTIONEN=new Set(['V3_AUTH_NACHFUEHRUNG','V3_TEXT_BATCH','V3_DOKFRISTEN','NAVIGATION','KANTE_BESTAETIGT','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT','ARBEITSSTAND_GESPEICHERT','ARBEITSSTAND_WIEDERHERGESTELLT']);
+const V3_ZUSTAND_AKTIONEN=new Set(['V3_AUTH_NACHFUEHRUNG','V3_TEXT_BATCH','V3_DOKFRISTEN','NAVIGATION','EXPORT','KANTE_BESTAETIGT','LEGENDE_GEWECHSELT','TEXT_GEAENDERT','AUTH_EREIGNIS','IMPORT_ABGELEHNT','ARBEITSSTAND_GESPEICHERT','ARBEITSSTAND_WIEDERHERGESTELLT']);
 const V3_PIN_AKTIONEN=new Set(['PIN_ANGELEGT','PIN_GEAENDERT','PIN_ENTFERNT']);
 const V3_SICHTUNG_AKTIONEN=new Set(['SICHTUNG_HINZU','SICHTUNG_BEWERTET','SICHTUNG_ENTFERNT','SICHTUNG_KENNUNG']);
 const V3_NOTIZ_AKTIONEN=new Set(['DOSSIER_NOTIZ','DOSSIER_NOTIZ_GELOESCHT']);
@@ -4025,6 +4025,8 @@ function zustandAktionsplanV3(vor,a,zeit=nowIso()){
     if(a.type==='AUTH_EREIGNIS'&&(!Array.isArray(a.liste)||!a.liste.every(e=>e&&e.modul==='System'&&
       typeof e.aktion==='string'&&typeof e.detail==='string'&&typeof e.t==='string'&&Number.isFinite(Date.parse(e.t)))))
       return {ok:false,grund:'Zugangsprotokoll ungültig'};
+    if(a.type==='EXPORT'&&(!Array.isArray(pr.gesperrt)||pr.gesperrt.length||typeof a.datei!=='string'||!a.datei.length||a.datei.length>1024))
+      return {ok:false,grund:'Zustandsexport nicht freigegeben'};
     if(a.type==='KANTE_BESTAETIGT'&&!dossierRechercheKanten().some(v=>v.id===a.id))return {ok:false,grund:'Verbindung nicht verfügbar'};
     const stand=a.type.startsWith('ARBEITSSTAND_')?asPlanV3(st,pr,a,zeit):null;
     if(a.type.startsWith('ARBEITSSTAND_')&&!stand)return {ok:false,grund:'Kein gültiger Arbeitsstand verfügbar'};
@@ -6253,8 +6255,46 @@ function bestaetigen(titel, inhalt, okLabel, onOk, opt) {
   (ta || $('dlg-cancel')).focus();
 }
 
+/* Confirm the historical state export entry through the v3 writer, then
+   synchronously emit exactly that committed state. Never export credentials
+   or other stores; do not strip existing state fields or fabricate success. */
+async function zustandExportLiveV3(ausgeben){
+  const fail=grund=>({ok:false,grund});
+  if(typeof ausgeben!=='function'||!bildSchreibFreigabe()||BILD_SCHREIB_AKTIV||PROFIL.gesperrt.length)
+    return fail('Zustandsexport nicht freigegeben; gesperrte Dossiers zuvor entsperren');
+  const ep=BILD_SCHREIB_EPOCHE,rev=BILD_UI_REVISION;
+  const aktuell=()=>v3FolgeAktuell(ep)&&rev===BILD_UI_REVISION&&!BILD_SCHREIB_AKTIV&&!PROFIL.gesperrt.length;
+  try{
+    const gespeichert=await autosaveAlle();
+    if(!gespeichert?.ok||!aktuell()||autosaveEntwuerfeV3().length)return fail('Offene Texte oder Exportstand nicht bestätigt');
+    const auth=localStorage.getItem(AUTH_KEY),outbox=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
+    const datei='fieldterminal-'+SCENARIO.agent.id+'-'+dtg(new Date())+'.json',seq=STATE.seq.log;
+    const r=await dispatch({type:'EXPORT',datei});
+    if(!r?.ok)return r||fail('Exportprotokoll nicht bestätigt');
+    const last=STATE.log.at(-1);
+    if(!aktuell()||localStorage.getItem(AUTH_KEY)!==auth||localStorage.getItem(AUTH_V3_OUTBOX_KEY)!==outbox||
+       autosaveEntwuerfeV3().length||STATE.seq.log!==seq+1||last?.id!==seq+1||
+       last.aktion!=='Zustand exportiert'||last.detail!==datei)
+      return fail('Exportstand nach Protokollierung nicht bestätigt');
+    const text=JSON.stringify(STATE,null,2);
+    if(ausgeben(text,datei)!==true)return fail('Exportausgabe nicht bestätigt');
+    return {ok:true,status:'ausgegeben',datei};
+  }catch(e){return fail('Zustandsexport nicht bestätigt');}
+}
+function jsonDownloadV3(text,datei){
+  const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));let link;
+  try{link=h('a',{href:url,download:datei});document.body.appendChild(link);link.click();return true;}
+  finally{if(link)link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+}
+async function zustandExportUiV3(){
+  const ep=BILD_SCHREIB_EPOCHE;
+  const r=await zustandExportLiveV3(jsonDownloadV3);
+  if(ep===BILD_SCHREIB_EPOCHE&&!document.body.classList.contains('locked')&&!Zugang.beendet())
+    meldung(r.ok?'Zustandsexport ausgegeben: '+r.datei+'. Externe Speicherung nicht bestätigt.':r.grund||'Zustandsexport nicht bestätigt');
+  return r;
+}
 function exportState() {
-  if(PROFIL.v===3){meldung('Zustandsexport für Format 3 noch nicht freigegeben.');return;}
+  if(PROFIL.v===3)return zustandExportUiV3();
   autosaveAlle();
   const datei = 'fieldterminal-' + SCENARIO.agent.id + '-' + dtg(new Date()) + '.json';
   dispatch({ type: 'EXPORT', datei: datei });              /* Eintrag ist Teil des Exports */

@@ -39,6 +39,20 @@ const {APP_STANDARD}=require('./_pfad');
    const b1=await call({type:'RECHERCHE_BELEG',dossier:dos,fall:id,art:'Datei',dateiBlob:file});
    const z=rchZuBeobachtung(b1.id),key=z.f.anhang;
    const fileOk=(await (await RIDB.get(key)).text())==='Bytegenau'&&z.f.hash===await rchHash(file)&&(await RIDB.schluessel()).length===before.length+1;
+   // Export the actual v1 package, including independently checked bytes.
+   let paketText=null;
+   const beforeExport=snapshot(),exp=await rchPaketExportLiveV3(id,(text,datei)=>{paketText=text;return true;});
+   if(!exp.ok||!paketText||!exact()||JSON.stringify(snapshot())!==JSON.stringify(beforeExport))throw Error('S4 fall package export: '+(exp.grund||'readback'));
+   const paket=JSON.parse(paketText),geprueft=await rchPaketPruefen(paket);
+   if(paket.format!=='fieldterminal-fallpaket'||paket.v!==1||geprueft.fehler.length||
+      await geprueft.blobs[key].blob.text()!=='Bytegenau'||Object.hasOwn(paket.inhalt.fall,'pins')||
+      paket.inhalt.dossiers.some(d=>Object.hasOwn(d,'bild')||Object.hasOwn(d,'notizen')))throw Error('S4 v1 package scope or bytes');
+   // Change the read gate while an actual file read is outstanding.
+   const get=RIDB.get;let widerrufen=false;
+   RIDB.get=async function(k){const b=await get(k);if(!widerrufen){widerrufen=true;bildUiWiderrufen();}return b;};
+   let aborted,output=0;
+   try{aborted=await rchPaketExportLiveV3(id,()=>{output++;return true;});}finally{RIDB.get=get;}
+   if(aborted.ok||!widerrufen||output||!exact()||JSON.stringify(snapshot())!==JSON.stringify(beforeExport))throw Error('S4 revoked package emitted');
    let collision=false;try{await RIDB.add(key,new Blob(['Andere']));}catch(e){collision=true;}
    collision=collision&&(await (await RIDB.get(key)).text())==='Bytegenau';
    const fake=await dispatch({type:'RECHERCHE_BELEG',dossier:dos,fall:id,art:'Datei',fassung:z.f});
@@ -70,6 +84,10 @@ const {APP_STANDARD}=require('./_pfad');
    const stale=await bildAktionV3({type:'RECHERCHE_BELEG',dossier:dos,fall:id,art:'Datei',dateiBlob:file},()=>false);
    const revoked=!stale.ok&&exact();
    await call({type:'DOSSIER_SPERREN',id:dos});
+   let lockedOutput=0;
+   const deniedPackage=await rchPaketExportLiveV3(id,()=>{lockedOutput++;return true;});
+   const deniedState=await zustandExportLiveV3(()=>{lockedOutput++;return true;});
+   if(deniedPackage.ok||deniedState.ok||lockedOutput)throw Error('S4 locked dossier export');
    const blocked=!(await dispatch({type:'RECHERCHE_BELEG',dossier:dos,fall:id,art:'Text',zitat:'Gesperrt'})).ok;
    return {textOk,fileOk,collision,denied,marked,rollback,removed,shared:!!shared,assigned,mismatch,retained,revoked,blocked,bindings:JSON.stringify(PROFIL.bilder)===JSON.stringify(JSON.parse(orig.profil).bilder)};
   });

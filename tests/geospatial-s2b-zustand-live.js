@@ -41,6 +41,14 @@ const {APP_STANDARD}=require('./_pfad');
     const logged=auth.ok&&exact()&&STATE.seq.log===n+2&&STATE.log.at(-2).aktion===event.aktion;
     const bad=await dispatch({type:'AUTH_EREIGNIS',liste:[{modul:'System'}]});
     const denied=!bad.ok&&exact();
+    let ex=null;const logVor=STATE.seq.log;
+    const ausgabe=await zustandExportLiveV3((text,datei)=>{ex={text,datei};return true;});
+    if(!ausgabe.ok||!ex||JSON.stringify(JSON.parse(ex.text))!==JSON.stringify(STATE)||JSON.parse(ex.text).version!==5||
+       STATE.seq.log!==logVor+1||STATE.log.at(-1).detail!==ex.datei||!exact())throw Error('S4 state export: '+(ausgabe.grund||'scope/log/readback'));
+    const vorExport=snapshot(),exportSet=Storage.prototype.setItem;let exportFault=true,exportCalls=0;
+    Storage.prototype.setItem=function(k,v){if(exportFault&&k===STORAGE_KEY){exportFault=false;throw new DOMException('Quota','QuotaExceededError');}return exportSet.call(this,k,v);};
+    let failedExport;try{failedExport=await zustandExportLiveV3(()=>{exportCalls++;return true;});}finally{Storage.prototype.setItem=exportSet;}
+    if(failedExport.ok||exportCalls||!exact()||JSON.stringify(snapshot())!==JSON.stringify(vorExport))throw Error('S4 state export quota');
     const expected=JSON.parse(orig.profil).bilder;
     const bindings=JSON.stringify(PROFIL.bilder)===JSON.stringify(expected);
     const previous=snapshot(),rawSet=Storage.prototype.setItem;let fault=true;

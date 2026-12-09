@@ -500,7 +500,25 @@ function rchAusBase64(b64, typ) {
 function rchKopie(o) { return JSON.parse(JSON.stringify(o)); }
 
 /* ---------- Export ---------- */
-function rchPaketBauen(fallId) {
+function rchPaketKontextV3(){
+  try{
+    if(!bildSchreibFreigabe()||BILD_SCHREIB_AKTIV)return ()=>false;
+    const vor=bildSchreibPaar(),ep=BILD_SCHREIB_EPOCHE,rev=BILD_UI_REVISION,
+      auth=localStorage.getItem(AUTH_KEY),outbox=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
+    if(!bildSchreibRohGleich(vor))return ()=>false;
+    return ()=>{try{
+      const p=bildSchreibPaar();
+      return !BILD_SCHREIB_AKTIV&&ep===BILD_SCHREIB_EPOCHE&&rev===BILD_UI_REVISION&&bildSchreibFreigabe()&&
+        localStorage.getItem(AUTH_KEY)===auth&&localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outbox&&
+        p.zustand===vor.zustand&&p.profil===vor.profil&&bildSchreibRohGleich(vor);
+    }catch(e){return false;}};
+  }catch(e){return ()=>false;}
+}
+function rchPaketBauen(fallId,aufruferGate=()=>true) {
+  const v3=PROFIL.v===3,gate=v3?rchPaketKontextV3():()=>true;
+  const aktuell=()=>!v3||gate()&&aufruferGate()===true;
+  const pruefen=()=>{if(!aktuell())throw Error('Fallpaketexport widerrufen oder Bestand nicht bestätigt');};
+  if(!aktuell())return Promise.reject(Error('Fallpaketexport nicht freigegeben'));
   const R = PROFIL.recherche, fall = R.faelle.find(function (f) { return f.id === fallId; });
   if (!fall) return Promise.reject(new Error('Fall nicht gefunden.'));
   const quellen = R.quellen.filter(function (q) { return q.fall === fall.id; }), qid = {}; quellen.forEach(function (q) { qid[q.id] = 1; });
@@ -509,6 +527,8 @@ function rchPaketBauen(fallId) {
   const aussagen = R.aussagen.filter(function (a) { return a.fall === fall.id; });
   if (xDossiers(fall).some(function (id) { const e = entitaet(id); return e && !xDossierLesbar(e); })) return Promise.reject(new Error('Ein verknüpftes Dossier ist gesperrt oder nicht freigegeben.'));
   const dids = {}; xDossiers(fall).forEach(function (id) { dids[id] = 1; }); beobachtungen.concat(aussagen).forEach(function (x) { (x.dossiers || []).forEach(function (d) { dids[d] = 1; }); });
+  if(v3&&Object.keys(dids).some(id=>PROFIL.gesperrt.includes(id)||(entitaet(id)&&!xDossierLesbar(entitaet(id)))))
+    return Promise.reject(Error('Ein verknüpftes Dossier ist gesperrt oder nicht freigegeben.'));
   const dossiers = Object.keys(dids).sort().map(function (id) {
     const e = entitaet(id);
     if (!e) return { id: id, name: '(unbekannt)', typ: 'Person', land: 'DE', fehlt: true };
@@ -518,25 +538,40 @@ function rchPaketBauen(fallId) {
   });
   const paketFall = Object.assign({}, fall); delete paketFall.pins;   /* Die Profil-JSON transportiert Kartenpins. Fallpakete enthalten nur Recherchematerial. */
   const inhalt = rchKopie({ fall: paketFall, quellen: quellen, fassungen: fassungen, beobachtungen: beobachtungen, aussagen: aussagen, dossiers: dossiers });
-  const dateien = {}, liste = [];
-  const mitDatei = fassungen.filter(function (f) { return f.anhang; });
+  const dateien = v3?Object.create(null):{}, liste = [],fehlend=new Set();
+  if(v3){
+    // A missing provenance key must NEVER resolve a local RIDB object.
+    // Represent it by the existing v1 missing-file manifest contract.
+    const aktiv=new Set(inhalt.fassungen.filter(f=>f.anhang).map(f=>f.anhang));
+    for(const f of inhalt.fassungen)if(Object.hasOwn(f,'dateiAusstehend')){
+      if(!profilImportFehlendeDateiV3(f)||aktiv.has(f.dateiAusstehend.quellschluessel))
+        return Promise.reject(Error('Fehlende Dateibindung nicht eindeutig als Fallpaket darstellbar'));
+      f.anhang=f.dateiAusstehend.quellschluessel;fehlend.add(f.id);delete f.dateiAusstehend;
+    }
+  }
+  const mitDatei = (v3?inhalt.fassungen:fassungen).filter(function (f) { return f.anhang; });
   return mitDatei.reduce(function (kette, f) {
     return kette.then(function () {
-      return RIDB.get(f.anhang).then(function (blob) {
+      pruefen();
+      return (v3&&fehlend.has(f.id)?Promise.resolve(null):RIDB.get(f.anhang)).then(function (blob) {
+        pruefen();
         const eintrag = { key: f.anhang, dateiname: f.dateiname, groesse: f.groesse, typ: f.typ, hashImBeleg: f.hash || null };
         if (!blob) { eintrag.status = 'fehlt'; eintrag.sha256 = null; liste.push(eintrag); return null; }
+        if(v3&&(!(blob instanceof Blob)||blob.size>RCH_MAX))throw Error('Belegdatei nicht im Fallpaketformat darstellbar');
         return rchHash(blob).then(function (hash) {
+          pruefen();
           eintrag.sha256 = hash; eintrag.groesse = blob.size;
           eintrag.status = !hash ? 'ohne Prüfsumme' : f.hash && f.hash !== hash ? 'abweichend' : 'ok';
           liste.push(eintrag);
-          return rchBase64(blob).then(function (b64) { dateien[f.anhang] = b64; });
+          return rchBase64(blob).then(function (b64) { pruefen();dateien[f.anhang] = b64; });
         });
       });
     });
   }, Promise.resolve()).then(function () {
-    return rchTextHash(rchKanon({ inhalt: inhalt, dateien: liste }));                 /* die Prüfsummen der Dateien sind selbst gesichert */
+    pruefen();return rchTextHash(rchKanon({ inhalt: inhalt, dateien: liste }));                 /* die Prüfsummen der Dateien sind selbst gesichert */
   }).then(function (inhaltHash) {
-    const manifest = { erstellt: nowIso(), programm: 'Field Terminal', fall: { id: fall.id, titel: fall.titel },
+    pruefen();
+    const manifest = { erstellt: nowIso(), programm: 'Field Terminal', fall: { id: inhalt.fall.id, titel: inhalt.fall.titel },
       zaehler: { quellen: quellen.length, fassungen: fassungen.length, beobachtungen: beobachtungen.length, aussagen: aussagen.length, dossiers: dossiers.length, dateien: Object.keys(dateien).length },
       dateien: liste, inhaltHash: inhaltHash,
       hinweis: 'Das Paket enthält nur die für den Fall benötigten Dossierangaben (ohne Bilder und Notizen) und die Belegdateien. Die Dateien sind einzeln mit SHA-256 gesichert.' };
@@ -544,8 +579,27 @@ function rchPaketBauen(fallId) {
     return { text: JSON.stringify({ format: 'fieldterminal-fallpaket', v: 1, manifest: manifest, inhalt: inhalt, dateien: dateien }), manifest: manifest, warnungen: warn };
   });
 }
+async function rchPaketExportLiveV3(fallId,ausgeben){
+  const gate=rchPaketKontextV3();
+  if(!gate()||typeof ausgeben!=='function'||!/^F-\d+$/.test(fallId||''))return {ok:false,grund:'Fallpaketexport nicht freigegeben'};
+  try{
+    const p=await rchPaketBauen(fallId,gate);
+    if(!gate())return {ok:false,grund:'Fallpaketexport widerrufen'};
+    const datei='fallpaket-'+fallId+'-'+dtg(new Date())+'.json';
+    if(ausgeben(p.text,datei)!==true)return {ok:false,grund:'Fallpaket-Ausgabe nicht bestätigt'};
+    return {ok:true,status:'ausgegeben',datei,umfang:p.manifest.zaehler,warnungen:p.warnungen};
+  }catch(e){return {ok:false,grund:'Fallpaket nicht ausgegeben: '+(e.message||'Bestand nicht bestätigt')};}
+}
+async function rchPaketExportUiV3(fallId){
+  const ep=BILD_SCHREIB_EPOCHE,rev=BILD_UI_REVISION;
+  const r=await rchPaketExportLiveV3(fallId,jsonDownloadV3);
+  if(ep===BILD_SCHREIB_EPOCHE&&rev===BILD_UI_REVISION&&!document.body.classList.contains('locked')&&!Zugang.beendet())
+    meldung(r.ok?'Fallpaket ausgegeben: '+r.datei+'. Externe Speicherung nicht bestätigt.'+
+      (r.warnungen.length?' ACHTUNG: '+r.warnungen.map(x=>x.key+' '+x.status).join(', ')+' (im Manifest vermerkt).':''):r.grund);
+  return r;
+}
 function rchPaketSichern(fallId) {
-  if(PROFIL.v===3){meldung('Fallpaketexport für Format 3 noch nicht freigegeben.');return;}
+  if(PROFIL.v===3)return rchPaketExportUiV3(fallId);
   if (!fallId) { meldung('Bitte zuerst einen Fall wählen.'); return; }
   rchPaketBauen(fallId).then(function (p) {
     const datei = 'fallpaket-' + fallId + '-' + dtg(new Date()) + '.json';
