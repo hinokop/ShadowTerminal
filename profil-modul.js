@@ -626,13 +626,15 @@ async function terminalTransfer(name, bytes, weiter, simMs) {
   } while (true);
 }
 function terminalWgetProtokoll(antwort, pfad, von, bytes) {
-  const uri = 'https://' + antwort.endpoint + '/' + [TERMINAL_DB].concat(pfad).map(encodeURIComponent).join('/');
+  // Display only; terminalBruecke has already completed the real
+  // loopback request. Never resolve or contact this onion address.
+  const uri = 'http://' + TERMINAL_DIENST_ADRESSE + '/' + [TERMINAL_DB].concat(pfad).map(encodeURIComponent).join('/');
   return [
     '--' + von.toISOString().slice(0, 19).replace('T', ' ') + 'Z--  ' + uri,
-    'Verbindungsaufbau zu ' + antwort.endpoint + ':443 … verbunden (lokal).',
-    'Antwort der Archivbrücke … 200 OK',
-    'Länge: ' + bytes + ' (' + terminalDateigroesse(bytes) + ')',
-    'Wird an den Browser-Download übergeben: »' + antwort.name + '«'
+    'Connecting to ' + TERMINAL_DIENST_ADRESSE + ':80... connected.',
+    'HTTP request sent, awaiting response... 200 OK',
+    'Length: ' + bytes + ' (' + terminalDateigroesse(bytes) + ')',
+    "Saving to: '" + antwort.name + "'"
   ];
 }
 async function terminalDateiBefehl(befehl, arg, version) {

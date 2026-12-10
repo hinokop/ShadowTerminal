@@ -670,12 +670,12 @@ body:not(.locked) #gate{display:none}
 </head>
 <body class="locked">
 <a class="skip" href="#main">Zum Inhalt springen</a>
-<div class="torbar" id="torbar" role="region" aria-label="Adressleiste (Inszenierung)">
+<div class="torbar" id="torbar" role="region" aria-label="Adressleiste">
   <div class="tb-field">
     <button type="button" class="tb-btn" id="tb-shield" aria-expanded="false" aria-controls="tb-panel" aria-label="Verbindungsinfo" title="Verbindungsinfo"><svg viewBox="0 0 12 12" focusable="false"><path d="M6 .8 10.6 2.6v3.2c0 2.6-1.8 4.5-4.6 5.4C3.2 10.3 1.4 8.4 1.4 5.8V2.6Z" fill="none" stroke="#5B8DB8" stroke-width="1.1"/><path d="M4.1 6 5.5 7.3 8 4.7" fill="none" stroke="#5B8DB8" stroke-width="1.1"/></svg></button>
-    <span class="tb-url" aria-hidden="true"><span class="tb-sch">https://</span><span class="tb-host" id="tb-host"></span><span class="tb-path" id="tb-path">/</span></span>
+    <span class="tb-url" aria-hidden="true"><span class="tb-sch">http://</span><span class="tb-host" id="tb-host"></span><span class="tb-path" id="tb-path">/</span></span>
   </div>
-  <span class="tb-r" aria-hidden="true">Hidden Service · Relais <span id="tb-n">0</span>/3 · <span class="st off" id="tb-st">getrennt</span></span>
+  <span class="tb-r" aria-hidden="true">Onion-Dienst · Relais <span id="tb-n">0</span>/3 · <span class="st off" id="tb-st">getrennt</span></span>
   <span class="tb-load" id="tb-load" aria-hidden="true"></span>
   <div class="tb-panel" id="tb-panel" hidden>
     <div class="hd"><span>Verbindungsinfo</span><button type="button" id="tb-close">Schließen</button></div>
@@ -6687,12 +6687,12 @@ function authLog(aktion, detail) {
 }
 
 /* =====================================================================
-   ADRESSLEISTE (Attrappe)
-   Eigene Leiste im Anwendungsfenster: Dienstadresse je Mission (einmal erzeugt und dauerhaft im Profil gespeichert),
-   Pfad je Ansicht, Ladestreifen, Relais-Zähler, Verbindungsinfo. Rein optisch, keine Netzwerkfunktion.
+   ADRESSLEISTE (Inszenierung)
+   B1: fester formal gültiger v3-Onion-Dienst ohne Netzfunktion.
+   Der frühere localStorage-Eintrag .dienste bleibt unverändert erhalten,
+   wird aber nicht mehr gelesen oder fortgeschrieben. Profanity ist separat.
    ===================================================================== */
-const DIENSTE_KEY = STORAGE_KEY + '.dienste';
-const DIENST_SCHLUESSEL = 'terminal';                /* Phase 5c1b: Schlüssel der Adresse in DIENSTE_KEY, unabhängig von Aufträgen */
+const TERMINAL_DIENST_ADRESSE = 'pvog3reunpptvqo6dhblsh3uhahup4osl62wxiws75papfyzqyugoxad.onion';
 const RELAIS_NAMEN = ['Birkenwald', 'Nordlicht', 'Grauschimmel', 'Kupferhain', 'Steinbock', 'Moorlerche', 'Frostkamm', 'Weidenrauch',
   'Salzgarten', 'Nebelkraehe', 'Eisvogel', 'Tannenzoll', 'Dunkelfurt', 'Heidemond', 'Schieferbach', 'Wacholder', 'Rabenstein', 'Lindenhall'];
 const RELAIS_LAENDER = ['DE', 'NL', 'CH', 'AT', 'LU', 'SE', 'IS', 'FI', 'NO', 'CZ'];
@@ -6700,39 +6700,17 @@ const SCHALTKREIS_MS = 10 * 60000;                 /* Schaltkreise werden regelm
 
 const Leiste = (function () {
   let eintrag = null, pfad = null, relaisN = 0, relaisSt = 'getrennt', offen = false;
-  let tPanel = null, tLade = null, tKette = null, tNeu = [], mem = {}, lat = [0, 0, 0], latT = 0;
+  let tPanel = null, tLade = null, tKette = null, lat = [0, 0, 0], latT = 0;
 
   const rnd = function (lo, hi) { return lo + Math.random() * (hi - lo); };
   const reduziert = function () { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); };
   function mulberry32(a) {
     return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let x = Math.imul(a ^ a >>> 15, 1 | a); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; };
   }
-  function ladeMap() { try { const o = JSON.parse(localStorage.getItem(DIENSTE_KEY)); if (o && typeof o === 'object') return o; } catch (e) { /* kein Zugriff */ } return mem; }
-  function speichereMap(m) { mem = m; try { localStorage.setItem(DIENSTE_KEY, JSON.stringify(m)); } catch (e) { /* nur im Speicher */ } }
-  /* 56 Zeichen aus a–z und 2–7, das letzte 'd' wie bei Onion-Adressen der Version 3 */
-  function hostErzeugen() {
-    const abc = 'abcdefghijklmnopqrstuvwxyz234567', b = new Uint8Array(55);
-    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(b);
-    else for (let i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256);
-    let a = '';
-    for (let i = 0; i < b.length; i++) a += abc[b[i] & 31];
-    return a + 'd.onion';
-  }
-  /* Phase 5c1b: fester, neutraler Dienstschlüssel. Fehlt er, wird die bisherige Adresse vom alten Missionsschlüssel übernommen
-     (der alte Eintrag bleibt stehen); nur ohne jede gültige Adresse entsteht eine neue. */
-  const gueltig = function (e) { return !!e && typeof e.host === 'string' && /^[a-z2-7]{55}d\.onion$/.test(e.host); };
-  function dienst(altSchluessel) {
-    const m = ladeMap();
-    if (gueltig(m[DIENST_SCHLUESSEL])) return m[DIENST_SCHLUESSEL];
-    const alt = [altSchluessel, 'M1'].find(function (k) { return typeof k === 'string' && gueltig(m[k]); });
-    const neu = alt ? { host: m[alt].host, t: m[alt].t } : { host: hostErzeugen(), t: nowIso() };
-    m[DIENST_SCHLUESSEL] = neu; speichereMap(m);
-    return neu;
-  }
-  function setzeDienst(altSchluessel) {
-    eintrag = dienst(altSchluessel);
+  function setzeDienst() {
+    eintrag = Object.freeze({host:TERMINAL_DIENST_ADRESSE});
     $('tb-host').textContent = eintrag.host;
-    document.title = eintrag.host.slice(0, 16) + '….onion';
+    document.title = eintrag.host;
   }
 
   /* Relais-Zähler und Statusanzeige */
@@ -6763,17 +6741,6 @@ const Leiste = (function () {
     balken(0.72, a);
     tKette = setTimeout(function () { balken(1, 120); tKette = setTimeout(balkenAus, 150); }, a + 40);
   }
-  function neuverbinden() {                                  /* neue Mission, neue Adresse, neuer Schaltkreis */
-    tNeu.forEach(clearTimeout); tNeu = [];
-    relais(0, 'verbindet'); balken(0, 0); void $('tb-load').offsetWidth;
-    [1, 2, 3].forEach(function (n, k) {
-      tNeu.push(setTimeout(function () {
-        relais(n); balken(n / 3, 380);
-        if (n === 3) tNeu.push(setTimeout(balkenAus, 440));
-      }, Math.round(350 + k * rnd(380, 520))));
-    });
-  }
-
   /* Ansicht -> Pfad */
   function pfadFuer() {
     if (!STATE || !STATE.ui) return '/';
@@ -6799,7 +6766,7 @@ const Leiste = (function () {
   }
   function kette() {
     const slot = Math.floor(Date.now() / SCHALTKREIS_MS), rng = mulberry32(cyrb53(eintrag.host + ':' + slot, 5));
-    const rollen = ['Einstieg', 'Mitte', 'Ausstieg'], benutzt = {}, out = [];
+    const rollen = ['Guard', 'Mitte', 'Rendezvous'], benutzt = {}, out = [];
     rollen.forEach(function (rolle) {
       let name;
       do { name = RELAIS_NAMEN[Math.floor(rng() * RELAIS_NAMEN.length)]; } while (benutzt[name]);
@@ -6814,10 +6781,10 @@ const Leiste = (function () {
     if (jetzt - latT > 2500) { lat = k.liste.map(function (r) { return Math.round(r.basis * (0.85 + Math.random() * 0.3)); }); latT = jetzt; }
     const rows = [
       ['Adresse', eintrag.host],
-      ['Profilschlüssel', 'erstellt ' + dtg(eintrag.t)],
       ['Fingerabdruck', fingerabdruck(eintrag.host)]
     ];
     k.liste.forEach(function (r, i) { rows.push([r.rolle, verbunden ? r.name + ' · ' + r.land + ' · ' + lat[i] + ' ms' : '–']); });
+    rows.push(['Dienstseite', '3 verborgene Relais']);
     const sum = lat.reduce(function (a, b) { return a + b; }, 0);
     rows.push(['Gesamtlaufzeit', verbunden ? sum + ' ms' : '–']);
     rows.push(['Schaltkreis', verbunden ? 'seit ' + p2(Math.floor(k.alter / 60000)) + ':' + p2(Math.floor(k.alter / 1000) % 60) : '–']);
@@ -6834,15 +6801,15 @@ const Leiste = (function () {
   }
 
   return {
-    init: function (altSchluessel) {
-      setzeDienst(altSchluessel); pfad = null; relais(0);
+    init: function () {
+      setzeDienst(); pfad = null; relais(0);
       $('tb-path').textContent = '/';
       $('tb-shield').addEventListener('click', function () { umschalten(); });
       $('tb-close').addEventListener('click', function () { umschalten(false); $('tb-shield').focus(); });
       document.addEventListener('click', function (ev) { if (offen && !$('torbar').contains(ev.target)) umschalten(false); });
       document.addEventListener('keydown', function (ev) { if (offen && ev.key === 'Escape') { umschalten(false); $('tb-shield').focus(); } });
     },
-    /* Aufruf bei jedem Rendern: die Adresse bleibt fest (Phase 5c1b), der Pfad folgt der Ansicht */
+    /* B1: die Dienstadresse bleibt fest, der Pfad folgt der Ansicht. */
     sync: function () {
       if (!STATE || !eintrag) return;
       const leise = !APP_BEREIT;
@@ -7138,8 +7105,10 @@ const Zugang = (function () {
   return {
     start: function (cb) {
       initCb = cb; rec = authLaden();
-      const x = K5_WIEDERANLAUF.ok ? Store.load() : null;
-      Leiste.init(x && typeof x.kontext === 'string' ? x.kontext : (x && x.altbestand && typeof x.altbestand.kontext === 'string' ? x.altbestand.kontext : null));
+      // Keep the existing pre-login load boundary; address selection no
+      // longer depends on the loaded mission/profile or a stored host.
+      if(K5_WIEDERANLAUF.ok)Store.load();
+      Leiste.init();
       hintergrund();
       $('gate-form').addEventListener('submit', abschicken);
       const aktiv = function (ev) { letzteAktion = Date.now(); if(PROFIL.v===3&&['pointerdown','keydown'].includes(ev.type)&&authOutboxOffenV3()&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV&&!AUTH_V3_AKTIV){setTimeout(()=>{if(bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV)void authNachfuehrenV3();},0);} };
