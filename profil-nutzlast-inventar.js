@@ -49,13 +49,17 @@
    if(typeof x==='string'){charge(x.length*2);continue;}
    if(x===null||typeof x==='boolean'||typeof x==='number'&&Number.isFinite(x))continue;
    if(!x||typeof x!=='object'||seen.has(x))unbekannt();
-   const proto=Object.getPrototypeOf(x);
-   if(!Array.isArray(x)&&proto!==Object.prototype&&proto!==null)unbekannt();
+   const proto=Object.getPrototypeOf(x),array=Array.isArray(x);
+   if(array?proto!==Array.prototype:proto!==Object.prototype&&proto!==null)unbekannt();
+   if(array&&x.length>100000)throw Error('Inventurgrenze überschritten: Wertstruktur zu groß für eine vollständige Prüfung');
    seen.add(x);
+   let felder=0;
    for(const k in x)if(own(x,k)){
+    if(array&&(!/^(?:0|[1-9]\d*)$/.test(k)||Number(k)>=x.length))unbekannt();
     if(++knoten>100000)throw Error('Inventurgrenze überschritten: Wertstruktur zu groß für eine vollständige Prüfung');
-    charge(k.length*2);stack.push(x[k]);
+    felder++;charge(k.length*2);stack.push(x[k]);
    }
+   if(array&&felder!==x.length)unbekannt();
   }
  }
  const validID=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);

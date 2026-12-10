@@ -208,7 +208,7 @@ const {chromium}=require('playwright');
    const cycle={};cycle.self=cycle;
    const unknownResults=[];
    try{
-    for(const v of [new ArrayBuffer(16),new Map([['x',1]]),new Set([1]),new Uint8Array(8),cycle]){
+    for(const v of [new ArrayBuffer(16),new Map([['x',1]]),new Set([1]),new Uint8Array(8),cycle,new Array(3)]){
      await fixtureWrite(v);
      const inv=await N.inventar(localStorage,indexedDB,opt),
       out=await N.exportieren(localStorage,indexedDB,selection,opt),
@@ -218,7 +218,7 @@ const {chromium}=require('playwright');
       !out.ok&&!('text' in out)&&!read.ok&&!del.ok&&!del.sperren&&(await fk()).includes(candidate)&&(await fk()).includes(alienKey));
     }
    }finally{await fixtureWrite(null,true);fixtureDB.close();}
-   const structuredGuard=unknownResults.length===5&&unknownResults.every(Boolean)&&await sameKeys();
+   const structuredGuard=unknownResults.length===6&&unknownResults.every(Boolean)&&await sameKeys();
    const lowRead=await N.wiederlesen(localStorage,indexedDB,selection,ext(proofText),{...opt,inventurBudget:64}),
     lowDelete=await N.platzFreigeben(localStorage,indexedDB,selection,ext(proofText),{...allow,inventurBudget:64});
    const budgetAll=!lowRead.ok&&!lowDelete.ok&&!lowDelete.sperren&&await sameKeys();
