@@ -538,37 +538,6 @@ function terminalStartSignal(name) {
   if ((name !== 'gate' && name !== 'auth') || !terminalBrueckenAdresse()) return;
   void terminalBrueckeSenden({op:'signal',name}).catch(()=>{});
 }
-/* B1 Anwesenheit: Jedes Fenster hält eine Anfrage an die Brücke offen. Schließt das Fenster (X, Alt+F4, Browserende),
-   bricht sie ab; die Brücke beendet die Sitzung nach einer Karenzzeit wie bei der Abmeldung. Neuladen meldet sich innerhalb
-   der Karenzzeit neu an. Die Brücke beantwortet die Anfrage regelmäßig mit renew; dann wird sie sofort erneuert.
-   Nur Anzeige- und Lebenszeitsignal: blockiert nichts und berechtigt zu nichts. */
-let terminalAnwesenheitLauf = null;
-function terminalAnwesenheit() {
-  const bruecke = terminalBrueckenAdresse();
-  const ziel = bruecke ? bruecke[1] + '.' + bruecke[2] : '';
-  if (terminalAnwesenheitLauf && terminalAnwesenheitLauf.ziel === ziel) return;
-  if (terminalAnwesenheitLauf) terminalAnwesenheitLauf.controller.abort();   /* neue Brücke im selben Fenster: die alte darf enden */
-  terminalAnwesenheitLauf = null;
-  if (!bruecke) return;
-  const lauf = { ziel, controller: new AbortController() };
-  terminalAnwesenheitLauf = lauf;
-  let fehlversuche = 0;
-  const halten = function () {
-    if (lauf.controller.signal.aborted) return;
-    fetch('http://127.0.0.1:' + bruecke[1] + '/db', {
-      method: 'POST', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
-      headers: { 'Content-Type': 'application/json', 'X-Shadow-Token': bruecke[2] },
-      body: JSON.stringify({ op: 'signal', name: 'anwesend' }), signal: lauf.controller.signal
-    }).then(function (r) { return r.ok ? r.json() : null; }).then(function (antwort) {
-      if (antwort && antwort.renew === true) { fehlversuche = 0; halten(); }   /* Fehler oder getrennte Sitzung: Ende */
-    }).catch(function () {
-      if (!lauf.controller.signal.aborted && ++fehlversuche <= 3) setTimeout(halten, 2000);   /* innerhalb der Karenzzeit */
-    });
-  };
-  halten();
-}
-window.addEventListener('hashchange', terminalAnwesenheit);
-terminalAnwesenheit();
 async function terminalSitzungTrennen() {
   const t = TERMINAL_ZUSTAND;
   if (t.sudo) terminalKetteAbbrechen(130); /* keine offene Kennwortabfrage nach Sitzungsende */

@@ -4,6 +4,44 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Verbindung …</title>
+<script>
+(function () {
+  'use strict';
+  /* B1 Anwesenheit vor sämtlichen Vorstart-/Lease-/Recovery-Prüfungen.
+     Reines Transportsignal: keine Profil-/Kennungsdaten, keine Freigabe.
+     B1 Anwesenheit: Jedes Fenster hält eine Anfrage an die Brücke offen. Schließt das Fenster (X, Alt+F4, Browserende),
+     bricht sie ab; die Brücke beendet die Sitzung nach einer Karenzzeit wie bei der Abmeldung. Neuladen meldet sich innerhalb
+     der Karenzzeit neu an. Die Brücke beantwortet die Anfrage regelmäßig mit renew; dann wird sie sofort erneuert.
+     Nur Anzeige- und Lebenszeitsignal: blockiert nichts und berechtigt zu nichts. */
+  let terminalAnwesenheitLauf = null;
+  function terminalAnwesenheit() {
+    const bruecke = /^#db=(\d{1,5})\.([\w-]{43})$/.exec(window.location.hash);
+    const ziel = bruecke ? bruecke[1] + '.' + bruecke[2] : '';
+    if (terminalAnwesenheitLauf && terminalAnwesenheitLauf.ziel === ziel) return;
+    if (terminalAnwesenheitLauf) terminalAnwesenheitLauf.controller.abort();   /* neue Brücke im selben Fenster: die alte darf enden */
+    terminalAnwesenheitLauf = null;
+    if (!bruecke) return;
+    const lauf = { ziel, controller: new AbortController() };
+    terminalAnwesenheitLauf = lauf;
+    let fehlversuche = 0;
+    const halten = function () {
+      if (lauf.controller.signal.aborted) return;
+      fetch('http://127.0.0.1:' + bruecke[1] + '/db', {
+        method: 'POST', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
+        headers: { 'Content-Type': 'application/json', 'X-Shadow-Token': bruecke[2] },
+        body: JSON.stringify({ op: 'signal', name: 'anwesend' }), signal: lauf.controller.signal
+      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (antwort) {
+        if (antwort && antwort.ok === true && antwort.renew === true) { fehlversuche = 0; halten(); }   /* Fehler oder getrennte Sitzung: Ende */
+      }).catch(function () {
+        if (!lauf.controller.signal.aborted && ++fehlversuche <= 3) setTimeout(halten, 2000);   /* bounded retries; no guarantee at the grace deadline */
+      });
+    };
+    halten();
+  }
+  window.addEventListener('hashchange', terminalAnwesenheit);
+  terminalAnwesenheit();
+})();
+</script>
 <link rel="icon" type="image/png" href="data:image/png;base64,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">
 <style>
 :root{

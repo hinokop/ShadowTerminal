@@ -108,3 +108,5 @@ Weder die Bestätigung dieser Reihenfolge noch eine erfolgreiche CI ist eine Fre
 | Prüfanleitung | [windows-einzeltest-archivnamen.md](windows-einzeltest-archivnamen.md) (Archivdateinamen und Dossiersperre unter Windows) |
 
 Historische Dokumente werden nicht gelöscht; eine Umorganisation nach `docs/historie/` erfolgt erst nach einer Prüfung der Verweise.
+
+B1.6b: Windows-Abnahme des früheren Heads 22a92a1 erfolgreich (Benutzerrückmeldung); Nacharbeit B1.6a auf dfe233a CI-grün. Zwei P2-Lebenszyklusbefunde aus Nachreview behoben, erneutes Gate offen; Merge durch Master Wayne nach Korrektur freigegeben. Windows-Nachprüfung K–M auf aktuellem Stand bleibt empfohlen. Danach UX/Einzeldossieraustausch, dann K6.

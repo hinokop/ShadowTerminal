@@ -616,19 +616,26 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
     absence_timer = None
     nmap = NmapJobs()
 
-    def finish_session():
+    def finish_session(expected_timer=None):
+        nonlocal absence_timer
+        # The expiry guard and the irreversible transition share ONE lock.
+        # A registered window wins if it acquired the lock before this
+        # decision; otherwise the ended session cannot be resurrected.
         with session_lock:
-            if not disconnected.is_set():
-                nmap.stop_all()
-                output(tor_line("Interrupt: exiting cleanly."), flush=True)
-                disconnected.set()
-                ready_or_disconnected.set()
+            if disconnected.is_set():
+                return
+            if expected_timer is not None and (expected_timer is not absence_timer or present):
+                return
+            if absence_timer is not None:
+                absence_timer.cancel()
+                absence_timer = None
+            nmap.stop_all()
+            output(tor_line("Interrupt: exiting cleanly."), flush=True)
+            disconnected.set()
+            ready_or_disconnected.set()
 
     def absence_expired(timer):
-        with session_lock:
-            if timer is not absence_timer or present or disconnected.is_set():
-                return
-        finish_session()   # takes the lock itself
+        finish_session(expected_timer=timer)
 
     def presence(connection, request):
         """Hold one presence request until the window drops it, the session ends or renewal is due."""

@@ -9,6 +9,7 @@ import json
 import socket
 import time
 import threading
+from types import SimpleNamespace
 from unittest.mock import patch
 import tempfile
 import unittest
@@ -220,6 +221,100 @@ class BootstrapTests(unittest.TestCase):
                 finally:
                     server.shutdown()
                     thread.join()
+
+    def test_presence_expiry_decision_is_atomic(self):
+        """Pause the expiry callback at its first lock release; no check/commit gap is allowed."""
+        released = threading.Event()
+        resume = threading.Event()
+        timer_created = threading.Event()
+        timers = []
+        callback_errors = []
+
+        class PauseAtRelease:
+            def __init__(self):
+                self.lock = threading.Lock()
+            def __enter__(self):
+                self.lock.acquire()
+                return self
+            def __exit__(self, *_):
+                self.lock.release()
+                if threading.current_thread().name == "b1-expiry-probe" and not released.is_set():
+                    released.set()
+                    if not resume.wait(5):
+                        callback_errors.append("expiry pause not released")
+
+        class ManualTimer:
+            def __init__(self, delay, fn):
+                self.fn = fn
+                self.cancelled = False
+            def start(self):
+                timers.append(self)
+                timer_created.set()
+            def cancel(self):
+                self.cancelled = True
+
+        # Substitute only the module's threading reference, not the global
+        # threading implementation used by HTTPServer, socket or unittest.
+        decision_lock = PauseAtRelease()
+        locks = iter([decision_lock])
+        def lock_factory():
+            return next(locks, None) or threading.Lock()
+        controlled = SimpleNamespace(Lock=lock_factory, Event=threading.Event,
+                                     Thread=threading.Thread, Timer=ManualTimer)
+        headers = {"Content-Type": "application/json", "X-Shadow-Token": "test-token", "Origin": "null"}
+        body = json.dumps({"op": "signal", "name": "anwesend"})
+        def hold(server):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            conn.request("POST", "/db", body, headers)
+            return conn
+        def drop(conn):
+            conn.sock.shutdown(socket.SHUT_RDWR)
+            conn.close()
+
+        with tempfile.TemporaryDirectory() as root:
+            lines = []
+            with patch("terminal_lokal.threading", controlled):
+                with make_server(Path(root), "test-token", output=lambda line, **kw: lines.append(line),
+                                 presence_renew=10) as server:
+                    runner = threading.Thread(target=server.serve_forever, daemon=True)
+                    runner.start()
+                    expiry = None
+                    first = second = None
+                    try:
+                        first = hold(server)
+                        drop(first)
+                        first = None
+                        self.assertTrue(timer_created.wait(3), "last presence must arm expiry")
+                        expiry = threading.Thread(target=timers[0].fn, name="b1-expiry-probe", daemon=True)
+                        expiry.start()
+                        self.assertTrue(released.wait(3), "expiry must reach its decision boundary")
+                        # On the old two-lock implementation this is false:
+                        # a new window could enter after the guard but before
+                        # finish_session. A single atomic decision is visible
+                        # before anyone else can enter the released lock.
+                        decided = server.disconnected.is_set()
+                        second = hold(server)
+                        resume.set()
+                        expiry.join(3)
+                        response = second.getresponse()
+                        self.assertEqual((response.status, json.loads(response.read())),
+                                         (200, {"error": "Lokale Sitzung getrennt"}))
+                        self.assertTrue(decided, "expiry guard and disconnect must linearize under one lock")
+                        self.assertFalse(expiry.is_alive())
+                        self.assertEqual(callback_errors, [])
+                        server.finish_session()
+                        self.assertEqual(len(lines), 1)
+                    finally:
+                        resume.set()
+                        if first:
+                            first.close()
+                        if second:
+                            second.close()
+                        if expiry:
+                            expiry.join(3)
+                        server.finish_session()
+                        server.shutdown()
+                        runner.join()
 
     def test_wget_has_no_display_endpoint(self):
         with tempfile.TemporaryDirectory() as root:
