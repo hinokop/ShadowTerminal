@@ -824,6 +824,7 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 <script src="profil-bild-export.js"></script>
 <script src="profil-bild-import.js"></script>
 <script src="profil-sicherungen.js"></script>
+<script src="profil-nutzlast-inventar.js"></script>
 <script src="karte-geometrie-entwurf.js"></script>
 <script src="karte-messung.js"></script>
 <script type="application/x-shadow-start">
@@ -5897,6 +5898,7 @@ function sicherungenWiderrufen(){
     $('dlg-body').replaceChildren();$('dlg-title').textContent='';
     $('dlg-ok').onclick=null;$('dlg-cancel').onclick=null;
   }
+  if(k.widerrufen)k.widerrufen();
 }
 async function sicherungenUiOeffnen(anchor,exklusivBestaetigt=false){
   const dlg=$('dlg');
@@ -6030,6 +6032,170 @@ async function sicherungenUiOeffnen(anchor,exklusivBestaetigt=false){
     if(k&&SICHERUNGEN_UI===k){sicherungenWiderrufen();if(!document.body.classList.contains('locked')&&!Zugang.beendet())meldung('Sicherungsverwaltung nicht bestätigt: '+(e.message||'Fehler'));}
   }
 }
+// V5d: one modal owns the common v3 writer busy flag until closed
+// AND any pending native IDB / file operation has settled. Use the same
+// lifecycle slot as S3; never release another operation's writer.
+async function nutzlastUiOeffnen(anchor){
+  const dlg=$('dlg');
+  const ruhig=()=>!BILD_TEXT_AKTIV&&!AUTH_V3_AKTIV&&!PROFIL_AUSTAUSCH_UI_AKTIV&&!V3_MIGRATION_AKTIV&&
+    !AK_EINGANG.arbeit&&!Object.keys(VIEW.draft).length&&!VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert&&
+    !authOutboxOffenV3()&&terminalMigrationRuhig();
+  if(SICHERUNGEN_UI||BILD_SCHREIB_AKTIV||!dlg||dlg.open||typeof dlg.showModal!=='function'||
+     !anchor?.isConnected||!bildSchreibFreigabe()||!ruhig()||!Array.isArray(PROFIL.gesperrt)||PROFIL.gesperrt.length)
+    return meldung('Speicherbereinigung nicht freigegeben. Dossiers entsperren, offene Eingaben abschließen und Terminal schließen.');
+  let k;
+  try{
+    const vor=Object.freeze(bildSchreibPaar()),ep=BILD_SCHREIB_EPOCHE,rev=BILD_UI_REVISION,
+      auth=localStorage.getItem(AUTH_KEY),outbox=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
+    if(!auth||!bildSchreibRohGleich(vor))throw Error('Primärpaar nicht bestätigt');
+    // Reuse the full detached v3 data-change and startup admission. Do
+    // not silently repair a profile to make it eligible for cleanup.
+    const basis=datenwechselBasisV3(vor,outbox,nowIso());
+    if(!profilStartZielV3(basis.st,basis.pr))throw Error('Profilbestand nicht vollständig bestätigt');
+    k={nutzlast:true,host:null,close:null,aktiv:false,geschlossen:false,besitzt:true,widerrufen:null};
+    SICHERUNGEN_UI=k;BILD_SCHREIB_AKTIV=true;
+    const freigeben=()=>{
+      if(!k.geschlossen||k.aktiv||!k.besitzt)return;
+      k.besitzt=false;BILD_SCHREIB_AKTIV=false;
+      if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();
+    };
+    const gate=()=>{try{
+      const p=bildSchreibPaar();
+      return SICHERUNGEN_UI===k&&!k.geschlossen&&k.besitzt&&BILD_SCHREIB_AKTIV&&bildSchreibFreigabe()&&
+        ruhig()&&anchor.isConnected&&ep===BILD_SCHREIB_EPOCHE&&rev===BILD_UI_REVISION&&
+        !PROFIL.gesperrt.length&&localStorage.getItem(AUTH_KEY)===auth&&localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outbox&&
+        p.zustand===vor.zustand&&p.profil===vor.profil&&bildSchreibRohGleich(vor)&&
+        (k.host?dlg.open&&k.host.isConnected&&$('dlg-body').contains(k.host):!dlg.open);
+    }catch(e){return false;}};
+    const opt={vor,freigabe:gate,validieren:profilStartZielV3};
+    const auswahl=h('select',{id:'nutzlast-auswahl','aria-label':'Entbehrliche Nutzlast auswählen'});
+    const anzahl=h('p',{id:'nutzlast-inventar',role:'status'},'Speicherbestand wird geprüft …'),
+      info=h('p',{id:'nutzlast-info',class:'note'}),
+      status=h('p',{id:'nutzlast-status',role:'status',class:'note'}),
+      ex=h('button',{id:'nutzlast-export',type:'button'},'Nutzlast sichern'),
+      file=h('input',{id:'nutzlast-datei',type:'file',accept:'.json,application/json','aria-label':'Externe Nutzlastsicherung auswählen'}),
+      pflicht=h('input',{id:'nutzlast-loeschpflicht',type:'checkbox'}),
+      entfernen=h('button',{id:'nutzlast-entfernen',type:'button'},'Ausgewählte Nutzlast entfernen');
+    let r=null,nachweis=null,kandidaten=[];
+    const id=e=>e.art+':'+e.key;
+    const eintrag=()=>kandidaten.find(e=>id(e)===auswahl.value);
+    const nachweisAktuell=e=>!!e&&!!nachweis&&nachweis.id===id(e)&&nachweis.datei instanceof File;
+    const nachweisVerwerfen=()=>{nachweis=null;pflicht.checked=false;};
+    k.widerrufen=()=>{
+      k.geschlossen=true;nachweisVerwerfen();file.value='';kandidaten=[];r=null;freigeben();
+    };
+    const aktualisieren=()=>{
+      const e=eintrag(),aktiv=k.aktiv||!gate();
+      info.textContent=e?(e.art==='bilder'?'Bild · '+e.bytesUtf16.toLocaleString('de-DE')+' Bytes UTF-16-Rohtext':
+        'Datei · '+e.groesse.toLocaleString('de-DE')+' Bytes'+(e.dateiname!==null?' · '+e.dateiname:'')+' · '+e.typ)+
+        ' · '+e.key:'Keine freigegebenen Bereinigungskandidaten ausgewählt.';
+      auswahl.disabled=aktiv||!kandidaten.length;
+      ex.disabled=file.disabled=aktiv||!e;
+      pflicht.disabled=aktiv||!nachweisAktuell(e);
+      entfernen.disabled=pflicht.disabled||!pflicht.checked;
+    };
+    const liste=neu=>{
+      r=neu;nachweisVerwerfen();file.value='';kandidaten=[];
+      const vorher=auswahl.value;
+      for(const art of ['bilder','dateien'])for(const e of r[art].eintraege)
+        if(e.status==='kandidat'&&!r[art].blocker.length)kandidaten.push({...e,art});
+      auswahl.replaceChildren(...kandidaten.map(e=>h('option',{value:id(e)},(e.art==='bilder'?'Bild':'Datei')+' · '+e.key)));
+      if(kandidaten.some(e=>id(e)===vorher))auswahl.value=vorher;
+      const stats=art=>{
+        const x=r[art],ref=x.eintraege.filter(e=>e.status==='referenziert').length,schutz=x.eintraege.filter(e=>e.status==='geschuetzt').length;
+        return (art==='bilder'?'Bilder':'Dateien')+': '+x.anzahl+' vorhanden, '+ref+' referenziert, '+schutz+' geschützt, '+
+          x.kandidaten+' Kandidaten ('+x.kandidatenBytes.toLocaleString('de-DE')+' logische Bytes).'+
+          (x.blocker.length?' Prüfung begrenzt: '+x.blocker.join('; ')+'.':'');
+      };
+      anzahl.textContent=stats('bilder')+' '+stats('dateien');
+    };
+    const sperren=grund=>{
+      Store.sperren(grund,'Externe Sicherung aufbewahren. Anwendung neu laden und Bestand prüfen; Entfernung nicht wiederholen.');
+      if(!document.body.classList.contains('locked')&&!Zugang.beendet()){renderHeader();meldung(grund+' '+Store.sperrzusatz);}
+    };
+    const lauf=async(aktion,gewaehlt)=>{
+      const e=eintrag();if(k.aktiv||!gate()||(aktion!=='inventar'&&!e))return;
+      const selection=e?Object.freeze({art:e.art,key:e.key}):null;
+      const erlaubt=aktion==='freigeben'&&nachweisAktuell(e)&&pflicht.checked&&gewaehlt===nachweis.datei;
+      if(aktion==='freigeben'&&!erlaubt)return;
+      nachweisVerwerfen();k.aktiv=true;status.textContent='Speicherbestand wird geprüft …';aktualisieren();
+      try{
+        if(aktion==='inventar'){
+          const result=await PROFIL_NUTZLAST_INVENTAR.inventar(localStorage,indexedDB,opt);
+          if(!gate())return;
+          if(!result.ok)throw Error(result.grund);
+          liste(result);status.textContent='Inventur bestätigt. Keine Nutzlast entfernt.';
+        }else if(aktion==='export'){
+          const result=await PROFIL_NUTZLAST_INVENTAR.exportieren(localStorage,indexedDB,selection,opt);
+          if(!gate())return;
+          if(!result.ok)throw Error(result.grund);
+          const blob=new Blob([result.text],{type:'application/json'});
+          if(blob.size!==result.umfang.bytesUtf8)throw Error('Sicherungsausgabe nicht bestätigt');
+          const url=URL.createObjectURL(blob);let link;
+          try{
+            link=h('a',{href:url,download:'shadow-nutzlast-'+selection.key+'.json'});document.body.appendChild(link);
+            if(!gate())return;
+            link.click();status.textContent='Download ausgegeben. Externe Speicherung noch nicht bestätigt.';
+          }finally{if(link)link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+        }else if(aktion==='wiederlesen'){
+          const result=await PROFIL_NUTZLAST_INVENTAR.wiederlesen(localStorage,indexedDB,selection,gewaehlt,opt);
+          if(!gate())return;
+          if(result.ok&&eintrag()===e)nachweis={id:id(e),datei:gewaehlt};
+          status.textContent=result.ok?'Externe Datei stimmt exakt mit der aktuellen Nutzlast überein.':(result.grund||'Externe Datei nicht bestätigt.');
+        }else if(aktion==='freigeben'){
+          const result=await PROFIL_NUTZLAST_INVENTAR.platzFreigeben(localStorage,indexedDB,selection,gewaehlt,{
+            ...opt,einzelfreigabe:x=>erlaubt&&gate()&&eintrag()===e&&x.art===selection.art&&x.key===selection.key
+          });
+          // Handle an uncertain committed outcome even after the modal
+          // was revoked or the session locked. Never display success.
+          if(result.sperren||result.ok&&!gate()){
+            sperren(result.grund||'Entfernung nach Freigabe nicht bestätigt');return;
+          }
+          if(!gate())return;
+          // Not ok without sperren: the core confirmed that nothing was
+          // deleted (no delete attempted or a confirmed rollback).
+          if(!result.ok){status.textContent='Keine Nutzlast entfernt: '+(result.grund||'Fehler');return;}
+          // Remove stale UI selection immediately, then refresh from
+          // actual storage. A failed refresh must not re-enable it.
+          kandidaten=[];r=null;auswahl.replaceChildren();nachweisVerwerfen();
+          status.textContent='Lokale Nutzlast entfernt; Entfernung bestätigt. Externe Sicherung aufbewahren.';
+          anzahl.textContent='Entfernung bestätigt. Inventur wird aktualisiert …';
+          const neu=await PROFIL_NUTZLAST_INVENTAR.inventar(localStorage,indexedDB,opt);
+          if(!gate())return;
+          if(neu.ok)liste(neu);else anzahl.textContent='Entfernung bestätigt; erneute Inventur nicht bestätigt. Dialog schließen und Bestand neu prüfen.';
+        }
+      }catch(e){if(gate())status.textContent='Vorgang nicht bestätigt: '+(e.message||'Fehler');}
+      finally{
+        k.aktiv=false;
+        if(gate())aktualisieren();else if(SICHERUNGEN_UI===k)sicherungenWiderrufen();
+        freigeben();
+      }
+    };
+    auswahl.addEventListener('change',()=>{nachweisVerwerfen();file.value='';status.textContent='';aktualisieren();});
+    file.addEventListener('click',ev=>{if(k.aktiv||!gate()){ev.preventDefault();return;}nachweisVerwerfen();status.textContent='';aktualisieren();});
+    file.addEventListener('change',()=>{const f=file.files?.[0];file.value='';nachweisVerwerfen();aktualisieren();if(f)void lauf('wiederlesen',f);});
+    ex.addEventListener('click',()=>void lauf('export'));
+    pflicht.addEventListener('change',aktualisieren);
+    entfernen.addEventListener('click',()=>{if(nachweisAktuell(eintrag()))void lauf('freigeben',nachweis.datei);});
+    const host=h('div',{id:'nutzlast-verwaltung'},
+      h('p',{class:'warn'},'Nur nachweislich entbehrliche lokale Bild- und Dateidatensätze werden angeboten. Aktive Bezüge, Sicherungswurzeln und unklare Bestände bleiben geschützt. Keine automatische oder vollständige Speicherbereinigung.'),
+      anzahl,h('label',{for:'nutzlast-auswahl'},'Einzelne Nutzlast'),auswahl,info,ex,
+      h('label',{for:'nutzlast-datei'},'Heruntergeladene externe Sicherungsdatei erneut auswählen'),file,status,
+      h('p',{class:'note'},'Einzelsicherung, keine vollständige Profilsicherung. Unverschlüsselte Datei dauerhaft außerhalb des Profilordners aufbewahren. Die Wiederleseprüfung allein erlaubt keine Entfernung. Logische Bytes entsprechen nicht zwingend freigegebenem Plattenplatz; keine sichere physische Überschreibung. Die Einzelsicherung wird nicht in die Anwendung zurückgespielt; der Inhalt lässt sich bei Bedarf mit tools/nutzlast-extrahieren.py entnehmen und als Bild oder Datei neu hinzufügen.'),
+      h('div',{class:'row'},pflicht,h('label',{for:'nutzlast-loeschpflicht'},'Ich habe die externe Sicherungsdatei dauerhaft separat aufbewahrt und bestätige die Entfernung genau dieser lokalen Nutzlast.')),
+      entfernen);
+    k.host=host;
+    bestaetigen('Speicher bereinigen',host,'Schließen',()=>{if(SICHERUNGEN_UI===k)sicherungenWiderrufen();});
+    k.close=()=>{if(!dlg.open&&SICHERUNGEN_UI===k)sicherungenWiderrufen();};
+    dlg.addEventListener('close',k.close);
+    if(!gate())throw Error('Speicherbereinigung widerrufen');
+    aktualisieren();await lauf('inventar');
+  }catch(e){
+    if(k&&SICHERUNGEN_UI===k)sicherungenWiderrufen();
+    if(k?.besitzt&&!k.aktiv){k.besitzt=false;BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
+    if(!document.body.classList.contains('locked')&&!Zugang.beendet())meldung('Speicherbereinigung nicht bestätigt: '+(e.message||'Fehler'));
+  }
+}
 function profilPanel() {
   let auswahlKontext;
   const n = PROFIL.eigene.length, f = Object.keys(PROFIL.galerie).reduce(function (a, k) { return a + PROFIL.galerie[k].length; }, 0);
@@ -6039,6 +6205,7 @@ function profilPanel() {
     h('div', { class: 'row top' },
       h('button', { type: 'button', id: 'btn-profil-ex', onclick: profilExportieren }, 'Profil sichern'),
       h('button',{type:'button',id:'btn-profil-sicherungen',onclick:ev=>void sicherungenUiOeffnen(ev.currentTarget)},'Sicherungen verwalten'),
+      PROFIL.v===3?h('button',{type:'button',id:'btn-profil-nutzlast',onclick:ev=>void nutzlastUiOeffnen(ev.currentTarget)},'Speicher bereinigen'):null,
       [1,2].includes(PROFIL.v)?h('button',{type:'button',id:'btn-profil-v3',onclick:profilMigrationUiV3},'Bildspeicher umstellen'):null,
       h('label', { for: 'file-profil' }, 'Profil laden'),
       h('input', { type: 'file', id: 'file-profil', accept: 'application/json,.json', onclick: function(ev) { if(PROFIL.v===3){auswahlKontext=profilAustauschKontextV3();if(!auswahlKontext){ev.preventDefault();meldung('Austausch nicht freigegeben; offene Eingaben zuerst abschließen');}} }, onchange: function (ev) { const fl = ev.target.files && ev.target.files[0], k=auswahlKontext; auswahlKontext=undefined; ev.target.value = ''; if (fl&&ev.target.isConnected) profilImportieren(fl,k); } }),
@@ -6233,6 +6400,7 @@ function bildDialogGeschlossenV3(ev){
   bildUiWiderrufen('dialog');
 }
 function bestaetigen(titel, inhalt, okLabel, onOk, opt) {
+  if(SICHERUNGEN_UI?.nutzlast&&SICHERUNGEN_UI.host!==inhalt)sicherungenWiderrufen();
   profilAustauschDialogAbbrechenV3();
   const dlg = $('dlg'), o = opt || {};
   if (typeof dlg.showModal !== 'function') {               /* Rückfall für Umgebungen ohne <dialog> */
