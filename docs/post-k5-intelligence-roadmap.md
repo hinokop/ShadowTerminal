@@ -532,6 +532,8 @@ Vor Beginn der jeweiligen Phase offen:
 
 ## 15. Übergabe und Dokumentationspflege
 
+Umsetzungsnahe Schnitte, Tests und offene Entscheidungen zu K6 und den Intelligence-Phasen: [Umsetzungsleitfaden (Claude, 10.12.2026)](k6-intelligence-umsetzungsleitfaden.md), ergänzend und ohne eigene Freigabewirkung.
+
 Dieses Dokument ergänzt, ersetzt aber nicht [AKTUELL.md](AKTUELL.md), [CLAUDE.md](../CLAUDE.md), den [Terminal-Entwicklungsplan](terminal-entwicklungsplan-2026-11.md) und den [Geospatial-V2-Entwicklungsplan](geospatial-v2-entwicklungsplan.md). Detailentscheidungen werden in den jeweiligen Konzepten und PRs nachvollziehbar festgehalten. Bei Integration dieser Roadmap Statusdokumentation auf dem dann aktuellen main verlinken; keine rückdatierte Behauptung, K5 sei abgeschlossen. Keine Änderungen an laufendem PR #144.
 
 Darstellungen sind Mermaid-Diagramme und textuelle Wireframes zur Diskussion. Sie ersetzen keine visuelle Abnahme, echte Videofeeds, interaktive Chat-Prototypen oder laufende Systeme. Screenshots können später als ergänzende Designreferenzen aufgenommen werden.
