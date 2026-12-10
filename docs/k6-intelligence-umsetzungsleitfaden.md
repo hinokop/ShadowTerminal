@@ -4,6 +4,27 @@
 **Basis der Codeangaben:** main `6526b9b` (B1 integriert). Stabilisierung (#149) und UX-Stand `90e6b52` sind nicht eingearbeitet; Zeilenangaben vor Umsetzung neu prüfen.
 **Status:** Arbeitshilfe auf Wunsch von Master Wayne, für ChatGPT und als Gesamtreferenz. Sie macht Vorschläge dazu, *wie* die bereits beschlossenen Phasen geschnitten, gebaut und abgenommen werden können. Sie ändert weder die Reihenfolge (Stabilisierung → UX → K6 → Video → T6–T9 → RSS/Dokumente → Analyse → T10) noch einen Vertrag. Sie enthält keine Anbieter-, Daten- oder Mergefreigabe. Wo dieser Leitfaden von den drei Planungsdokumenten abweicht, ist die Stelle als **Abweichung** markiert und braucht eine Entscheidung von Master Wayne.
 
+## Entscheidungen von Master Wayne (11.12.2026)
+
+1. **A1, A2, A3 angenommen** (Abschnitt 9): Herkunftsangaben nur für reale und berechnete Daten, Trennung beim Simulierten nur intern und in der Dokumentation. Kamerabeobachtungen als Sichtung bzw. Falleintrag mit Kameraverweis. `open CAM-…` öffnet den Feed.
+2. **Netzgrundsatz der Karte** (Wortlaut sinngemäß): Solange die Daten auf der Karte, also Pins usw., vollständig lokal bleiben, darf die Karte das Internet frei nutzen, wenn es der Darstellung hilft.
+
+Folgen für diesen Leitfaden (Auslegung Claude):
+
+- **Was erlaubt ist:** Darstellungsabrufe der Karte, also Basiskarte, Orthofotos, Gelände, Stil, Wetter, Einzelbilder und eingebettete Player. Sie brauchen keine zusätzliche Freigabe je Quelle. Neue Darstellungsquellen dürfen nach ihrer Qualifizierung (Quellenblatt, Recht, Vertragstest) automatisch genutzt werden.
+- **Was das Abruftor jetzt durchsetzt.** Es ist keine Einwilligungsschranke mehr, sondern die technische Stelle für die Bedingung des Grundsatzes:
+  - Anfragen werden nur aus dem Registereintrag und Darstellungsparametern gebildet (Kachelkoordinaten, Bounding Box, Zoom, Stil).
+  - Sie enthalten nie Kennungen, Namen, Notizen, Fallbezüge oder exakte Objektkoordinaten.
+  - Positionsbezogene Dienste erhalten höchstens eine vergröberte Position, wie heute schon das Wetter (0,1°, karte-modul.js L1408).
+  - Zeitlimit, Bytegrenze und Ereignisprotokoll bleiben.
+- **Was technisch unvermeidbar ist:** Ein Kachelabruf verrät dem Anbieter den betrachteten Ausschnitt. Bei hohem Zoom um einen Pin ist das dessen Umgebung auf wenige hundert Meter genau. Der Grundsatz deckt das nach meiner Lesart, weil der Pin selbst lokal bleibt; der Anbieter sieht nur, *dass* ein Ausschnitt betrachtet wird. Weiterer Schutz wäre nur durch Vorab-Download ganzer Gebiete oder einen Offlinebetrieb möglich, und beides ist nicht geplant.
+- **Wiedergabeweg nach V0:** Alle drei Wege sind netzseitig zulässig. Neue Rangfolge: direkt eingebettet, dann lokale Playerseite über die Brücke (Weg 3, braucht weiterhin einen Sicherheitsentwurf für die *lokale* Seite, nicht wegen des Netzes), dann EXTERNAL als Rückfall.
+- **Nicht von der Entscheidung erfasst, daher weiter offen:**
+  - Die bestehende explizite Onlinefreigabe beim Start (CLAUDE.md, `karteOnlineFreigegeben()`): bleibt sie als Hauptschalter für den Offlinebetrieb, oder entfällt sie?
+  - Externes Geocoding: Der eingegebene Suchtext verlässt den Rechner; er ist Nutzereingabe, kein Darstellungsparameter.
+  - RSS: Die Feeds liegen in der Ablage, nicht auf der Karte.
+  - Das Bytebudget des Kachelspeichers ist eine lokale Ressourcenfrage und bleibt beim Vorschlag nach Messung.
+
 ## 0. Kurzfassung
 
 1. **K6 beginnt mit einer Umstrukturierung, die das Verhalten nicht ändert.** Der Rasterkatalog in `karte-v2-quellen.js` wird zu einem einzigen, vollständig geprüften Quellenvertrag. Erst danach kommt Hamburg hinzu. Codex hat genau diese Streuung bemängelt („Erweiterbarkeit“). Jede weitere Landesquelle wird damit zu einem Datensatz statt zu einem Sonderpfad.
@@ -26,7 +47,7 @@
 |---|---|---|
 | Erst Vertrag, dann Fixture, dann Produktion | Jedes Paket beginnt mit dem Datensatz- bzw. Schnittstellenvertrag (Dokument und Validierungsfunktion), dann deterministische Testdaten, dann Oberfläche | PR-Beschreibung nennt den Vertragsabschnitt |
 | Ein Register je Datenklasse | Raster, Kamera, RSS: je ein eingefrorenes Register; Auswahl, Format, Speicherrecht, Attribution, Gebiet und Status werden daraus abgeleitet, nie an zweiter Stelle gepflegt | Vertragstest iteriert über *alle* Einträge |
-| Ein Abruftor | Jeder externe Abruf läuft über `quellenAbruf(quelleId, zweck, url, opt)`: prüft Onlinefreigabe, Quellenfreigabe, Ebene/Zweck, Host gegen den Registereintrag, setzt Zeitlimit, `AbortController` und Bytegrenze und protokolliert das Ereignis | Test zählt Anfragen je Host; deaktiviert ⇒ exakt 0 |
+| Ein Abruftor | Jeder externe Abruf läuft über `quellenAbruf(quelleId, zweck, url, opt)`: Host gegen den Registereintrag, URL nur aus Registereintrag und Darstellungsparametern (Entscheidung 11.12.2026: keine lokalen Objektdaten in Anfragen), ggf. Hauptschalter Onlinefreigabe (offen), Zeitlimit, `AbortController`, Bytegrenze, Ereignis | Test: Anfragen enthalten keine Kennung, keinen Namen und keine exakte Objektkoordinate (Pin mit markanten Werten anlegen, alle Anfrage-URLs prüfen); ausgeschaltete Ebene ⇒ 0 Anfragen |
 | Ein Ressourcenregister | `AKTIV.anmelden(art, id, stopp)` / `AKTIV.beenden(…)`; Player, Intervalle, laufende Abrufe; Zugangssperre, Abmeldung (`Zugang.beenden`), Modulwechsel und `pagehide` beenden alles Zugehörige | Nach Schließen: Register leer, kein iframe/`<video>` im DOM, keine weiteren Anfragen |
 | Ereignisse echt und begrenzt | Ringpuffer (z. B. 500 Einträge, UTC, Quelle, Art, Ergebnis, Bytes, Fehlergrund ohne URL-Parameter) | Später Grundlage für `feeds status`, `systemctl`/`journalctl` (T8) |
 | Sperre vor Anzeige | Jedes neue Objekt mit `dossier`-Bezug erbt die manuelle Dossiersperre über eine eigene `…Gesperrt()`-Funktion analog `pinGesperrt` (index.html L2098); `zielZugang` (L2104) wird erweitert, nicht dupliziert | Sperre ⇒ fehlt in Karte, Suche, Terminal-Listen, Export; direkter Zugriff „Permission denied“ |
@@ -203,7 +224,7 @@ Mehrere Länder einer Welle dürfen in einem PR stehen, wenn jedes sein eigenes 
   - Nur unter Windows mit Brücke. Ob der Anbieter einen Loopback-Referer akzeptiert und ob seine Bedingungen das zulassen, ist offen.
 - **Ausgeschlossen:** die gesamte Anwendung unter `http://127.0.0.1` auszuliefern. Damit ändert sich der Ursprung. Profil, IndexedDB und localStorage lägen dann in einem leeren neuen Ursprung, was für den Nutzer wie Datenverlust aussähe. Das verstößt gegen den Datenvertrag.
 
-Meine Empfehlung: Weg 1 und 2 im ersten Schnitt, Weg 3 erst, wenn eine konkret gewünschte Quelle nur so funktioniert.
+Meine ursprüngliche Empfehlung war: Weg 1 und 2 im ersten Schnitt, Weg 3 nur bei Bedarf. Nach der Entscheidung vom 11.12.2026 gilt diese Rangfolge: direkt einbetten, dann Weg 3, dann EXTERNAL. Weg 3 braucht weiter einen eigenen Sicherheitsentwurf für die Brückenseite.
 
 ### 4.2 V1 Kameraobjekt (Datenvertrag)
 
@@ -356,7 +377,7 @@ Fixture-CI (V3-Tests, Sperr- und Exportregression, Altprofil ohne `quellen`). Wi
 
 Die Pakete 6 bis 8 können nach 3 parallel vorbereitet werden, wenn sie verschiedene Dateien berühren; sonst nacheinander. Jedes Paket trägt im PR den Teststand (bestätigt/fehlgeschlagen/nicht ausgeführt) und das Ungeprüfte.
 
-## 9. Offene Entscheidungen für Master Wayne
+## 9. Entscheidungen (Stand 11.12.2026: Punkte 1–3 angenommen, Punkt 4 durch den Netzgrundsatz entschieden, siehe Kopf)
 
 1. **A1:** Herkunftsangaben nur für reale und berechnete Daten; die Trennung bei Simuliertem nur intern und in der Dokumentation.
 2. **A2:** Kamerabeobachtung als Sichtung bzw. Falleintrag statt eigenem Objekttyp.
