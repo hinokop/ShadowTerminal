@@ -1,5 +1,5 @@
-/* V5a/b: isolated read-only payload inventory and external backup.
-   No UI, delete, repair, schema creation or entitlement to delete. */
+/* V5a/b/c: isolated inventory, external backup and explicitly authorized
+   single-payload retirement. No UI, automatic cleanup or schema creation. */
 (function(root,factory){
  'use strict';
  if(typeof module==='object'&&module.exports)module.exports=factory(require('./karte-geometrie-profil'),require('./profil-bild-codec'),require('./profil-bild-migration'),require('./profil-zustand-validierung'));
@@ -191,7 +191,7 @@
     dateien:{vorhanden:datei.vorhanden,blocker:[...ds],eintraege:dateiZeilen,...sum(dateiZeilen,'groesse')}};
   }catch(e){return fail(e.message||'Nutzlastinventar nicht bestätigt');}
  }
- // No write API. Abort an attempted upgrade even if the DB disappeared
+ // Abort an attempted upgrade even if the DB disappeared
  // between databases() and open(). Validate schema before cursor reads.
  function openExisting(idb,name,schema){
   return new Promise((ok,no)=>{
@@ -286,7 +286,125 @@
   return {ok:true,status:'sicherung-vorbereitet',text,umfang:{art:a.art,key:a.key,
    nutzlastBytes:a.art==='bilder'?row.bytesUtf16:row.groesse,bytesUtf8,sha256:row.sha256,vollsicherung:false},loeschfreigabe:false};
  }
- async function lesenUndPlanen(s,idb,opt={},auswahl=null){
+ // A mutation is internal to the operation, never a reusable proof token.
+ // The caller must own the exclusive cooperative lease throughout.
+ const laufend=new WeakSet();
+ const uncertain=()=>({ok:false,status:'ausgang-unbestaetigt',sperren:true,grund:'Entfernung nicht bestätigt; Bestand nach Neustart prüfen, nicht wiederholen'});
+ function bytesEqual(a,b){return a.length===b.length&&a.every((x,i)=>x===b[i]);}
+ function storeOK(t,name,schema){
+  const store=t.objectStore(name);
+  if(store.keyPath!==schema.stores[name]||store.autoIncrement||store.indexNames.length)throw Error('Nutzlaststore unbekannt');
+  return store;
+ }
+ // Hold the write transaction active using bounded key-only requests
+ // while Blob.arrayBuffer() resolves. The actual delete is queued only
+ // in an IDB callback, never after an unrelated await.
+ function entfernenTx(db,idb,schema,name,a,snapshot,expected,check,stand){
+  return new Promise((ok,no)=>{
+   let t,problem;
+   try{check();t=db.transaction(Object.keys(schema.stores),'readwrite',{durability:'strict'});}
+   catch(e){no(e);return;}
+   const stop=e=>{problem=e;try{t.abort();}catch(x){/* oncomplete or onabort establishes outcome */}};
+   const step=fn=>{try{check();fn();}catch(e){stop(e);}};
+   t.onabort=()=>{stand.versucht=false;stand.abgebrochen=true;no(problem||t.error||Error('Entfernung abgebrochen'));};
+   t.oncomplete=()=>{stand.commit=stand.versucht;try{check();if(!stand.commit)throw Error('Keine Entfernung ausgeführt');ok();}catch(e){no(e);}};
+   try{
+    const stores=Object.fromEntries(Object.keys(schema.stores).map(n=>[n,storeOK(t,n,schema)])),target=stores[a.art];
+    const equalKey=(x,y)=>idb.cmp(x,y)===0;
+    const del=()=>{
+     check();stand.versucht=true;
+     const q=target.delete(a.key);
+     q.onsuccess=()=>step(()=>{
+      const r=target.getKey(a.key);
+      r.onsuccess=()=>step(()=>{if(r.result!==undefined)throw Error('Entfernung innerhalb der Transaktion nicht bestätigt');});
+     });
+    };
+    // Verify the exact store key inventory in the write transaction.
+    // In the image DB also compare every record, including manifests,
+    // completions and the entire retained image payload set.
+    const names=Object.keys(stores);
+    let at=0;
+    function nextStore(){
+     if(at===names.length){
+      if(a.art==='bilder'){del();return;}
+      const q=target.get(a.key);
+      q.onsuccess=()=>step(()=>{
+       const blob=q.result;
+       if(!blobOk(blob)||!same(fileMeta(blob),expected.meta))throw Error('Dateimetadaten verändert');
+       let done=false,bytes=null,err=null,calls=0;
+       const deadline=Date.now()+15000;
+       Promise.resolve().then(()=>blob.arrayBuffer()).then(b=>{bytes=new Uint8Array(b);done=true;},e=>{err=e;done=true;});
+       function wait(){
+        if(err)throw err;
+        if(done){
+         if(!bytesEqual(bytes,expected.bytes))throw Error('Dateibytes verändert');
+         del();return;
+        }
+        if(++calls>8192||Date.now()>deadline)throw Error('Transaktionale Dateiprüfung nicht abgeschlossen');
+        const q=target.getKey(a.key);
+        q.onsuccess=()=>step(()=>{if(q.result!==a.key)throw Error('Dateischlüssel verändert');wait();});
+       }
+       wait();
+      });
+      return;
+     }
+     const n=names[at++],rows=snapshot[n],store=stores[n];
+     if(!Array.isArray(rows))throw Error('Inventurbestand fehlt');
+     const q=store.openCursor();let i=0;
+     q.onsuccess=()=>step(()=>{
+      const c=q.result;
+      if(!c){if(i!==rows.length)throw Error('Nutzlastbestand verändert');nextStore();return;}
+      const row=rows[i++];
+      if(!row||!equalKey(c.primaryKey,row.key))throw Error('Nutzlastschlüsselbestand verändert');
+      if(a.art==='bilder'&&!same(c.value,row.wert))throw Error('Bild- oder Migrationsbestand verändert');
+      c.continue();
+     });
+    }
+    nextStore();
+   }catch(e){stop(e);}
+  });
+ }
+ function abwesenheit(db,schema,art,key,check){
+  return new Promise((ok,no)=>{
+   let t,absent=false;
+   try{
+    check();t=db.transaction([art],'readonly');
+    t.onabort=()=>no(t.error||Error('Entfernungslesung abgebrochen'));
+    t.oncomplete=()=>{try{check();if(!absent)throw Error('Nutzlast weiterhin vorhanden');ok();}catch(e){no(e);}};
+    const q=storeOK(t,art,schema).getKey(key);
+    q.onsuccess=()=>{absent=q.result===undefined;};
+   }catch(e){try{t?.abort();}catch(x){}no(e);}
+  });
+ }
+ async function entfernen(s,idb,a,out,snapshots,stable,auftrag,stand){
+  if(!out.ok||out.text!==auftrag.text||out.umfang.bytesUtf8!==auftrag.bytesUtf8)return fail('Externe Sicherungsdatei oder Kandidat nicht bestätigt');
+  stable();
+  const name=a.art==='bilder'?'fieldterminal.bilder':'fieldterminal.recherche',schema=schemas[name],snapshot=snapshots[name];
+  if(!snapshot.vorhanden)return fail('Nutzlastspeicher fehlt');
+  const row=snapshot[a.art].find(x=>x.key===a.key);
+  if(!row)return fail('Nutzlast fehlt');
+  let expected=null,db;
+  try{
+   if(a.art==='dateien'){
+    const b=row.wert;
+    if(!blobOk(b))return fail('Nutzlastdatei nicht bestätigt');
+    expected={meta:fileMeta(b),bytes:new Uint8Array(await b.arrayBuffer())};
+    stable();
+    // Bind exact bytes to the already freshly generated external proof,
+    // not merely to its digest or the selected key.
+    const e=JSON.parse(out.text).daten;
+    if(expected.bytes.length!==expected.meta.groesse||base64(expected.bytes)!==e.base64)return fail('Sicherungsbytes verändert');
+   }
+   stable();db=await openExisting(idb,name,schema);
+   let versionChange=false;db.onversionchange=()=>{versionChange=true;db.close();};
+   const check=()=>{stable();if(versionChange)throw Error('Nutzlastspeicher verändert');};
+   check();
+   await entfernenTx(db,idb,schema,name,a,snapshot,expected,check,stand);check();
+   await abwesenheit(db,schema,a.art,a.key,check);check();
+   return {ok:true,status:'lokale-nutzlast-entfernt',umfang:out.umfang,loeschfreigabe:false};
+  }finally{if(db)db.close();}
+ }
+ async function lesenUndPlanen(s,idb,opt={},auswahl=null,auftrag=null,stand=null){
   const vor=Object.freeze({zustand:opt.vor?.zustand,profil:opt.vor?.profil});
   const check=()=>{
    if(typeof vor.zustand!=='string'||typeof vor.profil!=='string'||typeof opt.freigabe!=='function'||opt.freigabe()!==true||
@@ -314,8 +432,15 @@
    const out=auswahl?await paket(auswahl,result,snapshots,stable):result;
    stable();const after=await dbSnapshot(idb);stable();
    if(!same(dbs,after))return fail('Datenbankinventar verändert');
+   if(auftrag){
+    const removed=await entfernen(s,idb,auswahl,out,snapshots,stable,auftrag,stand);
+    if(!removed.ok)return removed;
+    stable();const finalDBs=await dbSnapshot(idb);stable();
+    if(!same(dbs,finalDBs))return uncertain();
+    return removed;
+   }
    return out;
-  }catch(e){return fail(e.message||'Nutzlastinventar nicht bestätigt');}
+  }catch(e){return stand&&(stand.versucht||stand.commit)?uncertain():fail(e.message||'Nutzlastinventar nicht bestätigt');}
   finally{if(db)db.close();}
  }
  async function inventar(s,idb,opt={}){return lesenUndPlanen(s,idb,opt);}
@@ -347,5 +472,31 @@
    return {ok:true,status:'extern-wiederlesen-bestaetigt',umfang:aktuell.umfang,loeschfreigabe:false};
   }catch(e){return fail('Externe Nutzlastsicherung nicht bestätigt');}
  }
- return Object.freeze({planen,inventar,exportieren,wiederlesen});
+ // One explicitly selected payload and a freshly read external File.
+ // No authorization from prior export/readback. No retry or compensation.
+ async function platzFreigeben(s,idb,auswahl,datei,opt={}){
+  const a=auswahlKopie(auswahl);
+  if(!a||!s||typeof s!=='object'||laufend.has(s))return fail('Einzelfreigabe fehlt oder Vorgang bereits aktiv');
+  laufend.add(s);
+  const stand={versucht:false,commit:false,abgebrochen:false};
+  try{
+   const vor=Object.freeze({zustand:opt.vor?.zustand,profil:opt.vor?.profil}),gate=opt.freigabe,validator=opt.validieren,confirm=opt.einzelfreigabe;
+   const check=()=>{
+    if(typeof vor.zustand!=='string'||typeof vor.profil!=='string'||typeof gate!=='function'||gate()!==true||
+       typeof confirm!=='function'||confirm(a)!==true||s.getItem(BASIS)!==vor.zustand||s.getItem(PROFIL)!==vor.profil||
+       MARKER.some(k=>s.getItem(k)!==null))throw Error('Einzelfreigabe fehlt oder widerrufen');
+   };
+   check();
+   if(typeof File==='undefined'||!(datei instanceof File)||datei.size<=0||datei.size>MAX_TEXT)return fail('Externe Sicherungsdatei fehlt oder überschreitet Formatgrenze');
+   const bytes=new Uint8Array(await datei.arrayBuffer());check();
+   if(bytes.length!==datei.size)return fail('Externe Datei nicht vollständig gelesen');
+   const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+   const r=await lesenUndPlanen(s,idb,{vor,freigabe:()=>{check();return true;},validieren:validator},a,
+    Object.freeze({text,bytesUtf8:bytes.length}),stand);
+   if(r.ok)check();
+   return r;
+  }catch(e){return stand.versucht||stand.commit?uncertain():fail('Nutzlastfreigabe verweigert; keine bestätigte Entfernung');}
+  finally{laufend.delete(s);}
+ }
+ return Object.freeze({planen,inventar,exportieren,wiederlesen,platzFreigeben});
 });

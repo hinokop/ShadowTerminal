@@ -50,7 +50,7 @@ const {chromium}=require('playwright');
    for(const k of methods)IDBObjectStore.prototype[k]=function(...a){writes++;return original[k].apply(this,a)};
    IDBDatabase.prototype.transaction=function(...a){if(a[1]==='readwrite')readwrites++;return tx.apply(this,a)};
    IDBFactory.prototype.open=function(...a){opens++;return open.apply(this,a)};
-   let verified,unknown,revoked,markers,changed,guard,unchanged,backup,backupDenied,backupRevoked,backupRebound,proofText;
+   let verified,unknown,revoked,markers,changed,guard,unchanged,backup,backupDenied,backupRevoked,backupRebound,proofText,imageProof,blobProof,identityProof;
    try{
     const x=await N.inventar(localStorage,indexedDB,opt);
     if(!x.ok)throw Error(x.grund);
@@ -68,7 +68,7 @@ const {chromium}=require('playwright');
     const envelope=r=>JSON.parse(r.text),e1=envelope(bBild),e2=envelope(bDatei),e3=envelope(bBlob);
     const exactDigest=e=>{const {pruefsumme,...body}=e;return pruefsumme.verfahren==='SHA-256 UTF-16LE'&&pruefsumme.sha256===KARTE_GEOMETRIE_PROFIL.rohHash(JSON.stringify(body));};
     const decoded=e=>Uint8Array.from(atob(e.daten.base64),c=>c.charCodeAt(0));
-    const fileProof=external(bDatei.text);proofText=bDatei.text;
+    const fileProof=external(bDatei.text);proofText=bDatei.text;imageProof=bBild.text;blobProof=bBlob.text;
     const proofs=await Promise.all([[aBild,bBild],[aDatei,bDatei],[aBlob,bBlob]].map(([sel,r])=>N.wiederlesen(localStorage,indexedDB,sel,external(r.text),opt)));
     backup=[e1,e2,e3].every(e=>e.format==='shadow-terminal-nutzlastsicherung'&&e.v===1&&exactDigest(e))&&
       JSON.stringify(e1.daten.ref)===JSON.stringify(orphan.ref)&&e1.daten.roh===orphan.roh&&
@@ -139,16 +139,112 @@ const {chromium}=require('playwright');
    }finally{await putFixture(payload);fileDB.close();}
    restoredProof=await N.wiederlesen(localStorage,indexedDB,{art:'dateien',key:candidate},new File([proofText],'old.json'),opt);
    const backupStale=!changedProof.ok&&!changedMeta.ok&&restoredProof.ok;
+   // V5c: actual strictly scoped deletion transactions on synthetic data.
+   const selection={art:'dateien',key:candidate},imageSel={art:'bilder',key:orphan.ref.id},blobSel={art:'dateien',key:blobKey},identitySel={art:'dateien',key:retiredIdentity};
+   const ext=text=>new File([text],'sicherung.json',{type:'application/json'});
+   const idProof=await N.exportieren(localStorage,indexedDB,identitySel,opt);
+   if(!idProof.ok)throw Error('V5c identity fixture '+idProof.grund);identityProof=idProof.text;
+   const allow={...opt,einzelfreigabe:()=>true};
+   const allKeys=async(name,store)=>{
+    const db=await new Promise((ok,no)=>{const a=indexedDB.open(name,name==='fieldterminal.bilder'?2:1);a.onsuccess=()=>ok(a.result);a.onerror=()=>no(a.error);});
+    try{return await new Promise((ok,no)=>{const t=db.transaction(store,'readonly'),q=t.objectStore(store).getAllKeys();t.oncomplete=()=>ok(q.result);t.onabort=()=>no(t.error);});}finally{db.close();}
+   };
+   const fk=()=>allKeys('fieldterminal.recherche','dateien'),bk=()=>allKeys('fieldterminal.bilder','bilder'),mk=()=>allKeys('fieldterminal.bilder','migrationen'),ak=()=>allKeys('fieldterminal.bilder','abschluesse');
+   const initialFiles=await fk(),initialImages=await bk(),initialM=await mk(),initialA=await ak(),initialRaw=snap();
+   const sameKeys=async()=>JSON.stringify(await fk())===JSON.stringify(initialFiles)&&JSON.stringify(await bk())===JSON.stringify(initialImages)&&snap()===initialRaw;
+   let denies=[];
+   for(const [sel,file,o] of [[selection,ext(proofText),opt],[selection,ext(proofText+' '),allow],
+     [imageSel,ext(proofText),allow],[{art:'dateien',key:active},ext(proofText),allow],
+     [{art:'bilder',key:live.ref.id},ext(imageProof),allow],[selection,ext(proofText),{...allow,einzelfreigabe:()=>false}]])
+    denies.push(await N.platzFreigeben(localStorage,indexedDB,sel,file,o));
+   const oldInbox=localStorage.getItem(ek);localStorage.setItem(ek,JSON.stringify([...JSON.parse(oldInbox),ref(candidate)]));
+   const bound=await N.platzFreigeben(localStorage,indexedDB,selection,ext(proofText),allow);localStorage.setItem(ek,oldInbox);
+   const deleteDenied=denies.every(z=>!z.ok&&!z.sperren)&&!bound.ok&&await sameKeys();
+   // Hold the initial external read open, so a second invocation cannot
+   // race the first; revoke the first before its read completes.
+   let release;
+   class HeldFile extends File{async arrayBuffer(){await new Promise(ok=>{release=ok;});return super.arrayBuffer();}}
+   const pending=N.platzFreigeben(localStorage,indexedDB,selection,new HeldFile([proofText],'held.json'),allow);
+   const parallel=await N.platzFreigeben(localStorage,indexedDB,imageSel,ext(imageProof),allow);
+   gate=false;release();const cancelled=await pending;gate=true;
+   const deleteConcurrent=!parallel.ok&&!cancelled.ok&&await sameKeys();
+   // Inject a late same-key replacement before the actual write tx starts.
+   // The fresh snapshot had the correct bytes; the tx must compare exact
+   // current bytes, not just its key or length.
+   const realTx=IDBDatabase.prototype.transaction,realDelete=IDBObjectStore.prototype.delete;
+   let inject=true;
+   const newBytes=new File(['X'.repeat(payload.size)],payload.name,{type:payload.type,lastModified:payload.lastModified});
+   IDBDatabase.prototype.transaction=function(names,mode,...rest){
+    if(inject&&this.name==='fieldterminal.recherche'&&mode==='readwrite'){
+     inject=false;const t=realTx.call(this,'dateien','readwrite');t.objectStore('dateien').put(newBytes,candidate);
+    }
+    return realTx.call(this,names,mode,...rest);
+   };
+   let late;
+   try{late=await N.platzFreigeben(localStorage,indexedDB,selection,ext(proofText),allow);}
+   finally{IDBDatabase.prototype.transaction=realTx;}
+   const restoreDB=await new Promise((ok,no)=>{const a=indexedDB.open('fieldterminal.recherche',1);a.onsuccess=()=>ok(a.result);a.onerror=()=>no(a.error);});
+   await new Promise((ok,no)=>{const t=restoreDB.transaction('dateien','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('dateien').put(payload,candidate);});restoreDB.close();
+   const lateBytes=!inject&&!late.ok&&!late.sperren&&await sameKeys();
+   // A second manifest/abschluss appearing after planning invalidates the
+   // image write transaction, even if the target bytes still match.
+   let lateRoot=true;
+   IDBDatabase.prototype.transaction=function(names,mode,...rest){
+    if(lateRoot&&this.name==='fieldterminal.bilder'&&mode==='readwrite'){
+     lateRoot=false;const t=realTx.call(this,'abschluesse','readwrite');t.objectStore('abschluesse').put({v:1,id:'b'.repeat(32),journal:'fixture',status:'neu'});
+    }
+    return realTx.call(this,names,mode,...rest);
+   };
+   let lateImage;
+   try{lateImage=await N.platzFreigeben(localStorage,indexedDB,imageSel,ext(imageProof),allow);}
+   finally{IDBDatabase.prototype.transaction=realTx;}
+   const rootDB=await I.oeffnen(indexedDB);
+   await new Promise((ok,no)=>{const t=rootDB.transaction('abschluesse','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('abschluesse').delete('b'.repeat(32));});rootDB.close();
+   const lateManifest=!lateRoot&&!lateImage.ok&&!lateImage.sperren&&await sameKeys();
+   // Explicit abort after delete request succeeds: rollback is confirmed.
+   let abortHit=false;
+   IDBObjectStore.prototype.delete=function(k){
+    const q=realDelete.call(this,k);
+    if(this.name==='dateien'&&k===candidate)q.addEventListener('success',()=>{abortHit=true;gate=false;});
+    return q;
+   };
+   let aborted;
+   try{aborted=await N.platzFreigeben(localStorage,indexedDB,selection,ext(proofText),allow);}
+   finally{IDBObjectStore.prototype.delete=realDelete;gate=true;}
+   const deleteRollback=abortHit&&!aborted.ok&&!aborted.sperren&&await sameKeys();
+   // Post-commit revocation cannot be reported as a successful removal or
+   // rolled back blindly. The external proof remains usable independently.
+   let committedHit=false;
+   IDBDatabase.prototype.transaction=function(names,mode,...rest){
+    const t=realTx.call(this,names,mode,...rest);
+    if(this.name==='fieldterminal.recherche'&&mode==='readwrite')t.addEventListener('complete',()=>{committedHit=true;gate=false;});
+    return t;
+   };
+   let unconfirmed;
+   try{unconfirmed=await N.platzFreigeben(localStorage,indexedDB,identitySel,ext(identityProof),allow);}
+   finally{IDBDatabase.prototype.transaction=realTx;gate=true;}
+   const deleteUncertain=committedHit&&!unconfirmed.ok&&unconfirmed.sperren===true&&unconfirmed.status==='ausgang-unbestaetigt'&&!(await fk()).includes(retiredIdentity);
+   // Successful operations: exactly one selected image, File and Blob,
+   // no changes to primary, inbox, other keys, manifest or completion.
+   const okImage=await N.platzFreigeben(localStorage,indexedDB,imageSel,ext(imageProof),allow),
+    okFile=await N.platzFreigeben(localStorage,indexedDB,selection,ext(proofText),allow),
+    okBlob=await N.platzFreigeben(localStorage,indexedDB,blobSel,ext(blobProof),allow);
+   const after=await N.inventar(localStorage,indexedDB,opt),again=await N.platzFreigeben(localStorage,indexedDB,selection,ext(proofText),allow);
+   const removedExactly=[okImage,okFile,okBlob].every(z=>z.ok&&z.status==='lokale-nutzlast-entfernt'&&!z.loeschfreigabe)&&
+    JSON.stringify(await fk())===JSON.stringify(initialFiles.filter(k=>![candidate,blobKey,retiredIdentity].includes(k)))&&
+    JSON.stringify(await bk())===JSON.stringify(initialImages.filter(k=>k!==orphan.ref.id))&&
+    JSON.stringify(await mk())===JSON.stringify(initialM)&&JSON.stringify(await ak())===JSON.stringify(initialA)&&
+    snap()===initialRaw&&after.ok&&after.bilder.kandidaten===0&&after.dateien.kandidaten===0&&!again.ok;
    // Deliberate fixture corruption, after the read-only instrumentation.
    const broken=await I.oeffnen(indexedDB);
    await new Promise((ok,no)=>{const t=broken.transaction('abschluesse','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('abschluesse').delete(m.manifest.id);});broken.close();
    const uncertain=await N.inventar(localStorage,indexedDB,opt);
    const noCompletion=uncertain.ok&&uncertain.bilder.kandidaten===0&&uncertain.dateien.kandidaten===0;
    gate=false;const denied=await N.inventar(localStorage,indexedDB,opt);
-   return {verified,unknown,revoked,markers,changed,guard,unchanged,noCompletion,denied:!denied.ok,empty:empty.ok,backup,backupDenied,backupRevoked,backupRebound,backupStale};
+   return {verified,unknown,revoked,markers,changed,guard,unchanged,noCompletion,denied:!denied.ok,empty:empty.ok,backup,backupDenied,backupRevoked,backupRebound,backupStale,deleteDenied,deleteConcurrent,lateBytes,lateManifest,deleteRollback,deleteUncertain,removedExactly};
   });
-  assert.deepEqual(result,{verified:true,unknown:true,revoked:true,markers:true,changed:true,guard:true,unchanged:true,noCompletion:true,denied:true,empty:true,backup:true,backupDenied:true,backupRevoked:true,backupRebound:true,backupStale:true});
+  assert.deepEqual(result,{verified:true,unknown:true,revoked:true,markers:true,changed:true,guard:true,unchanged:true,noCompletion:true,denied:true,empty:true,backup:true,backupDenied:true,backupRevoked:true,backupRebound:true,backupStale:true,deleteDenied:true,deleteConcurrent:true,lateBytes:true,lateManifest:true,deleteRollback:true,deleteUncertain:true,removedExactly:true});
   assert.deepEqual(errors,[]);
-  console.log('V5a/b: read-only inventory and single-payload backup, exact external readback, stale proof, no writes');
+  console.log('V5a/b/c: inventory, backup, exact readback, transactional single-payload retirement and rollback');
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
