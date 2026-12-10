@@ -1,6 +1,6 @@
 # Shadow Terminal – aktueller Stand
 
-**Stand:** 10.12.2026 · K5, V4/S0–S4, V5, B1 und Review-Stabilisierung #149 integriert auf `d8d80a22cee570c41b68ca072f0c9c2450123267`. [PR-Gate 48660466591](https://github.com/hinokop/ShadowTerminal/actions/runs/48660466591) vollständig grün: 202/202 Regressionen (83 Geospatial, 119 Rest), 8 Python-Tests; [Post-Merge-Gate 48665276034](https://github.com/hinokop/ShadowTerminal/actions/runs/48665276034) bei Erstellung dieses Stands noch in Arbeit. Windows-Nachprüfung zusammen mit UX-Abnahme empfohlen.
+**Stand:** 10.12.2026 · K5, V4/S0–S4, V5, B1 und Review-Stabilisierung #149 integriert auf `d8d80a22cee570c41b68ca072f0c9c2450123267`. [PR-Gate 48660466591](https://github.com/hinokop/ShadowTerminal/actions/runs/48660466591) vollständig grün: 202/202 Regressionen (83 Geospatial, 119 Rest), 8 Python-Tests; [Post-Merge-Gate 48665276034](https://github.com/hinokop/ShadowTerminal/actions/runs/48665276034) vollständig grün (vier Pflichtjobs). Windows-Nachprüfung zusammen mit UX-Abnahme empfohlen.
 
 Diese Datei ist die zentrale Statusdatei. Sie trennt streng zwischen dem, was **in `main`** gilt, und dem, was nur in **offenen Pull Requests** vorliegt. Pflege: bei jedem Merge in `main` aktualisieren, Stand und `main`-Commit nachführen. Entwicklungsregeln stehen in [CLAUDE.md](../CLAUDE.md), nicht hier.
 
@@ -63,7 +63,7 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 3. Reihenfolge der nächsten Schritte
 
-**Aktuelle Priorität (10.12.2026):** Review-Stabilisierung #149 gemergt; UX1a/b auf Arbeitszweig `feature/ux-dossier-transfer` verlustfrei auf den neuen Integrationsstand nachgeführt, [UX-Vertrag](ux-dossieraustausch-konzept.md). UX1c nach bestätigtem Post-Merge-Gate. Danach UX abschließen, K6 Hamburg/BE/NW, K6-DE und Intelligence gemäß #145; Wetterkorrektur vor K6. Keine Branchbereinigung.
+**Aktuelle Priorität (10.12.2026):** Review-Stabilisierung #149 gemergt; UX1a/b auf Arbeitszweig `feature/ux-dossier-transfer` verlustfrei auf den neuen Integrationsstand nachgeführt, [UX-Vertrag](ux-dossieraustausch-konzept.md). UX1c-1 Bytevertrag vorbereitet; ZIP-Container folgt. Danach UX abschließen, K6 Hamburg/BE/NW, K6-DE und Intelligence gemäß #145; Wetterkorrektur vor K6. Keine Branchbereinigung.
 
 Phase 5 gilt mit dem Merge von #124 als abgeschlossen (Reihenfolge: zuerst #123, `67e1279`, dann #124); die verbleibenden optionalen Bereinigungen stehen als Backlog in [phase5-abschluss.md](phase5-abschluss.md), Phase 6 ist damit eröffnet (Punkt 5). Erledigt, jeweils in `main`: #111 (Phase 5c1b), die Dokumentationsstände #112 und #113, die dauerhafte CI #114, die Entfernung der phasengebundenen Workflows #115, die Tageszeit-Korrektur des Tests `terminal-link-kette` #117 Phase 5c2a #116 (verbliebene Missionsdaten im Dossier ausgeblendet, Entscheidung C) und Phase 5c2b (a) #118 (stillgelegter Tick-Block, Helfer und `widerspruchOffen()` entfernt).
 
@@ -111,6 +111,8 @@ Historische Dokumente werden nicht gelöscht; eine Umorganisation nach `docs/his
 
 B1 abgeschlossen; Post-Merge-Gate grün. Nachprüfung K–M auf aktuellem Stand empfohlen. Review-Stabilisierung vor UX.
 
-S-Review1/2 integriert, [Gesamtreview](https://github.com/hinokop/ShadowTerminal/pull/149#pullrequestreview-6289642420) und PR-Gate grün; Post-Merge-Gate separat prüfen.
+S-Review1/2 integriert, [Gesamtreview](https://github.com/hinokop/ShadowTerminal/pull/149#pullrequestreview-6289642420) und PR-Gate grün; Post-Merge-Gate grün bestätigt.
 
 UX1a/b: isolierte Karten-/JSON-/Dateiinventarverträge und zugehörige Tests unverändert aus 5a513f4 übernommen. 211 frühere isolierte Prüfassertionen; noch kein UX-Gesamtgate, keine Live-Integration. [Konzept](ux-dossieraustausch-konzept.md).
+
+UX1c-1: abgetrennter Byte-/SHA-256-/JPEG-Prüfvertrag, 13 isolierte Markerprüfungen grün, Browserprobe vorbereitet und nicht ausgeführt. ZIP noch offen; kein produktiver Import und kein neues Gesamtgate. Entscheidungen vom 11.12.2026 im UX-Konzept und Entwicklungsplan referenziert.
