@@ -110,3 +110,5 @@ Weder die Bestätigung dieser Reihenfolge noch eine erfolgreiche CI ist eine Fre
 Historische Dokumente werden nicht gelöscht; eine Umorganisation nach `docs/historie/` erfolgt erst nach einer Prüfung der Verweise.
 
 B1 abgeschlossen; Post-Merge-Gate grün. Nachprüfung K–M auf aktuellem Stand empfohlen. Review-Stabilisierung vor UX.
+
+S-Review1/2 implementiert auf `fix/review-stabilisierung`: gemeinsames Eingangslock, persistierte Bezugsprüfung, gezielte Mehrfenster- und Produktionskartenregression. Syntax/isolierte JS-Probe bestanden, Browser-/Gesamtgate ausstehend; kein Merge.
