@@ -83,6 +83,7 @@
    const block=grund=>{bs.add(grund);ds.add(grund);};
    const addProfile=(q,why)=>{
     profile.push(q);scan(q,why,br,dr);
+    if(own(q,'recherche')&&!V.rechercheGraphGueltig(q.recherche)){block('Historischer Recherchegraph unbestätigt');return;}
     const x=V.dateireferenzen([q]);
     if(!x){ds.add('Historische Dateireferenzen unbestätigt');return;}
     for(const f of x.referenzen)dr.add(f.key,why);
@@ -138,7 +139,7 @@
     if(d.name.startsWith('fieldterminal.')&&!own(schemas,d.name)&&!otherDB.has(d.name))block('Unbekannte Anwendungsdatenbank');
    }
    const dbMap=new Map(dbs.map(d=>[d.name,d.version]));
-   if(dbMap.size!==dbs.length||bild.vorhanden!==(dbMap.get('fieldterminal.bilder')===2)||
+   if(dbMap.size!==dbs.length||Object.entries(schemas).some(([name,schema])=>dbMap.has(name)&&dbMap.get(name)!==schema.version)||bild.vorhanden!==(dbMap.get('fieldterminal.bilder')===2)||
       datei.vorhanden!==(dbMap.get('fieldterminal.recherche')===1)||
       (!bild.vorhanden&&(bild.bilder.length||bild.migrationen.length||bild.abschluesse.length))||
       (!datei.vorhanden&&datei.dateien.length))return fail('Datenbankinventar widersprüchlich');
@@ -255,7 +256,7 @@
     if(!hit){snapshots[name]={vorhanden:false,...rows};continue;}
     if(hit.version!==schema.version)throw Error('Nutzlastdatenbankversion unbekannt');
     db=await openExisting(idb,name,schema);
-    db.onversionchange=()=>{versionChange=true;db?.close();};
+    const opened=db;db.onversionchange=()=>{versionChange=true;opened.close();};
     try{check();snapshots[name]={vorhanden:true,...await readStores(db,schema,check)};}
     finally{db.close();db=null;}
    }

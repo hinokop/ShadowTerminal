@@ -17,3 +17,5 @@ Erster Schritt: rein lesendes, nicht produktiv geladenes Modul profil-nutzlast-i
 ## 2. Folgeschritte (noch nicht umgesetzt)
 
 V5b: verifizierter, externer Kandidatenexport mit exakten Schlüssel-/Payload-/Metadaten und nachvollziehbarem Format, exaktes unabhängiges Wiederlesen. V5c: ausschließlich nach expliziter Einzelfreigabe, vollständige erneute Inventur und bytegenaue Bindung an wieder eingelesenen externen Beleg; atomar je Store, Readback und eindeutiges Teilergebnis, Fehler-/Revokations-/Wiederanlaufregression. Keine automatische Löschung, keine Entwertung von S3-Sicherungen. Erst danach produktive Einbindung in abgesicherte Profiloberfläche, unabhängiger Review und erforderliche Windows-Abnahme. Kein Merge ohne separate Freigabe. 
+
+Nachkontrolle vor PR-Eröffnung: historische Recherchegraphen zusätzlich mit vorhandenem Graphvalidator prüfen (unvollständige Schutzwurzel sperrt beide Stores), Versionen auch im abgetrennten Plan strikt abgleichen, versionchange-Handler an exakte Verbindung binden. Browserfixture um aktive/ausgemusterte Identitätsanlage und defekten historischen Graph erweitert. Noch keine produktive Einbindung.

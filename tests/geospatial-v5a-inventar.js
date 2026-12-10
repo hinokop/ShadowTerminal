@@ -20,6 +20,7 @@ const {chromium}=require('playwright');
    const payload=new File(['Beleg'],'a.txt',{type:'text/plain',lastModified:123}),h=await hash(payload);
    const key=n=>'ANH-V3-'+n.repeat(32),active=key('1'),historic=key('2'),entry=key('3'),candidate=key('4'),missing=key('5');
    const ref=k=>({anhang:k,dateiname:'a.txt',groesse:payload.size,typ:'text/plain',hash:h});
+   const identity='ANH-ID-'+'6'.repeat(32),retiredIdentity='ANH-ID-'+'7'.repeat(32);
    const pr={...JSON.parse(m.manifest.nach),bilder:{},recherche:{faelle:[],quellen:[],fassungen:[],beobachtungen:[],aussagen:[],seq:{}}};
    localStorage.setItem(basis,st);localStorage.setItem(pk,JSON.stringify(pr));
    let vor={zustand:st,profil:JSON.stringify(pr)},gate=true;
@@ -29,13 +30,14 @@ const {chromium}=require('playwright');
    const db=await I.oeffnen(indexedDB);await I.staging(db,m);await I.abschliessen(db,m.manifest.id,m.journal,'neu');await I.bilderStaging(db,[live,orphan,history]);db.close();
    pr.bilder={'P-0003':live.ref};pr.recherche={faelle:[{id:'F-001'}],quellen:[{id:'Q-001',fall:'F-001',aktuelleFassung:'V-001'}],fassungen:[
     {id:'V-001',quelle:'Q-001',...ref(active)},{id:'V-002',quelle:'Q-001',...ref(missing),anhang:false,dateiAusstehend:{v:1,grund:'nicht-mitgeliefert',quellschluessel:missing}}],beobachtungen:[],aussagen:[],seq:{}};
+   pr.identitaetAnlagen={'identitaet:haupt:H-01':ref(identity),'identitaet:haupt:H-02':false};
    vor={zustand:st,profil:JSON.stringify(pr)};localStorage.setItem(pk,vor.profil);
-   const alt={...q,bilder:{'P-0003':history.roh},recherche:{fassungen:[ref(historic)]}};
+   const alt={...q,bilder:{'P-0003':history.roh},recherche:{faelle:[{id:'F-001'}],quellen:[{id:'Q-001',fall:'F-001',aktuelleFassung:'V-001'}],fassungen:[{id:'V-001',quelle:'Q-001',...ref(historic)}]}};
    localStorage.setItem(pk+'.v1-sicherung',JSON.stringify(alt));
    localStorage.setItem(ek,JSON.stringify([{...ref(active),erfasst:'2026-12-10'},{...ref(entry),erfasst:'2026-12-10'}]));
    const d=await new Promise((ok,no)=>{const a=indexedDB.open('fieldterminal.recherche',1);a.onupgradeneeded=()=>a.result.createObjectStore('dateien');a.onsuccess=()=>ok(a.result);a.onerror=()=>no(a.error);});
    await new Promise((ok,no)=>{const t=d.transaction('dateien','readwrite'),s=t.objectStore('dateien');t.oncomplete=ok;t.onabort=()=>no(t.error);
-    for(const k of [active,historic,entry,candidate,missing,'identitaet:haupt:H-01','ANH-legacy'])s.add(payload,k);
+    for(const k of [active,historic,entry,candidate,missing,identity,retiredIdentity,'identitaet:haupt:H-01','ANH-legacy'])s.add(payload,k);
    });d.close();
    const set=Storage.prototype.setItem,remove=Storage.prototype.removeItem,open=IDBFactory.prototype.open,tx=IDBDatabase.prototype.transaction;
    const methods=['add','put','delete','clear'],original=Object.fromEntries(methods.map(k=>[k,IDBObjectStore.prototype[k]]));
@@ -53,13 +55,16 @@ const {chromium}=require('playwright');
     const bi=k=>x.bilder.eintraege.find(y=>y.key===k),fi=k=>x.dateien.eintraege.find(y=>y.key===k);
     verified=x.loeschfreigabe===false&&x.bilder.kandidaten===1&&bi(orphan.ref.id).status==='kandidat'&&bi(orphan.ref.id).bytesUtf16===orphan.roh.length*2&&
      [live.ref.id,history.ref.id,m.datensaetze[0].ref.id].every(k=>bi(k).status==='referenziert')&&
-     x.dateien.kandidaten===1&&fi(candidate).status==='kandidat'&&fi(candidate).sha256===h&&fi(candidate).dateiname==='a.txt'&&fi(candidate).lastModified===123&&
-     [active,historic,entry,missing].every(k=>fi(k).status==='referenziert')&&fi('identitaet:haupt:H-01').status==='geschuetzt'&&fi('ANH-legacy').status==='geschuetzt';
+     x.dateien.kandidaten===2&&fi(retiredIdentity).status==='kandidat'&&fi(candidate).status==='kandidat'&&fi(candidate).sha256===h&&fi(candidate).dateiname==='a.txt'&&fi(candidate).lastModified===123&&
+     [active,historic,entry,missing,identity].every(k=>fi(k).status==='referenziert')&&fi('identitaet:haupt:H-01').status==='geschuetzt'&&fi('ANH-legacy').status==='geschuetzt';
     set.call(localStorage,basis+'.defekt','broken');
     const bad=await N.inventar(localStorage,indexedDB,opt);remove.call(localStorage,basis+'.defekt');
     set.call(localStorage,basis+'.unknown','{}');
     const bad2=await N.inventar(localStorage,indexedDB,opt);remove.call(localStorage,basis+'.unknown');
-    unknown=[bad,bad2].every(z=>z.ok&&z.bilder.kandidaten===0&&z.dateien.kandidaten===0&&z.bilder.blocker.length&&z.dateien.blocker.length);
+    const oldKey=pk+'.v1-sicherung',oldText=localStorage.getItem(oldKey);
+    const malformed=JSON.parse(oldText);malformed.recherche.quellen=[];set.call(localStorage,oldKey,JSON.stringify(malformed));
+    const badGraph=await N.inventar(localStorage,indexedDB,opt);set.call(localStorage,oldKey,oldText);
+    unknown=[bad,bad2,badGraph].every(z=>z.ok&&z.bilder.kandidaten===0&&z.dateien.kandidaten===0&&z.bilder.blocker.length&&z.dateien.blocker.length);
     set.call(localStorage,ek,'invalid');
     const brokenInbox=await N.inventar(localStorage,indexedDB,opt);
     set.call(localStorage,ek,JSON.parse(before).find(a=>a[0]===ek)[1]);
