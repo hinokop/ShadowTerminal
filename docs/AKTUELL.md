@@ -1,6 +1,6 @@
 # Shadow Terminal – aktueller Stand
 
-**Stand:** 10.12.2026 nach Merge #148 auf `6526b9b4cc7279bbbc82e13add5826685855159c`. K5, V4/S0–S4, V5 und B1 integriert. Windows-Paket 15 abgenommen; B1-Windows-Abnahme auf 22a92a1 erfolgreich laut Master Wayne, danach Korrekturen B1.6a/b und ausdrückliche Mergefreigabe. [PR-Gate 48621375333](https://github.com/hinokop/ShadowTerminal/actions/runs/48621375333): 201/201 (82 Geospatial, 119 Rest), 8 Python-Tests, vier Pflichtjobs. [Post-Merge-Gate 48633218801](https://github.com/hinokop/ShadowTerminal/actions/runs/48633218801) vollständig grün (alle vier Pflichtjobs bestätigt). Windows-Nachprüfung K–M auf aktuellem Stand empfohlen, nicht als ausgeführt behauptet.
+**Stand:** 10.12.2026 · K5, V4/S0–S4, V5, B1 und Review-Stabilisierung #149 integriert auf `d8d80a22cee570c41b68ca072f0c9c2450123267`. [PR-Gate 48660466591](https://github.com/hinokop/ShadowTerminal/actions/runs/48660466591) vollständig grün: 202/202 Regressionen (83 Geospatial, 119 Rest), 8 Python-Tests; [Post-Merge-Gate 48665276034](https://github.com/hinokop/ShadowTerminal/actions/runs/48665276034) bei Erstellung dieses Stands noch in Arbeit. Windows-Nachprüfung zusammen mit UX-Abnahme empfohlen.
 
 Diese Datei ist die zentrale Statusdatei. Sie trennt streng zwischen dem, was **in `main`** gilt, und dem, was nur in **offenen Pull Requests** vorliegt. Pflege: bei jedem Merge in `main` aktualisieren, Stand und `main`-Commit nachführen. Entwicklungsregeln stehen in [CLAUDE.md](../CLAUDE.md), nicht hier.
 
@@ -58,12 +58,12 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 2. Offene Pull Requests (nicht in `main`)
 
-#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). #148 (B1) gemergt; [Startkonzept](bootstrap-startkonzept.md). UX0-Arbeitszweig `feature/ux-dossier-transfer`: [Einzeldossier- und Wartungskonzept](ux-dossieraustausch-konzept.md), zunächst Spezifikation und Fundstelleninventar; kein Produktdiff, noch kein PR.
+#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). #148 (B1) gemergt. Stabilisierung eigener Arbeitszweig, UX1b separater Arbeitszweig ohne PR; beide nicht in main. #145 erweitert um K6-DE.
 
 
 ## 3. Reihenfolge der nächsten Schritte
 
-**Aktuelle Priorität (10.12.2026):** V5 und B1 integriert. Jetzt **UX – operative Oberfläche und Einzeldossieraustausch** ([verbindliche Entscheidung](terminal-entwicklungsplan-2026-11.md#verbindliche-ux-entscheidung-vom-10122026), [UX0-Konzept](ux-dossieraustausch-konzept.md)); danach K6 Kartenorganisation/Quellen, Public Video Intelligence, T6–T9, RSS/Dokumente, eigenständige Analyse, T10 und optionale Erweiterungen gemäß Roadmap #145. Branchbereinigung zurückgestellt.
+**Aktuelle Priorität (10.12.2026):** Review-Stabilisierung #149 gemergt; UX1a/b auf Arbeitszweig `feature/ux-dossier-transfer` verlustfrei auf den neuen Integrationsstand nachgeführt, [UX-Vertrag](ux-dossieraustausch-konzept.md). UX1c nach bestätigtem Post-Merge-Gate. Danach UX abschließen, K6 Hamburg/BE/NW, K6-DE und Intelligence gemäß #145; Wetterkorrektur vor K6. Keine Branchbereinigung.
 
 Phase 5 gilt mit dem Merge von #124 als abgeschlossen (Reihenfolge: zuerst #123, `67e1279`, dann #124); die verbleibenden optionalen Bereinigungen stehen als Backlog in [phase5-abschluss.md](phase5-abschluss.md), Phase 6 ist damit eröffnet (Punkt 5). Erledigt, jeweils in `main`: #111 (Phase 5c1b), die Dokumentationsstände #112 und #113, die dauerhafte CI #114, die Entfernung der phasengebundenen Workflows #115, die Tageszeit-Korrektur des Tests `terminal-link-kette` #117 Phase 5c2a #116 (verbliebene Missionsdaten im Dossier ausgeblendet, Entscheidung C) und Phase 5c2b (a) #118 (stillgelegter Tick-Block, Helfer und `widerspruchOffen()` entfernt).
 
@@ -100,8 +100,6 @@ Weder die Bestätigung dieser Reihenfolge noch eine erfolgreiche CI ist eine Fre
 
 - [bootstrap-startkonzept.md](bootstrap-startkonzept.md): B1-Konzept, Fassung 2 (ersetzt die erste Fassung), nach S4 und vor K6: Startablauf als privater Onion-Dienst (CMD, Zugangsschirm, Kopplung über die Brücke), feste Adresse, keine Simulationshinweise in der Oberfläche, Teilpakete B1.0 bis B1.6.
 
-- [ux-dossieraustausch-konzept.md](ux-dossieraustausch-konzept.md): UX0, Inventar und vorgeschlagener Schnittstellenvertrag; Entwurf, keine Produktänderung.
-
 | Gruppe | Dokumente |
 |---|---|
 | Verbindlich | [CLAUDE.md](../CLAUDE.md) (Regeln), diese Datei (Stand), [terminal-entwicklungsplan-2026-11.md](terminal-entwicklungsplan-2026-11.md) (Prinzipien, Windows-Testpaketregel; die genannten PRs #95 bis #97 sind Historie), [datenvertrag.md](datenvertrag.md) (Fälle, Recherche, Fallpakete), [karte-optimierungen.md](karte-optimierungen.md) (einschließlich Verbot der Kartenvereinfachung), [terminal.md](terminal.md) (Terminalsemantik) |
@@ -111,10 +109,8 @@ Weder die Bestätigung dieser Reihenfolge noch eine erfolgreiche CI ist eine Fre
 
 Historische Dokumente werden nicht gelöscht; eine Umorganisation nach `docs/historie/` erfolgt erst nach einer Prüfung der Verweise.
 
-B1.6b abgeschlossen: beide P2-Befunde behoben, vollständiges PR-Gate grün, Merge #148 nach ausdrücklicher Freigabe. Neuer Post-Merge-Lauf siehe oben.
+B1 abgeschlossen; Post-Merge-Gate grün. Nachprüfung K–M auf aktuellem Stand empfohlen. Review-Stabilisierung vor UX.
 
-UX1a: isolierter Kartenvertrag und reiner Teilplan mit gegenseitiger Pin-/Sichtungsprüfung, expliziter ID-Abbildung und Vorschauwerten. Gezielte isolierte JS-Probe bestanden; noch keine produktive Einbindung, kein Gesamtgate, kein PR. ZIP/Gesamtvertrag und transaktionale Live-Integration folgen gemeinsam geprüft.
+S-Review1/2 integriert, [Gesamtreview](https://github.com/hinokop/ShadowTerminal/pull/149#pullrequestreview-6289642420) und PR-Gate grün; Post-Merge-Gate separat prüfen.
 
-UX1b: isolierte JSON-/Dateiinventar-/Manifeststruktur, Kartenvorschau delegiert an UX1a. Gezielte Probe grün, keine Byteprüfung oder produktiver Import, kein UX-Gesamtgate. ZIP-Reader und vollständige Planung folgen.
-
-10.12.2026: UX1b fachlich eingefroren bis zur gesonderten [Review-Stabilisierung](https://github.com/hinokop/ShadowTerminal/blob/84ee2b5e072e4018b8cb9e880e3c242cc8d50486/docs/review-stabilisierung-2026-12-10.md). Danach UX1c auf nachgeführter Basis; [K6-DE](https://github.com/hinokop/ShadowTerminal/blob/52be242081dfca24257aba45f02136ea58f29bfa/docs/k6-deutschland-ausbau.md) neuer langfristiger Ausbau neben Intelligence-Phasen.
+UX1a/b: isolierte Karten-/JSON-/Dateiinventarverträge und zugehörige Tests unverändert aus 5a513f4 übernommen. 211 frühere isolierte Prüfassertionen; noch kein UX-Gesamtgate, keine Live-Integration. [Konzept](ux-dossieraustausch-konzept.md).
