@@ -23,6 +23,8 @@ async function standardPersonen(p) {
    Rückgabe: { ids: { bekannt, frei, unbekannt, gesperrtFrei }, vorher: <Kopie des geschriebenen infozugang> }. */
 async function altzustandOeffnen(p, APP, extra) {
   await p.goto(APP);
+  // Wait for the real application globals before seeding the legacy profile.
+  await p.waitForFunction(() => typeof STORAGE_KEY === 'string' && typeof PROFIL_KEY === 'string' && typeof SCENARIO !== 'undefined');
   const [bekannt, frei, unbekannt, gesperrtFrei] = await standardPersonen(p);
   if (!(bekannt && frei && unbekannt && gesperrtFrei)) throw new Error('Szenario enthält weniger als vier Standard-Personendossiers');
   const s = JSON.parse(JSON.stringify(FIX.state)), pr = JSON.parse(JSON.stringify(FIX.profil));
