@@ -1,0 +1,27 @@
+# Stabilisierung vor UX – Review vom 10.12.2026
+
+**Basis:** main `6526b9b4cc7279bbbc82e13add5826685855159c`, vollständiges [Post-Merge-Gate 48633218801](https://github.com/hinokop/ShadowTerminal/actions/runs/48633218801) grün. UX-Produktentwicklung separat auf `90e6b5299ca00d9652a16844c42fd0ab22b8886e` (UX1b, isolierte 211 Prüfassertionen, noch kein Gesamtgate).  
+**Auftrag:** Master Wayne akzeptiert die vorgeschlagene Stabilisierung und anschließende Fortsetzung. [Codex-Gesamtreview](https://github.com/hinokop/ShadowTerminal/blob/f7984216052c76aad1eb6bb160500d37dec3e253/docs/review-2026-12-10/README.md). Kein Merge ohne separate Freigabe. Dieses Dokument ist die erste Bestandsaufnahme, kein bereits behobener Befund.
+
+## S-Review1 – Eingangsreferenzen
+
+Codex reproduzierte in zwei angemeldeten Fenstern eines frischen v1-Profils zwei gespeicherte Dateien bei nur einem sichtbaren Eingangsverweis; isolierte v2-Probe ebenfalls betroffen. Die eigene statische Prüfung bestätigt: `akten-modul.js` L39–61 liest die Liste vor asynchronem Hashen/IndexedDB und veröffentlicht danach den alten Snapshot. L66ff. (Löschen samt Rücknahme) und L118ff. (Zuordnung und Nachführung) sind weitere Schreibpfade derselben Liste. V3 hat bereits Kontext-/Rohwertprüfungen und exklusiven Profilzugriff; diese nicht abschwächen. `profil-nutzlast-inventar.js` erfasst den Eingang als lebende Referenz, daher kein Formatwechsel oder Wechsel des Speicherschlüssels ohne vollständigen Vertrag.
+
+Vorgesehene Korrektur: eine herkunftsweite, dokumentierte Koordination aller betroffenen Eingangsschreibpfade, mit frischem bestätigtem Bestand und enger Veröffentlichung; existierende Web-Lock-/Profil-Lease-Regeln berücksichtigen. Keine nur fensterlokale Mutex und kein bloßes erneutes Lesen ohne nachgewiesene Schreibserialisierung. V1 kann geteilt geöffnet sein, V2/V3 erfordern exklusiven Profilzugriff: eine isolierte v2-Funktionsprobe ist keine Bestätigung eines regulären parallelen v2-Starts. Bei fehlendem oder widerrufenem Schreibrecht fail-closed. Nicht unter einem Eingangsschloss auf eine inkompatible Profil-Lock-Aufstufung warten; Lock-Reihenfolge und sämtliche Nutzer dieses Speicherschlüssels vor der Implementierung klären.
+
+Zuordnung/Löschung zusätzlich gegen tatsächlich gespeicherten Referenzbestand prüfen, nicht allein den möglicherweise veralteten Fensterstand von PROFIL. Kein Löschen lebender Belegbytes. V3-geschützte aufbewahrte Nutzlast, Recovery, V5 und bestehende Sicherungen respektieren; keine pauschale physische Bereinigung oder Rekonstruktion historischer verwaister Dateien. Unbestätigter Ausgang klar melden; kein unkontrolliertes Wiederholen. Dateischlüssel und bestehende Eingangsliste unverändert kompatibel halten. Test einer regulären Zwei-Fenster-Überlappung mit echter Dateiauswahl, erzwungenem Hash-Haltepunkt ohne gegenseitiges Lock-Deadlock, beiden Reihenfolgen, Abbruch/Quota-Fehler, Löschung und Zuordnung, Bytes/Hashes/Verweise sowie Neustart. V3- und V5-Regressionen erhalten.
+
+## S-Review2 – belastbare Karten-CI
+
+`tests/kt.js` ist aktuell ein historisch geprägter Screenshotablauf auf SVG-APP mit alten Missionsaktionen. Er sammelt Browser-/Konsolenfehler und gibt nur Freitext „Fehler:“ aus; der Runner akzeptiert das als grün, sofern kein erkanntes Fehlermuster bzw. Exitcode vorliegt. Das bestätigt die Codex-Lücke. Kein pauschales Schärfen des globalen Logregex, das erwartete Offlinefehler in anderen Tests unkontrolliert rot machen könnte.
+
+Vorgesehen: gezielte Umgestaltung des Pflichtfalls oder Ergänzung eines verpflichtenden, deterministischen Produktionspfadtests (APP_STANDARD), mit lokalem bekannten Rasterfixture, expliziter Prüfung auf erfolgreiche Darstellung/Marker und kontrolliertem Ausfall/Rückfall. Bestehende SVG-Parität und Pflichtabdeckung nicht still reduzieren. Keine Netzabhängigkeit von zufällig erreichbaren Anbietern als CI-Pflicht. Echte Bildqualität und Anbieterbedingungen separat datiert im normalen Starter prüfen. Testinventar auf bestehende K4/K5/Quellen-Harnesses abgleichen, Wiederverwendung statt redundanter Browserläufe.
+
+## Reihenfolge
+
+1. S-Review1/2 als kohärentes Stabilisierungspaket auf separatem Branch vom integrierten main, beide Defekte durch zielgerichtete Tests belegen, ein Gesamtgate nach sicherer Bündelung. Nach Review und Freigabe integrieren.
+2. UX-Branch auf den stabilisierten Integrationsstand nachführen, keine UX1a/b-Änderungen verlieren; UX1c ZIP, Bytes, SHA-256, JPEG, danach Gesamtplan/Reservierung/Deduplizierung, Vorschau, Live-Integration und Wartung. Beispiel-ZIP/JSON erst mit tatsächlichem Import-Rundlauf.
+3. Wetter-Zeitlimit, Antwortprüfung und Freigabewiderruf vor K6 (separat oder mit kleinem sicheren Stabilisierungsschritt), Rastercache/Quellen-Fallback/Last-/Zonenbefunde in K6. Übrige Codex-Befunde als gezielte Backlogpunkte, keine generelle Renderer-Umstellung.
+4. K6 beginnt mit Hamburger amtlichem Orthofoto-Piloten und Berlin/NRW als Vergleich. Neuer verbindlicher Langzeitausbau: [K6-DE](https://github.com/hinokop/ShadowTerminal/blob/52be242081dfca24257aba45f02136ea58f29bfa/docs/k6-deutschland-ausbau.md), stufenweise alle 16 Länder, regional passende öffentliche Video-/RSS-Quellen in den jeweiligen Intelligence-Phasen. Weitere Hauptphasen unverändert.
+
+Keine Produktänderung, kein CI-Start durch diesen Konzeptcommit auf noch nicht geöffnetem Arbeitszweig. Eigene dynamische Reproduktion und Implementierung stehen aus; Codex-Nachweise sind nicht als eigener Testlauf auszugeben.

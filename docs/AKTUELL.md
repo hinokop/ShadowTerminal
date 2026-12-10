@@ -1,6 +1,6 @@
 # Shadow Terminal – aktueller Stand
 
-**Stand:** 10.12.2026 nach Merge #147 auf `855cc7de5e389a9da6c75259b481a6b9bf112556`. K5, V4/S0–S4 und V5-Nutzlastbereinigung integriert. Windows-Paket 15 durch Master Wayne abgenommen; [Post-Merge-CI 48572953558](https://github.com/hinokop/ShadowTerminal/actions/runs/48572953558) bestätigt 200/200 (82 Geospatial + 118 Rest), alle vier Pflichtjobs, Joblogs geprüft. [V5-Abschluss und UX-Entscheidung](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7589989578). B1 in neuem Draft; keine B1-Änderung in main.
+**Stand:** 10.12.2026 · B1 #148 integriert auf `6526b9b4cc7279bbbc82e13add5826685855159c`. [Post-Merge-Gate 48633218801](https://github.com/hinokop/ShadowTerminal/actions/runs/48633218801) vollständig grün. Windows-Abnahme auf 22a92a1 erfolgreich laut Eigentümer, Nachprüfung K–M des finalen Stands empfohlen. Nach [Codex-Gesamtreview](https://github.com/hinokop/ShadowTerminal/blob/f7984216052c76aad1eb6bb160500d37dec3e253/docs/review-2026-12-10/README.md) Stabilisierung vor UX-Live-Integration beauftragt.
 
 Diese Datei ist die zentrale Statusdatei. Sie trennt streng zwischen dem, was **in `main`** gilt, und dem, was nur in **offenen Pull Requests** vorliegt. Pflege: bei jedem Merge in `main` aktualisieren, Stand und `main`-Commit nachführen. Entwicklungsregeln stehen in [CLAUDE.md](../CLAUDE.md), nicht hier.
 
@@ -58,12 +58,12 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 2. Offene Pull Requests (nicht in `main`)
 
-#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). B1-Draft auf `feature/b1-bootstrap-session`: Fundstellen aktualisiert, B1.1–B1.4 CI-grün (201/201 auf ded831f, Lauf 48599498016); B1.5 Oberflächentexte und B1.6-Abnahmevorbereitung implementiert, CI und unabhängiges Gesamtreview ausstehend; [Startkonzept](bootstrap-startkonzept.md).
+#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). #148 (B1) gemergt. Stabilisierung eigener Arbeitszweig, UX1b separater Arbeitszweig ohne PR; beide nicht in main. #145 erweitert um K6-DE.
 
 
 ## 3. Reihenfolge der nächsten Schritte
 
-**Aktuelle Priorität (10.12.2026):** V5 integriert und Post-Merge-Gate grün. Jetzt **B1 – Bootstrap & Session Initialization** ([Vertrag](bootstrap-startkonzept.md)); anschließend separates Paket **UX – operative Oberfläche und Einzeldossieraustausch** ([verbindliche Entscheidung](terminal-entwicklungsplan-2026-11.md#verbindliche-ux-entscheidung-vom-10122026)); danach K6 und weitere Pakete der Roadmap #145. Kein B1-Scope-Wechsel. Branchbereinigung bleibt zurückgestellt.
+**Aktuelle Priorität (10.12.2026):** B1 integriert; jetzt [Review-Stabilisierung](review-stabilisierung-2026-12-10.md) vor UX-Fortsetzung. UX1b auf separatem Arbeitszweig `feature/ux-dossier-transfer` (`90e6b5299ca00d9652a16844c42fd0ab22b8886e`), nicht gemergt. Danach UX abschließen, K6 (Hamburg/BE/NW), [K6-DE Langzeitausbau](https://github.com/hinokop/ShadowTerminal/blob/52be242081dfca24257aba45f02136ea58f29bfa/docs/k6-deutschland-ausbau.md) und weitere Intelligence-Phasen gemäß Roadmap #145. Wetterkorrektur vor K6, Branchbereinigung zurückgestellt.
 
 Phase 5 gilt mit dem Merge von #124 als abgeschlossen (Reihenfolge: zuerst #123, `67e1279`, dann #124); die verbleibenden optionalen Bereinigungen stehen als Backlog in [phase5-abschluss.md](phase5-abschluss.md), Phase 6 ist damit eröffnet (Punkt 5). Erledigt, jeweils in `main`: #111 (Phase 5c1b), die Dokumentationsstände #112 und #113, die dauerhafte CI #114, die Entfernung der phasengebundenen Workflows #115, die Tageszeit-Korrektur des Tests `terminal-link-kette` #117 Phase 5c2a #116 (verbliebene Missionsdaten im Dossier ausgeblendet, Entscheidung C) und Phase 5c2b (a) #118 (stillgelegter Tick-Block, Helfer und `widerspruchOffen()` entfernt).
 
@@ -109,4 +109,4 @@ Weder die Bestätigung dieser Reihenfolge noch eine erfolgreiche CI ist eine Fre
 
 Historische Dokumente werden nicht gelöscht; eine Umorganisation nach `docs/historie/` erfolgt erst nach einer Prüfung der Verweise.
 
-B1.6b: Windows-Abnahme des früheren Heads 22a92a1 erfolgreich (Benutzerrückmeldung); Nacharbeit B1.6a auf dfe233a CI-grün. Zwei P2-Lebenszyklusbefunde aus Nachreview behoben, erneutes Gate offen; Merge durch Master Wayne nach Korrektur freigegeben. Windows-Nachprüfung K–M auf aktuellem Stand bleibt empfohlen. Danach UX/Einzeldossieraustausch, dann K6.
+B1 abgeschlossen; Post-Merge-Gate grün. Nachprüfung K–M auf aktuellem Stand empfohlen. Review-Stabilisierung vor UX.
