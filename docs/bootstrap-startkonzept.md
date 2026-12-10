@@ -93,6 +93,7 @@ Danach Start von Edge, spätestens bei 2,5 s. Ein Tastendruck gibt die restliche
 |---|---|---|
 | Browser meldet erfolgreiche Anmeldung | `[notice] Rendezvous circuit has opened to [scrubbed].` | einmal je Brückensitzung |
 | Abmeldung (`disconnect`) oder Strg+C | `[notice] Interrupt: exiting cleanly.` | einmal; Fenster schließt nach 1,5 s |
+| Anwendungsfenster geschlossen (X, Alt+F4, Ende des Browsers), keine Neuanmeldung binnen 6 s (Abschnitt 7.1) | `[notice] Interrupt: exiting cleanly.` | einmal; Fenster schließt nach 1,5 s |
 
 Entsperren nach Leerlauf, Neuladen und Fehlversuche erzeugen keine Zeile.
 
@@ -161,7 +162,17 @@ Die Relaisanzeige läuft dabei von 0 auf 3. Der Container `#gate-seq` und das Ü
 
 ### 6.4 Abmelden
 
-Zeilen: `Kanal wird geschlossen`, `Schlüsselmaterial wird verworfen`, `Verbindung getrennt`. `Sitzung wird gesichert` entfällt (R1). Alle echten Warnungen (Heimverzeichnis, nicht bestätigte Ereignisse oder Entwürfe in v3) bleiben und verhindern wie bisher das Schließen.
+Zeilen in einem eigenen Feld mit der Fläche des Zugangsschirms (`.gate-end` wie `.gate-box`), damit der Text nicht auf der Libelle liegt. Die laufende Zeile endet auf „…“ und wird beim nächsten Schritt abgeschlossen:
+
+| läuft | abgeschlossen |
+|---|---|
+| `Kanal wird geschlossen …` | `Kanal geschlossen.` |
+| `Sitzungsschlüssel werden gelöscht …` | `Sitzungsschlüssel gelöscht.` |
+| – | `Verbindung getrennt.` |
+
+`Sitzung wird gesichert` entfällt (R1). Die Adresszeile fällt beim Abmelden auf `/` zurück; der Ansichtspfad der beendeten Sitzung bleibt nicht stehen. Alle echten Warnungen (Heimverzeichnis, nicht bestätigte Ereignisse oder Entwürfe in v3) bleiben und verhindern wie bisher das Schließen.
+
+**Begriff „Sitzungsschlüssel gelöscht“ (ersetzt „Schlüsselmaterial wird verworfen“, 10.12.2026).** „Key material“ ist ein echter Tor-Begriff (Tor-Spezifikation, [Setting circuit keys](https://spec.torproject.org/tor-spec/setting-circuit-keys.html)); die Anforderung an Vorwärtsgeheimnis verlangt, dass Client und Relais nach dem Schließen eines Circuits so viel Schlüsselmaterial vernichten, dass frühere Daten nicht mehr entschlüsselbar sind (Tor-Quellbaum, `doc/spec/proposals/ideas/xxx-crypto-requirements.txt`, eingesehen über einen Spiegel). Inhaltlich trifft die Zeile also einen realen Vorgang. „Verworfen“ ist jedoch eine wörtliche Übersetzung von „discard“; im Deutschen ist für Schlüssel „löschen“ üblich (Cloud-Schlüsselverwaltung, HSM-Dokumentation). „Sitzungsschlüssel“ benennt, was am Ende einer Verbindung tatsächlich wegfällt, und ist ohne Fachwissen verständlich. Die Zeile bleibt inszeniert (Abschnitt 9): Die Anwendung hält keinen Verschlüsselungsschlüssel; die Zugangsprüfung beruht auf einem Hash.
 
 ## 7. Kopplung von Browser und Brücke
 
@@ -170,6 +181,7 @@ Neue Brückenoperation, genau diese Form:
 ```json
 {"op": "signal", "name": "gate"}
 {"op": "signal", "name": "auth"}
+{"op": "signal", "name": "anwesend"}
 ```
 
 - `gate`: Der Zugangsschirm ist bedienbar (Ende von `Zugang.start`). Hebt die 45-s-Frist auf, ohne Ausgabe.
@@ -178,6 +190,18 @@ Neue Brückenoperation, genau diese Form:
 - Das Signal trägt **keine** Kennung, keinen Hash und keine Daten. Es gewährt keine Rechte; die Brücke leitet daraus keinen Anmeldestatus ab.
 - Token-, Host- und Origin-Prüfung unverändert.
 - Der Browser wartet nicht auf die Antwort. Fehlt oder scheitert die Brücke, laufen Anmeldung und Anwendung ohne Verzögerung und ohne Meldung weiter.
+
+### 7.1 Anwesenheit: Schließen über X beendet die Brücke
+
+Ziel (Entscheidung Shadow 10.12.2026): Schließen des Anwendungsfensters über X führt zum selben Ende wie „Beenden“: Zeile `Interrupt: exiting cleanly.`, das CMD-Fenster schließt sich.
+
+- Ein `pagehide`-/`beforeunload`-Signal reicht nicht: Es unterscheidet Schließen nicht von Neuladen, und eine `keepalive`-Anfrage kam in Chromium beim Schließen des Kontexts oder des Browsers (der Fall, wenn das letzte Edge-App-Fenster schließt) nicht an (Messung 10.12.2026, Linux Chromium).
+- Stattdessen hält jedes Fenster eine Anfrage `anwesend` offen, gestartet beim Laden von `profil-modul.js`, sobald eine Brückenadresse im Fragment steht, also auch vor der Anmeldung und bei blockiertem Vorstart. Die Brücke zählt offene Anfragen. Schließt das Fenster, beendet das Betriebssystem die Verbindung; die Brücke erkennt das Verbindungsende.
+- Fällt die Zahl auf 0, startet eine Karenzzeit von 6 s. Meldet sich in dieser Zeit kein Fenster neu, ruft die Brücke denselben Abschluss wie `disconnect` auf. Neuladen meldet sich nach rund 0,3 s neu an (gemessen in Linux Chromium) und beendet nichts. Das CMD-Fenster schließt damit etwa 7,5 s nach dem Schließen (6 s Karenz, 1,5 s Lesepause aus 5.2).
+- Die Brücke beantwortet die Anfrage spätestens nach 60 s mit `{"ok": true, "renew": true}`; das Fenster erneuert sie sofort. So hängt nichts an Zeitgrenzen des Browsers oder von Zwischenstellen. Bei einem Netzfehler versucht das Fenster es höchstens dreimal im Abstand von 2 s (innerhalb der Karenzzeit); jede Fehlerantwort (`Permission denied`, `Lokale Sitzung getrennt`) beendet die Anwesenheit ohne Meldung.
+- Wechselt das Fragment auf eine neue Brücke (neuer Port im vorhandenen Fenster), wird die alte Anwesenheit abgebrochen und die neue angemeldet; die alte Brücke endet damit nach der Karenzzeit.
+- Gleiche Regeln wie für `gate`/`auth`: exakte Form, kein Recht, keine Daten, Token-/Host-/Origin-Prüfung unverändert, nach `disconnect` ohne Wirkung. Abmeldung über „Beenden“ gibt offene Anwesenheitsanfragen sofort frei.
+- Nicht geprüft: Verhalten unter Windows/Edge, insbesondere ob ein in den Hintergrund gelegtes oder minimiertes App-Fenster von Edge eingefroren oder verworfen wird (Schlafende Tabs, Effizienzmodus). Ein verworfenes Fenster würde die Brücke nach 6 s beenden; beim Zurückkehren zeigt das Terminal dann den bestehenden Hinweis zum Neustart. Teil der Windows-Abnahme (Testpaket 16).
 
 Einschränkung: Edge startet im Vollbild. Die späte CMD-Zeile ist vor allem mit zweitem Monitor zu sehen (`preferred_window` legt die Anwendung dorthin), am Laptop nur nach Fensterwechsel. B1 erzwingt keine Fensteranordnung.
 
@@ -213,7 +237,8 @@ Diese Tabelle ist die nach E3 vorgesehene Kennzeichnung. Bei der Umsetzung nach 
 |---|---|
 | Bootstrap-Zeilen, Deskriptorfehler, Rendezvous-Zeile | inszeniert; es läuft kein Tor |
 | Zeitpunkt der Rendezvous-Zeile | echt: erfolgreiche Anmeldung |
-| `Interrupt: exiting cleanly.` | Wortlaut inszeniert, Auslöser (Ende der Brücke) echt |
+| `Interrupt: exiting cleanly.` | Wortlaut inszeniert, Auslöser (Ende der Brücke nach Abmeldung, Strg+C oder geschlossenem Fenster) echt |
+| Abmeldezeilen (`Kanal geschlossen.`, `Sitzungsschlüssel gelöscht.`, `Verbindung getrennt.`) | inszeniert (Transport); der Abschluss danach (Sicherung des Heimverzeichnisses, `disconnect`) ist echt |
 | Adresse, Relais, Verbindungsinfo, `0xF5` | inszeniert |
 | Zugangsprüfung, Sperrzeiten | echt (lokaler Hash; reine Oberflächensperre, keine Verschlüsselung) |
 | `[err]`, `[warn]`, Vorstart- und Wiederanlaufmeldungen | echt |
@@ -265,6 +290,8 @@ Je Schritt ein eigener Draft-PR von `main`, kein Merge ohne Freigabe.
 - Adresse: 56 Zeichen, Version 3, Prüfsumme; identisch in Kopfzeile, Titel, Verbindungsinfo, Zugangsschirm, `wget`.
 - CMD: exakte Zeilenfolge, Zeitbudget, Tastenabbruch, keine Inszenierungszeile vor einem Archivfehler.
 - Signal: gültig, unbekannter Name, Zusatzfeld, falsches Token, Wiederholung, nach `disconnect`; Anfragekörper enthält nur `op` und `name`.
+- Anwesenheit: gehalten ohne Antwort, Ende nach geschlossener Verbindung und Karenzzeit, Neuanmeldung innerhalb der Karenzzeit, Erneuerung, zweites Fenster, Freigabe durch `disconnect` (`tests/terminal_bridge_pagination.py`); im Browser Wiederholung bei Netzfehler und Wechsel auf neue Brücke (`terminal-bruecken-ausfall`).
+- Abmelden: Feld mit Fläche des Zugangsschirms, abgeschlossene Zeilen, Adresszeile `/` (`b1-start-adresse`).
 - Gate: Erstkonfiguration, Anmeldung, Fehlversuch, Sperre, Entsperren, blockierter Vorstart, mit und ohne Brücke.
 - Netz: keine Anfrage außer an `127.0.0.1` während Start und Anmeldung bei fehlender Onlinefreigabe.
 - Windows von Hand: Laptop und PC mit zwei Monitoren, Start vom Stick, `--no-bridge`.
@@ -320,3 +347,13 @@ Ausgangsgate: [48599498016](https://github.com/hinokop/ShadowTerminal/actions/ru
 - Stichwortsichtung der produktiven, eingecheckten Root-JS/HTML/Python-Dateien (ohne vendored satellite.min.js): weitere explizite Simulationswörter nur in Kommentaren. Die sechs „not supported in Shadow Terminal“-Vorkommen in terminal-recherche.js/profil-modul.js sowie tatsächliche Speicher-/Downloadhinweise bleiben unverändert; offene Entscheidungen aus Abschnitt 8 bleiben offen. Der frühere wget-Browser-Download-Text steht nicht mehr in der aktuellen Funktion; home-export nennt weiterhin korrekt die Übergabe an den Browser. Keine Änderung der Beispielablage. Keine Behauptung einer vollständigen manuellen UI-Textabnahme.
 - Regressionen erweitert in profil-assessment, identitaeten, phase5c1b-ladefehler und geospatial-s2b-xmpp-live. Bestehende Schutzassertionen unverändert; XMPP-Planertext an abgetrennter Fixture geprüft. Kein zusätzliches Testskript und keine weitere CI-Partition. Browsernachweis erst mit Gesamtgate.
 - B1.6-Vorbereitung: [Windows-Abnahmecheckliste](TESTPAKET_16_B1_WINDOWS.md) und aktualisierte Terminaldokumentation. Keine Abnahme-/Mergefreigabe. Erst nach vollständigem grünem Gate und eigenständigem Gesamtreview den exakten Kandidaten für Paket 16 benennen. Danach Windows-Abnahme und ausdrückliche Freigabe, erst dann Merge. UX-/Einzeldossieraustausch-Paket und K6 bleiben anschließend.
+
+### B1.6a – Nacharbeit nach der Windows-Abnahme (10.12.2026)
+
+Anlass: Windows-Abnahme von Shadow erfolgreich, Abmeldeschirm wirkte unruhig (Text auf der Libelle); dazu die P3-Befunde aus Claudes Review von 22a92a1 und der Wunsch, dass Schließen über X wie „Beenden“ das CMD-Fenster schließt.
+
+- Abmelden (6.4): eigenes Feld mit der Fläche des Zugangsschirms, abgeschlossene Zeilen statt stehender „…“, „Sitzungsschlüssel gelöscht.“ statt „Schlüsselmaterial wird verworfen“, Adresszeile zurück auf `/`.
+- Schließen über X (7.1): Anwesenheitssignal mit Karenzzeit 6 s und Erneuerung nach 60 s.
+- Nicht umgesetzt: Vorabprüfung der nachgeladenen Kartendateien (P3-3 des Reviews); bleibt Backlog.
+- Echte Brücke lokal (Linux, `--serve-only`, Chromium) gemessen: Neuladen beendet nichts (13 s beobachtet); Schließen der Seite, des Kontexts oder des Browsers beendet die Brücke nach 7,5–7,8 s mit Exitcode 0; Abmeldung nach 3,7 s; Erneuerung mit verkürztem Intervall (2 s) über 7,5 s ohne Abbruch. Windows nicht geprüft.
+

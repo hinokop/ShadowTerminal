@@ -20,6 +20,9 @@
 | B1-G | --no-bridge starten, regulär anmelden und abmelden | Keine CMD-Boot-Inszenierung; UI funktionsfähig; Archivbefehle melden fehlende Brücke korrekt. |
 | B1-H | Regulärer Start, Brücke auf Testkopie schließen, z. B. Strg+C, dann UI/Archiv prüfen | Brückenausfall blockiert keine lokale Anmeldung, keine falsche Archivbestätigung; Strg+C beendet Brücke. |
 | B1-I | Kompetenzprofil, Identitäten, XMPP-Protokoll (falls entsprechende Funktion genutzt), Dienstanzeige und wget prüfen | Neue neutrale Texte; reale Speicher-/Fehlerhinweise unverändert. Kein Eingriff in historische Einträge. |
+| B1-K | Regulärer Start, anmelden, „Beenden“ | Abmeldezeilen in einem eigenen Feld, nicht auf der Libelle; jede Zeile wird abgeschlossen („Kanal geschlossen.“, „Sitzungsschlüssel gelöscht.“, „Verbindung getrennt.“), kein stehendes „…“; Adresszeile zeigt `/`. CMD: Abschlusszeile, Fenster schließt. |
+| B1-L | Regulärer Start, anmelden, Anwendungsfenster über X schließen; Wiederholung mit Alt+F4 und ohne Anmeldung (nur Zugangsschirm) | CMD zeigt nach etwa 6 s `Interrupt: exiting cleanly.` und schließt etwa 1,5 s später. Kein Hängenbleiben des CMD-Fensters, keine Edge-Hintergrundprozesse, die es offen halten. |
+| B1-M | Regulärer Start, anmelden, F5 (Neuladen); danach Fenster minimieren bzw. in den Hintergrund legen und mindestens 5 min warten | CMD bleibt offen, keine Abschlusszeile; nach Rückkehr Archiv über das Terminal erreichbar (`ls` im Archiv). Falls die Brücke im Hintergrund endet: Befund mit Edge-Einstellungen (Effizienzmodus, schlafende Tabs) notieren. |
 | B1-J | Kaltstart mit vollständig geschlossenem Edge fünfmal messen (vorher/nachher) | Zeit bis bedienbares Gate und von Kennungseingabe-Bestätigung bis bedienbarer Arbeitsansicht getrennt notieren; Median vergleichen. Keine harte Systemzeitgarantie. |
 
 Die Warnung nach 45 s sowie Schema-/Token-/Origin-/Host-Fehler werden in automatisierten Brückentests geprüft; manuell nur bei gefahrloser Reproduktion, keine absichtliche Beschädigung produktiver Profile. Recovery-/Datenschutzregressionen bleiben Teil des Gesamtgates.
@@ -27,7 +30,7 @@ Die Warnung nach 45 s sowie Schema-/Token-/Origin-/Host-Fehler werden in automat
 ## Ergebnis
 
 - Commit, CI, Windows, Edge, Python, Medium:
-- B1-A bis J: OK / Fehler / nicht geprüft (Grund):
+- B1-A bis M: OK / Fehler / nicht geprüft (Grund):
 - Zeiten vorher/nachher (je fünf Werte, Median):
 - Kennung und bestehende Daten nach Neustart bestätigt: ja/nein
 - Abnahme bestanden: ja/nein; ausdrückliche Mergefreigabe: ja/nein
