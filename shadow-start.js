@@ -17,6 +17,8 @@
   const form=doc.getElementById('gate-form'),msg=doc.getElementById('gate-msg');
   const sperre=text=>{
     modus='gesperrt';form.hidden=true;
+    // Also cover partial loader failures after the gate was initialized.
+    const service=doc.getElementById('gate-service');if(service)service.hidden=true;
     msg.textContent=text;msg.setAttribute('role','alert');
   };
   // Pre-authentication diagnostics: fixed public categories only.

@@ -595,6 +595,8 @@ body:not(.locked) #gate{display:none}
 .gate-box.shake{animation:gate-shake 300ms}
 .gate-box h1{font:600 13px/1.2 var(--mono);letter-spacing:.14em;text-transform:uppercase;text-align:center}
 .gate-sub{text-align:center;font:11px var(--mono);color:var(--text-dim);letter-spacing:.06em;margin:4px 0 18px}
+.gate-service{text-align:center;margin:0 0 14px;font:11px/1.5 var(--mono);color:var(--text-dim);overflow-wrap:anywhere}
+.gate-service .host{color:var(--text);margin-bottom:3px}
 .gate-form label{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-dim);margin:8px 0 5px}
 .gate-form input{width:100%;padding:6px 8px;font:13px var(--mono);letter-spacing:.1em;background:var(--bg);border:1px solid var(--border-strong);border-radius:2px}
 .gate-form input:hover{border-color:var(--text-dim)}
@@ -604,23 +606,12 @@ body:not(.locked) #gate{display:none}
 .gate-msg.warn{color:var(--warn)}
 .gate-msg.crit{color:var(--crit)}
 .gate-count{font:12px var(--mono);color:var(--text-dim);min-height:1.45em}
-.gate-seq ol{padding:2px 0}
-.gate-seq li{display:grid;grid-template-columns:18px 1fr;column-gap:6px;padding:5px 0;font:12px var(--mono);color:var(--text-muted)}
+.gate-seq ol{padding:2px 0;list-style:none}
+.gate-seq li{display:block;padding:5px 0;font:12px var(--mono);color:var(--text-muted)}
 .gate-seq li.run{color:var(--text)}
 .gate-seq li.ok{color:var(--text-dim)}
-.gate-seq .mark::before{content:"\00b7"}
-.gate-seq li.run .mark::before{content:"\203a"}
-.gate-seq li.ok .mark::before{content:"\2713"}
-.gate-seq .bar{grid-column:2;display:block;height:2px;background:var(--border);margin-top:4px;overflow:hidden}
-.gate-seq .fill{display:block;height:100%;width:100%;background:var(--accent);transform:scaleX(0);transform-origin:0 50%}
-.gate-seq li.run .fill{transform:scaleX(1);transition:transform var(--dur,1500ms) var(--ease,cubic-bezier(.3,.1,.3,1))}
-.gate-seq li.ok .fill{transform:scaleX(1)}
-.gate-detail{min-height:1.45em;margin-top:8px;font:12px var(--mono);color:var(--text-dim)}
-.gate-seq button{margin-top:8px;font-size:11px;padding:1px 8px;background:transparent;color:var(--text-dim);border-color:var(--border)}
-.gate-boot,.gate-end{position:relative;width:min(460px,100%);margin-top:clamp(40px,22vmin,220px);font:12px/1.75 var(--mono);color:var(--text-dim)}
-.gate-boot p,.gate-end p{margin:0}
-.gate-boot .ok{color:var(--accent)}
-.gate-boot .hint{margin-top:14px;font-size:11px;color:var(--text-muted)}
+.gate-end{position:relative;width:min(460px,100%);margin-top:clamp(40px,22vmin,220px);font:12px/1.75 var(--mono);color:var(--text-dim)}
+.gate-end p{margin:0}
 .gate-end .fin{margin-top:10px;color:var(--text)}
 .gate-end p.warn{color:var(--warn)}
 .gate-end button{margin-top:10px;padding:3px 14px}
@@ -628,7 +619,6 @@ body:not(.locked) #gate{display:none}
   .gate-glow,.gate-libelle .gl-glow,.gate-dust i,.gate-box.shake{animation:none}
   .gate-libelle .gl-glow{opacity:.5}
   .gate-dust{display:none}
-  .gate-seq li.run .fill{transition:none}
 }
 /* Agentenprofil */
 .profil-identitaeten{display:grid;grid-template-columns:minmax(0,1fr)}
@@ -746,9 +736,6 @@ body:not(.locked) #gate{display:none}
     <div class="gate-dust" id="gate-dust"></div>
     <div class="gate-vig"></div>
   </div>
-  <div class="gate-boot" id="gate-boot" hidden aria-live="polite">
-    <div id="gate-boot-list"></div>
-  </div>
   <div class="gate-end" id="gate-end" hidden aria-live="polite">
     <div id="gate-end-list"></div>
     <div id="gate-end-fertig" hidden>
@@ -760,6 +747,10 @@ body:not(.locked) #gate{display:none}
   <div class="gate-box" id="gate-box">
     <h1>Shadow Terminal</h1>
     <p class="gate-sub" id="gate-sub">Anmeldung</p>
+    <div class="gate-service" id="gate-service" hidden>
+      <p class="host" id="gate-service-host"></p>
+      <p>Dieser Dienst verlangt eine Authentifizierung.</p>
+    </div>
     <form class="gate-form" id="gate-form" autocomplete="off" novalidate hidden>
       <label for="gate-pw" id="gate-lbl">Zugangskennung</label>
       <input type="password" id="gate-pw" autocomplete="current-password" spellcheck="false">
@@ -772,8 +763,7 @@ body:not(.locked) #gate{display:none}
     <div class="gate-msg" id="gate-msg" role="status" aria-live="polite"></div>
     <div class="gate-count" id="gate-count" aria-hidden="true"></div>
     <div class="gate-seq" id="gate-seq" hidden>
-      <ol id="gate-seq-list"></ol>
-      <p class="gate-detail" id="gate-detail" role="status" aria-live="polite"></p>
+      <ol id="gate-seq-list" role="status" aria-live="polite"></ol>
     </div>
     <noscript><p class="gate-msg crit">JavaScript ist erforderlich.</p></noscript>
   </div>
@@ -6527,22 +6517,15 @@ const FEHLVERSUCHE_MAX = 3;
 const SPERRE_SEK = [60, 120, 300];                 /* 1., 2., ab 3. Sperre; Rückstellung nach erfolgreicher Anmeldung */
 const LEERLAUF_MS = 15 * 60000;                    /* automatische Sperre nach Inaktivität */
 const PBKDF2_RUNDEN = 150000;
-const AUFBAU_STUFE_MS = [550, 1100];              /* Dauer je Stufe, zufällig gezogen */
-const AUFBAU_ARCHIV_MS = [4200, 6800];              /* Stufe "Verbindung zur Archivdatenbank": bewusst länger */
-const AUFBAU_KURZ_MS = [150, 300];                 /* erneute Anmeldung innerhalb einer Sitzung */
-const AUFBAU_REDUZIERT_MS = [250, 450];            /* prefers-reduced-motion */
+// B1: bounded display-only sequence, after real credential verification.
+const AUFBAU_NORMAL_MS = 1200;
+const AUFBAU_KURZ_MS = 240;
+const AUFBAU_REDUZIERT_MS = 400;
 /* Entwicklerkonsole: Dev.startJetzt() beginnt den Einsatz sofort (Reiseplan entfällt), Dev.zeitplan() zeigt die Planeinträge */
 window.Dev = {
   startJetzt: function () { dispatch({ type: 'START_VORGEZOGEN' }); return einsatzLaeuft() ? 'Einsatz läuft' : 'nicht möglich (kein laufender Auftrag oder Start bereits erreicht)'; },
   zeitplan: function () { return (ALT().plan || []).map(function (p) { return p.id + ' ' + p.typ + ' ' + p.faelligAm; }); }
 };
-const AUFBAU_STUFEN = [
-  { name: 'Anmeldung', detail: 'Zugangsdaten werden geprüft' },
-  { name: 'Sitzung', detail: 'Sitzung wird aufgebaut' },
-  { name: 'Archiv', detail: 'Verbindung zu pgcl-eu3.arch07 (Shard 04/12) wird hergestellt' },
-  { name: 'Fertig', detail: 'Startseite wird geladen' }
-];
-const AUFBAU_EASE = ['cubic-bezier(.3,.1,.3,1)', 'cubic-bezier(.5,0,.2,1)', 'cubic-bezier(.2,.6,.4,1)'];
 let APP_BEREIT = false;
 const AUTH_PENDING = [];                           /* Ereignisse vor dem Laden des Zustands */
 let AUTH_MEM = null;                               /* Rückfall ohne lokalen Speicher: Kennung nur für diese Sitzung */
@@ -6826,7 +6809,7 @@ const Leiste = (function () {
 
 const Zugang = (function () {
   let rec = null, einrichtung = false, beschaeftigt = false, initCb = null, wieder = false, beendet = false;
-  let sperrTimer = null, seqTimer = null, skipTimer = null, letzteAktion = Date.now();
+  let sperrTimer = null, seqTimer = null, letzteAktion = Date.now();
 
   const rnd = function (lo, hi) { return lo + Math.random() * (hi - lo); };
   const reduziert = function () { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); };
@@ -6868,7 +6851,13 @@ const Zugang = (function () {
   }
   function fokus() { const f = einrichtung ? $('gate-pw') : $('gate-pw'); if (f && !f.disabled) f.focus(); }
 
+  // A blocked or recovered start retains its existing real diagnostic
+  // path. Do not layer a fictional connection on top of it.
+  function dienstAnzeigeErlaubt(){
+    return K5_WIEDERANLAUF.ok&&['kein-journal','sauber'].includes(K5_WIEDERANLAUF.status)&&!Store.sperrgrund;
+  }
   function ansicht() {
+    $('gate-service').hidden=!dienstAnzeigeErlaubt();
     clearInterval(sperrTimer); sperrTimer = null;
     einrichtung = !rec;
     const gesperrt = !einrichtung && pruefeSperre();
@@ -6908,87 +6897,43 @@ const Zugang = (function () {
   }
 
   function aufbau(kurz, fertig) {
-    const rm = reduziert();
-    const bereich = rm ? AUFBAU_REDUZIERT_MS : (kurz ? AUFBAU_KURZ_MS : AUFBAU_STUFE_MS);
-    const liste = $('gate-seq-list'), detail = $('gate-detail');
-    liste.replaceChildren();
-    const lis = AUFBAU_STUFEN.map(function (st) {
-      const li = h('li', null, h('span', { class: 'mark', 'aria-hidden': 'true' }), h('span', null, st.name),
-        h('span', { class: 'bar', 'aria-hidden': 'true' }, h('span', { class: 'fill' })));
-      liste.appendChild(li); return li;
+    if(!dienstAnzeigeErlaubt()){fertig();return;}
+    const dauer=kurz?AUFBAU_KURZ_MS:reduziert()?AUFBAU_REDUZIERT_MS:AUFBAU_NORMAL_MS;
+    const liste=$('gate-seq-list');
+    const erste=h('li',{class:'run'},'Deskriptor wird entschlüsselt');
+    const zweite=h('li',{class:'run'},'Rendezvous hergestellt');
+    zweite.hidden=true;liste.replaceChildren(erste,zweite);
+    $('gate-form').hidden=true;$('gate-seq').hidden=false;$('gate-count').textContent='';
+    Leiste.relais(0,'verbindet');Leiste.balken(0,0);
+    msg('','');$('gate-msg').hidden=true;
+    const start=performance.now();
+    let aus=false;
+    const ende=()=>{
+      if(aus)return;aus=true;
+      clearTimeout(seqTimer);seqTimer=null;document.removeEventListener('keydown',taste,true);
+      erste.className=zweite.className='ok';zweite.hidden=false;
+      Leiste.relais(3);Leiste.balkenAus();fertig();
+    };
+    const taste=ev=>{
+      if(ev.key!==' '&&ev.code!=='Space')return;
+      ev.preventDefault();ende();
+    };
+    document.addEventListener('keydown',taste,true);
+    // Absolute deadlines avoid adding another full delay after a slow
+    // callback. A stalled browser cannot guarantee wall-clock timing.
+    const bei=(ms,fn)=>{seqTimer=setTimeout(()=>{
+      if(aus)return;
+      if(performance.now()-start>=dauer){ende();return;}
+      fn();
+    },Math.max(0,start+ms-performance.now()));};
+    Leiste.balken(1,dauer);
+    bei(Math.floor(dauer/3),()=>{
+      Leiste.relais(1);
+      bei(Math.floor(dauer*2/3),()=>{
+        erste.className='ok';zweite.hidden=false;Leiste.relais(2);
+        bei(dauer,ende);
+      });
     });
-    $('gate-form').hidden = true; $('gate-seq').hidden = false; $('gate-count').textContent = '';
-    Leiste.relais(0, 'verbindet'); Leiste.balken(0, 0);
-    msg('', ''); $('gate-msg').hidden = true; detail.textContent = '';
-    void liste.offsetWidth;                                   /* Ausgangsstellung festschreiben, damit die Übergänge laufen */
-    let i = 0, aus = false;
-    const ende = function () {
-      if (aus) return; aus = true;
-      clearTimeout(seqTimer); document.removeEventListener('keydown', taste, true);
-      Leiste.relais(3); Leiste.balkenAus();
-      fertig();
-    };
-    /* Überspringen nur per Leertaste, ohne sichtbaren Hinweis */
-    const taste = function (ev) {
-      if (ev.key !== ' ' && ev.code !== 'Space') return;
-      ev.preventDefault();
-      lis.forEach(function (li) { li.className = 'ok'; }); detail.textContent = 'Angemeldet.'; ende();
-    };
-    document.addEventListener('keydown', taste, true);
-    const schritt = function () {
-      if (aus) return;
-      if (i >= AUFBAU_STUFEN.length - 1) {
-        lis[i].className = 'ok'; detail.textContent = 'Angemeldet.';
-        seqTimer = setTimeout(ende, rm ? 200 : (kurz ? 250 : 700));
-        return;
-      }
-      const arch = !rm && !kurz && AUFBAU_STUFEN[i].name === 'Archiv', br = arch ? AUFBAU_ARCHIV_MS : bereich;
-      const li = lis[i], d = Math.round(rnd(br[0], br[1]));
-      li.style.setProperty('--dur', d + 'ms');
-      li.style.setProperty('--ease', AUFBAU_EASE[Math.floor(Math.random() * AUFBAU_EASE.length)]);
-      li.className = 'run';
-      detail.textContent = AUFBAU_STUFEN[i].detail;
-      if (arch) { const j = i; setTimeout(function () { if (!aus && i === j) detail.textContent = 'Archivindex wird abgeglichen'; }, Math.round(d * 0.55)); }
-      Leiste.balken((i + 1) / 3, d);
-      seqTimer = setTimeout(function () { li.className = 'ok'; Leiste.relais(i + 1); i += 1; schritt(); }, d);
-    };
-    schritt();
-  }
-
-  /* Boot-Ausgabe beim kalten Start (nicht bei erneuter Anmeldung); beliebige Taste oder Klick überspringt */
-  function boot(fertig) {
-    const box = $('gate-boot'), liste = $('gate-boot-list'), rm = reduziert(), gate = $('gate');
-    const host = $('tb-host').textContent;
-    const zeilen = [
-      ['Medium eingebunden', true],
-      ['Datenträgerintegrität wird geprüft', true],
-      [rec ? 'Profilschlüssel wird geladen' : 'Profilschlüssel wird erzeugt', true],
-      ['Verbindung zu pgcl-eu3.arch07 (Shard 04/12)', true],
-      ['Hidden Service wird veröffentlicht', true],
-      ['Terminal erreichbar: ' + host.slice(0, 16) + '….onion', false]
-    ];
-    liste.replaceChildren(); box.hidden = false;
-    let i = 0, aus = false, t = null;
-    const ende = function (ev) {
-      if (aus) return; aus = true;
-      if (ev && ev.preventDefault) ev.preventDefault();       /* der überspringende Tastendruck darf nicht im Eingabefeld landen */
-      clearTimeout(t);
-      document.removeEventListener('keydown', ende, true); gate.removeEventListener('pointerdown', ende);
-      box.hidden = true; fertig();
-    };
-    document.addEventListener('keydown', ende, true); gate.addEventListener('pointerdown', ende);
-    const naechste = function () {
-      if (aus) return;
-      if (i >= zeilen.length) { t = setTimeout(ende, rm ? 150 : 450); return; }
-      const z = zeilen[i++], p = h('p', null, z[0] + (z[1] ? ' …' : ''));
-      liste.appendChild(p);
-      if (!z[1]) { t = setTimeout(naechste, rm ? 0 : Math.round(rnd(250, 500))); return; }
-      t = setTimeout(function () {
-        p.appendChild(document.createTextNode(' ')); p.appendChild(h('span', { class: 'ok' }, '[OK]'));
-        t = setTimeout(naechste, rm ? 0 : Math.round(rnd(120, 360)));
-      }, rm ? 0 : Math.round(rnd(180, 520)));
-    };
-    naechste();
   }
 
   /* Sitzung beenden: Abschlusssequenz, danach Versuch, das Fenster zu schließen; sonst Rückfallbildschirm */
@@ -7006,10 +6951,10 @@ const Zugang = (function () {
     else dispatch({ type: 'AUTH_EREIGNIS', liste: [{ modul: 'System', aktion: 'Sitzung beendet', detail: 'Abmeldung durch Benutzer', t: nowIso() }] });
     document.body.classList.add('locked');
     if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.unmount();
-    $('gate-box').hidden = true; $('gate-boot').hidden = true;
+    $('gate-box').hidden = true;
     const end = $('gate-end'), liste = $('gate-end-list'), rm = reduziert();
     end.hidden = false; liste.replaceChildren(); $('gate-end-fertig').hidden = true;
-    const zeilen = [['Kanal wird geschlossen', 2], ['Schlüsselmaterial wird verworfen', 1], ['Sitzung wird gesichert', 0], ['Verbindung getrennt', null]];
+    const zeilen = [['Kanal wird geschlossen', 2], ['Schlüsselmaterial wird verworfen', 1], ['Verbindung getrennt', null]];
     let i = 0;
     const abschluss = async function () {
       if (typeof terminalSitzungTrennen === 'function') await terminalSitzungTrennen();
@@ -7065,8 +7010,9 @@ const Zugang = (function () {
     beschaeftigt = false; $('gate-pw').disabled = $('gate-go').disabled = false;
     ruettelt();
     const rest = FEHLVERSUCHE_MAX - rec.fehl;
-    msg(rec.fehl === 1 ? 'Authentifizierung fehlgeschlagen. Verbleibende Versuche: ' + rest + '.'
-                       : 'Kennung nicht akzeptiert. Verbleibende Versuche: ' + rest + '. Bei erneutem Fehlschlag wird die Sitzung gesperrt.', 'warn');
+    const code=dienstAnzeigeErlaubt()?' (0xF5)':'';
+    msg(rec.fehl === 1 ? 'Authentifizierung fehlgeschlagen.'+code+' Verbleibende Versuche: ' + rest + '.'
+                       : 'Kennung nicht akzeptiert.'+code+' Verbleibende Versuche: ' + rest + '. Bei erneutem Fehlschlag wird die Sitzung gesperrt.', 'warn');
     fokus();
   }
 
@@ -7113,9 +7059,11 @@ const Zugang = (function () {
       $('gate-form').addEventListener('submit', abschicken);
       const aktiv = function (ev) { letzteAktion = Date.now(); if(PROFIL.v===3&&['pointerdown','keydown'].includes(ev.type)&&authOutboxOffenV3()&&bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV&&!AUTH_V3_AKTIV){setTimeout(()=>{if(bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV)void authNachfuehrenV3();},0);} };
       ['pointerdown', 'keydown', 'wheel', 'touchstart', 'pointermove'].forEach(function (n) { document.addEventListener(n, aktiv, { passive: true }); });
+      const host=$('gate-service-host');
+      host.textContent=TERMINAL_DIENST_ADRESSE.slice(0,16)+'….onion';
+      host.title=TERMINAL_DIENST_ADRESSE;
       ansicht();
-      $('gate-box').hidden = true;
-      boot(function () { $('gate-box').hidden = false; fokus(); });
+      $('gate-box').hidden=false;fokus();
     },
     sperren: sperren,
     beenden: beenden,
@@ -7145,7 +7093,7 @@ function init() {
   let neu=false,ueberfuehrt=false,sicherung=null;
   if(PROFIL.v===3){
     if(!bildSchreibRohGleich(bildSchreibPaar())||!profilStartZielV3(STATE,JSON.parse(dossierProfilText()))||!Store.schreibenErlaubt()){
-      document.body.classList.add('locked');$('gate-box').hidden=false;$('gate-seq').hidden=true;$('gate-form').hidden=true;$('gate-msg').hidden=false;$('gate-msg').textContent='Startstand verändert oder nicht bestätigt. Profilordner sichern; Anwendung neu laden.';Store.sperren('v3-Startstand nicht bestätigt');return;
+      document.body.classList.add('locked');$('gate-box').hidden=false;$('gate-service').hidden=true;$('gate-seq').hidden=true;$('gate-form').hidden=true;$('gate-msg').hidden=false;$('gate-msg').textContent='Startstand verändert oder nicht bestätigt. Profilordner sichern; Anwendung neu laden.';Store.sperren('v3-Startstand nicht bestätigt');return;
     }
   }else{
   /* Phase 5c1b: Ein Zustand älteren Formats wird vor jeder Änderung als Rohtext gesichert und erst nach geprüfter Sicherung
