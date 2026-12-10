@@ -1,0 +1,99 @@
+# UX – operative Oberfläche und Einzeldossieraustausch
+
+**Stand:** UX0, 10.12.2026. Entwurf für Umsetzung und unabhängige Gegenprüfung, keine Änderung der Produktsemantik in diesem Commit. Basis B1-Merge #148, `6526b9b4cc7279bbbc82e13add5826685855159c`. Bindend ist die [UX-Entscheidung vom 10.12.2026](terminal-entwicklungsplan-2026-11.md#verbindliche-ux-entscheidung-vom-10122026). Die hier konkretisierten Format- und Umfangsentscheidungen sind Arbeitsvorschläge, nicht zusätzliche Eigentümerfreigaben. B1-Post-Merge-Gate 48633218801 zunächst ausstehend; erst nach Bestätigung Produktänderungen veröffentlichen.
+
+## 1. Zielbild
+
+Die Dossieransicht bleibt eine Arbeitsoberfläche. Unter dem ausgewählten Dossier stehen die zwei tatsächlich gewünschten Funktionen:
+
+- **Profil laden:** eine einzelne dokumentierte JSON-Austauschdatei auswählen; vollständig lokal prüfen, Vorschau, ausdrückliche Übernahme eines einzelnen Dossiers. KI kann ein strukturiertes Dossier nach dem dokumentierten Vertrag erzeugen, ohne Zugriff auf den Nutzerbestand. Keine neue KI-Integration.
+- **Profil sichern:** ausgewähltes, zugängliches Dossier einschließlich eigener Felder, Notizen, Fotos, Galerie, zugehöriger Belege und fachlich definierter Referenzen exportieren. Keine stillen Auslassungen.
+- Technische Bestandsverwaltung nur über bewusst aufgerufene Wartung (Vorschlag: ein zurückhaltender Einstieg im Modul Profil, separater Dialog). Keine permanenten Größen-/Quoten-/Versionshinweise oder destruktiven Schaltflächen in der Dossieransicht. Kontextuelle Fehler, Schutzgrenzen und notwendige Bestätigungen bleiben.
+- Vollprofil-JSON und Sicherung des geschlossenen Profilordners bleiben unterschiedliche Vorgänge. Umbenennung der alten JSON-Aktionen im Wartungsdialog zu „Gesamtes Profil exportieren/importieren“ mit tatsächlichem Umfang. Nicht als Vollsicherung bezeichnen. Legacy-Dateien bleiben lesbar, niemals als Einzeldossierdatei behandeln.
+
+## 2. Inventar auf integriertem B1
+
+| Fundstelle | Ist | Konsequenz |
+|---|---|---|
+| index.html L6227–6244, profilPanel | Profilgröße, Zählungen, technische Hinweise, Export, Sicherungen, V5-Bereinigung, Migration, Dateiauswahl, Leeren | Panel trennen; bestehende IDs und Schutzdialoge für Wartung soweit sinnvoll erhalten. |
+| index.html L6246–6285, profilExportieren/importieren, renderDossier | Profilweite v1/v2- bzw. v3-Adapter, Panel unabhängig vom ausgewählten Dossier | Neuer Dossieradapter und eigene Dateiformat-Erkennung; alte Handler nicht mit neuer Bedeutung überschreiben. |
+| index.html L5387–5455, dossierAnsicht | Manuelle Sperre, Stammdaten, Kurzlage, Status, Galerie und Notizen | Export nur explizit ausgewähltes entsperrtes Dossier; Sperre auch nach asynchronem Lesen erneut prüfen. Import nicht an Auswahl des aktuellen Dossiers koppeln. |
+| index.html L3192ff., profilImportKern | profilweite Remaps, globale Metadatenzusammenführung, Standardänderungen und identitätsabhängige Zuordnung | Nicht blind als Einzeldossierimport verwenden; neue isolierte Projektion auf Kopien mit reservierten IDs, keine Änderungen globaler Felder. |
+| index.html L3536–3613, profilExportLiveV3/datenwechselAusfuehrenV3 | bestätigtes Rohpaar, Lease, Auth-/Outbox-/UI-Epoche, Transaktionsadapter und Publikation | Wiederverwenden und gezielt um eng begrenzte Austauschoperation erweitern; niemals parallelen ungesicherten Schreibpfad schaffen. |
+| profil-bild-codec.js / profil-bild-idb.js / profil-bild-export.js | JPEG-Bindungen, v3-Nutzlast/Hash, isolierter Exportplan | Nur referenzierte Bilder lesen, verifizierte bytes statt interner IDB-Schlüssel transportieren. |
+| profil-bild-import.js / profil-bild-schreiben.js / profil-zustand-validierung.js | Transaktions- und Validierungsgrenzen für v3 | Neuer Plan muss dieselben Freigaben, Vor-/Nachprüfung, Recovery und Staging verwenden. |
+| recherche-modul.js L503–618 / L794ff. | Fallpaket, Dateimanifest, selektive Lesefreigabe, Importplan, RIDB | Bausteine für Belegbytes, Hash und Referenzremap prüfen; Fallpaket ist kein Dossierpaket. |
+| docs/datenvertrag.md | stabile IDs, Herkunft, keine stillen Verluste, Hashschutz | Neuer Vertrag ergänzt, ersetzt bestehende Formate nicht. |
+
+## 3. Vorgeschlagener portabler Vertrag
+
+Ein JSON-Format mit eindeutigem Kennzeichen `shadow-terminal-dossierpaket`, `v: 1`. Ein Wurzelobjekt, kein Array von Dossiers. Schematische Struktur, **noch kein freigegebenes Importbeispiel**:
+
+~~~json
+{
+  "format": "shadow-terminal-dossierpaket",
+  "v": 1,
+  "dossier": {
+    "typ": "Person",
+    "name": "Beispielname",
+    "land": "DE",
+    "aliase": [],
+    "beschreibung": "",
+    "eckdaten": [],
+    "kurzlage": "",
+    "notizen": []
+  },
+  "beziehungen": [],
+  "sichtungen": [],
+  "kartenobjekte": [],
+  "belege": [],
+  "bilder": [],
+  "dateien": []
+}
+~~~
+
+Das endgültige Schema wird gegen produktive Felder (inkl. Standarddossier-Abweichungen, Status/Registriernummer/Erkenntnislage, Galerie-Metadaten, Sichtungspaare und Herkunft) präzisiert. Fehlende Angaben bleiben fehlend, keine ausgedachten Zeitpunkte, Quellen oder Bewertungen. KI-erzeugte Dateien dürfen ohne Bilder/Belege auskommen; keine Pflicht, einen erfundenen Hash oder einen lokalen Schlüssel anzugeben. Bei gelieferten Binärdaten SHA-256 und Größe aus den tatsächlichen Bytes prüfen; kanonische Paketidentität lokal errechnen. Native Exporte enthalten ein manifestiertes Inhalts-/Dateiinventar mit Hashes. Hashes sind Integritätsmerkmale, keine digitale Signatur oder Herkunftsverifikation. Keine URL-Abrufe aus Importdaten; URLs als Textdaten behandeln.
+
+**ID-Regel (Vorschlag):** Paketlokale Referenzen statt verbindlicher lokaler P-/O-/L-Nummern. Beim Import neue lokale IDs aus dem vorhandenen Reservevertrag; keine Überschreibung, kein automatisches Zusammenführen nach Name, keine automatische Zuordnung an Standarddossier. Identische Pakete als identisch erkennen, Wiederholung erzeugt keine neue Kopie; geänderte Fassung als ausdrücklich bestätigte neue Kopie mit Herkunft, keine implizite Aktualisierung des Originals. Eine Herkunfts-/Paketidentität muss transaktional mit der Übernahme persistieren; konkrete Ablagestelle erst nach Schemaverträglichkeitsprüfung, keine neue Nebenbank ohne atomaren Vertrag.
+
+## 4. Referenzumfang und Grenzen
+
+Einzeldossier ist keine transitive Kopie des gesamten Recherchebestands. Exportprojektion muss festlegen, welche Objekte **dem ausgewählten Dossier zugehören** und welche lediglich referenziert werden. Vorschlag:
+
+| Kategorie | Vorgeschlagener Umfang |
+|---|---|
+| Stammdaten, Kurzlage, Status, Notizen, eigene Bilder/Galerie | vollständig, mit ursprünglichen Zeiten und Provenienz; keine fremden Dossierfelder |
+| Positionen, Sichtungen und gekoppelte Pins | vollständige bestätigte Paarung; gültige lokale Geometrie, keine verwaisten Kanten |
+| Beziehungen zu anderen Dossiers | minimale explizite Referenzen, keine fremden Vollprofile; gesperrte Ziele nicht offenlegen |
+| Fall-/Quellen-/Belegbezüge | nur ausgewähltem Dossier zugeordnete Daten; gemeinsame Fälle und Belege ausdrücklich in Vorschau ausweisen; keine fremden Aussagen/Notizen; Umfang und Importzuordnung vor Implementierung konkret entscheiden |
+| Historische Protokolle/Altbestand, globale Identität, VFS, Zugangsdaten, Wartungsdaten | nicht enthalten; eigener Sicherungsvertrag |
+
+Bei einer nicht auflösbaren oder nicht zugänglichen **erforderlichen** Referenz, abweichenden Bytes oder nicht verlustfrei darstellbarem Objekt: nicht still entfernen und kein „vollständig“-Export. Abbruch mit nachvollziehbarer Erklärung bzw. künftig ausdrücklich gewählte, getrennt gekennzeichnete Teilkopie erst nach eigener Entscheidung. Keine Erweiterung des Sperrzugriffs. Vorschau benennt Referenzumfang, Dateien, Konflikte, fehlende Angaben und die Grenzen gegenüber Vollprofil/Vollsicherung. Import niemals ungeprüfte fremde IDB-Schlüssel auflösen.
+
+## 5. Sicherheits- und Transaktionsarchitektur
+
+- Strikte Formatkennung, Typ-/Feld-/Längen-/Größen- und Mengenlimits; unbekannte Versionen ablehnen. Vorschlag: bestehende 64-MiB-Austauschgrenze als äußeres Budget, konkrete Bild-/Datei-/Objektgrenzen aus aktuellen Verträgen übernehmen und vor Dekodierung prüfen. Keine HTML-Ausführung, Skripte oder automatische Netzwerkaktionen; keine Prototyp-Schlüssel, keine Pfadangaben als Schreibziele.
+- Lesen/Planung nur auf bestätigtem Bestand und mit gültiger Sitzung. Vorschau vor Mutation, endgültige Freigabe nach erneutem Stand-/Lease-/Zugangsvergleich. Abbruch, Auswahlwechsel, Sperre, Abmeldung und konkurrierende Schreibvorgänge widerrufen einen veralteten Plan.
+- V3: vorhandenen Write-/Journal-/Recovery- und Publikationsvertrag nutzen; Anhänge und Bilder prüfen, stagen und erst mit bestätigter Referenzbindung sichtbar machen. Kein unabhängiger kompensierender Rückschreibpfad, unbestätigter Ausgang führt wie bisher zu Schutzmeldung.
+- V1/V2: vorhandene Altimporte und Wartung bleiben erreichbar. Für das neue Format muss die tatsächliche, bytegetreue und atomare Aufnahme pro Profilformat nachgewiesen sein; wenn ein Altformat Bilder/Dateien nicht zuverlässig aufnehmen kann, klare Ablehnung mit bewusstem, bestehendem Migrationsangebot. Keine automatische Migration. Keine stillen Funktionsverluste für bereits nutzbare Altbestände.
+- Vollprofil- und Fallpaket-Semantik bleibt unverändert. V5-physische Löschung nur nach existierender exakter externer Sicherung/Bestätigung. Keine Änderung der Karte oder neuer Quellenintegration.
+
+## 6. Entwicklungsfolge und Gate
+
+| Schritt | Inhalt | Fertig wenn |
+|---|---|---|
+| UX0 | Vertrag, Inventar, offene Umfangsfragen | Review/Entscheidung der noch offenen Vertragsdetails; aktueller B1-Integrationsstand bestätigt |
+| UX1 | Format, kanonische Prüfung, Exportprojektion/Importplanung auf isolierten Kopien | positive/negative Fixtures, exakte Referenzen, ID-Reserve und deterministische Deduplizierung |
+| UX2 | transaktionale Live-Adapter, Bilder/Belege, Vorschau und Bestätigung | tatsächlicher Rundlauf, Bytegleichheit, gesperrte/abgebrochene/fehlerhafte Vorgänge ohne unzulässige Änderung |
+| UX3 | zwei operative Dossieraktionen, getrennte Wartung, kontextuelle Hinweise | alte Pfade weiterhin erreichbar; keine falsche Beschriftung, keine permanenten technischen Panels, zugängliche Bedienung |
+| UX4 | Gesamtreview, CI, Windows-Abnahme | 201 vorhandene Regressionen plus neue gezielte Fälle, alle Pflichtjobs, Testpaket 17, ausdrückliche Mergefreigabe |
+
+UX1–UX3 soweit sicher gemeinsam veröffentlichen; keine CI für bloße Zwischenschritte. Keine Produktänderung vor bestätigtem B1-Post-Merge-Gate. UX0 wird auf eigenem Branch als Vertrag vorbereitet; PR erst mit geprüftem ersten Implementierungspaket öffnen, damit der Workflow nicht nur für Dokumentation einen Lauf startet.
+
+### Mindesttests
+
+Frisches KI-JSON ohne Anhänge; native vollständige Rundreise (Person/Organisation/Ort, Bilder/Galerie/Notizen/Belege, Sichtung/Pin-Paarung); Export eines Standarddossiers in eigene Kopie; gleichnamige lokale Dossiers; wiederholter Import und geänderte Kopie; unbekannte Version, manipulierte Hashes, referenzfremde Objekte, übergroße Daten, fehlende/gesperrte Referenzen; Widerruf während Lesen/Vorschau/Commit; Speicherfehler, Journalwiederanlauf, ID-Reserve, exakte alte Rohdaten bei Ablehnung; bisherige Profil-/Fallpaket-/Wartungsfunktionen; tatsächlicher Download statt bloßer Meldung. Keine echten Nutzerdaten in Fixtures.
+
+## 7. Nach UX
+
+K6 Kartenorganisation und Quellenarchitektur → Public Video Intelligence (Berlin, NRW, Hamburg als erste Regionen) → T6–T9 Terminal → RSS/Dokumente → eigenständiges Analysemodul → T10 Remote Intelligence Network → optionale Spezialfunktionen. Roadmap #145 bleibt als eigener Dokumentationsentwurf erhalten. Übersicht, geringe visuelle Last, flüssige Bedienung und explizite Onlinefreigaben bleiben bindend. Kein Vorziehen von K6.
