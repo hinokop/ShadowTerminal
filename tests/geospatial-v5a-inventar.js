@@ -195,6 +195,33 @@ const {chromium}=require('playwright');
    const latePreserved=latePayload instanceof File&&await latePayload.text()===await newBytes.text()&&latePayload.lastModified===newBytes.lastModified;
    await new Promise((ok,no)=>{const t=restoreDB.transaction('dateien','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('dateien').put(payload,candidate);});restoreDB.close();
    const lateBytes=!inject&&!late.ok&&!late.sperren&&latePreserved&&await sameKeys();
+   // Unknown structured clone values are not JSON records or single
+   // file handles. Refuse all operations, including deletion with an
+   // otherwise valid external proof; never expose a partial plan.
+   const alienKey='ANH-legacy-unbekannt';
+   const fixtureDB=await new Promise((ok,no)=>{const a=indexedDB.open('fieldterminal.recherche',1);a.onsuccess=()=>ok(a.result);a.onerror=()=>no(a.error);});
+   const fixtureWrite=(v,remove=false)=>new Promise((ok,no)=>{
+    const t=fixtureDB.transaction('dateien','readwrite'),st=t.objectStore('dateien');
+    t.oncomplete=ok;t.onabort=()=>no(t.error);
+    if(remove)st.delete(alienKey);else st.put(v,alienKey);
+   });
+   const cycle={};cycle.self=cycle;
+   const unknownResults=[];
+   try{
+    for(const v of [new ArrayBuffer(16),new Map([['x',1]]),new Set([1]),new Uint8Array(8),cycle]){
+     await fixtureWrite(v);
+     const inv=await N.inventar(localStorage,indexedDB,opt),
+      out=await N.exportieren(localStorage,indexedDB,selection,opt),
+      read=await N.wiederlesen(localStorage,indexedDB,selection,ext(proofText),opt),
+      del=await N.platzFreigeben(localStorage,indexedDB,selection,ext(proofText),allow);
+     unknownResults.push(!inv.ok&&/unbekannte Speicherwertform/.test(inv.grund)&&!('bilder' in inv)&&!('dateien' in inv)&&
+      !out.ok&&!('text' in out)&&!read.ok&&!del.ok&&!del.sperren&&(await fk()).includes(candidate)&&(await fk()).includes(alienKey));
+    }
+   }finally{await fixtureWrite(null,true);fixtureDB.close();}
+   const structuredGuard=unknownResults.length===5&&unknownResults.every(Boolean)&&await sameKeys();
+   const lowRead=await N.wiederlesen(localStorage,indexedDB,selection,ext(proofText),{...opt,inventurBudget:64}),
+    lowDelete=await N.platzFreigeben(localStorage,indexedDB,selection,ext(proofText),{...allow,inventurBudget:64});
+   const budgetAll=!lowRead.ok&&!lowDelete.ok&&!lowDelete.sperren&&await sameKeys();
    // A second manifest/abschluss appearing after planning invalidates the
    // image write transaction, even if the target bytes still match.
    let lateRoot=true;
@@ -256,7 +283,7 @@ const {chromium}=require('playwright');
    const uncertain=await N.inventar(localStorage,indexedDB,opt);
    const noCompletion=beforeCorruption.ok&&beforeCorruption.bilder.kandidaten===1&&beforeCorruption.dateien.kandidaten===1&&uncertain.ok&&uncertain.bilder.kandidaten===0&&uncertain.dateien.kandidaten===0&&uncertain.bilder.blocker.length>0&&uncertain.dateien.blocker.length>0;
    gate=false;const denied=await N.inventar(localStorage,indexedDB,opt);
-   return {texts:{bild:imageProof,datei:proofText,blob:blobProof},budget,verified,unknown,revoked,markers,changed,guard,unchanged,noCompletion,denied:!denied.ok,empty:empty.ok,backup,backupDenied,backupRevoked,backupRebound,backupStale,deleteDenied,deleteConcurrent,lateBytes,lateManifest,deleteRollback,deleteUncertain,removedExactly};
+   return {texts:{bild:imageProof,datei:proofText,blob:blobProof},structuredGuard,budgetAll,budget,verified,unknown,revoked,markers,changed,guard,unchanged,noCompletion,denied:!denied.ok,empty:empty.ok,backup,backupDenied,backupRevoked,backupRebound,backupStale,deleteDenied,deleteConcurrent,lateBytes,lateManifest,deleteRollback,deleteUncertain,removedExactly};
   });
   // Offline recoverability: the read-only tool restores exact bytes from
   // the real browser-generated external backups (V5 review P2-2).
@@ -277,8 +304,37 @@ const {chromium}=require('playwright');
    bad.pruefsumme={verfahren:'SHA-256 UTF-16LE',sha256:require('node:crypto').createHash('sha256').update(Buffer.from(JSON.stringify(inhalt),'utf16le')).digest('hex')};
    assert.throws(()=>run('manipuliert',JSON.stringify(bad)),/Command failed/);
    assert.equal(fs.existsSync(path.join(dir,'manipuliert-'+bild.key+'.jpg')),false);
+   // Exact JS serialization of valid-format envelopes, based on the
+   // actual File export, with unusual but admissible filename metadata.
+   const originalFile=JSON.parse(texts.datei);
+   const edgeText=(name,key=originalFile.key)=>{
+    const {pruefsumme,...body}=originalFile;
+    body.key=key;body.daten={...body.daten,dateiname:name};
+    return JSON.stringify({...body,pruefsumme:{verfahren:'SHA-256 UTF-16LE',
+     sha256:require('node:crypto').createHash('sha256').update(Buffer.from(JSON.stringify(body),'utf16le')).digest('hex')}});
+   };
+   const unicodeName='a\u0001\uD800\uDC00\uD800\u2028\uDC00.txt';
+   const unicodeText=edgeText(unicodeName);
+   const beforeUnicode=new Set(fs.readdirSync(dir));
+   assert.match(run('unicode',unicodeText),/^Entnommen:/);
+   const newUnicode=fs.readdirSync(dir).filter(n=>!beforeUnicode.has(n)&&n!=='unicode.json');
+   assert.equal(newUnicode.length,1);
+   assert.equal(newUnicode[0],'unicode-a_\u{10000}_\u2028_.txt');
+   assert.equal(fs.readFileSync(path.join(dir,newUnicode[0]),'utf8'),'Beleg');
+   assert.equal(fs.readFileSync(path.join(dir,'unicode.json'),'utf8'),unicodeText);
+   const longKey='ANH-PAKET-'+'a'.repeat(64),longStem='shadow-nutzlast-'+longKey;
+   const longText=edgeText('ä😀'.repeat(98)+'.txt',longKey);
+   const beforeLong=new Set(fs.readdirSync(dir));
+   assert.match(run(longStem,longText),/^Entnommen:/);
+   const newLong=fs.readdirSync(dir).filter(n=>!beforeLong.has(n)&&n!==longStem+'.json');
+   assert.equal(newLong.length,1);
+   const component=newLong[0];
+   assert.ok(component.startsWith(longKey+'-')&&component.endsWith('.txt')&&component.length<=240&&Buffer.byteLength(component,'utf8')<=240);
+   assert.equal(fs.readFileSync(path.join(dir,component),'utf8'),'Beleg');
+   assert.throws(()=>run(longStem,longText),/Command failed/);
+   assert.equal(fs.readFileSync(path.join(dir,component),'utf8'),'Beleg');
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
-  assert.deepEqual(flags,{budget:true,verified:true,unknown:true,revoked:true,markers:true,changed:true,guard:true,unchanged:true,noCompletion:true,denied:true,empty:true,backup:true,backupDenied:true,backupRevoked:true,backupRebound:true,backupStale:true,deleteDenied:true,deleteConcurrent:true,lateBytes:true,lateManifest:true,deleteRollback:true,deleteUncertain:true,removedExactly:true});
+  assert.deepEqual(flags,{structuredGuard:true,budgetAll:true,budget:true,verified:true,unknown:true,revoked:true,markers:true,changed:true,guard:true,unchanged:true,noCompletion:true,denied:true,empty:true,backup:true,backupDenied:true,backupRevoked:true,backupRebound:true,backupStale:true,deleteDenied:true,deleteConcurrent:true,lateBytes:true,lateManifest:true,deleteRollback:true,deleteUncertain:true,removedExactly:true});
   assert.deepEqual(errors,[]);
   console.log('V5a/b/c: inventory, backup, exact readback, transactional single-payload retirement and rollback');
  }finally{await b.close();}
