@@ -36,7 +36,7 @@ run('Raster-Abnahme',async({p,f,kb,hit,status,bildAnfragen,anfragen,provider,pro
   // false success status. All important objects stay rendered.
   const failBefore=bildAnfragen.length;
   provider.bildFehler=true;
-  await p.selectOption('#k-v2-bildwahl','berlin2024');
+  await p.selectOption('#k-v2-bildwahl','brandenburg');
   await status('Luftbild nicht verfügbar');
   assert.ok(bildAnfragen.length>failBefore,'forced provider failure actually requested');
   assert.equal(await p.locator('#k-v2-leer').getAttribute('aria-pressed'),'true');

@@ -78,9 +78,9 @@ async function akEingangAblegen(file) {
     await akEingangMitSperre(gate,async()=>{
       let schluessel=null,eigeneDatei=false,abgelegt=false;
       try{
-        const liste=akEingangLesen();
+        const roh=localStorage.getItem(AK_EINGANG_KEY),liste=akEingangLesen();
         if(v3){
-          const roh=localStorage.getItem(AK_EINGANG_KEY),k=rchKontextV3(),g=()=>gate()&&k()&&localStorage.getItem(AK_EINGANG_KEY)===roh;
+          const k=rchKontextV3(),g=()=>gate()&&k()&&localStorage.getItem(AK_EINGANG_KEY)===roh;
           const f=await rchDateiStagingV3(file,g,'ANH-E-');
           if(!g())throw Error('Eingangsauftrag widerrufen');
           // Preserve unrelated rows; removal belongs to its own operation.
@@ -91,7 +91,7 @@ async function akEingangAblegen(file) {
           const hash=await rchHash(file);
           if(!gate())throw Error('Eingangsauftrag widerrufen');
           await RIDB.add(schluessel,file);eigeneDatei=true;
-          if(!gate())throw Error('Eingangsauftrag widerrufen');
+          if(!gate()||localStorage.getItem(AK_EINGANG_KEY)!==roh)throw Error('Eingangsauftrag widerrufen oder Liste verändert');
           akEingangSpeichern(liste.concat({anhang:schluessel,dateiname:file.name,groesse:file.size,typ:rchDateiTyp(file),hash,erfasst:nowIso()}));
           abgelegt=true;AK_EINGANG.auswahl=schluessel;
         }
