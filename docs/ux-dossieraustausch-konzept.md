@@ -1,12 +1,12 @@
 # UX – operative Oberfläche und Einzeldossieraustausch
 
-**Stand:** UX0, 10.12.2026. Entwurf für Umsetzung und unabhängige Gegenprüfung, keine Änderung der Produktsemantik in diesem Commit. Basis B1-Merge #148, `6526b9b4cc7279bbbc82e13add5826685855159c`. Bindend ist die [UX-Entscheidung vom 10.12.2026](terminal-entwicklungsplan-2026-11.md#verbindliche-ux-entscheidung-vom-10122026). Die hier konkretisierten Format- und Umfangsentscheidungen sind Arbeitsvorschläge, nicht zusätzliche Eigentümerfreigaben. B1-Post-Merge-Gate 48633218801 zunächst ausstehend; erst nach Bestätigung Produktänderungen veröffentlichen.
+**Stand:** UX0, 10.12.2026. Entwurf für Umsetzung und unabhängige Gegenprüfung, keine Änderung der Produktsemantik in diesem Commit. Basis B1-Merge #148, `6526b9b4cc7279bbbc82e13add5826685855159c`. Bindend ist die [UX-Entscheidung vom 10.12.2026](terminal-entwicklungsplan-2026-11.md#verbindliche-ux-entscheidung-vom-10122026). Die hier konkretisierten Format- und Umfangsentscheidungen sind Arbeitsvorschläge, nicht zusätzliche Eigentümerfreigaben. B1-Post-Merge-Gate [48633218801](https://github.com/hinokop/ShadowTerminal/actions/runs/48633218801) vollständig grün, alle vier Pflichtjobs bestätigt. Produktänderungen nach Präzisierung des Formats.
 
 ## 1. Zielbild
 
 Die Dossieransicht bleibt eine Arbeitsoberfläche. Unter dem ausgewählten Dossier stehen die zwei tatsächlich gewünschten Funktionen:
 
-- **Profil laden:** eine einzelne dokumentierte JSON-Austauschdatei auswählen; vollständig lokal prüfen, Vorschau, ausdrückliche Übernahme eines einzelnen Dossiers. KI kann ein strukturiertes Dossier nach dem dokumentierten Vertrag erzeugen, ohne Zugriff auf den Nutzerbestand. Keine neue KI-Integration.
+- **Profil laden:** eine einzelne dokumentierte Austauschdatei auswählen (Vorschlag: JSON ohne Anhänge, ZIP mit JSON und lokalen Dateien); vollständig lokal prüfen, Vorschau, ausdrückliche Übernahme eines einzelnen Dossiers. KI kann ein strukturiertes Dossier nach dem dokumentierten Vertrag erzeugen, ohne Zugriff auf den Nutzerbestand. Keine neue KI-Integration.
 - **Profil sichern:** ausgewähltes, zugängliches Dossier einschließlich eigener Felder, Notizen, Fotos, Galerie, zugehöriger Belege und fachlich definierter Referenzen exportieren. Keine stillen Auslassungen.
 - Technische Bestandsverwaltung nur über bewusst aufgerufene Wartung (Vorschlag: ein zurückhaltender Einstieg im Modul Profil, separater Dialog). Keine permanenten Größen-/Quoten-/Versionshinweise oder destruktiven Schaltflächen in der Dossieransicht. Kontextuelle Fehler, Schutzgrenzen und notwendige Bestätigungen bleiben.
 - Vollprofil-JSON und Sicherung des geschlossenen Profilordners bleiben unterschiedliche Vorgänge. Umbenennung der alten JSON-Aktionen im Wartungsdialog zu „Gesamtes Profil exportieren/importieren“ mit tatsächlichem Umfang. Nicht als Vollsicherung bezeichnen. Legacy-Dateien bleiben lesbar, niemals als Einzeldossierdatei behandeln.
@@ -27,7 +27,7 @@ Die Dossieransicht bleibt eine Arbeitsoberfläche. Unter dem ausgewählten Dossi
 
 ## 3. Vorgeschlagener portabler Vertrag
 
-Ein JSON-Format mit eindeutigem Kennzeichen `shadow-terminal-dossierpaket`, `v: 1`. Ein Wurzelobjekt, kein Array von Dossiers. Schematische Struktur, **noch kein freigegebenes Importbeispiel**:
+Ein gemeinsames JSON-Inhaltsformat (für nacktes JSON und ZIP-Container) mit eindeutigem Kennzeichen `shadow-terminal-dossierpaket`, `v: 1`. Ein Wurzelobjekt, kein Array von Dossiers. Schematische Struktur, **noch kein freigegebenes Importbeispiel**:
 
 ~~~json
 {
@@ -97,3 +97,42 @@ Frisches KI-JSON ohne Anhänge; native vollständige Rundreise (Person/Organisat
 ## 7. Nach UX
 
 K6 Kartenorganisation und Quellenarchitektur → Public Video Intelligence (Berlin, NRW, Hamburg als erste Regionen) → T6–T9 Terminal → RSS/Dokumente → eigenständiges Analysemodul → T10 Remote Intelligence Network → optionale Spezialfunktionen. Roadmap #145 bleibt als eigener Dokumentationsentwurf erhalten. Übersicht, geringe visuelle Last, flüssige Bedienung und explizite Onlinefreigaben bleiben bindend. Kein Vorziehen von K6.
+
+## 8. Konkretisierung zur Bedienung und Kartenübernahme (10.12.2026)
+
+Anlass: Master Wayne möchte ein KI-generiertes oder manuell bearbeitetes Dossier selbst aus einer Inhaltsdatei und lokalen Bildern zusammenstellen und mit einem einzigen Upload übernehmen. Zum Teststand wünscht er eine kurze Anleitung und eine echte Beispieldatei. Folgende Lösung ist ein Arbeitsvorschlag zur Abstimmung; keine bereits vorhandene Importfunktion.
+
+### 8.1 Container und Autorenworkflow
+
+- Dasselbe versionierte `dossier.json` trägt den Inhalt. Ohne Binärdaten direkt als JSON importierbar. Mit Bildern/Belegen ein normales ZIP (keine proprietäre Endung), z. B.:
+
+~~~text
+beispieldossier.zip
+├── dossier.json
+├── bilder/
+│   ├── profil.jpg
+│   └── aufnahme-01.jpg
+└── belege/
+    └── quelle.pdf
+~~~
+
+- JSON referenziert die Dateinamen relativ zur Paketwurzel und weist Hauptbild/Galerie bzw. Belegdatei explizit zu; keine manuell zu erzeugenden Base64-Blöcke oder Hashes. Ein nativer Export soll ebenfalls in dieser menschenlesbaren Struktur vorliegen, plus automatisch erzeugtem Integritätsmanifest. Beim manuellen Paket ohne Manifest berechnet die Anwendung Prüfsummen selbst, ohne eine externe Herkunftsprüfung vorzutäuschen; ein vorhandenes Manifest muss vollständig verifiziert werden. Keine erfundenen Quellen/Prüfsummen.
+- Windows: Inhalt des Ordners auswählen und als ZIP komprimieren; `dossier.json` an der ZIP-Wurzel. Ein optionaler äußerer Ordner darf nur dann akzeptiert werden, wenn der Parser eine einzige eindeutig definierte Paketwurzel sicher normalisieren kann; keine rekursive Suche nach beliebigen JSON-Dateien. Normale ZIP-Kompression, keine verschlüsselten, verschachtelten, segmentierten oder ausführbaren Archive. Strikte relative Dateipfade, keine Traversal-/Symlink-Einträge, doppelte/kollidierende Pfade, unbekannte/fehlende Referenzen oder ZIP-Bomben; Größe/Mengen/entpacktes Budget vor bzw. während Dekompression prüfen. Nur im Browser lokal lesen, keine Extraktion auf die Festplatte, keine Netzwerkverbindung. Im Repository bisher kein ZIP-Codec gefunden; Wahl einer lokal vendorten, geprüften Bibliothek und Lizenz noch offen. Keine selbst erfundene unvollständige ZIP-Implementierung, kein CDN. Bestehende Bildformat-/Größengrenzen beachten; Originaldateien als Belege nicht still konvertieren. Für den Bildpfad zunächst JPEG; weitere unterstützte Formate und ggf. dokumentierte Umwandlung vor Freigabe prüfen.
+- Testpaket UX4/17 enthält eine importierbare Beispiel-ZIP mit synthetischen Testbildern und dokumentierten Referenzen, eine reine JSON-Datei als KI-Vorlage sowie kurze Windows-Anleitung, vollständiges Feldschema und Beispiel für Koordinaten. Mit dem tatsächlichen Implementierungsstand durch einen Rundlauf geprüft; vorläufiges Schema aus §3 ist kein funktionsfähiges Beispiel.
+
+### 8.2 Kartenposition und Pin-Vertrag
+
+Fundstellen: index.html L5067ff. (Kartenposition), L5160ff. (Auf Karte zeigen), L5187ff. (Sichtung/Entwurf), karte-modul.js L154ff. (karteKoord) und L224ff. (Dossiermarker). Die Anwendung unterscheidet bereits die Dossierposition von eigenständigen PIN-Objekten und bestätigten Sichtungen. Vorschlag:
+
+| Eingabe | Übernahme nach ausdrücklicher Paketvorschau |
+|---|---|
+| Numerische Dossierkoordinaten, z. B. Breite 52.52, Länge 13.405 | Dossierposition setzen, bestehender Dossiermarker erscheint auf Karte; **kein** zusätzlicher redundanter PIN-Datensatz. |
+| Export eines vorhandenen verbundenen PIN | Eigenständigen PIN mit vorhandenen Koordinaten, Metadaten und Zuordnung rekonstruieren, neue lokale ID aus Reserve. Nicht als neue Sichtung umdeuten. |
+| Mehrere explizit angegebene PINs | Genau diese übernehmen, nicht durch automatische Marker vervielfachen. |
+| Gekoppelte bestätigte Sichtung + PIN | Paar und Herkunft erhalten, IDs gemeinsam remappen. Keine Sichtung aus bloßer Position erfinden. |
+| Nur Ortsname/Adresse, keine Koordinaten | Text erhalten, keinen Marker erzeugen, kein automatisches Geocoding oder Netzwerkabruf. |
+
+- Die Koordinatenreihenfolge ist explizit Breite/Länge (WGS84); numerisch und innerhalb der bestehenden Karten-/Geometriegrenzen. Herkunft/Genauigkeit bei vorliegenden Angaben bewahren, fehlende nicht erfinden. Keine verdeckte Korrektur oder Vertauschung. Vorschau zeigt geplante Dossierposition, Anzahl der eigenständigen Pins, ggf. Sichtungen/Geometrien und Konflikte; standardmäßig Übernahme explizit enthaltener Kartendaten zusammen mit dem Dossier. Kein zusätzlicher Bestätigungsdialog je Pin, kein erzwungener Kartensprung. Ein bewusst abgewählter Kartenumfang muss bei gekoppelten Objekten referenzkonsistent sein und darf nicht als vollständiger Rundlauf gelten; für v1 optional erst nach Vertragsentscheidung umsetzen.
+- Deduplizierung anhand verifizierter Paketidentität statt räumlicher Nähe oder Namensgleichheit. Gleiche Koordinaten können fachlich unterschiedliche Beobachtungen sein. Wiederholter Import desselben Pakets darf weder Dossier noch Marker/Pin verdoppeln. Bestehende IDs und Geometrievertrag erhalten, keine Änderung von K6 oder der Rendererlogik. Export/Import nur zugänglicher zugehöriger Objekte, Sperrvererbung bleibt.
+
+Abnahmeszenarien zusätzlich: JSON mit/ohne Position; ZIP mit Hauptbild und Galerie; native ZIP-Rundreise mit Dossiermarker, eigenständigem Pin und ggf. gekoppelter Sichtung; Wiederholung ohne Duplikate; Koordinatengrenzen/Vertauschung nicht still korrigieren; fehlende Dateireferenz, korrupte/überdimensionierte ZIP und abgelehnter Pfad ändern keinerlei Nutzerdaten. Diese Konkretisierung ist kein produktiver Code und löst keine separate CI aus.
