@@ -72,14 +72,14 @@ function radarGrafik(werte) {
 }
 function agentRadarPanel(stand) {
   const werte = stand.radar;
-  return panel('Kompetenzprofil', h('span', { class: 'badge' }, 'SIMULATION · 0–100'),
+  return panel('Kompetenzprofil', h('span', { class: 'badge' }, '0–100'),
     h('div', { class: 'profil-radar-inhalt' },
       radarGrafik(werte),
       h('dl', { class: 'profil-radar-werte' }, AGENT_RADAR.map(function (a, i) {
         return h('div', null, h('dt', null, a[1]), h('dd', { class: 'mono' }, String(werte[i])));
       }))),
     stand.quelle !== 'eigen' ? null : h('details', { class: 'pad' }, h('summary', null, 'Werte bearbeiten'),
-      h('p', { class: 'note' }, 'Deine Startwerte sind vorbelegt. Änderungen bleiben in diesem Browser und lösen nichts aus.'),
+      h('p', { class: 'note' }, 'Deine Startwerte sind vorbelegt. Änderungen bleiben in diesem Browser.'),
       h('form', { class: 'profil-radar-formular', onsubmit: async function (ev) {
         ev.preventDefault();
         const neu = {};
@@ -533,6 +533,11 @@ async function terminalBrueckeSenden(daten) {
     return { error: TERMINAL_BRUECKE_FEHLER };
   } finally { clearTimeout(t); }
 }
+// B1 transport display signals: never block login or confer authorization.
+function terminalStartSignal(name) {
+  if ((name !== 'gate' && name !== 'auth') || !terminalBrueckenAdresse()) return;
+  void terminalBrueckeSenden({op:'signal',name}).catch(()=>{});
+}
 async function terminalSitzungTrennen() {
   const t = TERMINAL_ZUSTAND;
   if (t.sudo) terminalKetteAbbrechen(130); /* keine offene Kennwortabfrage nach Sitzungsende */
@@ -626,13 +631,15 @@ async function terminalTransfer(name, bytes, weiter, simMs) {
   } while (true);
 }
 function terminalWgetProtokoll(antwort, pfad, von, bytes) {
-  const uri = 'https://' + antwort.endpoint + '/' + [TERMINAL_DB].concat(pfad).map(encodeURIComponent).join('/');
+  // Display only; terminalBruecke has already completed the real
+  // loopback request. Never resolve or contact this onion address.
+  const uri = 'http://' + TERMINAL_DIENST_ADRESSE + '/' + [TERMINAL_DB].concat(pfad).map(encodeURIComponent).join('/');
   return [
     '--' + von.toISOString().slice(0, 19).replace('T', ' ') + 'Z--  ' + uri,
-    'Verbindungsaufbau zu ' + antwort.endpoint + ':443 … verbunden (lokal).',
-    'Antwort der Archivbrücke … 200 OK',
-    'Länge: ' + bytes + ' (' + terminalDateigroesse(bytes) + ')',
-    'Wird an den Browser-Download übergeben: »' + antwort.name + '«'
+    'Connecting to ' + TERMINAL_DIENST_ADRESSE + ':80... connected.',
+    'HTTP request sent, awaiting response... 200 OK',
+    'Length: ' + bytes + ' (' + terminalDateigroesse(bytes) + ')',
+    "Saving to: '" + antwort.name + "'"
   ];
 }
 async function terminalDateiBefehl(befehl, arg, version) {
@@ -2513,7 +2520,7 @@ function terminalXmppPlanV3(pr,a){
   }
   if(!terminalXmppStandV3(pr.xmpp))return null;
   // Do not copy contact identifiers or message contents into the general log.
-  return {modul:'System',aktion:'XMPP-Simulationsstand gespeichert',detail:d.op,leicht:true};
+  return {modul:'System',aktion:'XMPP-Stand gespeichert',detail:d.op,leicht:true};
 }
 function terminalXmppChatAktuellV3(chat){
   const t=TERMINAL_ZUSTAND;
@@ -5125,7 +5132,7 @@ function renderArbeitsprofil(m) {
     h('span', { class: 'mono dim' }, 'Modul ' + m.key)), reiterLeiste()];
   if (VIEW.profilReiter === 'orte') return kopf.concat(ausgangPanel());
   if (VIEW.profilReiter === 'tarn') return kopf.concat(
-    h('p', { class: 'note pad' }, 'Fiktive Identitäten. Auf eine Anlagennummer klicken, um eine eigene Datei hinzuzufügen oder zu ersetzen. Die Dateien bleiben in diesem Browser.'),
+    h('p', { class: 'note pad' }, 'Auf eine Anlagennummer klicken, um eine eigene Datei hinzuzufügen oder zu ersetzen. Die Dateien bleiben in diesem Browser.'),
     h('div', { class: 'profil-identitaeten' }, Object.keys(ARBEITS_IDENTITAETEN).map(arbeitsIdentitaetKarte)));
   const A = SCENARIO.agent, id = ARBEITS_IDENTITAETEN[aktiveLegendeId()], status = arbeitsProfilStatus();
   const kennung = panel('Agentenkennung', null, h('dl', { class: 'fields' }, feld('Codename', A.codename), feld('Interne ID', A.id),

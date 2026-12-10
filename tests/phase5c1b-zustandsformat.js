@@ -7,7 +7,7 @@
    (5) Notizen und Operative Einschränkungen über Überführung, Zurücksetzen, Export, Import und Neuladen;
    (6) erzwungene Speicherfehler vor (Sicherung) und während (Speichern) der Überführung ohne Datenverlust;
    (7) Wiederherstellung aus der Sicherung; Kennungen, Sperren, Dossierbezüge, Fälle, Pins und Profilzonen bleiben;
-   (8) unveränderte Onion-Adresse (Übernahme vom alten Schlüssel, stabil über Neuladen und Zurücksetzen).
+   (8) feste B1-Dienstadresse; alter Speichereintrag unverändert, stabil über Neuladen und Zurücksetzen.
    Exit-Code 1 bei Fehlschlag. */
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -18,6 +18,8 @@ const FIX = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'altprof
 const KERN = ['version', 't0', 'idv', 'ui', 'seq', 'dossiers', 'log', 'agent', 'alterung'];
 const SICH = 'fieldterminal.v1.v4-sicherung';
 const HOST_ALT = 'abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwd.onion';
+const HOST_B1 = 'pvog3reunpptvqo6dhblsh3uhahup4osl62wxiws75papfyzqyugoxad.onion';
+const DIENSTE_ALT = JSON.stringify({M1:{host:HOST_ALT,t:'2026-01-02T03:04:05.000Z'}});
 
 /* Zustand Format 4 aus dem Altprofil, ergänzt um echte Daten an den früheren Missionsdossiers und Profiltexte */
 function v4Eingang() {
@@ -83,7 +85,7 @@ function v4Eingang() {
     assert.equal(f1.alt, false, 'frischer Zustand ohne Altbestand');
     assert.ok(f1.keys.every(k => KERN.includes(k)), 'frischer Zustand nur mit Kernfeldern: ' + f1.keys.join(','));
     assert.equal(f1.sich, false, 'keine Sicherung bei frischem Zustand');
-    assert.equal(f1.dienste.terminal.host, f1.host, 'Adresse unter festem Schlüssel');
+    assert.equal(f1.host, HOST_B1, 'feste B1-Dienstadresse'); assert.equal(f1.dienste, null, 'kein neuer Dienst-Speichereintrag');
     const st1 = await gespeichert();
     await anmelden();
     const st2 = await gespeichert();
@@ -91,7 +93,7 @@ function v4Eingang() {
     assert.deepEqual(ohneSitzung(st2), ohneSitzung(st1), 'wiederholtes Laden verändert einen Zustand im Format 5 nicht');
     assert.equal(await p.evaluate(() => document.getElementById('tb-host').textContent), f1.host, 'Adresse über Neuladen stabil');
 
-    /* (2) Zustand Format 4 mit echten Daten an P-0001 bis P-0003; (8) Adresse vom alten Schlüssel */
+    /* (2) Zustand Format 4 mit echten Daten an P-0001 bis P-0003; (8) alter Dienst-Speichereintrag bleibt unverändert */
     const roh = v4Eingang();
     await einlegen(roh, true);
     await anmelden();
@@ -101,7 +103,7 @@ function v4Eingang() {
       return { v: STATE.version, keys: Object.keys(STATE), sicherungGleich: sicherung === a, gesp: JSON.parse(localStorage.getItem(STORAGE_KEY)).version,
         p1: E['P-0001'], p2: E['P-0002'], p3: E['P-0003'], log: STATE.log.filter(l => l.aktion === 'Zustand überführt').map(l => l.detail),
         meldung: document.getElementById('sys-msg').textContent, host: document.getElementById('tb-host').textContent,
-        dienste: JSON.parse(localStorage.getItem(STORAGE_KEY + '.dienste')), persist: Store.isPersistent(),
+        dienste: localStorage.getItem(STORAGE_KEY + '.dienste'), persist: Store.isPersistent(),
         pt: JSON.parse(JSON.stringify(PROFIL.profiltexte)), dd: JSON.parse(JSON.stringify(PROFIL.dossierDaten)),
         sperre: zielZugang('P-0005') && zielZugang('P-0005').gesperrt, eigene: STATE.dossiers.eigene.map(e => e.id),
         pins: PROFIL.pins.map(x => x.id + ':' + (x.dossier || '')), zonen: PROFIL.zonen.map(z => z.id), faelle: PROFIL.recherche.faelle.map(f => f.id),
@@ -118,9 +120,8 @@ function v4Eingang() {
     assert.equal(m.p1.status, 'relevant'); assert.equal(m.p1.kurzlage, 'Kurzlage zu Kaya'); assert.equal(m.p1.notizen[0].text, 'Notiz an P-0001');
     assert.equal(m.p1.sichtungen[0].id, 'SI-901'); assert.equal(m.p2.notizen[0].text, 'Notiz an P-0002'); assert.equal(m.p3.erkenntnis, 'Erkenntnis zu P-0003');
     assert.equal(m.dd['P-0001'].status, 'relevant', 'E6: Status von P-0001 wird wie bei Standarddossiers im Profil gesichert');
-    assert.equal(m.host, HOST_ALT, 'E7: Adresse vom alten Schlüssel übernommen');
-    assert.equal(m.dienste.terminal.host, HOST_ALT); assert.equal(m.dienste.terminal.t, '2026-01-02T03:04:05.000Z', 'Erstellungszeitpunkt übernommen');
-    assert.equal(m.dienste.M1.host, HOST_ALT, 'alter Eintrag bleibt stehen');
+    assert.equal(m.host, HOST_B1, 'B1: feste Dienstadresse statt Altadresse');
+    assert.equal(m.dienste, DIENSTE_ALT, 'alter Eintrag zeichengleich erhalten');
     assert.equal(m.pt.notizen.text, 'Notiz aus Format 4'); assert.equal(m.pt.notizen.t, '2026-11-14T08:00:00.000Z');
     assert.equal(m.pt.einschraenkungen.text, 'Einschränkung aus Format 4');
     assert.equal(m.sperre, true, 'manuelle Sperre (P-9052 → P-0005) erhalten');
@@ -147,7 +148,7 @@ function v4Eingang() {
     const r1 = await p.evaluate(() => ({ alt: JSON.stringify(STATE.altbestand), n: STATE.log.filter(l => l.aktion === 'Zustand überführt').length,
       sich: Object.keys(localStorage).filter(k => k.indexOf(STORAGE_KEY + '.v4-sicherung') === 0).length, host: document.getElementById('tb-host').textContent }));
     assert.equal(r1.alt, altA, 'Altbestand über Neuladen unverändert');
-    assert.equal(r1.n, 1); assert.equal(r1.sich, 1); assert.equal(r1.host, HOST_ALT);
+    assert.equal(r1.n, 1); assert.equal(r1.sich, 1); assert.equal(r1.host, HOST_B1);
 
     /* Bearbeiten eines früheren Missionsdossiers verändert den Altbestand nicht (keine Umbenennung alter Nachrichten) */
     const um = await p.evaluate(() => {
@@ -173,7 +174,7 @@ function v4Eingang() {
     assert.equal(rs.pt.notizen.text, 'Notiz aus Format 4', 'Notizen überstehen Zurücksetzen');
     assert.equal(rs.p1.status, 'relevant', 'E6: Status von P-0001 kommt nach Zurücksetzen aus dem Profil zurück');
     assert.equal(rs.p1.notizen[0].text, 'Notiz an P-0001');
-    assert.equal(rs.host, HOST_ALT, 'Adresse über Zurücksetzen stabil');
+    assert.equal(rs.host, HOST_B1, 'Adresse über Zurücksetzen stabil');
     assert.equal(rs.sperre, true); assert.equal(rs.pins, 1);
     const importieren = async (name, text) => {
       await p.setInputFiles('#file-import', { name, mimeType: 'application/json', buffer: Buffer.from(text) });
@@ -259,15 +260,15 @@ function v4Eingang() {
     assert.equal(w2.erste, true, 'erste Sicherung unverändert');
     assert.equal(w2.weitere.length, 1); assert.equal(JSON.parse(w2.weitere[0]).agent.einschraenkungen, 'anderer Stand', 'abweichender Stand eigens gesichert');
 
-    /* Frisches Profil ohne alten Dienstschlüssel: neue Adresse einmalig, danach stabil */
+    /* Frisches Profil ohne alten Dienstschlüssel: feste Adresse, keine Speicherung */
     await p.evaluate(() => { localStorage.removeItem(STORAGE_KEY + '.dienste'); localStorage.removeItem(STORAGE_KEY); });
     await anmelden();
     const h1 = await p.evaluate(() => document.getElementById('tb-host').textContent);
     await p.evaluate(() => { dispatch({ type: 'NAVIGATION', modul: 'karte' }); dispatch({ type: 'NAVIGATION', modul: 'dossier' }); });
     const h2 = await p.evaluate(() => document.getElementById('tb-host').textContent);
     await anmelden();
-    const h3 = await p.evaluate(() => ({ host: document.getElementById('tb-host').textContent, keys: Object.keys(JSON.parse(localStorage.getItem(STORAGE_KEY + '.dienste'))) }));
-    assert.match(h1, /^[a-z2-7]{55}d\.onion$/); assert.equal(h2, h1, 'Navigation ändert die Adresse nicht'); assert.equal(h3.host, h1); assert.deepEqual(h3.keys, ['terminal']);
+    const h3 = await p.evaluate(() => ({ host: document.getElementById('tb-host').textContent, roh: localStorage.getItem(STORAGE_KEY + '.dienste') }));
+    assert.equal(h1, HOST_B1); assert.equal(h2, h1, 'Navigation ändert die Adresse nicht'); assert.equal(h3.host, h1); assert.equal(h3.roh, null);
 
     assert.deepEqual(fehler, [], 'keine Seitenfehler');
     console.log('phase5c1b-zustandsformat: alle Prüfungen bestanden');

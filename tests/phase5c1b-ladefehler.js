@@ -144,7 +144,8 @@ function v4Eingang() {
     assert.equal(c2.defekt, '{kein json', 'C2: Rohtext unter .defekt gesichert');
     assert.equal(c2.grund, null); assert.equal(c2.persist, true);
     assert.equal(JSON.parse(c2.roh).version, 5, 'C2: neuer Zustand gespeichert');
-    assert.match(c2.meldung, /nicht lesbar/);
+    assert.match(c2.meldung, /Der gespeicherte Zustand war nicht lesbar/);
+    assert.doesNotMatch(c2.meldung, /Spielstand/);
 
     });
     /* (D) Zustand lässt sich nach dem Schreiben nicht zurücklesen */

@@ -13,6 +13,7 @@ from pathlib import Path
 from contextlib import ExitStack, contextmanager
 import re
 import secrets
+import select
 import shutil
 import signal
 import codecs
@@ -24,7 +25,6 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATABASE = "pgcl-eu3.arch07"
-ARCHIVE_ENDPOINT = "relay-07.pgcl-eu3.inv"  # Display only. Never resolved or contacted.
 TOKEN_HEADER = "X-Shadow-Token"
 MAX_DOWNLOAD = 20 * 1024 * 1024
 MAX_TEXT = 64 * 1024
@@ -446,7 +446,7 @@ def terminal_file_op(root, request):
     if op == "send":
         return {"name": path.name, "file": real_name(path), "bytes": len(data)}
     if op == "wget":
-        return {"name": path.name, "file": real_name(path), "data": base64.b64encode(data).decode("ascii"), "endpoint": ARCHIVE_ENDPOINT}
+        return {"name": path.name, "file": real_name(path), "data": base64.b64encode(data).decode("ascii")}
     try:
         text = data.decode("utf-8-sig")
     except UnicodeError:
@@ -598,18 +598,101 @@ class NmapJobs:
         raise Refused
 
 
-def make_server(root, token, output=print, home_folder=None):
+# Presence requests are held open by the application window. When the last one closes,
+# the window was closed (X, Alt+F4, browser exit) or reloaded; a reload registers again
+# within the grace period, a closed window does not.
+PRESENCE_GRACE = 6.0   # reload re-registers after about 0.3 s (Linux Chromium); see docs/bootstrap-startkonzept.md 7.1
+PRESENCE_RENEW = 60.0
+
+
+def make_server(root, token, output=print, home_folder=None, presence_grace=PRESENCE_GRACE, presence_renew=PRESENCE_RENEW):
     home_folder = home_folder or Path(os.environ.get("SHADOW_TERMINAL_HOME") or PROJECT / HOME_FOLDER)   # the override is for tests only
     session_lock = threading.Lock()
     disconnected = threading.Event()
+    gate_ready = threading.Event()
+    ready_or_disconnected = threading.Event()
+    auth_reported = False
+    present = 0
+    absence_timer = None
     nmap = NmapJobs()
 
-    def finish_session():
+    def finish_session(expected_timer=None):
+        nonlocal absence_timer
+        # The expiry guard and the irreversible transition share ONE lock.
+        # A registered window wins if it acquired the lock before this
+        # decision; otherwise the ended session cannot be resurrected.
         with session_lock:
-            if not disconnected.is_set():
-                nmap.stop_all()
-                output(f"successfully disconnected from {ARCHIVE_ENDPOINT}:443", flush=True)
-                disconnected.set()
+            if disconnected.is_set():
+                return
+            if expected_timer is not None and (expected_timer is not absence_timer or present):
+                return
+            if absence_timer is not None:
+                absence_timer.cancel()
+                absence_timer = None
+            nmap.stop_all()
+            output(tor_line("Interrupt: exiting cleanly."), flush=True)
+            disconnected.set()
+            ready_or_disconnected.set()
+
+    def absence_expired(timer):
+        finish_session(expected_timer=timer)
+
+    def presence(connection, request):
+        """Hold one presence request until the window drops it, the session ends or renewal is due."""
+        nonlocal present, absence_timer
+        if set(request) != {"op", "name"}:
+            raise Refused
+        with session_lock:
+            if disconnected.is_set():
+                return {"error": "Lokale Sitzung getrennt"}
+            present += 1
+            if absence_timer:
+                absence_timer.cancel()
+                absence_timer = None
+        gone = False
+        try:
+            deadline = time.monotonic() + presence_renew
+            while not disconnected.is_set() and time.monotonic() < deadline:
+                try:
+                    # Readable means end of stream or a reset: the window is gone. The window never
+                    # sends anything else on this connection, so unexpected data counts as gone too.
+                    if select.select([connection], [], [], 0.25)[0]:
+                        gone = True
+                        break
+                except (OSError, ValueError):
+                    gone = True
+                    break
+        finally:
+            with session_lock:
+                present -= 1
+                if not present and not disconnected.is_set():
+                    timer = threading.Timer(presence_grace, lambda: absence_expired(timer))
+                    timer.daemon = True
+                    absence_timer = timer
+                    timer.start()
+        if gone:
+            return None
+        return {"error": "Lokale Sitzung getrennt"} if disconnected.is_set() else {"ok": True, "renew": True}
+
+    def session_signal(request):
+        nonlocal auth_reported
+        if set(request) != {"op", "name"} or request["name"] not in ("gate", "auth"):
+            raise Refused
+        with session_lock:
+            if disconnected.is_set():
+                return {"error": "Lokale Sitzung getrennt"}
+            if request["name"] == "gate":
+                gate_ready.set()
+                ready_or_disconnected.set()
+            elif not auth_reported:
+                auth_reported = True
+                output(tor_line("Rendezvous circuit has opened to [scrubbed]."), flush=True)
+            return {"ok": True}
+
+    def warn_if_not_ready():
+        with session_lock:
+            if not gate_ready.is_set() and not disconnected.is_set():
+                output(tor_line("Application window has not reported ready. Check the window for an error message.", "warn"), flush=True)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -666,7 +749,13 @@ def make_server(root, token, output=print, home_folder=None):
                     finally:
                         finish_session()
                     return
-                if disconnected.is_set():
+                if kind == "signal" and request.get("name") == "anwesend":
+                    result = presence(self.connection, request)
+                    if result is None:   # the window is gone; nobody reads a reply
+                        return
+                elif kind == "signal":
+                    result = session_signal(request)
+                elif disconnected.is_set():
                     result = {"error": "Lokale Sitzung getrennt"}
                 elif isinstance(request, dict) and str(request.get("op", "")).startswith("nmap-"):
                     result = nmap.op(request)
@@ -684,6 +773,9 @@ def make_server(root, token, output=print, home_folder=None):
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.disconnected = disconnected
+    server.ready_or_disconnected = ready_or_disconnected
+    server.finish_session = finish_session
+    server.warn_if_not_ready = warn_if_not_ready
     server.nmap = nmap
     return server
 
@@ -694,12 +786,67 @@ def wait_for_disconnect(server, pause=time.sleep):
     pause(1.5)
 
 
-def startup_sequence(pause=time.sleep, output=print):
-    for percent, delay in ((0, 0), (20, 0.6), (50, 0.8), (80, 0.8), (100, 0.7)):
-        if delay:
-            pause(delay)
-        balken = ("=" * (percent // 5)).ljust(20, ".")
-        output(f"\rtrying to connect to: {ARCHIVE_ENDPOINT}:443  [{balken}] {percent:>3}%", end="\n" if percent == 100 else "", flush=True)
+# Fictional transport messages only; never resolve or contact any relay.
+BOOT_LINES = (
+    (0, "Bootstrapped 0% (starting): Starting"),
+    (150, "Bootstrapped 5% (conn): Connecting to a relay"),
+    (350, "Bootstrapped 10% (conn_done): Connected to a relay"),
+    (400, "Bootstrapped 14% (handshake): Handshaking with a relay"),
+    (650, "Bootstrapped 15% (handshake_done): Handshake with a relay done"),
+    (1000, "Bootstrapped 75% (enough_dirinfo): Loaded enough directory info to build circuits"),
+    (1250, "Bootstrapped 90% (ap_handshake_done): Handshake finished with a relay to build circuits"),
+    (1350, "Bootstrapped 95% (circuit_create): Establishing a Tor circuit"),
+    (1900, "Bootstrapped 100% (done): Done"),
+    (2300, "Fail to decrypt descriptor for requested onion address. It is likely requiring client authorization."),
+)
+
+
+def tor_line(message, level="notice", wall=None):
+    now = time.time() if wall is None else wall
+    local = time.localtime(now)
+    month = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[local.tm_mon - 1]
+    return (f"{month} {local.tm_mday:02d} {local.tm_hour:02d}:{local.tm_min:02d}:{local.tm_sec:02d}."
+            f"{int(now % 1 * 1000):03d} [{level}] {message}")
+
+
+def console_skip():
+    if os.name != "nt":
+        return False
+    import msvcrt
+    if not msvcrt.kbhit():
+        return False
+    key = msvcrt.getwch()
+    if key in ("\x00", "\xe0") and msvcrt.kbhit():
+        msvcrt.getwch()
+    return True
+
+
+def startup_sequence(pause=time.sleep, output=print, clock=time.monotonic, skip=console_skip):
+    start = clock()
+    skipped = False
+    for ms, message in BOOT_LINES:
+        while not skipped:
+            remaining = start + ms / 1000 - clock()
+            if remaining <= 1e-6:
+                break
+            if skip():
+                skipped = True
+                break
+            pause(min(remaining, 0.05))
+        output(tor_line(message), flush=True)
+
+
+def check_archive(root):
+    path, meta = resolve_inside(root, [])
+    if not stat.S_ISDIR(meta.st_mode):
+        raise Refused
+    with os.scandir(path) as entries:
+        next(entries, None)
+
+
+def wait_for_gate(server, timeout=45):
+    if not server.ready_or_disconnected.wait(timeout):
+        server.warn_if_not_ready()
 
 
 def preferred_window(monitors):
@@ -756,16 +903,23 @@ def main():
     opt = parser.parse_args()
     root = PROJECT / DATABASE
     try:
-        resolve_inside(root, [])
+        check_archive(root)
     except (OSError, Refused):
-        raise SystemExit(f"Datenbankordner fehlt oder ist nicht lesbar: {DATABASE}")
+        raise SystemExit(f"[err] Archive directory missing or unreadable: {DATABASE}")
+    if not opt.serve_only and os.name != "nt":
+        raise SystemExit("Nutze --serve-only außerhalb von Windows.")
     token = secrets.token_urlsafe(32)
-    with make_server(root, token) as server:
+    try:
+        server = make_server(root, token)
+    except OSError:
+        raise SystemExit("[err] Local bridge could not be started.")
+    with server:
         fragment = f"#db={server.server_port}.{token}"
-        if not opt.serve_only and os.name != "nt":
-            raise SystemExit("Nutze --serve-only außerhalb von Windows.")
         thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        try:
+            thread.start()
+        except RuntimeError:
+            raise SystemExit("[err] Local bridge could not be started.")
         try:
             if opt.serve_only:
                 print(fragment, flush=True)
@@ -777,15 +931,21 @@ def main():
                     env.update(preferred_window(windows_monitors()))
                 except OSError:
                     pass  # Monitor discovery is optional. Keep the normal Edge start.
-                startup_sequence()
-                result = subprocess.run(["cmd.exe", "/d", "/c", r"tools\start-edge.cmd"], cwd=PROJECT, env=env, check=False)
+                command = ["cmd.exe", "/d", "/c", r"tools\start-edge.cmd"]
+                if not (PROJECT / "tools" / "start-edge.cmd").is_file():
+                    raise SystemExit("[err] Application files missing. Restore the project folder.")
+                result = subprocess.run(command + ["--check"], cwd=PROJECT, env=env, check=False)
                 if result.returncode:
                     raise SystemExit(result.returncode)
-                if not server.disconnected.is_set():
-                    print(f"connected to: {DATABASE}", flush=True)
+                startup_sequence()
+                result = subprocess.run(command, cwd=PROJECT, env=env, check=False)
+                if result.returncode:
+                    raise SystemExit(result.returncode)
+                wait_for_gate(server)
             wait_for_disconnect(server)
         except KeyboardInterrupt:
-            pass
+            server.finish_session()
+            time.sleep(1.5)
         finally:
             server.nmap.stop_all()
             server.shutdown()

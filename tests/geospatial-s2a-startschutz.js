@@ -8,6 +8,12 @@ const {APP_STANDARD}=require('./_pfad');
   const c=await b.newContext({viewport:{width:1400,height:1000},reducedMotion:'reduce'});
   await c.addInitScript(()=>{
    if(sessionStorage.getItem('bild-no-lock')==='1')Object.defineProperty(navigator,'locks',{value:undefined});
+   if(sessionStorage.getItem('b1-pause-lock')==='1'&&navigator.locks){
+    const locks=navigator.locks,request=locks.request.bind(locks);
+    let release;const barrier=new Promise(ok=>{release=ok;});
+    window.__b1ReleaseLock=release;
+    Object.defineProperty(locks,'request',{value:(...args)=>barrier.then(()=>request(...args))});
+   }
    const get=Storage.prototype.getItem;
    window.__raw=k=>get.call(localStorage,k);
    Storage.prototype.getItem=function(k){
@@ -15,7 +21,24 @@ const {APP_STANDARD}=require('./_pfad');
     return get.call(this,k);
    };
   });
-  const p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route(/^https?:/,r=>r.abort());
+  const p=await c.newPage(),errors=[],signals=[];
+  const presenceUrl='http://127.0.0.1:38473/db',token='c'.repeat(43);
+  p.on('pageerror',e=>errors.push(e.message));
+  await p.route(/^https?:/,r=>{
+   if(r.request().url()!==presenceUrl)return r.abort();
+   signals.push({body:r.request().postDataJSON(),token:r.request().headers()['x-shadow-token']});
+   return r.fulfill({json:{ok:true}});
+  });
+  const presenceBeforeLoader=async navigate=>{
+   const before=signals.length;
+   const reply=p.waitForResponse(r=>r.url()===presenceUrl&&r.request().method()==='POST');
+   await navigate();await reply;
+   await p.waitForFunction(()=>typeof window.__b1ReleaseLock==='function'&&window.K5_SCHREIBZUGRIFF?.modus==='wartet');
+   assert.deepEqual(signals.slice(before),[{body:{op:'signal',name:'anwesend'},token}]);
+   assert.equal(await p.evaluate(()=>typeof APP_BEREIT),'undefined','presence must not wait for lease/recovery/module load');
+   assert.equal(await p.locator('#gate-form').isVisible(),false);
+   await p.evaluate(()=>window.__b1ReleaseLock());
+  };
   const login=async()=>{await p.goto(APP_STANDARD);await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');await p.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));};
   await login();
   const base=await p.evaluate(()=>{dispatch({type:'OZONE_ANGELEGT',ll:[52,13],name:'S2a Altprobe'});return {state:__raw('fieldterminal.v1'),profile:__raw('fieldterminal.v1.profil')};});
@@ -33,11 +56,23 @@ const {APP_STANDARD}=require('./_pfad');
     for(const [key,value] of [[k+'.bildmigration',marker],[k+'.geometrie-transaktion',k5]])if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);
     sessionStorage.setItem('bild-no-lock',noLock?'1':'0');sessionStorage.setItem('bild-readfail',readFail?'1':'0');
    },{k,base,profile,marker,k5,noLock,readFail});
-   await p.goto(APP_STANDARD);
+   // The first real blocked marker case also proves that the window
+   // registers before the lease is released, both on entry and reload.
+   if(marker==='{}'&&profile===base.profile){
+    await p.evaluate(()=>sessionStorage.setItem('b1-pause-lock','1'));
+    await presenceBeforeLoader(()=>p.goto(APP_STANDARD+'?b1-presence=1#db=38473.'+token));
+    await p.waitForFunction(()=>window.K5_SCHREIBZUGRIFF?.modus==='gesperrt');
+    await presenceBeforeLoader(()=>p.reload());
+    await p.waitForFunction(()=>window.K5_SCHREIBZUGRIFF?.modus==='gesperrt');
+    assert.deepEqual(signals,[{body:{op:'signal',name:'anwesend'},token},{body:{op:'signal',name:'anwesend'},token}]);
+    await p.evaluate(()=>sessionStorage.removeItem('b1-pause-lock'));
+   }else await p.goto(APP_STANDARD);
    await p.waitForFunction(()=>window.K5_SCHREIBZUGRIFF?.modus==='gesperrt');
    const actual=await p.evaluate(k=>({state:__raw(k),profile:__raw(k+'.profil'),marker:__raw(k+'.bildmigration'),k5:__raw(k+'.geometrie-transaktion'),loader:typeof APP_BEREIT,hidden:document.getElementById('gate-form').hidden,reason:document.getElementById('gate-msg').textContent}),k);
    assert.deepEqual({state:actual.state,profile:actual.profile,marker:actual.marker,k5:actual.k5,loader:actual.loader,hidden:actual.hidden},{state:base.state,profile,marker,k5,loader:'undefined',hidden:true});
    assert.match(actual.reason,/Bildmigration oder Profilformat 3/);
+   assert.equal(await p.locator('#gate-service').isVisible(),false);
+   assert.equal(await p.locator('#gate-seq').isVisible(),false);
   }
   await p.evaluate(({k,base})=>{sessionStorage.removeItem('bild-no-lock');sessionStorage.removeItem('bild-readfail');localStorage.setItem(k,base.state);localStorage.setItem(k+'.profil',base.profile);localStorage.removeItem(k+'.bildmigration');localStorage.removeItem(k+'.geometrie-transaktion');},{k,base});
   await login();assert.equal(await p.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt');

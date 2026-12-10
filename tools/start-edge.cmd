@@ -25,11 +25,39 @@ if not exist "%SHADOW_ROOT%terminal-recherche.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-sys.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-dateibefehle.js" goto fehlt
 
+if not exist "%SHADOW_ROOT%karte.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte2.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-geometrie.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-geometrie-profil.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-zustand-validierung.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-codec.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-migration.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-idb.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-aufloesung.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-schreiben.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-aktion.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-koordinator.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-start.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-export.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-import.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-sicherungen.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-nutzlast-inventar.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-geometrie-entwurf.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-messung.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-v2-quellensteuerung.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-v2-oberflaeche.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-v2-anbindung.js" goto fehlt
+if not exist "%SHADOW_ROOT%satellite.min.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-modul.js" goto fehlt
+if not exist "%SHADOW_ROOT%arbeitsstand-modul.js" goto fehlt
+if not exist "%SHADOW_ROOT%shadow-start.js" goto fehlt
+
 set "EDGE="
 if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" set "EDGE=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 if not defined EDGE if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" set "EDGE=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 if not defined EDGE if exist "%LocalAppData%\Microsoft\Edge\Application\msedge.exe" set "EDGE=%LocalAppData%\Microsoft\Edge\Application\msedge.exe"
 if not defined EDGE goto kein_edge
+if /i "%~1"=="--check" exit /b 0
 
 rem Dateiadresse bilden: Backslashes zu Schraegstrichen, Leerzeichen zu %%20
 set "BASIS=%SHADOW_ROOT%"
@@ -40,14 +68,12 @@ set "SHADOW_PLACEMENT="
 if defined SHADOW_TERMINAL_WINDOW_POSITION if defined SHADOW_TERMINAL_WINDOW_SIZE set "SHADOW_PLACEMENT=--window-position=!SHADOW_TERMINAL_WINDOW_POSITION! --window-size=!SHADOW_TERMINAL_WINDOW_SIZE!"
 if not defined SHADOW_PLACEMENT set "SHADOW_PLACEMENT=--window-size=1440,900"
 start "" "!EDGE!" --app="file:///!URL!index.html!SHADOW_TERMINAL_FRAGMENT!" --user-data-dir="%SHADOW_ROOT%profil" --start-fullscreen --no-first-run --no-default-browser-check !SHADOW_PLACEMENT!
-exit /b 0
+exit /b %errorlevel%
 
 :fehlt
-echo index.html, szenario.js, karte-modul.js, akten-modul.js, recherche-modul.js, fall-modul.js, terminal-locale.js, terminal-vfs.js, terminal-intel.js, terminal-exporte.js, terminal-recherche.js, terminal-sys.js oder terminal-dateibefehle.js fehlt neben dieser Datei.
-pause
+echo [err] Application files missing. Restore the project folder.
 exit /b 1
 
 :kein_edge
-echo Microsoft Edge wurde nicht gefunden.
-pause
+echo [err] Microsoft Edge not found.
 exit /b 1

@@ -51,8 +51,14 @@ const PF = require('./_pfad');
     const p = await b.newPage();
     const errors = [];
     p.on('pageerror', e => errors.push(e.message));
-    const netz = [];
-    p.on('request', r => { if (/^https?:/.test(r.url())) netz.push(r.url()); });
+    const netz = [], signale = [];
+    p.on('request', r => {
+      if (/^https?:/.test(r.url())) {
+        const body = r.postDataJSON();
+        if (body && body.op === 'signal') { signale.push(body); return; }
+        netz.push(r.url());
+      }
+    });
     await p.route(/^https?:\/\//, r => r.request().url().startsWith('http://127.0.0.1:' + port + '/') ? r.continue() : r.abort());
     await p.goto(PF.APP + start);
     const passwort = randomBytes(16).toString('hex');
@@ -62,6 +68,8 @@ const PF = require('./_pfad');
     await p.locator('#profil-terminal-oeffnen').click();
     const out = p.locator('#profil-terminal-ausgabe');
     await p.waitForFunction(() => !TERMINAL_ZUSTAND.dateiLaeuft);
+    assert.deepEqual(signale.filter(x => x.name !== 'anwesend'), [{op:'signal',name:'gate'},{op:'signal',name:'auth'}]);
+    assert.deepEqual(signale.find(x => x.name === 'anwesend'), {op:'signal',name:'anwesend'});
     async function cmd(zeile) {
       const input=p.locator('#profil-terminal-eingabe');
       await input.fill(zeile); await input.press('Enter');
@@ -129,9 +137,9 @@ const PF = require('./_pfad');
     const liveAnzeige = balken.waitFor({state:'visible'});
     const [download, protokoll] = await Promise.all([p.waitForEvent('download'), cmd('wget probe.bin')]);
     await liveAnzeige;
-    assert.match(protokoll, /https:\/\/relay-07\.pgcl-eu3\.inv\/pgcl-eu3\.arch07\/dossiers\/probe\.bin/);
+    assert.match(protokoll, /http:\/\/pvog3reunpptvqo6dhblsh3uhahup4osl62wxiws75papfyzqyugoxad\.onion\/pgcl-eu3\.arch07\/dossiers\/probe\.bin/);
     assert.match(protokoll, /200 OK/);
-    assert.match(protokoll, /Länge: 3 \(3 B\)/);
+    assert.match(protokoll, /Length: 3 \(3 B\)/);
     assert.match(protokoll, /100%/);
     assert.match(protokoll, /Empfangen \[3\/3\]/);
     assert.deepEqual(netz.slice(netzVorher), [address]);
@@ -189,7 +197,7 @@ const PF = require('./_pfad');
     assert.equal(await prompt.textContent(), 'raizo@terminal:/pgcl-eu3.arch07$');
     assert.equal(await p.evaluate(() => TERMINAL_ZUSTAND.kanal), null);
 
-    const getrennt = 'successfully disconnected from relay-07.pgcl-eu3.inv:443';
+    const getrennt = 'Interrupt: exiting cleanly.';
     await p.emulateMedia({reducedMotion:'reduce'});
     await p.locator('#btn-end').focus();
     await p.keyboard.press('x');

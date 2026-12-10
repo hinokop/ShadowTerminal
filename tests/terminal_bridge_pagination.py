@@ -4,12 +4,20 @@ Aufruf aus dem Projektstamm: python tests/terminal_bridge_pagination.py
 Verwendet ausschließlich ein temporäres Verzeichnis und keine echten Benutzerarchive.
 """
 import sys
+import http.client
+import json
+import socket
+import time
+import threading
+from types import SimpleNamespace
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from terminal_lokal import Refused, terminal_file_op
+from terminal_lokal import (BOOT_LINES, Refused, check_archive, make_server,
+                            startup_sequence, terminal_file_op, tor_line, wait_for_gate)
 
 
 class BridgePaginationTests(unittest.TestCase):
@@ -52,6 +60,268 @@ class BridgePaginationTests(unittest.TestCase):
                 with self.subTest(op=op):
                     antwort = terminal_file_op(root, {"op": op, "parts": ["ops", name]})
                     self.assertEqual(antwort["file"], name)
+
+
+class BootstrapTests(unittest.TestCase):
+    def test_schedule_and_skip(self):
+        for skip_at in (None, 0, 0.6):
+            with self.subTest(skip_at=skip_at):
+                now = [0.0]
+                lines = []
+                def pause(delay):
+                    now[0] += delay
+                def output(line, **kwargs):
+                    lines.append((now[0], line))
+                startup_sequence(pause=pause, output=output, clock=lambda: now[0],
+                                 skip=lambda: skip_at is not None and now[0] >= skip_at)
+                self.assertEqual(len(lines), 10)
+                for (elapsed, line), (ms, expected) in zip(lines, BOOT_LINES):
+                    self.assertRegex(line, r"^[A-Z][a-z]{2} \d{2} \d{2}:\d{2}:\d{2}\.\d{3} \[notice\] ")
+                    self.assertTrue(line.endswith(expected))
+                    if skip_at is None:
+                        self.assertAlmostEqual(elapsed, ms / 1000, places=5)
+                self.assertLessEqual(now[0], 2.5)
+                if skip_at is not None:
+                    self.assertLessEqual(now[0], skip_at + 0.05 + 1e-6)
+        self.assertRegex(tor_line("probe", "warn", wall=0), r"\.000 \[warn\] probe$")
+
+    def test_archive_preflight(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            check_archive(directory)
+            invalid = directory / "file"
+            invalid.touch()
+            with self.assertRaises(Refused):
+                check_archive(invalid)
+            with self.assertRaises(OSError):
+                check_archive(directory / "missing")
+            with patch("terminal_lokal.os.scandir", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    check_archive(directory)
+
+    def test_signal_contract(self):
+        with tempfile.TemporaryDirectory() as root:
+            lines = []
+            token = "test-token"
+            with make_server(Path(root), token, output=lambda line, **kw: lines.append(line)) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                def call(body, key=token, origin="null", host=None):
+                    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    headers = {"Content-Type": "application/json", "X-Shadow-Token": key, "Origin": origin}
+                    if host is not None:
+                        headers["Host"] = host
+                    try:
+                        conn.request("POST", "/db", json.dumps(body), headers)
+                        response = conn.getresponse()
+                        data = response.read()
+                        return response.status, json.loads(data) if data else None
+                    finally:
+                        conn.close()
+                gate = {"op": "signal", "name": "gate"}
+                auth = {"op": "signal", "name": "auth"}
+                try:
+                    wait_for_gate(server, timeout=0)
+                    self.assertEqual(len(lines), 1)
+                    self.assertIn("[warn] Application window has not reported ready.", lines[0])
+                    for kwargs in ({"key": "wrong"}, {"origin": "https://example.invalid"}, {"host": "example.invalid"}):
+                        self.assertEqual(call(auth, **kwargs)[0], 403)
+                    for bad in ({"op": "signal"}, {"op": "signal", "name": "other"},
+                                {"op": "signal", "name": []}, {**auth, "password": "forbidden"}):
+                        self.assertEqual(call(bad), (200, {"error": "Permission denied"}))
+                    self.assertFalse(server.ready_or_disconnected.is_set())
+                    self.assertEqual(call(gate), (200, {"ok": True}))
+                    self.assertEqual(call(gate), (200, {"ok": True}))
+                    self.assertTrue(server.ready_or_disconnected.is_set())
+                    wait_for_gate(server, timeout=0)
+                    self.assertEqual(len(lines), 1)
+                    self.assertEqual(call(auth), (200, {"ok": True}))
+                    self.assertEqual(call(auth), (200, {"ok": True}))
+                    self.assertEqual(len(lines), 2)
+                    self.assertIn("Rendezvous circuit has opened to [scrubbed].", lines[-1])
+                    self.assertEqual(call({"op": "disconnect"}), (200, {"ok": True}))
+                    self.assertTrue(server.disconnected.wait(3))
+                    self.assertEqual(call(auth), (200, {"error": "Lokale Sitzung getrennt"}))
+                    self.assertEqual(call(gate), (200, {"error": "Lokale Sitzung getrennt"}))
+                    server.finish_session()
+                    self.assertEqual(len(lines), 3)
+                    self.assertIn("Interrupt: exiting cleanly.", lines[-1])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_presence_ends_session_after_window_closes(self):
+        """A held presence request ends the session when the window drops it and does not return."""
+        def bridge(lines):
+            return make_server(Path(root), token, output=lambda line, **kw: lines.append(line),
+                               presence_grace=0.4, presence_renew=1.5)
+        token = "test-token"
+        headers = {"Content-Type": "application/json", "X-Shadow-Token": token, "Origin": "null"}
+        anwesend = {"op": "signal", "name": "anwesend"}
+        def hold(server, body=anwesend):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            conn.request("POST", "/db", json.dumps(body), headers)
+            return conn
+        def answer(conn):
+            response = conn.getresponse()
+            try:
+                return response.status, json.loads(response.read())
+            finally:
+                conn.close()
+        def closes(conn):
+            conn.sock.shutdown(socket.SHUT_RDWR)
+            conn.close()
+        with tempfile.TemporaryDirectory() as root:
+            # Closing the only window ends the session after the grace period.
+            lines = []
+            with bridge(lines) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    self.assertEqual(answer(hold(server, {**anwesend, "since": 1})), (200, {"error": "Permission denied"}))
+                    window = hold(server)
+                    window.sock.settimeout(0.6)
+                    with self.assertRaises(socket.timeout):
+                        window.getresponse()   # held, no reply while the window is open
+                    self.assertFalse(server.disconnected.is_set())
+                    closes(window)
+                    self.assertFalse(server.disconnected.wait(0.2))   # grace period
+                    self.assertTrue(server.disconnected.wait(3))
+                    self.assertEqual(len(lines), 1)
+                    self.assertIn("Interrupt: exiting cleanly.", lines[0])
+                    self.assertEqual(answer(hold(server)), (200, {"error": "Lokale Sitzung getrennt"}))
+                finally:
+                    server.shutdown()
+                    thread.join()
+            # A reload registers again within the grace period; renewal keeps the session; logout releases holders.
+            lines = []
+            with bridge(lines) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    first = hold(server)
+                    time.sleep(0.2)
+                    closes(first)
+                    time.sleep(0.1)
+                    second = hold(server)
+                    self.assertFalse(server.disconnected.wait(1.0))
+                    self.assertEqual(answer(second), (200, {"ok": True, "renew": True}))
+                    third = hold(server)
+                    extra = hold(server)   # a second window
+                    time.sleep(0.1)
+                    closes(extra)
+                    self.assertFalse(server.disconnected.wait(0.6))
+                    self.assertEqual(lines, [])
+                    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    conn.request("POST", "/db", json.dumps({"op": "disconnect"}), headers)
+                    self.assertEqual(answer(conn), (200, {"ok": True}))
+                    self.assertEqual(answer(third), (200, {"error": "Lokale Sitzung getrennt"}))
+                    time.sleep(0.6)
+                    self.assertEqual(len(lines), 1)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_presence_expiry_decision_is_atomic(self):
+        """Pause the expiry callback at its first lock release; no check/commit gap is allowed."""
+        released = threading.Event()
+        resume = threading.Event()
+        timer_created = threading.Event()
+        timers = []
+        callback_errors = []
+
+        class PauseAtRelease:
+            def __init__(self):
+                self.lock = threading.Lock()
+            def __enter__(self):
+                self.lock.acquire()
+                return self
+            def __exit__(self, *_):
+                self.lock.release()
+                if threading.current_thread().name == "b1-expiry-probe" and not released.is_set():
+                    released.set()
+                    if not resume.wait(5):
+                        callback_errors.append("expiry pause not released")
+
+        class ManualTimer:
+            def __init__(self, delay, fn):
+                self.fn = fn
+                self.cancelled = False
+            def start(self):
+                timers.append(self)
+                timer_created.set()
+            def cancel(self):
+                self.cancelled = True
+
+        # Substitute only the module's threading reference, not the global
+        # threading implementation used by HTTPServer, socket or unittest.
+        decision_lock = PauseAtRelease()
+        locks = iter([decision_lock])
+        def lock_factory():
+            return next(locks, None) or threading.Lock()
+        controlled = SimpleNamespace(Lock=lock_factory, Event=threading.Event,
+                                     Thread=threading.Thread, Timer=ManualTimer)
+        headers = {"Content-Type": "application/json", "X-Shadow-Token": "test-token", "Origin": "null"}
+        body = json.dumps({"op": "signal", "name": "anwesend"})
+        def hold(server):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            conn.request("POST", "/db", body, headers)
+            return conn
+        def drop(conn):
+            conn.sock.shutdown(socket.SHUT_RDWR)
+            conn.close()
+
+        with tempfile.TemporaryDirectory() as root:
+            lines = []
+            with patch("terminal_lokal.threading", controlled):
+                with make_server(Path(root), "test-token", output=lambda line, **kw: lines.append(line),
+                                 presence_renew=10) as server:
+                    runner = threading.Thread(target=server.serve_forever, daemon=True)
+                    runner.start()
+                    expiry = None
+                    first = second = None
+                    try:
+                        first = hold(server)
+                        drop(first)
+                        first = None
+                        self.assertTrue(timer_created.wait(3), "last presence must arm expiry")
+                        expiry = threading.Thread(target=timers[0].fn, name="b1-expiry-probe", daemon=True)
+                        expiry.start()
+                        self.assertTrue(released.wait(3), "expiry must reach its decision boundary")
+                        # On the old two-lock implementation this is false:
+                        # a new window could enter after the guard but before
+                        # finish_session. A single atomic decision is visible
+                        # before anyone else can enter the released lock.
+                        decided = server.disconnected.is_set()
+                        second = hold(server)
+                        resume.set()
+                        expiry.join(3)
+                        response = second.getresponse()
+                        self.assertEqual((response.status, json.loads(response.read())),
+                                         (200, {"error": "Lokale Sitzung getrennt"}))
+                        self.assertTrue(decided, "expiry guard and disconnect must linearize under one lock")
+                        self.assertFalse(expiry.is_alive())
+                        self.assertEqual(callback_errors, [])
+                        server.finish_session()
+                        self.assertEqual(len(lines), 1)
+                    finally:
+                        resume.set()
+                        if first:
+                            first.close()
+                        if second:
+                            second.close()
+                        if expiry:
+                            expiry.join(3)
+                        server.finish_session()
+                        server.shutdown()
+                        runner.join()
+
+    def test_wget_has_no_display_endpoint(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)
+            (path / "probe.txt").write_text("probe", encoding="utf-8")
+            self.assertEqual(set(terminal_file_op(path, {"op": "wget", "parts": ["probe.txt"]})),
+                             {"name", "file", "data"})
 
 
 if __name__ == "__main__":

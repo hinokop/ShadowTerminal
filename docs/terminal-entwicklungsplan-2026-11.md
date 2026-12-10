@@ -86,3 +86,12 @@ Das für den vorbereitenden Test-Fix bereits angelegte `TESTPAKET_04_PIN_TAB_BAS
 - Nur explizit abgenommene Semantik umsetzen, insbesondere die oben genannte `map`/`open`-Trennung.
 - Keine Arbeit an späteren Phasen vor Abschluss der aktuellen Phase, sofern Shadow keine neue Reihenfolge verfügt.
 - Referenzen: `CLAUDE.md`, `docs/terminal.md`, `docs/datenvertrag.md`, `tests/runall.js` und zugehörige PR-Testpakete.
+
+
+## Verbindliche UX-Entscheidung vom 10.12.2026
+
+Quelle: [Master Waynes Abnahme-/Produktentscheidung in #147](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7589989578). Die reguläre Oberfläche wird auf unmittelbar sinnvolle operative Arbeitsfunktionen konzentriert. Technische Implementierungsdetails (Speichergröße, Format-/Quotenhinweise, Migration, Sicherungsverwaltung, Speicherbereinigung, Profil leeren) nicht dauerhaft im regulären Dossier-/Profilpanel ausstellen. Separate, bewusst aufgerufene Wartung für notwendige technische Eingriffe; Schutz-, Fehler- und Bestätigungsmeldungen kontextuell erhalten. Die abgesicherte Speicher-/Recoveryarchitektur bleibt unverändert nutzbar; kein automatischer destruktiver Vorgang. Keine Vereinfachung der Kartenwerkzeuge oder Wegfall ihrer Fähigkeiten.
+
+**Ziel für den Dossierbereich:** „Profil laden“ als dokumentiertes, versioniertes, KI-erzeugbares Einzeldossier-Austauschformat (vollständige Vorabvalidierung, Vorschau/Bestätigung, additive Übernahme, keine stillen Überschreibungen oder Verluste). „Profil sichern“ exportiert gezielt das ausgewählte Dossier mitsamt zugehörigen Daten, Bildern und Belegen. Referenzumfang, IDs/Kollisionen, Wiederholungen, Dateien/Prüfsummen und Grenzen eindeutig vertraglich definieren. Keine ausführbaren Inhalte oder impliziten Netzwerkaktionen; keine neue KI-Anbindung oder Übermittlung echter Nutzerdaten erforderlich. Vollständiges Profilbackup separat, bestehende Formate nicht stillschweigend umdeuten. Die derzeit gleichnamigen Buttons besitzen noch profilweite Semantik; portabler Profilexport ist keine Vollsicherung, enthält keine externen Dateien. Umsetzung und Regressionen folgen in eigenem Paket. 
+
+**Reihenfolge:** V5 ist integriert; B1 bleibt die nächste Phase. Anschließend UX-/Dossieraustausch-Paket vor K6 (Arbeitsentscheidung ChatGPT, bei abweichender Eigentümerentscheidung anpassen). B1 selbst enthält diese Umgestaltung nicht. [Status](AKTUELL.md).

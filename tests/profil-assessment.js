@@ -34,6 +34,8 @@ const { chromium } = require('playwright');
     assert.equal(erste.liste.length, 1);
     assert.equal(new Date(erste.naechster).toISOString(), '2026-04-30T00:00:00.000Z');
     assert.equal(await p.locator('meter').count(), 6);
+    assert.ok(await p.getByText('0–100', {exact:true}).count() > 0);
+    assert.equal(await p.getByText('SIMULATION · 0–100', {exact:true}).count(), 0);
     assert.equal(await p.getByText('Bisherige Notizen').count(), 0);
     await p.evaluate(() => {
       dispatch({type:'TEXT_GEAENDERT', feld:'notizen', wert:'Alter Text'});
@@ -66,6 +68,8 @@ const { chromium } = require('playwright');
     await p.evaluate(() => tickModule(Date.now()));
     assert.equal(await p.locator('meter[aria-label="Entscheidungsfähigkeit unter Druck"]').getAttribute('value'), '99');
     assert.equal(await p.locator('#btn-karte-bereinigen').isVisible(), true);
+    assert.equal(await p.getByText('Deine Startwerte sind vorbelegt. Änderungen bleiben in diesem Browser.', {exact:true}).count(), 1);
+    assert.equal(await p.getByText(/und lösen nichts aus/).count(), 0);
     await p.locator('#profil-terminal-oeffnen').click();
     const ausgabe = p.locator('#profil-terminal-ausgabe');
     const cmd = async zeile => { await p.locator('#profil-terminal-eingabe').fill(zeile); await p.locator('#profil-terminal-eingabe').press('Enter'); };

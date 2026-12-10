@@ -59,6 +59,8 @@ const PF = require('./_pfad.js'); const { chromium } = require('playwright');
   console.log(JSON.stringify(r3));
   /* Anzeige im Profil */
   const ui = await p.evaluate(() => { dispatch({ type: 'NAVIGATION', modul: 'profil' }); VIEW.profilReiter = 'tarn'; renderModule(); return { karten: document.querySelectorAll('[data-identitaet]').length, text: document.body.innerText.includes('aktive Identität'), anlage: !!document.getElementById('id-nr-H-01') }; });
+  const hinweis = await p.locator('.note.pad').allTextContents();
+  const b1Hinweis = hinweis.some(t => t === 'Auf eine Anlagennummer klicken, um eine eigene Datei hinzuzufügen oder zu ersetzen. Die Dateien bleiben in diesem Browser.') && !hinweis.some(t => t.includes('Fiktive Identitäten'));
   console.log(JSON.stringify(ui)); let ok = true; const chk = (n, v) => { console.log((v ? 'OK   ' : 'FAIL ') + n); if (!v) ok = false; };
   chk('Identitätsliste ohne Auftrag vorhanden', a.liste.length >= 2); chk('Wechsel ohne laufenden Auftrag', a.mission === false && a.aktiv === a.ziel);
   chk('Wechsel erzeugt keine Handler-Nachricht', a.handlerNachrichten === 0); chk('Aktive Identität nach Neustart erhalten', c.aktivNachNeustart);
@@ -67,6 +69,7 @@ const PF = require('./_pfad.js'); const { chromium } = require('playwright');
   chk('Import: Profil hat Vorrang, Spiegel nachgeführt', d.impProfil === 'ausweich' && d.impSpiegel === 'ausweich' && d.impAktiv === 'ausweich');
   chk('Import älteren Zustands: Dossier nur im Profil bleibt in der App', r2.importApp); chk('Import älteren Zustands: Dossier bleibt im gespeicherten Profil', r2.importProfil); chk('Import: Altwert grenz übernommen', r2.importIdentitaet === 'grenz');
   chk('Laden älteren Zustands: Dossier bleibt in App und Profil', r3.app && r3.profil); chk('Laden: Altwert grenz übernommen', r3.identitaet === 'grenz'); chk('keine Seitenfehler (zweiter Start)', err2.length === 0);
+  chk('B1: Anlagenhinweis ohne Inszenierungsvermerk, lokaler Speicherhinweis bleibt', b1Hinweis);
   chk('Profilansicht zeigt drei Identitäten, aktive Markierung und Anlagennummer', ui.karten === 3 && ui.text && ui.anlage); chk('keine Seitenfehler', err.length === 0); if (err.length) console.log(err.join('|'));
   await b.close(); process.exit(ok ? 0 : 1);
 })();
