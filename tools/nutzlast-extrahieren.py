@@ -25,23 +25,55 @@ def pruefen(bedingung, grund):
 
 
 def js_json(obj):
-    # Same serialization as JSON.stringify for this format (insertion order,
-    # no whitespace, non-ASCII literal); lone surrogates kept for UTF-16LE.
-    return json.dumps(obj, ensure_ascii=False, separators=(',', ':'))
+    # JSON.stringify preserves ordinary Unicode but escapes isolated
+    # UTF-16 surrogates. json.loads joins valid escaped surrogate pairs.
+    # Python ensure_ascii=False alone emits a literal lone surrogate.
+    text = json.dumps(obj, ensure_ascii=False, separators=(',', ':'))
+    return re.sub(r'[\ud800-\udfff]', lambda m: '\\u%04x' % ord(m[0]), text)
 
 
 def sicherer_name(name, ersatz):
     name = pathlib.PureWindowsPath(str(name or '')).name
     name = pathlib.PurePosixPath(name).name
-    name = re.sub(r'[\x00-\x1f<>:"/\\|?*]', '_', name).strip(' .')
+    name = re.sub(r'[\x00-\x1f\ud800-\udfff<>:"/\\|?*]', '_', name).strip(' .')
     if not name or name.upper().split('.')[0] in {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}:
         name = ersatz
-    return name[:200]
+    return name
+
+
+# Limit the entire component, not just the original name. Keep a margin
+# below NTFS's 255 UTF-16 units and common POSIX 255-byte components.
+KOMPONENTE_MAX = 240
+
+
+def passt(name):
+    return len(name.encode('utf-16-le')) // 2 <= KOMPONENTE_MAX and len(name.encode('utf-8')) <= KOMPONENTE_MAX
+
+
+def zielname(stem, name, key):
+    stem = sicherer_name(stem, 'sicherung')
+    normal = f'{stem}-{name}'
+    if passt(normal):
+        return normal
+    # A stable short prefix still identifies the original payload.
+    # Preserve a reasonable extension; truncate on code-point boundaries.
+    suffix = pathlib.PurePosixPath(name).suffix
+    if len(suffix.encode('utf-8')) > 32:
+        suffix = ''
+    base = name[:-len(suffix)] if suffix else name
+    prefix = key + '-'
+    part = ''
+    for char in base:
+        if not passt(prefix + part + char + suffix):
+            break
+        part += char
+    return prefix + (part.rstrip(' .') or 'nutzlast') + suffix
 
 
 def entnehmen(quelle, ziel=None):
     quelle = pathlib.Path(quelle)
-    roh = quelle.read_bytes()
+    with quelle.open('rb') as f:
+        roh = f.read(MAX_TEXT + 1)
     pruefen(0 < len(roh) <= MAX_TEXT, 'Datei leer oder über der Formatgrenze')
     text = roh.decode('utf-8')  # strict, BOM would fail json.loads below
     j = json.loads(text)
@@ -68,7 +100,7 @@ def entnehmen(quelle, ziel=None):
     else:
         raise Ungueltig('Art unbekannt')
     ordner = pathlib.Path(ziel) if ziel else quelle.parent
-    aus = ordner / f'{quelle.stem}-{name}'
+    aus = ordner / zielname(quelle.stem, name, key)
     with open(aus, 'xb') as f:  # never overwrite
         f.write(daten)
     return aus, info
@@ -85,6 +117,8 @@ def main(argv):
         return 1
     except (Ungueltig, ValueError, KeyError, TypeError, UnicodeDecodeError, OSError) as e:
         print(f'Nicht entnommen: {e}', file=sys.stderr)
+        if isinstance(e, OSError):
+            print('Bei zu langem Zielpfad bitte einen kurzen, bestehenden Zielordner angeben.', file=sys.stderr)
         return 1
     print(f'Entnommen: {aus} ({info})')
     return 0

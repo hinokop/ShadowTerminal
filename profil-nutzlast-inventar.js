@@ -27,16 +27,36 @@
  // peaks were about 2-3x the logical image bytes (Claude review on #147).
  const BUDGET=512*1024*1024;
  const budgetFuer=opt=>{const x=opt?.inventurBudget;return {rest:Number.isSafeInteger(x)&&x>0&&x<BUDGET?x:BUDGET};};
- function umfang(v){
-  let n=0;const stack=[v],seen=new Set();
+ // Only the JSON record shape and individual Blob/File handles are
+ // understood. Do not silently budget arbitrary structured-clone types
+ // (ArrayBuffer, Map, Set, typed arrays, cycles, etc.) as empty objects.
+ // Bound traversal before accumulating a large temporary worklist.
+ function umfang(v,budget,blobErlaubt=false){
+  const charge=n=>{
+   budget.rest-=n;
+   if(budget.rest<0)throw Error('Inventurgrenze überschritten: Bestand zu groß für eine vollständige Prüfung');
+  };
+  if(blobErlaubt&&typeof Blob!=='undefined'&&v instanceof Blob){
+   // Bytes are external to the retained string snapshot; metadata is not.
+   charge(v.type.length*2);
+   if(typeof File!=='undefined'&&v instanceof File)charge(v.name.length*2);
+   return;
+  }
+  const seen=new Set(),stack=[v];let knoten=1;
+  const unbekannt=()=>{throw Error('Inventur verweigert: unbekannte Speicherwertform');};
   while(stack.length){
    const x=stack.pop();
-   if(typeof x==='string'){n+=x.length*2;continue;}
-   if(!x||typeof x!=='object'||seen.has(x)||typeof Blob!=='undefined'&&x instanceof Blob)continue;
+   if(typeof x==='string'){charge(x.length*2);continue;}
+   if(x===null||typeof x==='boolean'||typeof x==='number'&&Number.isFinite(x))continue;
+   if(!x||typeof x!=='object'||seen.has(x))unbekannt();
+   const proto=Object.getPrototypeOf(x);
+   if(!Array.isArray(x)&&proto!==Object.prototype&&proto!==null)unbekannt();
    seen.add(x);
-   for(const [k,w] of Object.entries(x)){n+=k.length*2;stack.push(w);}
+   for(const k in x)if(own(x,k)){
+    if(++knoten>100000)throw Error('Inventurgrenze überschritten: Wertstruktur zu groß für eine vollständige Prüfung');
+    charge(k.length*2);stack.push(x[k]);
+   }
   }
-  return n;
  }
  const validID=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
  const blobOk=x=>typeof Blob!=='undefined'&&x instanceof Blob&&Number.isSafeInteger(x.size)&&x.size>=0&&x.size<=MAX;
@@ -245,8 +265,8 @@
     q.onsuccess=()=>{try{check();const c=q.result;if(!c)return;
      // Bound a single inventory request; no partial candidate list.
      if(rows[n].length>=16384)throw Error('Inventurgrenze überschritten');
-     budget.rest-=umfang(c.primaryKey)+umfang(c.value);
-     if(budget.rest<0)throw Error('Inventurgrenze überschritten: Bestand zu groß für eine vollständige Prüfung');
+     umfang(c.primaryKey,budget);
+     umfang(c.value,budget,n==='dateien');
      rows[n].push({key:c.primaryKey,wert:c.value});c.continue();
     }catch(e){stop(e);}};
    }
