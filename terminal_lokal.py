@@ -13,6 +13,7 @@ from pathlib import Path
 from contextlib import ExitStack, contextmanager
 import re
 import secrets
+import select
 import shutil
 import signal
 import codecs
@@ -597,13 +598,22 @@ class NmapJobs:
         raise Refused
 
 
-def make_server(root, token, output=print, home_folder=None):
+# Presence requests are held open by the application window. When the last one closes,
+# the window was closed (X, Alt+F4, browser exit) or reloaded; a reload registers again
+# within the grace period, a closed window does not.
+PRESENCE_GRACE = 6.0   # reload re-registers after about 0.3 s (Linux Chromium); see docs/bootstrap-startkonzept.md 7.1
+PRESENCE_RENEW = 60.0
+
+
+def make_server(root, token, output=print, home_folder=None, presence_grace=PRESENCE_GRACE, presence_renew=PRESENCE_RENEW):
     home_folder = home_folder or Path(os.environ.get("SHADOW_TERMINAL_HOME") or PROJECT / HOME_FOLDER)   # the override is for tests only
     session_lock = threading.Lock()
     disconnected = threading.Event()
     gate_ready = threading.Event()
     ready_or_disconnected = threading.Event()
     auth_reported = False
+    present = 0
+    absence_timer = None
     nmap = NmapJobs()
 
     def finish_session():
@@ -613,6 +623,49 @@ def make_server(root, token, output=print, home_folder=None):
                 output(tor_line("Interrupt: exiting cleanly."), flush=True)
                 disconnected.set()
                 ready_or_disconnected.set()
+
+    def absence_expired(timer):
+        with session_lock:
+            if timer is not absence_timer or present or disconnected.is_set():
+                return
+        finish_session()   # takes the lock itself
+
+    def presence(connection, request):
+        """Hold one presence request until the window drops it, the session ends or renewal is due."""
+        nonlocal present, absence_timer
+        if set(request) != {"op", "name"}:
+            raise Refused
+        with session_lock:
+            if disconnected.is_set():
+                return {"error": "Lokale Sitzung getrennt"}
+            present += 1
+            if absence_timer:
+                absence_timer.cancel()
+                absence_timer = None
+        gone = False
+        try:
+            deadline = time.monotonic() + presence_renew
+            while not disconnected.is_set() and time.monotonic() < deadline:
+                try:
+                    # Readable means end of stream or a reset: the window is gone. The window never
+                    # sends anything else on this connection, so unexpected data counts as gone too.
+                    if select.select([connection], [], [], 0.25)[0]:
+                        gone = True
+                        break
+                except (OSError, ValueError):
+                    gone = True
+                    break
+        finally:
+            with session_lock:
+                present -= 1
+                if not present and not disconnected.is_set():
+                    timer = threading.Timer(presence_grace, lambda: absence_expired(timer))
+                    timer.daemon = True
+                    absence_timer = timer
+                    timer.start()
+        if gone:
+            return None
+        return {"error": "Lokale Sitzung getrennt"} if disconnected.is_set() else {"ok": True, "renew": True}
 
     def session_signal(request):
         nonlocal auth_reported
@@ -689,7 +742,11 @@ def make_server(root, token, output=print, home_folder=None):
                     finally:
                         finish_session()
                     return
-                if kind == "signal":
+                if kind == "signal" and request.get("name") == "anwesend":
+                    result = presence(self.connection, request)
+                    if result is None:   # the window is gone; nobody reads a reply
+                        return
+                elif kind == "signal":
                     result = session_signal(request)
                 elif disconnected.is_set():
                     result = {"error": "Lokale Sitzung getrennt"}

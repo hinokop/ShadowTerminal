@@ -610,7 +610,7 @@ body:not(.locked) #gate{display:none}
 .gate-seq li{display:block;padding:5px 0;font:12px var(--mono);color:var(--text-muted)}
 .gate-seq li.run{color:var(--text)}
 .gate-seq li.ok{color:var(--text-dim)}
-.gate-end{position:relative;width:min(460px,100%);margin-top:clamp(40px,22vmin,220px);font:12px/1.75 var(--mono);color:var(--text-dim)}
+.gate-end{position:relative;width:min(460px,100%);margin-top:clamp(40px,22vmin,220px);font:12px/1.75 var(--mono);color:var(--text-dim);background:rgba(14,18,24,.92);border:1px solid var(--border-strong);border-radius:2px;padding:16px 20px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 .gate-end p{margin:0}
 .gate-end .fin{margin-top:10px;color:var(--text)}
 .gate-end p.warn{color:var(--warn)}
@@ -6954,8 +6954,10 @@ const Zugang = (function () {
     $('gate-box').hidden = true;
     const end = $('gate-end'), liste = $('gate-end-list'), rm = reduziert();
     end.hidden = false; liste.replaceChildren(); $('gate-end-fertig').hidden = true;
-    const zeilen = [['Kanal wird geschlossen', 2], ['Schlüsselmaterial wird verworfen', 1], ['Verbindung getrennt', null]];
-    let i = 0;
+    $('tb-path').textContent = '/';   /* Adresszeile: kein Ansichtspfad der beendeten Sitzung */
+    /* Laufende Zeile mit „…“, beim nächsten Schritt abgeschlossen; Inhalt und Begriffe: docs/bootstrap-startkonzept.md 6.4 */
+    const zeilen = [['Kanal wird geschlossen …', 'Kanal geschlossen.', 2], ['Sitzungsschlüssel werden gelöscht …', 'Sitzungsschlüssel gelöscht.', 1], ['Verbindung getrennt.', null, null]];
+    let i = 0, laufend = null;
     const abschluss = async function () {
       if (typeof terminalSitzungTrennen === 'function') await terminalSitzungTrennen();
       /* Fehler beim Abschluss des Terminal-Dateisystems (letzte Sicherung, Sitzungsende) erscheinen hier, nicht nur im Terminal; das Fenster
@@ -6973,10 +6975,13 @@ const Zugang = (function () {
       }, rm ? 100 : 700);
     };
     const schritt = function () {
+      if (laufend) { laufend[0].textContent = laufend[1]; laufend = null; }
       if (i >= zeilen.length) { abschluss(); return; }
       const z = zeilen[i++];
-      liste.appendChild(h('p', null, z[0] + (z[1] === null ? '.' : ' …')));
-      if (z[1] !== null) Leiste.relais(z[1], z[1] > 0 ? 'trennt' : 'getrennt'); else Leiste.relais(0);
+      const zeile = h('p', null, z[0]);
+      liste.appendChild(zeile);
+      if (z[1] !== null) laufend = [zeile, z[1]];
+      if (z[2] !== null) Leiste.relais(z[2], z[2] > 0 ? 'trennt' : 'getrennt'); else Leiste.relais(0);
       setTimeout(schritt, rm ? 100 : Math.round(rnd(500, 1100)));
     };
     $('gate-reconnect').onclick = function () { location.reload(); };
