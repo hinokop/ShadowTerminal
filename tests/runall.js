@@ -103,7 +103,8 @@ function lauf(name) {
       const praefixe = name === 'geospatial-k2-kamera-suche' ? ['K4 Maßstabsbaseline (CSS-Pixel): '] :
         name === 'geospatial-k2-objekte' ? ['K4 Z2 GeoJSON-Aktualisierungen: '] :
         name === 'geospatial-k4-last' ? ['K4 Last Hardware: ','K4 Last Messung: '] :
-        name === 'geospatial-s2c-startintegration' ? ['S2c V4 Vergleich: '] : [];
+        name === 'geospatial-s2c-startintegration' ? ['S2c V4 Vergleich: '] :
+        name === 'b1-start-adresse' ? ['B1 Zeitmessung ('] : [];
       const diagnose = text.split(/\r?\n/).filter(l => praefixe.some(p => l.startsWith(p)));
       res({ name, status, code, ms:Number(process.hrtime.bigint()-start)/1e6, art: status === 'rot' ? fehlerArt(text) : null, falsch: Array.from(text.matchAll(/"([A-Za-z0-9_]+)": false/g), m => m[1]), diagnose });
     });

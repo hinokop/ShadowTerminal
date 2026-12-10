@@ -38,6 +38,8 @@ const {APP_STANDARD}=require('./_pfad');
    const actual=await p.evaluate(k=>({state:__raw(k),profile:__raw(k+'.profil'),marker:__raw(k+'.bildmigration'),k5:__raw(k+'.geometrie-transaktion'),loader:typeof APP_BEREIT,hidden:document.getElementById('gate-form').hidden,reason:document.getElementById('gate-msg').textContent}),k);
    assert.deepEqual({state:actual.state,profile:actual.profile,marker:actual.marker,k5:actual.k5,loader:actual.loader,hidden:actual.hidden},{state:base.state,profile,marker,k5,loader:'undefined',hidden:true});
    assert.match(actual.reason,/Bildmigration oder Profilformat 3/);
+   assert.equal(await p.locator('#gate-service').isVisible(),false);
+   assert.equal(await p.locator('#gate-seq').isVisible(),false);
   }
   await p.evaluate(({k,base})=>{sessionStorage.removeItem('bild-no-lock');sessionStorage.removeItem('bild-readfail');localStorage.setItem(k,base.state);localStorage.setItem(k+'.profil',base.profile);localStorage.removeItem(k+'.bildmigration');localStorage.removeItem(k+'.geometrie-transaktion');},{k,base});
   await login();assert.equal(await p.evaluate(()=>K5_SCHREIBZUGRIFF.modus),'geteilt');

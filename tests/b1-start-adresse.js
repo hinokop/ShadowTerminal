@@ -1,6 +1,5 @@
 'use strict';
-// B1.0/1: old boot timing baseline, fixed service address and offline
-// display contract. B1.2 reuses this probe for the revised boot timing.
+// B1.0–2: fixed offline service address, actual gate lifecycle and timing.
 const assert=require('node:assert/strict'),crypto=require('node:crypto');
 const {chromium}=require('playwright'),{APP_STANDARD}=require('./_pfad');
 const HOST='pvog3reunpptvqo6dhblsh3uhahup4osl62wxiws75papfyzqyugoxad.onion';
@@ -9,6 +8,35 @@ const decode32=s=>{
  for(const c of s){const d='abcdefghijklmnopqrstuvwxyz234567'.indexOf(c);assert.ok(d>=0);v=(v<<5)|d;bits+=5;if(bits>=8){bits-=8;out.push((v>>>bits)&255);}}
  assert.equal(bits,0);return Buffer.from(out);
 };
+// Exercise the actual production function with a deterministic clock.
+const html=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','index.html'),'utf8');
+const constants=html.match(/const AUFBAU_(?:NORMAL|KURZ|REDUZIERT)_MS = \d+;/g);
+assert.equal(constants.length,3);
+const source=html.slice(html.indexOf('  function aufbau(kurz, fertig) {'),html.indexOf('  /* Sitzung beenden:'));
+function scheduler(kurz,rm,skip=false,late=false,allowed=true){
+ let now=0,id=0,ended=0,finish=-1,listener=null;const jobs=new Map(),relays=[],nodes={};
+ const $=k=>nodes[k]??={hidden:false,textContent:'',replaceChildren(...args){this.children=args;}};
+ const h=(tag,attr,text)=>({tag,...attr,textContent:text,hidden:false});
+ const Leiste={relais:n=>relays.push(n),balken(){},balkenAus(){}};
+ const doc={addEventListener(n,f){listener=f;},removeEventListener(n,f){assert.equal(listener,f);listener=null;}};
+ const add=(fn,ms)=>{jobs.set(++id,{fn,at:now+ms});return id;};
+ const del=i=>jobs.delete(i);
+ const run=new Function('$','h','Leiste','document','performance','setTimeout','clearTimeout','msg','reduziert','dienstAnzeigeErlaubt',
+   constants.join('\n')+'\nlet seqTimer=null;\n'+source+'\nreturn aufbau;')($,h,Leiste,doc,{now:()=>now},add,del,()=>{},()=>rm,()=>allowed);
+ run(kurz,()=>{ended++;finish=now;});
+ if(skip){assert.ok(listener);let prevented=false;listener({key:' ',preventDefault(){prevented=true;}});assert.ok(prevented);}
+ while(jobs.size){
+  const [k,v]=[...jobs].sort((a,b)=>a[1].at-b[1].at)[0];jobs.delete(k);now=late?2000:Math.max(now,v.at);v.fn();
+ }
+ assert.equal(ended,1);assert.equal(listener,null);
+ if(!allowed){assert.deepEqual(relays,[]);assert.equal(finish,0);assert.equal(nodes['gate-seq-list'],undefined);return;}
+ assert.equal(relays[0],0);assert.equal(relays.at(-1),3);
+ if(!skip&&!late)assert.deepEqual(relays,[0,1,2,3]);
+ assert.equal(finish,skip?0:late?2000:kurz?240:rm?400:1200);
+ assert.deepEqual(nodes['gate-seq-list'].children.map(n=>n.textContent),['Deskriptor wird entschlüsselt','Rendezvous hergestellt']);
+ assert.ok(nodes['gate-seq-list'].children.every(n=>!n.hidden&&n.className==='ok'));
+}
+scheduler(false,false);scheduler(false,true);scheduler(true,false);scheduler(true,true);scheduler(false,false,true);scheduler(false,false,false,true);scheduler(false,false,false,false,false);
 (async()=>{
  const b=await chromium.launch();
  try{
@@ -18,10 +46,17 @@ const decode32=s=>{
   const old='{"M1":{"host":"old.invalid","t":"2026-01-01T00:00:00.000Z"},"terminal":{"host":"also-old.invalid"}}';
   await p.addInitScript(raw=>{
    if(localStorage.getItem('fieldterminal.v1.dienste')===null)localStorage.setItem('fieldterminal.v1.dienste',raw);
+   window.__closeAttempts=0;window.close=()=>{window.__closeAttempts++;};
   },old);
   const t=Date.now();await p.goto(APP_STANDARD);
   await p.waitForFunction(()=>!!document.querySelector('#gate-form')&&!document.querySelector('#gate-form').hidden&&!document.querySelector('#gate-box').hidden);
   const gateMs=Date.now()-t;
+  assert.equal(await p.locator('#gate-boot').count(),0);
+  assert.equal(await p.locator('#gate-service').isVisible(),true);
+  assert.equal(await p.locator('#gate-service-host').getAttribute('title'),HOST);
+  assert.equal(await p.locator('#gate-service-host').innerText(),HOST.slice(0,16)+'….onion');
+  assert.match(await p.locator('#gate-service').innerText(),/Dieser Dienst verlangt eine Authentifizierung/);
+  assert.equal(await p.locator('#gate-sub').innerText(),'Erstkonfiguration');
   const start=await p.evaluate(()=>({host:document.querySelector('#tb-host').textContent,title:document.title,raw:localStorage.getItem('fieldterminal.v1.dienste'),
    schema:document.querySelector('.tb-sch').textContent,bar:document.querySelector('.tb-r').textContent,label:document.querySelector('#torbar').getAttribute('aria-label')}));
   assert.equal(start.host,HOST);assert.equal(start.title,HOST);assert.equal(start.raw,old);assert.equal(start.schema,'http://');
@@ -29,9 +64,12 @@ const decode32=s=>{
   const raw=decode32(HOST.slice(0,-6));assert.equal(raw.length,35);assert.equal(raw[34],3);
   assert.deepEqual(raw.subarray(32,34),crypto.createHash('sha3-256').update(Buffer.concat([Buffer.from('.onion checksum'),raw.subarray(0,32),Buffer.from([3])])).digest().subarray(0,2));
   await p.fill('#gate-pw','pw-test-123');await p.fill('#gate-pw2','pw-test-123');
-  const auth=Date.now();await p.click('#gate-go');
-  await p.waitForFunction(()=>!document.body.classList.contains('locked')&&APP_BEREIT,{},{timeout:30000});
+  const ready=()=>p.waitForFunction(()=>!document.body.classList.contains('locked')&&APP_BEREIT,{},{timeout:30000});
+  const auth=Date.now();await p.click('#gate-go');await ready();
   const authMs=Date.now()-auth;
+  const lines=()=>p.locator('#gate-seq-list li').allTextContents();
+  assert.deepEqual(await lines(),['Deskriptor wird entschlüsselt','Rendezvous hergestellt']);
+  assert.equal(await p.locator('#tb-n').textContent(),'3');
   await p.click('#tb-shield');
   const info=await p.locator('#tb-dl').innerText();
   assert.ok(info.includes(HOST)&&info.includes('Guard')&&info.includes('Rendezvous')&&info.includes('3 verborgene Relais'));
@@ -42,8 +80,45 @@ const decode32=s=>{
   assert.match(w.log[1],/Connecting to .*\.onion:80/);assert.ok(w.log.every(x=>!x.includes('wrong.invalid')));assert.notEqual(w.profanity,HOST);assert.equal(w.raw,old);
   await p.reload();await p.waitForFunction(()=>!document.querySelector('#gate-form').hidden&&!document.querySelector('#gate-box').hidden);
   assert.equal(await p.title(),HOST);assert.equal(await p.evaluate(()=>localStorage.getItem('fieldterminal.v1.dienste')),old);
+  assert.equal(await p.locator('#gate-sub').innerText(),'Zugang beschränkt');
+  const login=async pw=>{await p.fill('#gate-pw',pw);await p.click('#gate-go');};
+  await login('wrong-password');
+  await p.waitForFunction(()=>document.querySelector('#gate-msg').textContent.includes('Verbleibende Versuche: 2'));
+  assert.match(await p.locator('#gate-msg').innerText(),/Authentifizierung fehlgeschlagen\. \(0xF5\)/);
+  assert.equal(await p.locator('#gate-seq').isVisible(),false);
+  await login('wrong-password');await p.waitForFunction(()=>document.querySelector('#gate-msg').textContent.includes('Verbleibende Versuche: 1'));
+  assert.match(await p.locator('#gate-msg').innerText(),/Kennung nicht akzeptiert\. \(0xF5\)/);
+  await login('wrong-password');await p.waitForFunction(()=>document.querySelector('#gate-pw').disabled&&document.querySelector('#gate-msg').textContent.includes('Sitzung gesperrt'));
+  assert.match(await p.locator('#gate-count').innerText(),/Verbleibend/);
+  const rec=await p.evaluate(()=>JSON.parse(localStorage.getItem(AUTH_KEY)));
+  assert.ok(rec.sperreBis>Date.now()&&rec.fehl===3);
+  assert.ok(!JSON.stringify(rec).includes('pw-test-123'));
+  await p.reload();await p.waitForFunction(()=>document.querySelector('#gate-msg').textContent.includes('Sitzung gesperrt'));
+  assert.equal(await p.locator('#gate-pw').isDisabled(),true);
+  // Expire only this synthetic lock; real password verification follows.
+  await p.evaluate(()=>{const a=JSON.parse(localStorage.getItem(AUTH_KEY));a.sperreBis=Date.now()-1;localStorage.setItem(AUTH_KEY,JSON.stringify(a));});
+  await p.emulateMedia({reducedMotion:'reduce'});await p.reload();
+  await p.waitForFunction(()=>!document.querySelector('#gate-form').hidden&&!document.querySelector('#gate-pw').disabled);
+  const reduced=Date.now();await login('pw-test-123');await ready();const reducedMs=Date.now()-reduced;
+  assert.deepEqual(await lines(),['Deskriptor wird entschlüsselt','Rendezvous hergestellt']);
+  await p.evaluate(()=>Zugang.sperren('B1 Regression'));
+  await p.waitForFunction(()=>document.body.classList.contains('locked')&&!document.querySelector('#gate-form').hidden);
+  assert.equal(await p.locator('#tb-n').textContent(),'0');
+  const wieder=Date.now();await login('pw-test-123');await ready();const wiederMs=Date.now()-wieder;
+  assert.equal(await p.locator('#tb-n').textContent(),'3');
+  await p.evaluate(()=>Zugang.beenden());
+  await p.waitForFunction(()=>!document.querySelector('#gate-end-fertig').hidden,{},{timeout:15000});
+  const end=await p.locator('#gate-end-list').allTextContents();
+  assert.match(end.join(' '),/Kanal wird geschlossen.*Schlüsselmaterial wird verworfen.*Verbindung getrennt/s);
+  assert.doesNotMatch(end.join(' '),/Sitzung wird gesichert/);
+  assert.equal(await p.locator('#gate-reconnect').isVisible(),true);
+  await p.click('#gate-reconnect');
+  await p.waitForFunction(()=>!document.querySelector('#gate-form').hidden&&!document.querySelector('#gate-pw').disabled);
+  assert.equal(await p.locator('#gate-boot').count(),0);
+  assert.equal(await p.locator('#gate-service').isVisible(),true);
   assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
-  console.log('B1 browser baseline (normal motion, file://, Linux CI; no manual skip): gate '+gateMs+' ms, first authentication to ready '+authMs+' ms. Address/checksum, no network and retained old state confirmed.');
+  console.log('B1 Zeitmessung (Linux Chromium, file://, ohne Skip; Kennwortprüfung/Initialisierung enthalten): Gate '+gateMs+' ms, Erstkonfiguration '+authMs+' ms, Anmeldung reduced '+reducedMs+' ms, Entsperren '+wiederMs+' ms.');
+  console.log('B1: scheduler 7 Fälle, Adresse/Prüfsumme, keine Netzwerkverbindung, Fehlversuche, persistente Sperre, Entsperren, Abmelden und Neuverbinden.');
   await c.close();
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

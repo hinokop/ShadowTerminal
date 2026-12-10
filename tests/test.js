@@ -4,8 +4,7 @@ const sz=fs.readFileSync(require('path').join(require('./_pfad.js').ROOT, 'szena
 html=html.replace('<script src="szenario.js"></script>','<script>'+sz+'</script>');
 // verkürzte Zeiten für den Test
 html=html.replace('const SPERRE_SEK = [60, 120, 300];','const SPERRE_SEK = [2, 3, 5];')
- .replace('const AUFBAU_STUFE_MS = [1200, 2800];','const AUFBAU_STUFE_MS = [120, 280];')
- .replace('const AUFBAU_KURZ_MS = [450, 800];','const AUFBAU_KURZ_MS = [45, 80];');
+;
 const errs=[];
 const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/',
  beforeParse(w){ w.crypto=require('crypto').webcrypto; w.TextEncoder=TextEncoder; w.matchMedia=()=>({matches:false});
