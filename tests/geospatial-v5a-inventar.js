@@ -184,8 +184,10 @@ const {chromium}=require('playwright');
    try{late=await N.platzFreigeben(localStorage,indexedDB,selection,ext(proofText),allow);}
    finally{IDBDatabase.prototype.transaction=realTx;}
    const restoreDB=await new Promise((ok,no)=>{const a=indexedDB.open('fieldterminal.recherche',1);a.onsuccess=()=>ok(a.result);a.onerror=()=>no(a.error);});
+   const latePayload=await new Promise((ok,no)=>{const t=restoreDB.transaction('dateien','readonly'),q=t.objectStore('dateien').get(candidate);t.oncomplete=()=>ok(q.result);t.onabort=()=>no(t.error);});
+   const latePreserved=latePayload instanceof File&&await latePayload.text()===await newBytes.text()&&latePayload.lastModified===newBytes.lastModified;
    await new Promise((ok,no)=>{const t=restoreDB.transaction('dateien','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('dateien').put(payload,candidate);});restoreDB.close();
-   const lateBytes=!inject&&!late.ok&&!late.sperren&&await sameKeys();
+   const lateBytes=!inject&&!late.ok&&!late.sperren&&latePreserved&&await sameKeys();
    // A second manifest/abschluss appearing after planning invalidates the
    // image write transaction, even if the target bytes still match.
    let lateRoot=true;
@@ -237,9 +239,15 @@ const {chromium}=require('playwright');
     snap()===initialRaw&&after.ok&&after.bilder.kandidaten===0&&after.dateien.kandidaten===0&&!again.ok;
    // Deliberate fixture corruption, after the read-only instrumentation.
    const broken=await I.oeffnen(indexedDB);
+   // Restage the synthetic orphan and file so the missing-completion
+   // regression cannot pass merely because all candidates were removed.
+   await I.bilderStaging(broken,[orphan]);
+   const againDB=await new Promise((ok,no)=>{const a=indexedDB.open('fieldterminal.recherche',1);a.onsuccess=()=>ok(a.result);a.onerror=()=>no(a.error);});
+   await new Promise((ok,no)=>{const t=againDB.transaction('dateien','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('dateien').add(payload,candidate);});againDB.close();
+   const beforeCorruption=await N.inventar(localStorage,indexedDB,opt);
    await new Promise((ok,no)=>{const t=broken.transaction('abschluesse','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('abschluesse').delete(m.manifest.id);});broken.close();
    const uncertain=await N.inventar(localStorage,indexedDB,opt);
-   const noCompletion=uncertain.ok&&uncertain.bilder.kandidaten===0&&uncertain.dateien.kandidaten===0;
+   const noCompletion=beforeCorruption.ok&&beforeCorruption.bilder.kandidaten===1&&beforeCorruption.dateien.kandidaten===1&&uncertain.ok&&uncertain.bilder.kandidaten===0&&uncertain.dateien.kandidaten===0&&uncertain.bilder.blocker.length>0&&uncertain.dateien.blocker.length>0;
    gate=false;const denied=await N.inventar(localStorage,indexedDB,opt);
    return {verified,unknown,revoked,markers,changed,guard,unchanged,noCompletion,denied:!denied.ok,empty:empty.ok,backup,backupDenied,backupRevoked,backupRebound,backupStale,deleteDenied,deleteConcurrent,lateBytes,lateManifest,deleteRollback,deleteUncertain,removedExactly};
   });
