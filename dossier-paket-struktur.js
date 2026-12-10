@@ -1,0 +1,149 @@
+/* UX1b: detached JSON and decoded-entry inventory contract.
+   No archive parsing, byte verification, storage or import authorization. */
+(function(root,factory){
+ 'use strict';
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-karte'));
+ else root.DOSSIER_PAKET_STRUKTUR=factory(root.DOSSIER_PAKET_KARTE);
+})(typeof globalThis==='object'?globalThis:this,function(K){
+ 'use strict';
+ const FORMAT='shadow-terminal-dossierpaket',MAX_JSON=1024*1024,MAX_TOTAL=64*1024*1024,MAX_IMAGE=337482,MAX_NOTES=1000;
+ const own=(o,k)=>Object.hasOwn(o,k),obj=o=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&[Object.prototype,null].includes(Object.getPrototypeOf(o));
+ const keys=(o,req,opt=[])=>obj(o)&&req.every(k=>own(o,k))&&Object.keys(o).every(k=>req.includes(k)||opt.includes(k));
+ const need=(x,msg)=>{if(!x)throw Error(msg);};
+ const text=(x,max,required=false)=>typeof x==='string'&&x.length<=max&&!x.includes('\0')&&(!required||x.trim().length>0);
+ const list=(x,n)=>Array.isArray(x)&&x.length<=n&&Object.keys(x).length===x.length&&Array.from(x).every(v=>v!==undefined);
+ const fail=grund=>({ok:false,grund});
+ const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const copy=x=>JSON.parse(JSON.stringify(x));
+ // Bound UTF-8 bytes without requiring a platform encoder; reject lone
+ // surrogates, which would otherwise collapse to replacement characters.
+ function utf8Length(s){
+  let n=0;
+  for(let i=0;i<s.length;i++){
+   const c=s.charCodeAt(i);
+   if(c<128)n++;
+   else if(c<2048)n+=2;
+   else if(c>=0xd800&&c<=0xdbff){
+    const d=s.charCodeAt(++i);need(d>=0xdc00&&d<=0xdfff,'Ungültiges Unicode');n+=4;
+   }else{need(c<0xdc00||c>0xdfff,'Ungültiges Unicode');n+=3;}
+  }
+  return n;
+ }
+ // JSON.parse alone silently overwrites duplicate fields. Walk its valid
+ // lexical grammar before admitting any values, rejecting decoded duplicate
+ // keys (including escape aliases), dangerous names, deep nesting and
+ // non-finite numbers. No custom evaluation or tolerant repair.
+ function lesen(raw){
+  need(typeof raw==='string'&&raw.length<=MAX_JSON&&utf8Length(raw)<=MAX_JSON,'JSON zu groß oder ungültig');
+  const data=JSON.parse(raw);
+  const lex=/"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}\[\],:]|[ \t\r\n]+/gy;
+  let nodes=0;
+  function next(){
+   let m;do{m=lex.exec(raw);if(!m)return null;}while(/^[ \t\r\n]/.test(m[0]));
+   return m[0];
+  }
+  let tok=next();
+  const take=()=>{const t=tok;tok=next();return t;};
+  function value(depth){
+   need(depth<=32&&++nodes<=100000,'JSON zu tief oder zu viele Werte');
+   const t=take();
+   if(t==='{'){
+    const seen=new Set();
+    if(tok!=='}')while(true){
+     need(tok?.startsWith('"'),'JSON-Schlüssel ungültig');
+     const k=JSON.parse(take());utf8Length(k);
+     need(!seen.has(k)&&!['__proto__','constructor','prototype'].includes(k),'JSON-Schlüssel mehrfach oder unzulässig');
+     seen.add(k);need(take()===':','JSON ungültig');value(depth+1);
+     if(tok!==',')break;take();
+    }
+    need(take()==='}','JSON ungültig');
+   }else if(t==='['){
+    if(tok!==']')while(true){value(depth+1);if(tok!==',')break;take();}
+    need(take()===']','JSON ungültig');
+   }else if(t?.startsWith('"'))utf8Length(JSON.parse(t));
+   else need(['true','false','null'].includes(t)||t!==null&&Number.isFinite(Number(t)),'JSON-Wert ungültig');
+  }
+  value(0);need(tok===null,'JSON ungültig');return data;
+ }
+ function utc(x){
+  if(typeof x!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(x))return false;
+  const n=Date.parse(x);return Number.isFinite(n)&&new Date(n).toISOString()===(x.length===20?x.slice(0,-1)+'.000Z':x);
+ }
+ // Deliberately portable path subset, no filesystem access; an archive
+ // adapter must separately validate raw ZIP headers/entry types and sizes.
+ function bildPfad(p){
+  if(typeof p!=='string'||!/^bilder\/[A-Za-z0-9][A-Za-z0-9 _.-]{0,119}\.(?:jpg|jpeg)$/i.test(p)||!p.startsWith('bilder/'))return false;
+  const n=p.slice(7),base=n.split('.')[0];
+  return !n.includes('..')&&!/[ .]\./.test(n)&&!/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(base);
+ }
+ function inventar(entries){
+  need(list(entries,63),'Dateiinventar ungültig');
+  const m=new Map(),fold=new Set();let total=0;
+  for(const e of entries){
+   need(keys(e,['pfad','groesse'])&&(e.pfad==='dossier.json'||e.pfad==='manifest.json'||bildPfad(e.pfad))&&
+    Number.isSafeInteger(e.groesse)&&e.groesse>0&&e.groesse<=(bildPfad(e.pfad)?MAX_IMAGE:MAX_JSON),'Dateipfad oder Größe ungültig');
+   const key=e.pfad.toLowerCase();need(!fold.has(key),'Mehrfacher oder kollidierender Dateipfad');fold.add(key);
+   total+=e.groesse;need(total<=MAX_TOTAL,'Entpacktes Paket zu groß');m.set(e.pfad,e.groesse);
+  }
+  return {m,total};
+ }
+ function pruefen(raw,auftrag){
+  try{
+   need(keys(auftrag,['modus','laender'],['eintraege'])&&['json','zip'].includes(auftrag.modus)&&
+    list(auftrag.laender,300)&&auftrag.laender.every(x=>typeof x==='string'&&/^[A-Z]{2}$/.test(x)),'Prüfauftrag ungültig');
+   const p=lesen(raw);
+   need(keys(p,['format','v','dossier'],['bilder','kartenobjekte','sichtungen','beziehungen','belege','dateien'])&&p.format===FORMAT&&p.v===1,'Dossierformat oder Version ungültig');
+   const d=p.dossier;
+   need(keys(d,['typ','name','land'],['aliase','beschreibung','eckdaten','kurzlage','erkenntnis','notizen','position'])&&
+    ['Person','Organisation','Ort'].includes(d.typ)&&text(d.name,200,true)&&auftrag.laender.includes(d.land),'Dossierstammdaten ungültig');
+   for(const k of ['aliase','eckdaten'])if(own(d,k))need(list(d[k],100)&&d[k].every(x=>text(x,1000,true)),k+' ungültig');
+   for(const k of ['beschreibung','kurzlage','erkenntnis'])if(own(d,k))need(text(d[k],32000),k+' ungültig');
+   const notes=own(d,'notizen')?d.notizen:[];
+   need(list(notes,MAX_NOTES)&&notes.every(n=>keys(n,['text'],['t'])&&text(n.text,32000,true)&&(!own(n,'t')||utc(n.t))),'Notizen ungültig');
+   // Explicit rejection until the ownership/attachment/zone contract is
+   // implemented. Never accept these objects and then silently discard them.
+   for(const k of ['beziehungen','belege','dateien'])if(own(p,k))need(Array.isArray(p[k])&&p[k].length===0,k+' noch nicht unterstützt');
+   const teil={};if(own(d,'position'))teil.position=d.position;
+   for(const k of ['kartenobjekte','sichtungen'])if(own(p,k))teil[k]=p[k];
+   const karte=K.pruefen(teil);need(karte.ok,karte.grund);
+   const bilder=own(p,'bilder')?p.bilder:[];
+   need(list(bilder,61),'Bildliste ungültig');
+   let haupt=0,galerie=0;const refs=new Set();
+   for(const b of bilder){
+    need(keys(b,['art','datei'],['text','t'])&&['hauptbild','galerie'].includes(b.art)&&bildPfad(b.datei),'Bildreferenz ungültig');
+    if(b.art==='hauptbild'){haupt++;need(!own(b,'text')&&!own(b,'t'),'Hauptbildmetadaten nicht unterstützt');}
+    else{galerie++;if(own(b,'text'))need(text(b.text,200),'Galerietext ungültig');if(own(b,'t'))need(utc(b.t),'Galeriezeit ungültig');}
+    refs.add(b.datei);
+   }
+   need(haupt<=1&&galerie<=60,'Zu viele Hauptbilder oder Aufnahmen');
+   let total=utf8Length(raw),manifest=false;
+   if(auftrag.modus==='json')need(!own(auftrag,'eintraege')&&refs.size===0,'Bilder erfordern ZIP mit lokalen Dateien');
+   else{
+    const x=inventar(auftrag.eintraege),m=x.m;total=x.total;manifest=m.has('manifest.json');
+    need(m.get('dossier.json')===utf8Length(raw),'dossier.json fehlt oder Größe abweichend');
+    for(const f of refs)need(m.has(f),'Referenzierte Bilddatei fehlt');
+    for(const f of m.keys())need(f==='dossier.json'||f==='manifest.json'||refs.has(f),'Nicht referenzierte Datei im Paket');
+   }
+   return {ok:true,status:'struktur-geprueft',paket:copy(p),kartenteil:copy(teil),
+    inventar:{bytes:total,manifest,referenzen:[...refs].sort()},
+    vorschau:{typ:d.typ,name:d.name,land:d.land,notizen:notes.length,hauptbilder:haupt,galeriebilder:galerie,...karte.vorschau}};
+  }catch(e){return fail(e.message||'Paketstruktur ungültig');}
+ }
+ // Manifest semantics for native export, independently of archive bytes.
+ // A later adapter must compute all digests from verified raw bytes,
+ // including dossier.json, and compare. Never mark integrity confirmed here.
+ function manifestPruefen(raw,eintraege){
+  try{
+   const p=lesen(raw),{m}=inventar(eintraege);
+   need(m.get('manifest.json')===utf8Length(raw)&&keys(p,['format','v','dateien'])&&p.format==='shadow-terminal-dossiermanifest'&&p.v===1&&list(p.dateien,62),'Manifest ungültig');
+   const seen=new Set(),dateien=[];
+   for(const f of p.dateien){
+    need(keys(f,['pfad','groesse','sha256'])&&f.pfad!=='manifest.json'&&m.has(f.pfad)&&m.get(f.pfad)===f.groesse&&sha(f.sha256)&&!seen.has(f.pfad),'Manifestdatei ungültig oder mehrfach');
+    seen.add(f.pfad);dateien.push(copy(f));
+   }
+   need(m.has('dossier.json')&&seen.size===m.size-1,'Manifest nicht vollständig');
+   return {ok:true,status:'manifest-struktur-geprueft',dateien};
+  }catch(e){return fail(e.message||'Manifeststruktur ungültig');}
+ }
+ return Object.freeze({pruefen,manifestPruefen,FORMAT,MAX_JSON,MAX_TOTAL,MAX_IMAGE});
+});

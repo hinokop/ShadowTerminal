@@ -114,3 +114,5 @@ Historische Dokumente werden nicht gelöscht; eine Umorganisation nach `docs/his
 B1.6b abgeschlossen: beide P2-Befunde behoben, vollständiges PR-Gate grün, Merge #148 nach ausdrücklicher Freigabe. Neuer Post-Merge-Lauf siehe oben.
 
 UX1a: isolierter Kartenvertrag und reiner Teilplan mit gegenseitiger Pin-/Sichtungsprüfung, expliziter ID-Abbildung und Vorschauwerten. Gezielte isolierte JS-Probe bestanden; noch keine produktive Einbindung, kein Gesamtgate, kein PR. ZIP/Gesamtvertrag und transaktionale Live-Integration folgen gemeinsam geprüft.
+
+UX1b: isolierte JSON-/Dateiinventar-/Manifeststruktur, Kartenvorschau delegiert an UX1a. Gezielte Probe grün, keine Byteprüfung oder produktiver Import, kein UX-Gesamtgate. ZIP-Reader und vollständige Planung folgen.
