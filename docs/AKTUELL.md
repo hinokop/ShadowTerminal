@@ -116,3 +116,5 @@ S-Review1/2 integriert, [Gesamtreview](https://github.com/hinokop/ShadowTerminal
 UX1a/b: isolierte Karten-/JSON-/Dateiinventarverträge und zugehörige Tests unverändert aus 5a513f4 übernommen. 211 frühere isolierte Prüfassertionen; noch kein UX-Gesamtgate, keine Live-Integration. [Konzept](ux-dossieraustausch-konzept.md).
 
 UX1c-1: abgetrennter Byte-/SHA-256-/JPEG-Prüfvertrag, 13 isolierte Markerprüfungen grün, Browserprobe vorbereitet und nicht ausgeführt. ZIP noch offen; kein produktiver Import und kein neues Gesamtgate. Entscheidungen vom 11.12.2026 im UX-Konzept und Entwicklungsplan referenziert.
+
+UX1c-2: isolierter ZIP-/Byteadapter mit lokal vendortem zip.js, begrenztem Output und unverändertem Kartenvertrag. Pflichtprobe vorbereitet; erster gebündelter UX-Gesamtlauf ausstehend. Kein produktiver Import, keine Datenänderung.

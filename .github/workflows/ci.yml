@@ -32,7 +32,7 @@ jobs:
           node-version: '22'
       - name: Syntax of application scripts and geospatial tests
         run: |
-          for f in szenario.js shadow-start.js karte-geometrie*.js karte-messung.js karte-modul.js karte-v2-*.js akten-modul.js recherche-modul.js terminal-locale.js terminal-vfs.js terminal-dateibefehle.js terminal-intel.js terminal-exporte.js terminal-recherche.js terminal-sys.js profil-modul.js fall-modul.js arbeitsstand-modul.js profil-bild-*.js profil-zustand-validierung.js profil-nutzlast-inventar.js dossier-paket-karte.js dossier-paket-struktur.js dossier-paket-bytes.js tests/runall.js tests/kt.js tests/ablage-eingang-parallel.js tests/geospatial-*.js; do node --check "$f" || exit 1; done
+          for f in szenario.js shadow-start.js karte-geometrie*.js karte-messung.js karte-modul.js karte-v2-*.js akten-modul.js recherche-modul.js terminal-locale.js terminal-vfs.js terminal-dateibefehle.js terminal-intel.js terminal-exporte.js terminal-recherche.js terminal-sys.js profil-modul.js fall-modul.js arbeitsstand-modul.js profil-bild-*.js profil-zustand-validierung.js profil-nutzlast-inventar.js dossier-paket-karte.js dossier-paket-struktur.js dossier-paket-bytes.js dossier-paket-zip.js tests/runall.js tests/kt.js tests/ablage-eingang-parallel.js tests/geospatial-*.js; do node --check "$f" || exit 1; done
       - name: Python local archive bridge tests
         run: |
           python3 tests/terminal_bridge_pagination.py
