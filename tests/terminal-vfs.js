@@ -270,6 +270,9 @@ const fsAufruf = (p, ausdruck, ...a) => p.evaluate(([x, args]) => new Function('
       await q.route(/^https?:/, async r => {
         const req = r.request();
         if (!/^http:\/\/127\.0\.0\.1:\d+\/db$/.test(req.url())) return r.abort();
+        /* B1.6a: Die Anwesenheitsanfrage bleibt an der Brücke offen; dieser Proxy bildet das nicht ab und beantwortet sie
+           selbst (ohne renew endet die Anwesenheit). Sonst bräche die gehaltene Anfrage beim Beenden der Brücke ab. */
+        if (JSON.parse(req.postData() || '{}').name === 'anwesend') return r.fulfill({ json: { ok: true } });
         const antwort = await new Promise((ok, fail) => {
           const u = new URL(req.url()), rq = require('node:http').request({ host: u.hostname, port: u.port, path: u.pathname, method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Shadow-Token': req.headers()['x-shadow-token'], Origin: 'null' } }, res => { let t = ''; res.on('data', d => t += d); res.on('end', () => ok({ status: res.statusCode, body: t })); });
