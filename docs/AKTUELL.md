@@ -116,3 +116,5 @@ B1.6b abgeschlossen: beide P2-Befunde behoben, vollständiges PR-Gate grün, Mer
 UX1a: isolierter Kartenvertrag und reiner Teilplan mit gegenseitiger Pin-/Sichtungsprüfung, expliziter ID-Abbildung und Vorschauwerten. Gezielte isolierte JS-Probe bestanden; noch keine produktive Einbindung, kein Gesamtgate, kein PR. ZIP/Gesamtvertrag und transaktionale Live-Integration folgen gemeinsam geprüft.
 
 UX1b: isolierte JSON-/Dateiinventar-/Manifeststruktur, Kartenvorschau delegiert an UX1a. Gezielte Probe grün, keine Byteprüfung oder produktiver Import, kein UX-Gesamtgate. ZIP-Reader und vollständige Planung folgen.
+
+10.12.2026: UX1b fachlich eingefroren bis zur gesonderten [Review-Stabilisierung](https://github.com/hinokop/ShadowTerminal/blob/84ee2b5e072e4018b8cb9e880e3c242cc8d50486/docs/review-stabilisierung-2026-12-10.md). Danach UX1c auf nachgeführter Basis; [K6-DE](https://github.com/hinokop/ShadowTerminal/blob/52be242081dfca24257aba45f02136ea58f29bfa/docs/k6-deutschland-ausbau.md) neuer langfristiger Ausbau neben Intelligence-Phasen.
