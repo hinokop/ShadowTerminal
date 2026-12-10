@@ -118,3 +118,5 @@ UX1a/b: isolierte Karten-/JSON-/Dateiinventarverträge und zugehörige Tests unv
 UX1c-1: abgetrennter Byte-/SHA-256-/JPEG-Prüfvertrag, 13 isolierte Markerprüfungen grün, Browserprobe vorbereitet und nicht ausgeführt. ZIP noch offen; kein produktiver Import und kein neues Gesamtgate. Entscheidungen vom 11.12.2026 im UX-Konzept und Entwicklungsplan referenziert.
 
 UX1c-2: isolierter ZIP-/Byteadapter mit lokal vendortem zip.js, begrenztem Output und unverändertem Kartenvertrag. Pflichtprobe vorbereitet; erster gebündelter UX-Gesamtlauf ausstehend. Kein produktiver Import, keine Datenänderung.
+
+UX1c-Gate 48672699195: 205/206, alle 29 ZIP-Fälle grün. Einzige rote Probe: case-sensitive Erwartung der Manifest-Prüfsummenmeldung. Test auf exakte spezifische Meldung korrigiert, Produktcode unverändert; erneutes Gesamtgate ausstehend.

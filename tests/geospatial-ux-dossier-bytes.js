@@ -75,7 +75,7 @@ check(!B.jpegInfo(new Uint8Array(337483)).ok,'oversized');
   check(x.c.ok&&x.c.manifestGeprueft,'manifest verified');
   same(x.c.bilder,x.b.bilder,'manifest does not alter image');
   for(const [i,v] of x.bad.entries())check(!v.ok&&!Object.hasOwn(v,'paket')&&!Object.hasOwn(v,'bilder'),'fail closed '+i);
-  check(x.bad[0].grund.includes('Prüfsumme'),'hash mismatch before decode');
+  same(x.bad[0].grund,'Dateiprüfsumme stimmt nicht mit Manifest überein','hash mismatch before decode');
   same(x.snapshot.bilder,x.b.bilder,'caller mutation cannot change validated bytes');
   same(net,[],'no network');same(errors,[],'no page error');
   console.log('UX1c-1: '+n+' assertions passed (real file:// WebCrypto and JPEG decode, exact bytes, failure cases)');
