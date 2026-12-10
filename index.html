@@ -7216,7 +7216,7 @@ function init() {
   if (Store.sperrgrund) meldung(Store.sperrgrund + '. ' + (Store.sperrzusatz || 'Änderungen am Zustand und am Profil werden in dieser Sitzung nicht gespeichert; der gespeicherte Stand bleibt unverändert. Vor dem nächsten Start Export anlegen und Speicherplatz prüfen.'));
   else if (K5_WIEDERANLAUF.status === 'zurueckgenommen') meldung('Eine nicht bestätigte Geometrietransaktion wurde zurückgenommen. Der vorherige Speicherstand wurde bestätigt.');
   else if (ueberfuehrt) meldung('Gespeicherter Zustand in das Format ' + STATE_VERSION + ' überführt. Der bisherige Stand liegt unverändert unter "' + sicherung + '" im Browserspeicher.');
-  if (Store.defektGesichert) meldung('Der gespeicherte Spielstand war nicht lesbar. Der alte Inhalt liegt unter "' + STORAGE_KEY + '.defekt" im Browserspeicher, ein neuer Zustand wurde angelegt.');
+  if (Store.defektGesichert) meldung('Der gespeicherte Zustand war nicht lesbar. Der alte Inhalt liegt unter "' + STORAGE_KEY + '.defekt" im Browserspeicher, ein neuer Zustand wurde angelegt.');
   if(PROFIL.v===3){if(window.K5_STARTSTATUS)meldung(window.K5_STARTSTATUS);void authNachfuehrenV3();}
   else if (AUTH_PENDING.length) dispatch({ type: 'AUTH_EREIGNIS', liste: AUTH_PENDING.splice(0) });
   tick();

@@ -58,7 +58,7 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 2. Offene Pull Requests (nicht in `main`)
 
-#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). B1-Draft auf `feature/b1-bootstrap-session`: Fundstellen aktualisiert, B1.1 feste Dienstadresse/Verbindungsanzeige CI-grün (201/201); B1.2 direkter Zugang/kurze Anmeldesequenz implementiert, CI ausstehend; [Startkonzept](bootstrap-startkonzept.md).
+#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). B1-Draft auf `feature/b1-bootstrap-session`: Fundstellen aktualisiert, B1.1–B1.4 CI-grün (201/201 auf ded831f, Lauf 48599498016); B1.5 Oberflächentexte und B1.6-Abnahmevorbereitung implementiert, CI und unabhängiges Gesamtreview ausstehend; [Startkonzept](bootstrap-startkonzept.md).
 
 
 ## 3. Reihenfolge der nächsten Schritte

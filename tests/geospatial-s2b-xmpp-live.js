@@ -30,6 +30,8 @@ const {APP_STANDARD}=require('./_pfad');
    PROFIL.v=3;PROFIL.bilder=initial.bilder;PROFIL.galerie=initial.galerie;
    localStorage.setItem(PROFIL_KEY,dossierProfilText());localStorage.setItem(STORAGE_KEY,JSON.stringify(STATE));
    const snapshot=()=>bildSchreibPaar(),exact=()=>bildSchreibRohGleich(snapshot());
+   const probe=terminalXmppPlanV3({}, {modulDaten:{op:'init',kontakt:'a'.repeat(14)}});
+   if(probe?.aktion!=='XMPP-Stand gespeichert'||probe.detail!=='init')throw Error('B1 XMPP log wording');
    const orig=snapshot(),tstate=TERMINAL_ZUSTAND,link={bis:Date.now()+60000};
    const prevLink=tstate.satLink,prevChat=tstate.kanal;
    const chat={ui:'xmpp',phase:'eingabe',link,fenster:[{titel:'Console',log:[],neu:false}],aktiv:0,domain:TERMINAL_XMPP_DOMAIN,account:'ghost@'+TERMINAL_XMPP_DOMAIN};

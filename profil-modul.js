@@ -72,14 +72,14 @@ function radarGrafik(werte) {
 }
 function agentRadarPanel(stand) {
   const werte = stand.radar;
-  return panel('Kompetenzprofil', h('span', { class: 'badge' }, 'SIMULATION · 0–100'),
+  return panel('Kompetenzprofil', h('span', { class: 'badge' }, '0–100'),
     h('div', { class: 'profil-radar-inhalt' },
       radarGrafik(werte),
       h('dl', { class: 'profil-radar-werte' }, AGENT_RADAR.map(function (a, i) {
         return h('div', null, h('dt', null, a[1]), h('dd', { class: 'mono' }, String(werte[i])));
       }))),
     stand.quelle !== 'eigen' ? null : h('details', { class: 'pad' }, h('summary', null, 'Werte bearbeiten'),
-      h('p', { class: 'note' }, 'Deine Startwerte sind vorbelegt. Änderungen bleiben in diesem Browser und lösen nichts aus.'),
+      h('p', { class: 'note' }, 'Deine Startwerte sind vorbelegt. Änderungen bleiben in diesem Browser.'),
       h('form', { class: 'profil-radar-formular', onsubmit: async function (ev) {
         ev.preventDefault();
         const neu = {};
@@ -2520,7 +2520,7 @@ function terminalXmppPlanV3(pr,a){
   }
   if(!terminalXmppStandV3(pr.xmpp))return null;
   // Do not copy contact identifiers or message contents into the general log.
-  return {modul:'System',aktion:'XMPP-Simulationsstand gespeichert',detail:d.op,leicht:true};
+  return {modul:'System',aktion:'XMPP-Stand gespeichert',detail:d.op,leicht:true};
 }
 function terminalXmppChatAktuellV3(chat){
   const t=TERMINAL_ZUSTAND;
@@ -5132,7 +5132,7 @@ function renderArbeitsprofil(m) {
     h('span', { class: 'mono dim' }, 'Modul ' + m.key)), reiterLeiste()];
   if (VIEW.profilReiter === 'orte') return kopf.concat(ausgangPanel());
   if (VIEW.profilReiter === 'tarn') return kopf.concat(
-    h('p', { class: 'note pad' }, 'Fiktive Identitäten. Auf eine Anlagennummer klicken, um eine eigene Datei hinzuzufügen oder zu ersetzen. Die Dateien bleiben in diesem Browser.'),
+    h('p', { class: 'note pad' }, 'Auf eine Anlagennummer klicken, um eine eigene Datei hinzuzufügen oder zu ersetzen. Die Dateien bleiben in diesem Browser.'),
     h('div', { class: 'profil-identitaeten' }, Object.keys(ARBEITS_IDENTITAETEN).map(arbeitsIdentitaetKarte)));
   const A = SCENARIO.agent, id = ARBEITS_IDENTITAETEN[aktiveLegendeId()], status = arbeitsProfilStatus();
   const kennung = panel('Agentenkennung', null, h('dl', { class: 'fields' }, feld('Codename', A.codename), feld('Interne ID', A.id),
