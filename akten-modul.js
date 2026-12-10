@@ -1,12 +1,6 @@
 'use strict';
-/* Field Terminal: Modul 7, Ablage (Aktenliste, Dokumentenansicht mit Schwärzungen, Einsichtsanträge, Leseprotokoll).
-   Klassisches Skript, nach dem Hauptskript geladen (siehe karte-modul.js); nutzt dessen globale Namen. */
-/* =====================================================================
-   MODUL 7: AKTEN
-   Dokumentenviewer mit Schwärzungen. Eine Schwärzung bleibt verdeckt, solange die Zugangsstufe der Akte nicht ausreicht.
-   Der Agent kann beim Ansprechpartner Freigabe beantragen; die Antwort kommt zeitversetzt und fällt je nach Akte positiv oder negativ aus.
-   Der Text verdeckter Passagen wird nicht in die Seite geschrieben. Freigaben verfallen mit der Nachbereitung.
-   ===================================================================== */
+/* Ablage: lokaler Eingang, Dateivorschau und Zuordnung zu Fall/Dossier.
+   Klassisches Skript; die Recherche-Dateien liegen in RIDB. */
 VIEW.akte = { offen: null }; VIEW.akte.suche = '';
 /* Phase 5b4: Die produktive Ablage zeigt ausschließlich den lokalen Eingang.
    Ein importiertes Altprofil mit VIEW.akte.reiter='registratur' darf die
@@ -18,7 +12,8 @@ function renderAkten(m) {
 /* Eingang: vorläufige Einträge gehören keinem Fall. Die Datei liegt bereits im
    Recherche-Dateispeicher und behält bei der Übernahme ihren Anhangsschlüssel. */
 const AK_EINGANG_KEY = PROFIL_KEY + '.ablage-eingang';
-const AK_EINGANG = { auswahl: null, arbeit: false };
+const AK_EINGANG = { auswahl: null, arbeit: false, epoche: 0 };
+const AK_EINGANG_LOCK = 'shadow-terminal.' + AK_EINGANG_KEY;
 let akVorschauUrl = null;
 function akEingangLesen() {
   const liste = JSON.parse(localStorage.getItem(AK_EINGANG_KEY) || '[]');
@@ -28,9 +23,46 @@ function akEingangLesen() {
 function akEingangSpeichern(liste) {
   localStorage.setItem(AK_EINGANG_KEY, JSON.stringify(liste));
 }
+// Include durable bindings, not only the possibly stale shared-v1 view.
+function akEingangProfilLesen() {
+  const raw=localStorage.getItem(PROFIL_KEY),p=JSON.parse(raw);
+  if(!p||p.v!==PROFIL.v||!Array.isArray(p.recherche?.fassungen))throw Error('Eingangs-Profilstand nicht bestätigt');
+  return {raw,p};
+}
+function akEingangVergeben() {
+  const {p}=akEingangProfilLesen();
+  return new Set(PROFIL.recherche.fassungen.concat(p.recherche.fassungen).map(f=>f.anhang));
+}
 function akEingangSichtbar(liste) {
-  const vergeben = new Set(PROFIL.recherche.fassungen.map(function (f) { return f.anhang; }));
-  return liste.filter(function (x) { return !vergeben.has(x.anhang); });
+  const vergeben=akEingangVergeben();
+  return liste.filter(x=>!vergeben.has(x.anhang));
+}
+// The existing lifetime profile lease is acquired FIRST. This independent
+// lock serializes all cooperating inbox mutations; never upgrade the
+// profile lease inside it. No unsafe fallback for a missing Web Locks API.
+function akEingangKontext() {
+  const v=PROFIL.v,ep=AK_EINGANG.epoche;
+  return ()=>{
+    try{return APP_BEREIT&&!Zugang.beendet()&&!document.body.classList.contains('locked')&&
+      ep===AK_EINGANG.epoche&&PROFIL.v===v&&Store.schreibenErlaubt()&&!PROFIL_AUFSCHUB.an&&
+      (v===1?['geteilt','exklusiv'].includes(K5_SCHREIBZUGRIFF.modus):K5_SCHREIBZUGRIFF.exklusiv)&&
+      localStorage.getItem(STORAGE_KEY+'.bildmigration')===null&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null&&
+      (v!==3||bildSchreibFreigabe()&&!BILD_SCHREIB_AKTIV)&&!!akEingangProfilLesen();}
+    catch(e){return false;}
+  };
+}
+async function akEingangMitSperre(gate,fn) {
+  if(!navigator.locks?.request||!gate())throw Error('Eingang nicht freigegeben');
+  return navigator.locks.request(AK_EINGANG_LOCK,{mode:'exclusive'},async lock=>{
+    if(!lock||!gate())throw Error('Eingangsauftrag widerrufen');
+    return await fn();
+  });
+}
+function akEingangLegacyZuordnungOK() {
+  // A stale shared-v1 page must not publish its old research or profile
+  // over another window's newer data. Reload rather than merge implicitly.
+  const {raw}=akEingangProfilLesen();
+  return !K5_FREMDSTAND&&raw===dossierProfilText();
 }
 function akEingangFertig() {
   AK_EINGANG.arbeit = false;
@@ -39,54 +71,70 @@ function akEingangFertig() {
 async function akEingangAblegen(file) {
   if (!file || AK_EINGANG.arbeit) return;
   if (file.size > RCH_MAX) { meldung('Datei über 20 MB, nicht angenommen.'); return; }
+  const gate=akEingangKontext();
   AK_EINGANG.arbeit = true;
   const v3=PROFIL.v===3;
-  let schluessel = null, abgelegt = false;
   try {
-    const liste = akEingangLesen();
-    if(v3){
-      const roh=localStorage.getItem(AK_EINGANG_KEY),k=rchKontextV3(),gate=()=>k()&&!BILD_SCHREIB_AKTIV&&localStorage.getItem(AK_EINGANG_KEY)===roh;
-      const f=await rchDateiStagingV3(file,gate,'ANH-E-');
-      if(!gate())throw Error('Eingangsauftrag widerrufen');
-      akEingangSpeichern(akEingangSichtbar(liste).concat({...f,erfasst:nowIso()}));
-      abgelegt=true;AK_EINGANG.auswahl=f.anhang;meldung('Datei im Eingang abgelegt.');return;
-    }
-    schluessel = 'ANH-E-' + Array.from(crypto.getRandomValues(new Uint32Array(4)), function (x) { return x.toString(16).padStart(8, '0'); }).join('');
-    const hash = await rchHash(file);
-    await RIDB.put(schluessel, file);
-    akEingangSpeichern(akEingangSichtbar(liste).concat({ anhang: schluessel, dateiname: file.name, groesse: file.size, typ: file.type || 'application/octet-stream', hash: hash, erfasst: nowIso() }));
-    abgelegt = true;
-    AK_EINGANG.auswahl = schluessel;
-    meldung('Datei im Eingang abgelegt.');
-  } catch (e) {
-    if (!v3 && schluessel && !abgelegt) await RIDB.del(schluessel).catch(function () {});
-    meldung('Datei konnte nicht im Eingang abgelegt werden.');
-  } finally { akEingangFertig(); }
+    await akEingangMitSperre(gate,async()=>{
+      let schluessel=null,eigeneDatei=false,abgelegt=false;
+      try{
+        const liste=akEingangLesen();
+        if(v3){
+          const roh=localStorage.getItem(AK_EINGANG_KEY),k=rchKontextV3(),g=()=>gate()&&k()&&localStorage.getItem(AK_EINGANG_KEY)===roh;
+          const f=await rchDateiStagingV3(file,g,'ANH-E-');
+          if(!g())throw Error('Eingangsauftrag widerrufen');
+          // Preserve unrelated rows; removal belongs to its own operation.
+          akEingangSpeichern(liste.concat({...f,erfasst:nowIso()}));
+          AK_EINGANG.auswahl=f.anhang;
+        }else{
+          schluessel=rchDateiSchluesselV3('ANH-E-');
+          const hash=await rchHash(file);
+          if(!gate())throw Error('Eingangsauftrag widerrufen');
+          await RIDB.add(schluessel,file);eigeneDatei=true;
+          if(!gate())throw Error('Eingangsauftrag widerrufen');
+          akEingangSpeichern(liste.concat({anhang:schluessel,dateiname:file.name,groesse:file.size,typ:rchDateiTyp(file),hash,erfasst:nowIso()}));
+          abgelegt=true;AK_EINGANG.auswahl=schluessel;
+        }
+        meldung('Datei im Eingang abgelegt.');
+      }catch(e){
+        // Only delete a blob created by this request, and only if both
+        // reference stores can be read and prove it is unpublished.
+        if(!v3&&eigeneDatei&&!abgelegt)try{
+          if(!akEingangLesen().some(x=>x.anhang===schluessel)&&!akEingangVergeben().has(schluessel))
+            await RIDB.del(schluessel);
+        }catch(ex){/* uncertain state: retain bytes */}
+        throw e;
+      }
+    });
+  }catch(e){meldung('Datei konnte nicht im Eingang abgelegt werden. Schreibzugriff prüfen.');}
+  finally{akEingangFertig();}
 }
 async function akEingangLoeschen(eintrag) {
-  if (AK_EINGANG.arbeit) return;
-  AK_EINGANG.arbeit = true;
-  let alt, entfernt = false;
-  try {
-    alt = akEingangLesen();
-    if (!akEingangSichtbar(alt).some(function (x) { return x.anhang === eintrag.anhang; })) {
-      meldung('Datei ist nicht mehr im Eingang.'); return;
-    }
-    if(PROFIL.v===3&&(!bildSchreibFreigabe()||BILD_SCHREIB_AKTIV))throw Error('Eingang nicht freigegeben');
-    akEingangSpeichern(alt.filter(function (x) { return x.anhang !== eintrag.anhang; }));
-    entfernt = true;
-    if(PROFIL.v!==3)await RIDB.del(eintrag.anhang);
-    if (AK_EINGANG.auswahl === eintrag.anhang) AK_EINGANG.auswahl = null;
-    meldung(PROFIL.v===3?'Datei aus dem Eingang entfernt. Dateikopie bleibt für die Sicherungsprüfung erhalten.':'Datei aus dem Eingang gelöscht.');
-  } catch (e) {
-    if (entfernt) {
-      try {
-        const aktuell = akEingangLesen();
-        if (!aktuell.some(function (x) { return x.anhang === eintrag.anhang; })) akEingangSpeichern(aktuell.concat(eintrag));
-      } catch (ex) { meldung('Datei konnte nicht gelöscht und der Listeneintrag nicht wiederhergestellt werden.'); return; }
-    }
-    meldung('Datei konnte nicht aus dem Eingang gelöscht werden.');
-  } finally { akEingangFertig(); }
+  if(AK_EINGANG.arbeit)return;
+  const gate=akEingangKontext();
+  AK_EINGANG.arbeit=true;
+  try{
+    await akEingangMitSperre(gate,async()=>{
+      const alt=akEingangLesen(),treffer=alt.filter(x=>x.anhang===eintrag.anhang);
+      if(treffer.length!==1||akEingangVergeben().has(eintrag.anhang)){
+        meldung('Datei ist nicht mehr im Eingang.');return;
+      }
+      const v3=PROFIL.v===3;
+      if(!gate())throw Error('Eingangsauftrag widerrufen');
+      akEingangSpeichern(alt.filter(x=>x.anhang!==eintrag.anhang));
+      if(!v3)try{await RIDB.del(eintrag.anhang);}
+      catch(e){
+        // Restore the exact previous list under the same exclusive lock.
+        // Never reconstruct from a stale UI item.
+        try{akEingangSpeichern(alt);}
+        catch(ex){meldung('Datei konnte nicht gelöscht und der Listeneintrag nicht wiederhergestellt werden.');return;}
+        throw e;
+      }
+      if(AK_EINGANG.auswahl===eintrag.anhang)AK_EINGANG.auswahl=null;
+      meldung(v3?'Datei aus dem Eingang entfernt. Dateikopie bleibt für die Sicherungsprüfung erhalten.':'Datei aus dem Eingang gelöscht.');
+    });
+  }catch(e){meldung('Datei konnte nicht aus dem Eingang gelöscht werden.');}
+  finally{akEingangFertig();}
 }
 function akVorschauFreigeben() {
   if (akVorschauUrl) { URL.revokeObjectURL(akVorschauUrl); akVorschauUrl = null; }
@@ -124,30 +172,38 @@ async function akEingangZuordnen(eintrag, form) {
     meldung('Bitte ein verfügbares Dossier und einen Fall wählen oder benennen.'); return;
   }
   const notiz = form.elements.notiz.value, ft = form.elements.fundstelle.value.trim(), ftTyp = form.elements.ftTyp.value;
+  const gate=akEingangKontext();
   AK_EINGANG.arbeit = true;
   try {
+    await akEingangMitSperre(gate,async()=>{
+    const treffer=akEingangSichtbar(akEingangLesen()).filter(x=>x.anhang===eintrag.anhang);
+    if(treffer.length!==1){meldung('Datei ist nicht mehr im Eingang.');return;}
+    eintrag=treffer[0]; // use confirmed current metadata, not stale UI
+    if(!gate()||dossierGesperrt(dossier)||entitaet(dossier.id)!==dossier)throw Error('Zuordnung widerrufen');
     if(PROFIL.v===3){
       const k=rchKontextV3(),r=await bildAktionV3({type:'RECHERCHE_BELEG',dossier:dossier.id,fall:fall==='__neu'?null:fall,
         neuerFall:fall==='__neu'?{titel}:null,art:'Datei',notiz,fundstelle:ft||ftTyp==='ganze Datei'?{typ:ftTyp,wert:ft}:null, eingang:eintrag.anhang},k);
       if(!r?.ok){meldung(r?.grund||'Zuordnung nicht gespeichert. Die Datei bleibt im Eingang.');return;}
       if(!bildSchreibFreigabe())return;
-      try{akEingangSpeichern(akEingangSichtbar(akEingangLesen()));}
+      try{akEingangSpeichern(akEingangLesen().filter(x=>x.anhang!==eintrag.anhang));}
       catch(e){meldung('Zuordnung gespeichert; Eingangsliste konnte nicht nachgeführt werden.');return;}
       AK_EINGANG.auswahl=null;meldung('Datei dem Fall und Dossier zugeordnet.');return;
     }
     const blob = await RIDB.get(eintrag.anhang);
     if (!blob) { meldung('Datei fehlt. Die Zuordnung wurde nicht gespeichert.'); return; }
     if (!akEingangSichtbar(akEingangLesen()).some(function (x) { return x.anhang === eintrag.anhang; })) return;
-    if (dossierGesperrt(dossier) || entitaet(dossier.id) !== dossier || document.body.classList.contains('locked')) return;
+    if (!gate() || dossierGesperrt(dossier) || entitaet(dossier.id) !== dossier) return;
+    if(!akEingangLegacyZuordnungOK()){meldung('Profilstand verändert. Andere Fenster schließen und Anwendung neu laden. Die Datei bleibt im Eingang.');return;}
     const ok = rchSchreiben({ type: 'RECHERCHE_BELEG', dossier: dossier.id, fall: fall === '__neu' ? null : fall,
       neuerFall: fall === '__neu' ? { titel: titel } : null, art: 'Datei', notiz: notiz,
       fundstelle: ft || ftTyp === 'ganze Datei' ? { typ: ftTyp, wert: ft } : null,
       fassung: { anhang: eintrag.anhang, dateiname: eintrag.dateiname, typ: eintrag.typ, groesse: eintrag.groesse, hash: eintrag.hash }
     }, 'Unterlage erfasst');
     if (!ok) return;
-    try { akEingangSpeichern(akEingangSichtbar(akEingangLesen())); } catch (e) { /* vergebene Dateien bleiben aus der Eingangsliste gefiltert */ }
+    try { akEingangSpeichern(akEingangLesen().filter(x=>x.anhang!==eintrag.anhang)); } catch (e) { /* vergebene Dateien bleiben aus der Eingangsliste gefiltert */ }
     AK_EINGANG.auswahl = null;
     meldung('Datei dem Fall und Dossier zugeordnet.');
+    });
   } catch (e) { meldung('Zuordnung nicht gespeichert. Die Datei bleibt im Eingang.'); }
   finally { akEingangFertig(); }
 }
@@ -161,6 +217,7 @@ function akEingangAnsicht() {
     h('label', { for: 'ak-eingang-datei' }, 'Datei ablegen'),
     h('input', { id: 'ak-eingang-datei', type: 'file', disabled: AK_EINGANG.arbeit, onchange: function (ev) { const f = ev.target.files[0]; ev.target.value = ''; void akEingangAblegen(f); } }),
     h('p', { class: 'note' }, 'Lokal in diesem Browserprofil. Nicht in der Profil-JSON enthalten. Nach Zuordnung über das Fallpaket sicherbar.'),
+    !navigator.locks?.request ? h('p',{class:'warn',role:'alert'},'Eingangsänderungen benötigen einen Browser mit Web Locks.') : null,
     h('ul', { class: 'ak-eingang-liste', 'aria-label': 'Dateien im Eingang' }, liste.slice().reverse().map(function (x, i) {
       return h('li', null, h('button', { type: 'button', id: 'ak-eingang-wahl-' + i, title: x.dateiname, 'aria-current': x === cur ? 'true' : null, onclick: function () { AK_EINGANG.auswahl = x.anhang; renderModule(); } }, h('span', { class: 'ak-eingang-name' }, x.dateiname)));
     })));

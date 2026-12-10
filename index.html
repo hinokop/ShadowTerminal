@@ -6919,6 +6919,7 @@ const Zugang = (function () {
   }
   function sperren(grund) {
     if (!APP_BEREIT || document.body.classList.contains('locked')) return;
+    AK_EINGANG.epoche++;
     sicherungenWiderrufen();
     ['dlg', 'regie'].forEach(function (id) { const d = $(id); if (d && d.open) d.close(); });
     document.body.classList.add('locked');
@@ -6978,6 +6979,7 @@ const Zugang = (function () {
   function beenden() {
     if (beendet || !APP_BEREIT) return;
     beendet = true;
+    AK_EINGANG.epoche++;
     sicherungenWiderrufen();
     if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
     clearTimeout(seqTimer);
