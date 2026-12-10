@@ -30,6 +30,7 @@ if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" set "EDGE=%
 if not defined EDGE if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" set "EDGE=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 if not defined EDGE if exist "%LocalAppData%\Microsoft\Edge\Application\msedge.exe" set "EDGE=%LocalAppData%\Microsoft\Edge\Application\msedge.exe"
 if not defined EDGE goto kein_edge
+if /i "%~1"=="--check" exit /b 0
 
 rem Dateiadresse bilden: Backslashes zu Schraegstrichen, Leerzeichen zu %%20
 set "BASIS=%SHADOW_ROOT%"
@@ -40,14 +41,12 @@ set "SHADOW_PLACEMENT="
 if defined SHADOW_TERMINAL_WINDOW_POSITION if defined SHADOW_TERMINAL_WINDOW_SIZE set "SHADOW_PLACEMENT=--window-position=!SHADOW_TERMINAL_WINDOW_POSITION! --window-size=!SHADOW_TERMINAL_WINDOW_SIZE!"
 if not defined SHADOW_PLACEMENT set "SHADOW_PLACEMENT=--window-size=1440,900"
 start "" "!EDGE!" --app="file:///!URL!index.html!SHADOW_TERMINAL_FRAGMENT!" --user-data-dir="%SHADOW_ROOT%profil" --start-fullscreen --no-first-run --no-default-browser-check !SHADOW_PLACEMENT!
-exit /b 0
+exit /b %errorlevel%
 
 :fehlt
-echo index.html, szenario.js, karte-modul.js, akten-modul.js, recherche-modul.js, fall-modul.js, terminal-locale.js, terminal-vfs.js, terminal-intel.js, terminal-exporte.js, terminal-recherche.js, terminal-sys.js oder terminal-dateibefehle.js fehlt neben dieser Datei.
-pause
+echo [err] Application files missing. Restore the project folder.
 exit /b 1
 
 :kein_edge
-echo Microsoft Edge wurde nicht gefunden.
-pause
+echo [err] Microsoft Edge not found.
 exit /b 1

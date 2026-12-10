@@ -533,6 +533,11 @@ async function terminalBrueckeSenden(daten) {
     return { error: TERMINAL_BRUECKE_FEHLER };
   } finally { clearTimeout(t); }
 }
+// B1 transport display signals: never block login or confer authorization.
+function terminalStartSignal(name) {
+  if ((name !== 'gate' && name !== 'auth') || !terminalBrueckenAdresse()) return;
+  void terminalBrueckeSenden({op:'signal',name}).catch(()=>{});
+}
 async function terminalSitzungTrennen() {
   const t = TERMINAL_ZUSTAND;
   if (t.sudo) terminalKetteAbbrechen(130); /* keine offene Kennwortabfrage nach Sitzungsende */

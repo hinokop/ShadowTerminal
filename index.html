@@ -6994,6 +6994,7 @@ const Zugang = (function () {
   function erfolg() {
     rec.fehl = 0; rec.stufe = 0; rec.sperreBis = 0; authSpeichern(rec);
     authLog(wieder ? 'Sitzung wieder freigegeben' : 'Zugang freigegeben', 'Authentifizierung erfolgreich');
+    if(!wieder&&dienstAnzeigeErlaubt())terminalStartSignal('auth');
     aufbau(wieder, freigeben);
   }
   function fehlversuch() {
@@ -7064,6 +7065,7 @@ const Zugang = (function () {
       host.title=TERMINAL_DIENST_ADRESSE;
       ansicht();
       $('gate-box').hidden=false;fokus();
+      terminalStartSignal('gate');
     },
     sperren: sperren,
     beenden: beenden,
