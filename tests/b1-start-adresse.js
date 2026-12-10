@@ -2,6 +2,7 @@
 // B1.0–2: fixed offline service address, actual gate lifecycle and timing.
 const assert=require('node:assert/strict'),crypto=require('node:crypto');
 const {chromium}=require('playwright'),{APP_STANDARD}=require('./_pfad');
+const {mkdtemp,rm}=require('node:fs/promises'),{tmpdir}=require('node:os'),{join}=require('node:path');
 const HOST='pvog3reunpptvqo6dhblsh3uhahup4osl62wxiws75papfyzqyugoxad.onion';
 const decode32=s=>{
  let bits=0,v=0;const out=[];
@@ -38,14 +39,22 @@ function scheduler(kurz,rm,skip=false,late=false,allowed=true){
 }
 scheduler(false,false);scheduler(false,true);scheduler(true,false);scheduler(true,true);scheduler(false,false,true);scheduler(false,false,false,true);scheduler(false,false,false,false,false);
 (async()=>{
- const b=await chromium.launch();
+ // Match the Windows launcher: an isolated, real browser user-data directory.
+ // Do not seed or repair credentials; verify exact storage across navigation.
+ const profile=await mkdtemp(join(tmpdir(),'shadow-b1-profile-'));
+ let c;
  try{
-  const c=await b.newContext({viewport:{width:1400,height:1000},reducedMotion:'no-preference'}),p=await c.newPage(),errors=[],network=[];
+  c=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1400,height:1000},reducedMotion:'no-preference'});
+  const p=c.pages()[0]||await c.newPage(),errors=[],network=[];
   p.on('pageerror',e=>errors.push(e.message));
   await p.route(/^https?:/,r=>{network.push(r.request().url());return r.abort();});
   const old='{"M1":{"host":"old.invalid","t":"2026-01-01T00:00:00.000Z"},"terminal":{"host":"also-old.invalid"}}';
   await p.addInitScript(raw=>{
-   if(localStorage.getItem('fieldterminal.v1.dienste')===null)localStorage.setItem('fieldterminal.v1.dienste',raw);
+   // Seed the synthetic legacy value once, never recreate it on reload.
+   if(location.protocol==='file:'&&!sessionStorage.getItem('b1-fixture-seeded')){
+    if(localStorage.getItem('fieldterminal.v1.dienste')===null)localStorage.setItem('fieldterminal.v1.dienste',raw);
+    sessionStorage.setItem('b1-fixture-seeded','1');
+   }
    window.__closeAttempts=0;window.close=()=>{window.__closeAttempts++;};
   },old);
   const t=Date.now();await p.goto(APP_STANDARD);
@@ -67,6 +76,12 @@ scheduler(false,false);scheduler(false,true);scheduler(true,false);scheduler(tru
   const ready=()=>p.waitForFunction(()=>!document.body.classList.contains('locked')&&APP_BEREIT,{},{timeout:30000});
   const auth=Date.now();await p.click('#gate-go');await ready();
   const authMs=Date.now()-auth;
+  const authRaw=()=>p.evaluate(()=>localStorage.getItem(AUTH_KEY));
+  const setupRaw=await authRaw();
+  assert.ok(setupRaw,'B1: initial credential must actually be persisted, not just held in AUTH_MEM');
+  const setup=JSON.parse(setupRaw);
+  assert.ok(setup.v===1&&typeof setup.hash==='string'&&setup.hash.length>0&&typeof setup.salt==='string'&&['pbkdf2','fb'].includes(setup.algo)&&setup.fehl===0,'B1: stored credential has valid shape');
+  assert.ok(!setupRaw.includes('pw-test-123'),'B1: no plaintext credential in storage');
   const lines=()=>p.locator('#gate-seq-list li').allTextContents();
   assert.deepEqual(await lines(),['Deskriptor wird entschlüsselt','Rendezvous hergestellt']);
   assert.equal(await p.locator('#tb-n').textContent(),'3');
@@ -78,7 +93,11 @@ scheduler(false,false);scheduler(false,true);scheduler(true,false);scheduler(tru
    profanity:TERMINAL_XMPP_DOMAIN,raw:localStorage.getItem('fieldterminal.v1.dienste')}));
   assert.match(w.log[0],/^--1970-01-01 00:00:00Z--  http:\/\/pvog3reunpptvqo6dhblsh3uhahup4osl62wxiws75papfyzqyugoxad\.onion\/pgcl-eu3\.arch07\/dossiers\/probe\.bin$/);
   assert.match(w.log[1],/Connecting to .*\.onion:80/);assert.ok(w.log.every(x=>!x.includes('wrong.invalid')));assert.notEqual(w.profanity,HOST);assert.equal(w.raw,old);
+  assert.ok((await authRaw())===setupRaw,'B1: initial credential changed before first reload');
   await p.reload();await p.waitForFunction(()=>!document.querySelector('#gate-form').hidden&&!document.querySelector('#gate-box').hidden);
+  const reloadedRaw=await authRaw();
+  assert.ok(reloadedRaw!==null,'B1: stored credential missing after reload');
+  assert.ok(reloadedRaw===setupRaw,'B1: stored credential changed after reload');
   assert.equal(await p.title(),HOST);assert.equal(await p.evaluate(()=>localStorage.getItem('fieldterminal.v1.dienste')),old);
   assert.equal(await p.locator('#gate-sub').innerText(),'Zugang beschränkt');
   const login=async pw=>{await p.fill('#gate-pw',pw);await p.click('#gate-go');};
@@ -93,12 +112,16 @@ scheduler(false,false);scheduler(false,true);scheduler(true,false);scheduler(tru
   const rec=await p.evaluate(()=>JSON.parse(localStorage.getItem(AUTH_KEY)));
   assert.ok(rec.sperreBis>Date.now()&&rec.fehl===3);
   assert.ok(!JSON.stringify(rec).includes('pw-test-123'));
-  await p.reload();await p.waitForFunction(()=>document.querySelector('#gate-msg').textContent.includes('Sitzung gesperrt'));
+  const lockedRaw=await authRaw();
+  await p.reload();await p.waitForFunction(()=>!document.querySelector('#gate-form').hidden&&!document.querySelector('#gate-box').hidden);
+  assert.ok((await authRaw())===lockedRaw,'B1: stored lock state changed across reload');
+  assert.match(await p.locator('#gate-msg').innerText(),/Sitzung gesperrt/);
   assert.equal(await p.locator('#gate-pw').isDisabled(),true);
   // Expire only this synthetic lock; real password verification follows.
   await p.evaluate(()=>{const a=JSON.parse(localStorage.getItem(AUTH_KEY));a.sperreBis=Date.now()-1;localStorage.setItem(AUTH_KEY,JSON.stringify(a));});
   await p.emulateMedia({reducedMotion:'reduce'});await p.reload();
   await p.waitForFunction(()=>!document.querySelector('#gate-form').hidden&&!document.querySelector('#gate-pw').disabled);
+  assert.equal(await p.locator('#gate-sub').innerText(),'Zugang beschränkt');
   const reduced=Date.now();await login('pw-test-123');await ready();const reducedMs=Date.now()-reduced;
   assert.deepEqual(await lines(),['Deskriptor wird entschlüsselt','Rendezvous hergestellt']);
   await p.evaluate(()=>Zugang.sperren('B1 Regression'));
@@ -112,13 +135,17 @@ scheduler(false,false);scheduler(false,true);scheduler(true,false);scheduler(tru
   assert.match(end.join(' '),/Kanal wird geschlossen.*Schlüsselmaterial wird verworfen.*Verbindung getrennt/s);
   assert.doesNotMatch(end.join(' '),/Sitzung wird gesichert/);
   assert.equal(await p.locator('#gate-reconnect').isVisible(),true);
+  const reconnectRaw=await authRaw();
   await p.click('#gate-reconnect');
   await p.waitForFunction(()=>!document.querySelector('#gate-form').hidden&&!document.querySelector('#gate-pw').disabled);
+  assert.ok(reconnectRaw!==null&&(await authRaw())===reconnectRaw,'B1: credential changed across reconnect');
+  assert.equal(await p.locator('#gate-sub').innerText(),'Zugang beschränkt');
   assert.equal(await p.locator('#gate-boot').count(),0);
   assert.equal(await p.locator('#gate-service').isVisible(),true);
   assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
   console.log('B1 Zeitmessung (Linux Chromium, file://, ohne Skip; Kennwortprüfung/Initialisierung enthalten): Gate '+gateMs+' ms, Erstkonfiguration '+authMs+' ms, Anmeldung reduced '+reducedMs+' ms, Entsperren '+wiederMs+' ms.');
   console.log('B1: scheduler 7 Fälle, Adresse/Prüfsumme, keine Netzwerkverbindung, Fehlversuche, persistente Sperre, Entsperren, Abmelden und Neuverbinden.');
-  await c.close();
- }finally{await b.close();}
+ }finally{
+  try{if(c)await c.close();}finally{await rm(profile,{recursive:true,force:true});}
+ }
 })().catch(e=>{console.error(e);process.exitCode=1;});
