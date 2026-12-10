@@ -24,6 +24,8 @@ Die Erweiterung gehört konzeptionell zu **Phase 2: Kartenorganisation und Quell
 
 Grundsatz: **Die Karte bleibt eine Karte.** Keine automatisch geöffneten Videos, keine Nachrichtenticker auf der Karte, keine globale Kameraerfassung. Die bestehende Oberflächenidentität, Inspektorlogik, Markerentflechtung, Kamera, Dossier-/Fallbezüge, Offlinebetrieb und Berechtigungsregeln bleiben erhalten.
 
+**Ergänzung 10.12.2026:** Die drei Pilotregionen bleiben Startpunkt. Das verbindliche langfristige Ziel umfasst nun [alle 16 Länder (K6-DE)](k6-deutschland-ausbau.md), mit zuerst nachgewiesener Hamburger Orthofotoqualität, dann gestaffelter Länderqualifikation und regionalen CAM-/RSS-Erweiterungen innerhalb der vorgesehenen Phasen. Keine sofortige flächendeckende Aktivierung oder Anbieterfreigabe.
+
 ## 2. Regionaler Quellenkatalog – öffentliche Videoangebote
 
 Die folgenden Links stammen aus der vorausgegangenen Recherche und dienen als Prüfgegenstände. Es handelt sich um öffentlich angebotene, überwiegend großräumige Stadt-, Hafen-, Fluss- und Wetteransichten. Eine öffentliche Wiedergabeseite ist **keine Erlaubnis zur Einbettung oder Speicherung**. Kein Eintrag ist als bereits für Shadow Terminal freigegeben, direkt einbettbar, dauerhaft verfügbar oder technisch getestet anzusehen. Die angegebenen Wiedergabeformen sind vor Implementierung anhand der Originalquelle erneut zu bestätigen. Keine Suche nach privaten oder exponierten Kameras, keine Personen-/Fahrzeugerkennung oder gezielte Verfolgung.

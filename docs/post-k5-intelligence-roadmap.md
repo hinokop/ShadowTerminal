@@ -174,6 +174,8 @@ Bestehender [Geospatial-V2-Entwicklungsplan](geospatial-v2-entwicklungsplan.md),
 
 Reihenfolge der K6-Teilpakete nach K5 und praktischer Nutzung bestätigen. Bereits in K4 realisierte lokale Namens-/ID-Suche nicht erneut entwickeln. Externes Geocoding nur für bewusst eingegebene öffentliche Adressen und nur nach Anbieterprüfung.
 
+**Verbindlicher Langzeitausbau vom 10.12.2026:** [K6-DE – deutschlandweite Geodaten- und Quellenentwicklung](k6-deutschland-ausbau.md). Nach Stabilisierung und abgeschlossenem UX-Paket beginnt K6 mit dem Hamburger Orthofoto-Piloten (Berlin/NRW als Referenzen). Anschließend alle 16 Länder schrittweise nach Qualität, Recht, tatsächlicher Abdeckung und Ressourcenbedarf erschließen; öffentliche Video-/RSS-Quellen ergänzen, sobald die jeweilige Intelligence-Phase ihren Vertrag umgesetzt hat. K6-DE läuft ab K6 als begleitender Ausbau zwischen den geplanten Meilensteinen, ohne diese bis zur bundesweiten Fertigstellung zu blockieren. Übersicht, Offlinebetrieb und bestehende Schutzverträge bleiben bindend. Der Codex-Review ist Grundlage der gezielten Stabilisierung; keine generelle Renderer-Neuschreibung.
+
 ### 6.1 Arbeitsansichten
 
 | Beispiel | Pins | Zonen | Sichtungen | Video | Orbital | Fallfilter |
