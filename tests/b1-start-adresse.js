@@ -129,11 +129,22 @@ scheduler(false,false);scheduler(false,true);scheduler(true,false);scheduler(tru
   assert.equal(await p.locator('#tb-n').textContent(),'0');
   const wieder=Date.now();await login('pw-test-123');await ready();const wiederMs=Date.now()-wieder;
   assert.equal(await p.locator('#tb-n').textContent(),'3');
-  await p.evaluate(()=>Zugang.beenden());
+  await p.keyboard.press('4');await p.waitForFunction(()=>$('tb-path').textContent!=='/');
+  await p.evaluate(()=>{window.__endStufen=[];const l=$('gate-end-list');
+   new MutationObserver(()=>window.__endStufen.push([...l.children].map(n=>n.textContent).join('|'))).observe(l,{childList:true,characterData:true,subtree:true});
+   Zugang.beenden();});
+  assert.equal(await p.locator('#tb-path').textContent(),'/','B1: no view path of the ended session in the address bar');
   await p.waitForFunction(()=>!document.querySelector('#gate-end-fertig').hidden,{},{timeout:15000});
-  const end=await p.locator('#gate-end-list').allTextContents();
-  assert.match(end.join(' '),/Kanal wird geschlossen.*Schlüsselmaterial wird verworfen.*Verbindung getrennt/s);
-  assert.doesNotMatch(end.join(' '),/Sitzung wird gesichert/);
+  const end=await p.locator('#gate-end-list p').allTextContents();
+  assert.deepEqual(end,['Kanal geschlossen.','Sitzungsschlüssel gelöscht.','Verbindung getrennt.']);
+  const stufen=await p.evaluate(()=>window.__endStufen.filter(Boolean));
+  assert.ok(stufen.includes('Kanal wird geschlossen …'),stufen.join(' / '));
+  assert.ok(stufen.includes('Kanal geschlossen.|Sitzungsschlüssel werden gelöscht …'),stufen.join(' / '));
+  assert.doesNotMatch(end.join(' '),/Sitzung wird gesichert|Schlüsselmaterial|…/);
+  // Logout panel uses the gate surface; text lies on the panel, not on the dragonfly.
+  const panel=await p.evaluate(()=>{const e=$('gate-end'),cs=getComputedStyle(e),r=e.getBoundingClientRect(),l=$('gate-end-list').getBoundingClientRect(),f=$('gate-end-fertig').getBoundingClientRect();
+   return {bg:cs.backgroundColor,border:cs.borderTopStyle,inside:l.top>=r.top&&l.bottom<=r.bottom&&f.bottom<=r.bottom&&l.left>=r.left&&l.right<=r.right};});
+  assert.deepEqual(panel,{bg:'rgba(14, 18, 24, 0.92)',border:'solid',inside:true});
   assert.equal(await p.locator('#gate-reconnect').isVisible(),true);
   const reconnectRaw=await authRaw();
   await p.click('#gate-reconnect');

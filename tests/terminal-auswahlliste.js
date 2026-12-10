@@ -20,7 +20,7 @@ const { chatBereit } = require('./_kestrel');
       if (data.op === 'signal') {
         const signal = data;
         assert.deepEqual(Object.keys(signal).sort(), ['name', 'op']);
-        assert.ok(['gate', 'auth'].includes(signal.name));
+        assert.ok(['gate', 'auth', 'anwesend'].includes(signal.name));
         return r.fulfill({ json: { ok: true } });
       }
       if (data.op === 'home-save') return r.fulfill({ json: { name: 'home-20261125T000000Z.json', bytes: 1 } });   /* Paket 3: erste automatische Sicherung nach der Installation von /etc */

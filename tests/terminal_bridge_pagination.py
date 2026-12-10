@@ -6,6 +6,8 @@ Verwendet ausschließlich ein temporäres Verzeichnis und keine echten Benutzera
 import sys
 import http.client
 import json
+import socket
+import time
 import threading
 from unittest.mock import patch
 import tempfile
@@ -143,6 +145,78 @@ class BootstrapTests(unittest.TestCase):
                     server.finish_session()
                     self.assertEqual(len(lines), 3)
                     self.assertIn("Interrupt: exiting cleanly.", lines[-1])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_presence_ends_session_after_window_closes(self):
+        """A held presence request ends the session when the window drops it and does not return."""
+        def bridge(lines):
+            return make_server(Path(root), token, output=lambda line, **kw: lines.append(line),
+                               presence_grace=0.4, presence_renew=1.5)
+        token = "test-token"
+        headers = {"Content-Type": "application/json", "X-Shadow-Token": token, "Origin": "null"}
+        anwesend = {"op": "signal", "name": "anwesend"}
+        def hold(server, body=anwesend):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            conn.request("POST", "/db", json.dumps(body), headers)
+            return conn
+        def answer(conn):
+            response = conn.getresponse()
+            try:
+                return response.status, json.loads(response.read())
+            finally:
+                conn.close()
+        def closes(conn):
+            conn.sock.shutdown(socket.SHUT_RDWR)
+            conn.close()
+        with tempfile.TemporaryDirectory() as root:
+            # Closing the only window ends the session after the grace period.
+            lines = []
+            with bridge(lines) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    self.assertEqual(answer(hold(server, {**anwesend, "since": 1})), (200, {"error": "Permission denied"}))
+                    window = hold(server)
+                    window.sock.settimeout(0.6)
+                    with self.assertRaises(socket.timeout):
+                        window.getresponse()   # held, no reply while the window is open
+                    self.assertFalse(server.disconnected.is_set())
+                    closes(window)
+                    self.assertFalse(server.disconnected.wait(0.2))   # grace period
+                    self.assertTrue(server.disconnected.wait(3))
+                    self.assertEqual(len(lines), 1)
+                    self.assertIn("Interrupt: exiting cleanly.", lines[0])
+                    self.assertEqual(answer(hold(server)), (200, {"error": "Lokale Sitzung getrennt"}))
+                finally:
+                    server.shutdown()
+                    thread.join()
+            # A reload registers again within the grace period; renewal keeps the session; logout releases holders.
+            lines = []
+            with bridge(lines) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    first = hold(server)
+                    time.sleep(0.2)
+                    closes(first)
+                    time.sleep(0.1)
+                    second = hold(server)
+                    self.assertFalse(server.disconnected.wait(1.0))
+                    self.assertEqual(answer(second), (200, {"ok": True, "renew": True}))
+                    third = hold(server)
+                    extra = hold(server)   # a second window
+                    time.sleep(0.1)
+                    closes(extra)
+                    self.assertFalse(server.disconnected.wait(0.6))
+                    self.assertEqual(lines, [])
+                    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    conn.request("POST", "/db", json.dumps({"op": "disconnect"}), headers)
+                    self.assertEqual(answer(conn), (200, {"ok": True}))
+                    self.assertEqual(answer(third), (200, {"error": "Lokale Sitzung getrennt"}))
+                    time.sleep(0.6)
+                    self.assertEqual(len(lines), 1)
                 finally:
                     server.shutdown()
                     thread.join()

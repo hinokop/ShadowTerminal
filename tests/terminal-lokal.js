@@ -68,7 +68,8 @@ const PF = require('./_pfad');
     await p.locator('#profil-terminal-oeffnen').click();
     const out = p.locator('#profil-terminal-ausgabe');
     await p.waitForFunction(() => !TERMINAL_ZUSTAND.dateiLaeuft);
-    assert.deepEqual(signale, [{op:'signal',name:'gate'},{op:'signal',name:'auth'}]);
+    assert.deepEqual(signale.filter(x => x.name !== 'anwesend'), [{op:'signal',name:'gate'},{op:'signal',name:'auth'}]);
+    assert.deepEqual(signale.find(x => x.name === 'anwesend'), {op:'signal',name:'anwesend'});
     async function cmd(zeile) {
       const input=p.locator('#profil-terminal-eingabe');
       await input.fill(zeile); await input.press('Enter');
