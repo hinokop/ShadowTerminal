@@ -10,7 +10,7 @@ const ok=(c,m)=>console.log((c?'OK   ':'FAIL ')+m);
  await p.screenshot({path:'boot.png'});
  ok((await p.textContent('#tb-st'))==='getrennt' && (await p.textContent('#tb-n'))==='0','Relais 0/3 getrennt');
  const title0=await p.title(); const host0=await p.textContent('#tb-host');
- ok(title0===host0.slice(0,16)+'….onion','Titel aus Adresse: '+title0);
+ ok(title0===host0,'Titel aus Adresse: '+title0);
  await p.waitForTimeout(4500);
  ok(await p.isVisible('#gate-box'),'Boot endet selbständig, Zugangsfeld da');
  ok(await p.evaluate(()=>document.activeElement.id)==='gate-pw','Fokus im Kennungsfeld');
@@ -39,7 +39,7 @@ const ok=(c,m)=>console.log((c?'OK   ':'FAIL ')+m);
  await p.waitForFunction(()=>!document.body.classList.contains('locked'),null,{timeout:20000});
  // Missionswechsel simuliert
  const w=await p.evaluate(()=>{const k=STATE.kontext;STATE.kontext='M2';renderHeader();const h2=document.getElementById('tb-host').textContent;const t2=document.title;STATE.kontext=k;renderHeader();return {h2,t2,h1:document.getElementById('tb-host').textContent}});
- ok(w.h2!==hostA&&w.h1===hostA&&/^[a-z2-7]{55}d\.onion$/.test(w.h2),'M2 eigene Adresse, M1 bleibt: '+w.h2.slice(0,12)+'… / '+w.h1.slice(0,12)+'…');
+ ok(w.h2===hostA&&w.h1===hostA&&w.t2===hostA,'Feste Dienstadresse unabhängig vom Altauftrag: '+w.h2);
  await p.waitForTimeout(2200);
  // Sperren per L und kurze Wiederanmeldung
  await p.keyboard.press('l');ok(await p.evaluate(()=>document.body.classList.contains('locked')),'L sperrt');ok((await p.textContent('#tb-n'))==='0','Relais 0/3 nach Sperre');
