@@ -58,7 +58,7 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 2. Offene Pull Requests (nicht in `main`)
 
-#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 ist gemergt (S0–S4, Windows-Paket 14, [Abschluss](https://github.com/hinokop/ShadowTerminal/pull/146#issuecomment-7569300424)); die vollständige Implementierungs- und Testhistorie bleibt in [Speicherarchitektur](post-k5-speicherarchitektur.md) und PR #146 erhalten. Neuer V5-Draft: isolierte lesende Nutzlastinventur V5a implementiert, CI ausstehend; [Vertrag](v5-nutzlastbereinigung.md). V5b externe Sicherung, V5c bestätigte physische Freigabe und produktive Einbindung offen. Keine echte Nutzlast gelöscht.
+#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 ist gemergt (S0–S4, Windows-Paket 14, [Abschluss](https://github.com/hinokop/ShadowTerminal/pull/146#issuecomment-7569300424)); die vollständige Implementierungs- und Testhistorie bleibt in [Speicherarchitektur](post-k5-speicherarchitektur.md) und PR #146 erhalten. Neuer V5-Draft: isolierte lesende Nutzlastinventur V5a CI-grün; V5b externe Einzelsicherung und exaktes Wiederlesen implementiert, CI ausstehend; [Vertrag](v5-nutzlastbereinigung.md). V5c bestätigte physische Freigabe und produktive Einbindung offen. Keine echte Nutzlast gelöscht.
 
 
 ## 3. Reihenfolge der nächsten Schritte

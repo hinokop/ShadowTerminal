@@ -20,7 +20,8 @@ const {chromium}=require('playwright');
    const payload=new File(['Beleg'],'a.txt',{type:'text/plain',lastModified:123}),h=await hash(payload);
    const key=n=>'ANH-V3-'+n.repeat(32),active=key('1'),historic=key('2'),entry=key('3'),candidate=key('4'),missing=key('5');
    const ref=k=>({anhang:k,dateiname:'a.txt',groesse:payload.size,typ:'text/plain',hash:h});
-   const identity='ANH-ID-'+'6'.repeat(32),retiredIdentity='ANH-ID-'+'7'.repeat(32);
+   const identity='ANH-ID-'+'6'.repeat(32),retiredIdentity='ANH-ID-'+'7'.repeat(32),blobKey='ANH-E-'+'8'.repeat(32);
+   const blobPayload=new Blob([Uint8Array.of(0,255,1,128,10,13)]);
    const pr={...JSON.parse(m.manifest.nach),bilder:{},recherche:{faelle:[],quellen:[],fassungen:[],beobachtungen:[],aussagen:[],seq:{}}};
    localStorage.setItem(basis,st);localStorage.setItem(pk,JSON.stringify(pr));
    let vor={zustand:st,profil:JSON.stringify(pr)},gate=true;
@@ -38,6 +39,7 @@ const {chromium}=require('playwright');
    const d=await new Promise((ok,no)=>{const a=indexedDB.open('fieldterminal.recherche',1);a.onupgradeneeded=()=>a.result.createObjectStore('dateien');a.onsuccess=()=>ok(a.result);a.onerror=()=>no(a.error);});
    await new Promise((ok,no)=>{const t=d.transaction('dateien','readwrite'),s=t.objectStore('dateien');t.oncomplete=ok;t.onabort=()=>no(t.error);
     for(const k of [active,historic,entry,candidate,missing,identity,retiredIdentity,'identitaet:haupt:H-01','ANH-legacy'])s.add(payload,k);
+    s.add(blobPayload,blobKey);
    });d.close();
    const set=Storage.prototype.setItem,remove=Storage.prototype.removeItem,open=IDBFactory.prototype.open,tx=IDBDatabase.prototype.transaction;
    const methods=['add','put','delete','clear'],original=Object.fromEntries(methods.map(k=>[k,IDBObjectStore.prototype[k]]));
@@ -48,15 +50,56 @@ const {chromium}=require('playwright');
    for(const k of methods)IDBObjectStore.prototype[k]=function(...a){writes++;return original[k].apply(this,a)};
    IDBDatabase.prototype.transaction=function(...a){if(a[1]==='readwrite')readwrites++;return tx.apply(this,a)};
    IDBFactory.prototype.open=function(...a){opens++;return open.apply(this,a)};
-   let verified,unknown,revoked,markers,changed,guard,unchanged;
+   let verified,unknown,revoked,markers,changed,guard,unchanged,backup,backupDenied,backupRevoked,backupRebound,proofText;
    try{
     const x=await N.inventar(localStorage,indexedDB,opt);
     if(!x.ok)throw Error(x.grund);
     const bi=k=>x.bilder.eintraege.find(y=>y.key===k),fi=k=>x.dateien.eintraege.find(y=>y.key===k);
     verified=x.loeschfreigabe===false&&x.bilder.kandidaten===1&&bi(orphan.ref.id).status==='kandidat'&&bi(orphan.ref.id).bytesUtf16===orphan.roh.length*2&&
      [live.ref.id,history.ref.id,m.datensaetze[0].ref.id].every(k=>bi(k).status==='referenziert')&&
-     x.dateien.kandidaten===2&&fi(retiredIdentity).status==='kandidat'&&fi(candidate).status==='kandidat'&&fi(candidate).sha256===h&&fi(candidate).dateiname==='a.txt'&&fi(candidate).lastModified===123&&
+     x.dateien.kandidaten===3&&fi(retiredIdentity).status==='kandidat'&&fi(candidate).status==='kandidat'&&fi(candidate).sha256===h&&fi(candidate).dateiname==='a.txt'&&fi(candidate).lastModified===123&&
      [active,historic,entry,missing,identity].every(k=>fi(k).status==='referenziert')&&fi('identitaet:haupt:H-01').status==='geschuetzt'&&fi('ANH-legacy').status==='geschuetzt';
+    // V5b: real candidate exports and independent File readback, not a
+    // checksum supplied by the file itself. No store write or delete.
+    const aBild={art:'bilder',key:orphan.ref.id},aDatei={art:'dateien',key:candidate},aBlob={art:'dateien',key:blobKey};
+    const bBild=await N.exportieren(localStorage,indexedDB,aBild,opt),bDatei=await N.exportieren(localStorage,indexedDB,aDatei,opt),bBlob=await N.exportieren(localStorage,indexedDB,aBlob,opt);
+    if(!bBild.ok||!bDatei.ok||!bBlob.ok)throw Error('V5b export '+[bBild.grund,bDatei.grund,bBlob.grund].join('/'));
+    const external=(text)=>new File([text],'sicherung.json',{type:'application/json'});
+    const envelope=r=>JSON.parse(r.text),e1=envelope(bBild),e2=envelope(bDatei),e3=envelope(bBlob);
+    const exactDigest=e=>{const {pruefsumme,...body}=e;return pruefsumme.verfahren==='SHA-256 UTF-16LE'&&pruefsumme.sha256===KARTE_GEOMETRIE_PROFIL.rohHash(JSON.stringify(body));};
+    const decoded=e=>Uint8Array.from(atob(e.daten.base64),c=>c.charCodeAt(0));
+    const fileProof=external(bDatei.text);proofText=bDatei.text;
+    const proofs=await Promise.all([[aBild,bBild],[aDatei,bDatei],[aBlob,bBlob]].map(([sel,r])=>N.wiederlesen(localStorage,indexedDB,sel,external(r.text),opt)));
+    backup=[e1,e2,e3].every(e=>e.format==='shadow-terminal-nutzlastsicherung'&&e.v===1&&exactDigest(e))&&
+      JSON.stringify(e1.daten.ref)===JSON.stringify(orphan.ref)&&e1.daten.roh===orphan.roh&&
+      e2.daten.objekt==='File'&&e2.daten.dateiname==='a.txt'&&e2.daten.lastModified===123&&e2.daten.blobTyp==='text/plain'&&e2.daten.sha256===h&&
+      JSON.stringify([...decoded(e2)])===JSON.stringify([...new Uint8Array(await payload.arrayBuffer())])&&
+      e3.daten.objekt==='Blob'&&e3.daten.blobTyp===''&&e3.daten.dateiname===null&&e3.daten.lastModified===null&&
+      JSON.stringify([...decoded(e3)])===JSON.stringify([0,255,1,128,10,13])&&
+      proofs.every(z=>z.ok&&z.status==='extern-wiederlesen-bestaetigt'&&!z.loeschfreigabe&&!Object.hasOwn(z,'text'))&&
+      bDatei.umfang.bytesUtf8===fileProof.size&&!bDatei.loeschfreigabe;
+    const altered={...e2,daten:{...e2.daten,dateiname:'fremd.txt'}};delete altered.pruefsumme;
+    const rehashed=JSON.stringify({...altered,pruefsumme:{verfahren:'SHA-256 UTF-16LE',sha256:KARTE_GEOMETRIE_PROFIL.rohHash(JSON.stringify(altered))}});
+    const denials=await Promise.all([
+      N.exportieren(localStorage,indexedDB,{art:'bilder',key:live.ref.id},opt),
+      N.exportieren(localStorage,indexedDB,{art:'dateien',key:active},opt),
+      N.exportieren(localStorage,indexedDB,{art:'dateien',key:'identitaet:haupt:H-01'},opt),
+      N.exportieren(localStorage,indexedDB,{art:'dateien',key:key('9')},opt),
+      N.exportieren(localStorage,indexedDB,{...aDatei,extra:true},opt),
+      N.wiederlesen(localStorage,indexedDB,aDatei,external(bDatei.text+' '),opt),
+      N.wiederlesen(localStorage,indexedDB,aDatei,external('\uFEFF'+bDatei.text),opt),
+      N.wiederlesen(localStorage,indexedDB,aDatei,external(rehashed),opt),
+      N.wiederlesen(localStorage,indexedDB,aBlob,fileProof,opt),
+      N.wiederlesen(localStorage,indexedDB,aDatei,new File([Uint8Array.of(0xc0,0x80)],'bad'),opt),
+      N.wiederlesen(localStorage,indexedDB,aDatei,new Blob([bDatei.text]),opt)
+    ]);
+    backupDenied=denials.every(z=>!z.ok&&!Object.hasOwn(z,'text'));
+    class RevokedFile extends File{async arrayBuffer(){gate=false;return super.arrayBuffer();}}
+    const staleProof=await N.wiederlesen(localStorage,indexedDB,aDatei,new RevokedFile([bDatei.text],'revoked.json'),opt);
+    gate=true;backupRevoked=!staleProof.ok&&!Object.hasOwn(staleProof,'text');
+    const oldInbox=localStorage.getItem(ek);set.call(localStorage,ek,JSON.stringify([...JSON.parse(oldInbox),ref(candidate)]));
+    const rebound=await N.wiederlesen(localStorage,indexedDB,aDatei,fileProof,opt);
+    set.call(localStorage,ek,oldInbox);backupRebound=!rebound.ok;
     set.call(localStorage,basis+'.defekt','broken');
     const bad=await N.inventar(localStorage,indexedDB,opt);remove.call(localStorage,basis+'.defekt');
     set.call(localStorage,basis+'.unknown','{}');
@@ -83,16 +126,29 @@ const {chromium}=require('playwright');
     Storage.prototype.setItem=set;Storage.prototype.removeItem=remove;IDBDatabase.prototype.transaction=tx;IDBFactory.prototype.open=open;
     for(const k of methods)IDBObjectStore.prototype[k]=original[k];
    }
+   // Replace a candidate with different bytes at the same key, then
+   // restore it. A previous external proof cannot authorize the new bytes.
+   const fileDB=await new Promise((ok,no)=>{const a=indexedDB.open('fieldterminal.recherche',1);a.onsuccess=()=>ok(a.result);a.onerror=()=>no(a.error);});
+   const putFixture=blob=>new Promise((ok,no)=>{const t=fileDB.transaction('dateien','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('dateien').put(blob,candidate);});
+   let changedProof,changedMeta,restoredProof;
+   try{
+    await putFixture(new File(['X'.repeat(payload.size)],payload.name,{type:payload.type,lastModified:payload.lastModified}));
+    changedProof=await N.wiederlesen(localStorage,indexedDB,{art:'dateien',key:candidate},new File([proofText],'old.json'),opt);
+    await putFixture(new File([payload],payload.name,{type:payload.type,lastModified:payload.lastModified+1}));
+    changedMeta=await N.wiederlesen(localStorage,indexedDB,{art:'dateien',key:candidate},new File([proofText],'old.json'),opt);
+   }finally{await putFixture(payload);fileDB.close();}
+   restoredProof=await N.wiederlesen(localStorage,indexedDB,{art:'dateien',key:candidate},new File([proofText],'old.json'),opt);
+   const backupStale=!changedProof.ok&&!changedMeta.ok&&restoredProof.ok;
    // Deliberate fixture corruption, after the read-only instrumentation.
    const broken=await I.oeffnen(indexedDB);
    await new Promise((ok,no)=>{const t=broken.transaction('abschluesse','readwrite');t.oncomplete=ok;t.onabort=()=>no(t.error);t.objectStore('abschluesse').delete(m.manifest.id);});broken.close();
    const uncertain=await N.inventar(localStorage,indexedDB,opt);
    const noCompletion=uncertain.ok&&uncertain.bilder.kandidaten===0&&uncertain.dateien.kandidaten===0;
    gate=false;const denied=await N.inventar(localStorage,indexedDB,opt);
-   return {verified,unknown,revoked,markers,changed,guard,unchanged,noCompletion,denied:!denied.ok,empty:empty.ok};
+   return {verified,unknown,revoked,markers,changed,guard,unchanged,noCompletion,denied:!denied.ok,empty:empty.ok,backup,backupDenied,backupRevoked,backupRebound,backupStale};
   });
-  assert.deepEqual(result,{verified:true,unknown:true,revoked:true,markers:true,changed:true,guard:true,unchanged:true,noCompletion:true,denied:true,empty:true});
+  assert.deepEqual(result,{verified:true,unknown:true,revoked:true,markers:true,changed:true,guard:true,unchanged:true,noCompletion:true,denied:true,empty:true,backup:true,backupDenied:true,backupRevoked:true,backupRebound:true,backupStale:true});
   assert.deepEqual(errors,[]);
-  console.log('V5a: read-only inventory, primary and historical roots, immutable manifests, file bytes, unknown keys, revocation and no writes');
+  console.log('V5a/b: read-only inventory and single-payload backup, exact external readback, stale proof, no writes');
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

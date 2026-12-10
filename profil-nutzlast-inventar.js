@@ -1,5 +1,5 @@
-/* V5a: isolated read-only payload inventory. No UI, export, delete,
-   repair, schema creation or entitlement to delete a candidate. */
+/* V5a/b: isolated read-only payload inventory and external backup.
+   No UI, delete, repair, schema creation or entitlement to delete. */
 (function(root,factory){
  'use strict';
  if(typeof module==='object'&&module.exports)module.exports=factory(require('./karte-geometrie-profil'),require('./profil-bild-codec'),require('./profil-bild-migration'),require('./profil-zustand-validierung'));
@@ -60,11 +60,12 @@
   if(typeof x==='string'){text(x);return;}
   if(x&&typeof x==='object')for(const [k,v] of Object.entries(x)){text(k);scan(v,why,br,dr);}
  }
- async function digest(b){
+ async function digestBytes(bytes){
   if(!globalThis.crypto?.subtle)throw Error('Dateiprüfsummen nicht verfügbar');
-  const h=await globalThis.crypto.subtle.digest('SHA-256',await b.arrayBuffer());
+  const h=await globalThis.crypto.subtle.digest('SHA-256',bytes);
   return Array.from(new Uint8Array(h),n=>n.toString(16).padStart(2,'0')).join('');
  }
+ async function digest(b){return digestBytes(await b.arrayBuffer());}
  // Detached inputs are provided only by the reader or test fixtures.
  // validieren is the existing full primary-pair validator at the caller.
  // No payload or raw root text is returned.
@@ -240,7 +241,52 @@
   if(typeof idb?.databases!=='function')throw Error('Datenbankinventar nicht verfügbar');
   return (await idb.databases()).map(x=>({name:x.name,version:x.version})).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
  }
- async function inventar(s,idb,opt={}){
+ // A single immutable selection; neither a supplied inventory result nor
+ // an external checksum is a trust source. Use the same detached snapshot
+ // for classification and serialization, then verify the context again.
+ const FORMAT='shadow-terminal-nutzlastsicherung',MAX_TEXT=29*1024*1024;
+ function auswahlKopie(x){
+  if(!obj(x)||Object.keys(x).length!==2||!own(x,'art')||!own(x,'key')||
+     !(x.art==='bilder'?imageKey(x.key):x.art==='dateien'&&fileKey(x.key)))return null;
+  return Object.freeze({art:x.art,key:x.key});
+ }
+ function base64(bytes){
+  const chunks=[];
+  for(let i=0;i<bytes.length;i+=0x4000)chunks.push(String.fromCharCode(...bytes.subarray(i,i+0x4000)));
+  return btoa(chunks.join(''));
+ }
+ async function paket(a,result,snapshots,check){
+  check();
+  if(!result.ok)return result;
+  const row=result[a.art].eintraege.find(x=>x.key===a.key&&x.status==='kandidat');
+  if(!row||result[a.art].blocker.length)return fail('Nutzlast nicht als Kandidat bestätigt');
+  const rows=a.art==='bilder'?snapshots['fieldterminal.bilder'].bilder:snapshots['fieldterminal.recherche'].dateien;
+  const d=rows.find(x=>x.key===a.key)?.wert;
+  let daten;
+  if(a.art==='bilder'){
+   if(!C.datensatzOk(d)||d.ref.id!==a.key||d.ref.hash!==row.sha256||d.roh.length*2!==row.bytesUtf16)return fail('Bildsicherung nicht bestätigt');
+   daten={ref:{v:d.ref.v,typ:d.ref.typ,id:d.ref.id,laenge:d.ref.laenge,hash:d.ref.hash},roh:d.roh};
+  }else{
+   if(!blobOk(d))return fail('Dateisicherung nicht bestätigt');
+   const m=fileMeta(d),isFile=typeof File!=='undefined'&&d instanceof File;
+   if(!same(m,{groesse:row.groesse,typ:row.typ,blobTyp:row.blobTyp,dateiname:row.dateiname,lastModified:row.lastModified})||
+      m.blobTyp.length>1024||isFile&&(typeof m.dateiname!=='string'||m.dateiname.length>1024||!Number.isSafeInteger(m.lastModified)))return fail('Dateimetadaten nicht sicher darstellbar');
+   const bytes=new Uint8Array(await d.arrayBuffer());check();
+   if(bytes.length!==m.groesse||await digestBytes(bytes)!==row.sha256)return fail('Dateibytes stimmen nicht mit Inventur überein');
+   check();
+   daten={objekt:isFile?'File':'Blob',groesse:m.groesse,blobTyp:m.blobTyp,dateiname:m.dateiname,lastModified:m.lastModified,sha256:row.sha256,base64:base64(bytes)};
+  }
+  // Digest covers format/version/selection as well as payload and metadata.
+  // It is a corruption check, not an authenticity or deletion credential.
+  const inhalt={format:FORMAT,v:1,art:a.art,key:a.key,daten},roh=JSON.stringify(inhalt);
+  const text=JSON.stringify({...inhalt,pruefsumme:{verfahren:'SHA-256 UTF-16LE',sha256:P.rohHash(roh)}});
+  const bytesUtf8=new TextEncoder().encode(text).byteLength;
+  if(bytesUtf8>MAX_TEXT)return fail('Externe Nutzlastsicherung überschreitet Formatgrenze');
+  check();
+  return {ok:true,status:'sicherung-vorbereitet',text,umfang:{art:a.art,key:a.key,
+   nutzlastBytes:a.art==='bilder'?row.bytesUtf16:row.groesse,bytesUtf8,sha256:row.sha256,vollsicherung:false},loeschfreigabe:false};
+ }
+ async function lesenUndPlanen(s,idb,opt={},auswahl=null){
   const vor=Object.freeze({zustand:opt.vor?.zustand,profil:opt.vor?.profil});
   const check=()=>{
    if(typeof vor.zustand!=='string'||typeof vor.profil!=='string'||typeof opt.freigabe!=='function'||opt.freigabe()!==true||
@@ -264,11 +310,42 @@
    stable();
    const result=await planen({vor,roh,bild:snapshots['fieldterminal.bilder'],datei:snapshots['fieldterminal.recherche'],dbs,
     freigabe:()=>{check();return !versionChange;},validieren:opt.validieren});
+   stable();
+   const out=auswahl?await paket(auswahl,result,snapshots,stable):result;
    stable();const after=await dbSnapshot(idb);stable();
    if(!same(dbs,after))return fail('Datenbankinventar verändert');
-   return result;
+   return out;
   }catch(e){return fail(e.message||'Nutzlastinventar nicht bestätigt');}
   finally{if(db)db.close();}
  }
- return Object.freeze({planen,inventar});
+ async function inventar(s,idb,opt={}){return lesenUndPlanen(s,idb,opt);}
+ async function exportieren(s,idb,auswahl,opt={}){
+  const a=auswahlKopie(auswahl);
+  if(!a)return fail('Einzelne Nutzlast auswählen');
+  return lesenUndPlanen(s,idb,opt,a);
+ }
+ async function wiederlesen(s,idb,auswahl,datei,opt={}){
+  const a=auswahlKopie(auswahl);
+  // Capture the original operation context before reading the selected
+  // File. No success on a newly supplied or changed primary pair.
+  const vor=Object.freeze({zustand:opt.vor?.zustand,profil:opt.vor?.profil}),gate=opt.freigabe,validator=opt.validieren;
+  const check=()=>{
+   if(!a||typeof vor.zustand!=='string'||typeof vor.profil!=='string'||typeof gate!=='function'||gate()!==true||
+      s.getItem(BASIS)!==vor.zustand||s.getItem(PROFIL)!==vor.profil||MARKER.some(k=>s.getItem(k)!==null))throw Error('Wiederlesekontext widerrufen');
+  };
+  try{
+   check();
+   if(typeof File==='undefined'||!(datei instanceof File)||datei.size<=0||datei.size>MAX_TEXT)return fail('Externe Sicherungsdatei fehlt oder überschreitet Formatgrenze');
+   const bytes=new Uint8Array(await datei.arrayBuffer());check();
+   if(bytes.length!==datei.size)return fail('Externe Datei nicht vollständig gelesen');
+   // Strict UTF-8 including BOM as a literal character; never normalize
+   // whitespace, key ordering, escapes or line endings.
+   const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+   const aktuell=await lesenUndPlanen(s,idb,{vor,freigabe:()=>{check();return true;},validieren:validator},a);
+   check();
+   if(!aktuell.ok||aktuell.text!==text||aktuell.umfang.bytesUtf8!==bytes.length)return fail('Externe Sicherungsdatei stimmt nicht exakt mit dem aktuellen Kandidaten überein');
+   return {ok:true,status:'extern-wiederlesen-bestaetigt',umfang:aktuell.umfang,loeschfreigabe:false};
+  }catch(e){return fail('Externe Nutzlastsicherung nicht bestätigt');}
+ }
+ return Object.freeze({planen,inventar,exportieren,wiederlesen});
 });
