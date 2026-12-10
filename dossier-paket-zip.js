@@ -21,7 +21,7 @@
   need(u32(b,i)===0x06054b50&&u16(b,i+20)===0,'ZIP-Endverzeichnis ungültig (Archivkommentar nicht unterstützt)');
   const n=u16(b,i+10),size=u32(b,i+12),off=u32(b,i+16);
   need(u16(b,i+4)===0&&u16(b,i+6)===0&&u16(b,i+8)===n&&n>=1&&n<=MAX_ENTRIES&&
-   off>0&&size>=46*n&&off+size===i,'ZIP-Verzeichnis oder Anzahl ungültig');
+   off>0&&size>=46*n&&size<=1024*1024&&off+size===i,'ZIP-Verzeichnis oder Anzahl ungültig');
   return {n,off};
  }
  function pfad(name){
@@ -35,6 +35,7 @@
  // alternate Unicode paths, ZIP64, encryption and unknown semantics
  // in BOTH local and central records.
  function extras(b){
+  need(b instanceof Uint8Array&&b.length<=4096,'ZIP-Zusatzfelder zu groß');
   let i=0;const seen=new Set();
   while(i<b.length){
    need(i+4<=b.length,'ZIP-Zusatzfeld unvollständig');
@@ -63,6 +64,7 @@
    if(max===0)need(method===0&&e.uncompressedSize===0&&e.compressedSize===0&&e.crc32===0&&!(flags&8),'ZIP-Ordner nicht leer');
    else{need(e.uncompressedSize>0&&e.compressedSize>0&&++files<=63,'ZIP-Datei leer oder zu viele Dateien');total+=e.uncompressedSize;}
    need(total<=P.MAX_TOTAL,'ZIP-Entpackbudget überschritten');
+   need(e.rawComment instanceof Uint8Array&&e.rawComment.length===0,'ZIP-Dateikommentar nicht unterstützt');
    extras(e.rawExtraField);
    // Restrict the physical layout to one contiguous set of entries.
    // Especially directory records have no getData() in zip.js, so

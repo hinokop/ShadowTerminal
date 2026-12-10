@@ -66,6 +66,7 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
    ['bad CRC',archive([{...base,crc:0}]),false],
    ['false output size',archive([{...base,raw:Buffer.alloc(200000,65),size:50}]),false],
    ['declared oversized',archive([{...base,size:1048577}]),false],
+   ['entry count limit',archive(Array.from({length:65},(_,i)=>({...base,name:'file'+i+'.json'}))),false],
    ['directory mismatch',archive([{...dir,localName:'badxxx/'},imageJson,image]),false],
    ['overlap',archive([imageJson,{...image,offset:0}]),false],
    ['unreferenced',archive([base,image]),false],
