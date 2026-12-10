@@ -1,5 +1,5 @@
 'use strict';
-const assert=require('node:assert/strict'),path=require('node:path');
+const assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs'),os=require('node:os'),{execFileSync}=require('node:child_process');
 const {chromium}=require('playwright');
 (async()=>{
  const b=await chromium.launch({args:['--no-sandbox']});
@@ -50,11 +50,18 @@ const {chromium}=require('playwright');
    for(const k of methods)IDBObjectStore.prototype[k]=function(...a){writes++;return original[k].apply(this,a)};
    IDBDatabase.prototype.transaction=function(...a){if(a[1]==='readwrite')readwrites++;return tx.apply(this,a)};
    IDBFactory.prototype.open=function(...a){opens++;return open.apply(this,a)};
-   let verified,unknown,revoked,markers,changed,guard,unchanged,backup,backupDenied,backupRevoked,backupRebound,proofText,imageProof,blobProof,identityProof;
+   let budget,verified,unknown,revoked,markers,changed,guard,unchanged,backup,backupDenied,backupRevoked,backupRebound,proofText,imageProof,blobProof,identityProof;
    try{
     const x=await N.inventar(localStorage,indexedDB,opt);
     if(!x.ok)throw Error(x.grund);
     const bi=k=>x.bilder.eintraege.find(y=>y.key===k),fi=k=>x.dateien.eintraege.find(y=>y.key===k);
+    // Cumulative budget: a lowered limit refuses the whole inventory and
+    // any export; a larger value cannot raise the built-in limit.
+    const small=await N.inventar(localStorage,indexedDB,{...opt,inventurBudget:64}),
+     large=await N.inventar(localStorage,indexedDB,{...opt,inventurBudget:Number.MAX_SAFE_INTEGER}),
+     smallExport=await N.exportieren(localStorage,indexedDB,{art:'bilder',key:orphan.ref.id},{...opt,inventurBudget:64});
+    budget=!small.ok&&/^Inventurgrenze überschritten: Bestand zu groß/.test(small.grund)&&!('bilder' in small)&&!('dateien' in small)&&
+     large.ok&&JSON.stringify(large)===JSON.stringify(x)&&!smallExport.ok&&!('text' in smallExport);
     verified=x.loeschfreigabe===false&&x.bilder.kandidaten===1&&bi(orphan.ref.id).status==='kandidat'&&bi(orphan.ref.id).bytesUtf16===orphan.roh.length*2&&
      [live.ref.id,history.ref.id,m.datensaetze[0].ref.id].every(k=>bi(k).status==='referenziert')&&
      x.dateien.kandidaten===3&&fi(retiredIdentity).status==='kandidat'&&fi(candidate).status==='kandidat'&&fi(candidate).sha256===h&&fi(candidate).dateiname==='a.txt'&&fi(candidate).lastModified===123&&
@@ -249,9 +256,29 @@ const {chromium}=require('playwright');
    const uncertain=await N.inventar(localStorage,indexedDB,opt);
    const noCompletion=beforeCorruption.ok&&beforeCorruption.bilder.kandidaten===1&&beforeCorruption.dateien.kandidaten===1&&uncertain.ok&&uncertain.bilder.kandidaten===0&&uncertain.dateien.kandidaten===0&&uncertain.bilder.blocker.length>0&&uncertain.dateien.blocker.length>0;
    gate=false;const denied=await N.inventar(localStorage,indexedDB,opt);
-   return {verified,unknown,revoked,markers,changed,guard,unchanged,noCompletion,denied:!denied.ok,empty:empty.ok,backup,backupDenied,backupRevoked,backupRebound,backupStale,deleteDenied,deleteConcurrent,lateBytes,lateManifest,deleteRollback,deleteUncertain,removedExactly};
+   return {texts:{bild:imageProof,datei:proofText,blob:blobProof},budget,verified,unknown,revoked,markers,changed,guard,unchanged,noCompletion,denied:!denied.ok,empty:empty.ok,backup,backupDenied,backupRevoked,backupRebound,backupStale,deleteDenied,deleteConcurrent,lateBytes,lateManifest,deleteRollback,deleteUncertain,removedExactly};
   });
-  assert.deepEqual(result,{verified:true,unknown:true,revoked:true,markers:true,changed:true,guard:true,unchanged:true,noCompletion:true,denied:true,empty:true,backup:true,backupDenied:true,backupRevoked:true,backupRebound:true,backupStale:true,deleteDenied:true,deleteConcurrent:true,lateBytes:true,lateManifest:true,deleteRollback:true,deleteUncertain:true,removedExactly:true});
+  // Offline recoverability: the read-only tool restores exact bytes from
+  // the real browser-generated external backups (V5 review P2-2).
+  const {texts,...flags}=result,dir=fs.mkdtempSync(path.join(os.tmpdir(),'v5-extrakt-')),tool=path.join(__dirname,'..','tools','nutzlast-extrahieren.py');
+  try{
+   const run=(name,text)=>{const f=path.join(dir,name+'.json');fs.writeFileSync(f,text);
+    return execFileSync('python3',['-I',tool,f],{encoding:'utf8',stdio:['ignore','pipe','pipe']});};
+   assert.match(run('datei',texts.datei),/^Entnommen: .*datei-a\.txt \(File · 5 Bytes · MIME 'text\/plain' · lastModified 123\)/);
+   assert.equal(fs.readFileSync(path.join(dir,'datei-a.txt'),'utf8'),'Beleg');
+   assert.match(run('blob',texts.blob),/\(Blob · 6 Bytes · MIME '' · lastModified None\)/);
+   assert.deepEqual([...fs.readFileSync(path.join(dir,'blob-'+JSON.parse(texts.blob).key+'.bin'))],[0,255,1,128,10,13]);
+   const bild=JSON.parse(texts.bild);run('bild',texts.bild);
+   assert.equal(fs.readFileSync(path.join(dir,'bild-'+bild.key+'.jpg')).toString('base64'),'Yw==');
+   // Never overwrite; reject a payload change even with a re-computed envelope digest.
+   assert.throws(()=>run('bild',texts.bild),/Command failed/);
+   const bad={...bild,daten:{...bild.daten,roh:'data:image/jpeg;base64,Yg=='}};
+   const {pruefsumme,...inhalt}=bad;
+   bad.pruefsumme={verfahren:'SHA-256 UTF-16LE',sha256:require('node:crypto').createHash('sha256').update(Buffer.from(JSON.stringify(inhalt),'utf16le')).digest('hex')};
+   assert.throws(()=>run('manipuliert',JSON.stringify(bad)),/Command failed/);
+   assert.equal(fs.existsSync(path.join(dir,'manipuliert-'+bild.key+'.jpg')),false);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+  assert.deepEqual(flags,{budget:true,verified:true,unknown:true,revoked:true,markers:true,changed:true,guard:true,unchanged:true,noCompletion:true,denied:true,empty:true,backup:true,backupDenied:true,backupRevoked:true,backupRebound:true,backupStale:true,deleteDenied:true,deleteConcurrent:true,lateBytes:true,lateManifest:true,deleteRollback:true,deleteUncertain:true,removedExactly:true});
   assert.deepEqual(errors,[]);
   console.log('V5a/b/c: inventory, backup, exact readback, transactional single-payload retirement and rollback');
  }finally{await b.close();}

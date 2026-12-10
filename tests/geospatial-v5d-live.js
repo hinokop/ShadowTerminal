@@ -142,6 +142,25 @@ const {APP_STANDARD}=require('./_pfad');
   // After commit revoke the actual session in the transaction event.
   // The adapter must set write protection despite the closed dialog.
   await sel.selectOption(otherSel);const other=await download();await proof(other);await confirm.check();
+  assert.match(await modal.innerText(),/nicht in die Anwendung zurückgespielt; der Inhalt lässt sich bei Bedarf mit tools\/nutzlast-extrahieren\.py entnehmen/);
+  // A confirmed rollback (file read fails inside the write transaction)
+  // says that nothing was removed and does not lock the store.
+  await p.evaluate(()=>{
+   // Earlier cases restored File.prototype.arrayBuffer as an own property; patch both.
+   const tx=IDBDatabase.prototype.transaction,ab=Blob.prototype.arrayBuffer,fab=Object.getOwnPropertyDescriptor(File.prototype,'arrayBuffer');
+   window.__v5Tx=tx;window.__v5Ab=ab;window.__v5Fab=fab;window.__v5Rw=false;
+   IDBDatabase.prototype.transaction=function(names,mode,...rest){const t=tx.call(this,names,mode,...rest);
+    if(this.name==='fieldterminal.recherche'&&mode==='readwrite'){window.__v5Rw=true;const off=()=>{window.__v5Rw=false;};t.addEventListener('complete',off);t.addEventListener('abort',off);}
+    return t;};
+   const fail=function(){return window.__v5Rw?Promise.reject(Error('Testfehler Dateilesung')):ab.call(this);};
+   Blob.prototype.arrayBuffer=fail;if(fab)File.prototype.arrayBuffer=fail;
+  });
+  await remove.click();
+  await p.waitForFunction(()=>/^Keine Nutzlast entfernt: /.test($('nutzlast-status')?.textContent||'')&&!SICHERUNGEN_UI?.aktiv);
+  await p.evaluate(()=>{IDBDatabase.prototype.transaction=window.__v5Tx;Blob.prototype.arrayBuffer=window.__v5Ab;
+   if(window.__v5Fab)Object.defineProperty(File.prototype,'arrayBuffer',window.__v5Fab);});
+  assert.equal(await p.evaluate(()=>!!Store.sperrgrund),false);assert.deepEqual(await keys(),afterFile);assert.deepEqual(await options(),[otherSel]);
+  await proof(other);await confirm.check();
   await p.evaluate(()=>{
    const original=IDBDatabase.prototype.transaction;window.__v5Tx=original;
    IDBDatabase.prototype.transaction=function(names,mode,...rest){
