@@ -51,3 +51,26 @@ Ausgangsgate [48451170825](https://github.com/hinokop/ShadowTerminal/actions/run
 ### 5.1 Regression und Übergabe
 
 Neuer Pflichtfall `geospatial-v5d-live` in der bestehenden disjunkten CI-Auswahl (separate Browsergruppe). Realer normaler Legacy-Start, echte Migration über den Dialog mit Neustart, reale Bildersetzung sowie synthetische ungebundene Datei-Staging- und echte Ablagevorgänge; kein erzwungenes Live-v3-Objekt. Prüft Altformat-/Draft-/Terminal-/Dossiersperrgrenze, unbekannte Rohwurzel ohne Kandidaten, konkurrierende produktive Aktion, tatsächliche Downloads/Dateiauswahl, falsche Sicherung, Auswahlwechsel/Picker-Abbruch, ausdrückliche Bestätigung, Einzelentfernung und erneute Inventur. Zweite Dateilesung nach Dialogschließen bzw. Sitzungslock zurückhalten, Busy bis Ende nachweisen, Daten unverändert; echte Commitrevokation sperrt den produktiven Store, Neustart bestätigt aktive Bild-/Inbox- und übrige Bestände. S3 bleibt bedienbar. Keine echten Nutzerdaten. Syntaxprüfung vor Veröffentlichung, tatsächliche vollständige Browserregression ausstehend. Testdatei und Produktcommit getrennt nachvollziehbar, ein gemeinsames Gesamtgate. Danach gezielter unabhängiger Gesamtreview (Claude-Auftrag und eigene Gegenprüfung), Windows-Testpaket 15, ausdrückliche Freigabe und erst dann Merge; B1 bleibt unverändert nächster Roadmap-Schritt.
+
+## 6. V5e – Korrekturpaket nach den Reviews
+
+Grundlage: [ChatGPT-Gegenprüfung](https://github.com/hinokop/ShadowTerminal/pull/147#pullrequestreview-6273038725) (P2-1, P2-2) und [Claude-Review](https://github.com/hinokop/ShadowTerminal/pull/147#pullrequestreview-6280297607) (kein P1/P2; beide ChatGPT-Befunde gemessen als P3 bestätigt, dazu Meldungstext). Auftrag von Master Wayne vom 10.12.2026: Umsetzung durch Claude, gebündelt. Keine Änderung der Schutzwurzeln, der Transaktionsbindung, des Sicherungsformats oder der S3-Verträge.
+
+- **Kumulative Inventurgrenze** (`profil-nutzlast-inventar.js`): Zusätzlich zur Zeilengrenze zählt jede gelesene Zeile beider DBs mit ihren logischen UTF-16-Bytes (Zeichenketten und Objektschlüssel rekursiv; Blob-Handles 0, da ihre Bytes erst einzeln gelesen werden) gegen 512 MiB. Überschreitung verweigert die gesamte Inventur, jede Sicherung und Entfernung („Inventurgrenze überschritten: Bestand zu groß für eine vollständige Prüfung“), keine Teilliste. `inventurBudget` kann die Grenze nur senken (Test), nie anheben. Begründung aus Claudes Messung (Chromium, echte Anwendung): 404 Bilder mit 296 MB logisch: Inventur 4,4 s, Entfernen bis rund 620 MiB Heap (etwa das Zwei- bis Dreifache der logischen Bildbytes).
+- **Bestätigter Abbruch** im Dialog: Ein Ergebnis ohne `sperren` meldet „Keine Nutzlast entfernt: …“ statt „Vorgang nicht bestätigt“. Der unbestätigte Ausgang behält Sperre und Sperrtext.
+- **Kein Rückimport, Offline-Entnahme:** Der Dialog sagt, dass die Einzelsicherung nicht in die Anwendung zurückgespielt wird. Neues, gegenüber Anwendung und Profil rein lesendes Werkzeug `tools/nutzlast-extrahieren.py` (nur Standardbibliothek): prüft Format, Aufbau, Hüllprüfsumme (SHA-256 UTF-16LE der kanonischen Serialisierung) und Nutzlastprüfsumme (Datei SHA-256 der Bytes, Bild `B1-`+SHA-256 UTF-16LE des Rohtexts) und schreibt den Inhalt als neue Datei neben die Sicherung oder in einen angegebenen Ordner. Überschreibt nie, bereinigt Dateinamen für Windows, gibt MIME und `lastModified` aus.
+
+### 6.1 Offline-Entnahme (Anleitung)
+
+1. Die externe Sicherungsdatei (`…json`) unverändert lassen; mit einer Kopie arbeiten ist zulässig.
+2. Windows: `py -3 tools\nutzlast-extrahieren.py <sicherung.json> [zielordner]`, Linux: `python3 tools/nutzlast-extrahieren.py <sicherung.json> [zielordner]`.
+3. Erfolg: „Entnommen: <Pfad> (…)“, Bild als `<Sicherung>-B1-<hash>.jpg`, Datei unter ihrem ursprünglichen Namen mit vorangestelltem Sicherungsnamen. Jede Abweichung: „Nicht entnommen: <Grund>“, Rückgabewert 1, nichts geschrieben.
+4. Bei Bedarf den Inhalt in der Anwendung als Bild oder als Datei (Unterlage, Ablage) neu hinzufügen; er erhält dabei einen neuen Bezug.
+
+### 6.2 Regression
+
+- `geospatial-v5a-inventar`: abgesenkte Grenze verweigert Inventur und Export ohne Teilergebnis; ein höherer Wert hebt die Grenze nicht an (Ergebnis identisch zur Standardinventur). Die im Browser erzeugten echten Sicherungen von File, Blob und Bild werden mit dem Werkzeug entnommen: Bytes, MIME und `lastModified` exakt, kein Überschreiben, Ablehnung manipulierter Nutzlast trotz neu berechneter Hüllprüfsumme.
+- `geospatial-v5d-live`: Dialogtext zum fehlenden Rückimport; erzwungener Lesefehler in der Schreibtransaktion meldet „Keine Nutzlast entfernt“, kein Sperrgrund, Bestand unverändert, Kandidat weiter angeboten; anschließender regulärer Ablauf unverändert.
+- Lokal (Linux, Chromium) grün; Gegenprobe gegen den unkorrigierten Stand je Prüfung rot (Grenze `budget:false`, Meldungstext per Zeitüberschreitung, Werkzeug fehlend). Zusätzlich manuell gegen eine echte 20-MiB-Sicherung aus der Anwendung: Bytes identisch, Manipulation abgelehnt. Volle Standardauswahl nicht lokal; CI auf neuem Head.
+
+Danach: Gegenprüfung des Diffs durch ChatGPT, Gesamtgate, fokussierter Windows-Smoke (Paket 15) nach Claude-Review Abschnitt 4, ausdrückliche Mergefreigabe.
