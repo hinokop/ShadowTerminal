@@ -4,12 +4,17 @@ Aufruf aus dem Projektstamm: python tests/terminal_bridge_pagination.py
 Verwendet ausschließlich ein temporäres Verzeichnis und keine echten Benutzerarchive.
 """
 import sys
+import http.client
+import json
+import threading
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from terminal_lokal import Refused, terminal_file_op
+from terminal_lokal import (BOOT_LINES, Refused, check_archive, make_server,
+                            startup_sequence, terminal_file_op, tor_line, wait_for_gate)
 
 
 class BridgePaginationTests(unittest.TestCase):
@@ -52,6 +57,102 @@ class BridgePaginationTests(unittest.TestCase):
                 with self.subTest(op=op):
                     antwort = terminal_file_op(root, {"op": op, "parts": ["ops", name]})
                     self.assertEqual(antwort["file"], name)
+
+
+class BootstrapTests(unittest.TestCase):
+    def test_schedule_and_skip(self):
+        for skip_at in (None, 0, 0.6):
+            with self.subTest(skip_at=skip_at):
+                now = [0.0]
+                lines = []
+                def pause(delay):
+                    now[0] += delay
+                def output(line, **kwargs):
+                    lines.append((now[0], line))
+                startup_sequence(pause=pause, output=output, clock=lambda: now[0],
+                                 skip=lambda: skip_at is not None and now[0] >= skip_at)
+                self.assertEqual(len(lines), 10)
+                for (elapsed, line), (ms, expected) in zip(lines, BOOT_LINES):
+                    self.assertRegex(line, r"^[A-Z][a-z]{2} \d{2} \d{2}:\d{2}:\d{2}\.\d{3} \[notice\] ")
+                    self.assertTrue(line.endswith(expected))
+                    if skip_at is None:
+                        self.assertAlmostEqual(elapsed, ms / 1000, places=5)
+                self.assertLessEqual(now[0], 2.5)
+                if skip_at is not None:
+                    self.assertLessEqual(now[0], skip_at + 0.05 + 1e-6)
+        self.assertRegex(tor_line("probe", "warn", wall=0), r"\.000 \[warn\] probe$")
+
+    def test_archive_preflight(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            check_archive(directory)
+            invalid = directory / "file"
+            invalid.touch()
+            with self.assertRaises(Refused):
+                check_archive(invalid)
+            with self.assertRaises(OSError):
+                check_archive(directory / "missing")
+            with patch("terminal_lokal.os.scandir", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    check_archive(directory)
+
+    def test_signal_contract(self):
+        with tempfile.TemporaryDirectory() as root:
+            lines = []
+            token = "test-token"
+            with make_server(Path(root), token, output=lambda line, **kw: lines.append(line)) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                def call(body, key=token, origin="null", host=None):
+                    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    headers = {"Content-Type": "application/json", "X-Shadow-Token": key, "Origin": origin}
+                    if host is not None:
+                        headers["Host"] = host
+                    try:
+                        conn.request("POST", "/db", json.dumps(body), headers)
+                        response = conn.getresponse()
+                        data = response.read()
+                        return response.status, json.loads(data) if data else None
+                    finally:
+                        conn.close()
+                gate = {"op": "signal", "name": "gate"}
+                auth = {"op": "signal", "name": "auth"}
+                try:
+                    wait_for_gate(server, timeout=0)
+                    self.assertEqual(len(lines), 1)
+                    self.assertIn("[warn] Application window has not reported ready.", lines[0])
+                    for kwargs in ({"key": "wrong"}, {"origin": "https://example.invalid"}, {"host": "example.invalid"}):
+                        self.assertEqual(call(auth, **kwargs)[0], 403)
+                    for bad in ({"op": "signal"}, {"op": "signal", "name": "other"},
+                                {"op": "signal", "name": []}, {**auth, "password": "forbidden"}):
+                        self.assertEqual(call(bad), (200, {"error": "Permission denied"}))
+                    self.assertFalse(server.ready_or_disconnected.is_set())
+                    self.assertEqual(call(gate), (200, {"ok": True}))
+                    self.assertEqual(call(gate), (200, {"ok": True}))
+                    self.assertTrue(server.ready_or_disconnected.is_set())
+                    wait_for_gate(server, timeout=0)
+                    self.assertEqual(len(lines), 1)
+                    self.assertEqual(call(auth), (200, {"ok": True}))
+                    self.assertEqual(call(auth), (200, {"ok": True}))
+                    self.assertEqual(len(lines), 2)
+                    self.assertIn("Rendezvous circuit has opened to [scrubbed].", lines[-1])
+                    self.assertEqual(call({"op": "disconnect"}), (200, {"ok": True}))
+                    self.assertTrue(server.disconnected.wait(3))
+                    self.assertEqual(call(auth), (200, {"error": "Lokale Sitzung getrennt"}))
+                    self.assertEqual(call(gate), (200, {"error": "Lokale Sitzung getrennt"}))
+                    server.finish_session()
+                    self.assertEqual(len(lines), 3)
+                    self.assertIn("Interrupt: exiting cleanly.", lines[-1])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_wget_has_no_display_endpoint(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)
+            (path / "probe.txt").write_text("probe", encoding="utf-8")
+            self.assertEqual(set(terminal_file_op(path, {"op": "wget", "parts": ["probe.txt"]})),
+                             {"name", "file", "data"})
 
 
 if __name__ == "__main__":

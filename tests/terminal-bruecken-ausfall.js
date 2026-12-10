@@ -8,9 +8,16 @@ const PF = require('./_pfad');
   const b = await chromium.launch();
   try {
     const p = await b.newPage({ reducedMotion: 'reduce' });
-    const antworten = [];
+    const antworten = [], signale = [];
     await p.route(/^http:\/\/127\.0\.0\.1:3847[12]\/db$/, async r => {
-      const { op, parts } = r.request().postDataJSON();
+      const body = r.request().postDataJSON();
+      const { op, parts } = body;
+      if (op === 'signal') {
+        assert.deepEqual(Object.keys(body).sort(), ['name','op']);
+        assert.equal(r.request().headers()['x-shadow-token'], 'a'.repeat(43));
+        signale.push(body.name);
+        return r.abort('connectionrefused');
+      }
       if (op === 'home-save') return r.fulfill({ json: { name: 'home-20261125T000000Z.json', bytes: 1 } });   /* Paket 3: Sicherung nach der Installation von /etc */
       antworten.push(op);
       if (new URL(r.request().url()).port === '38471') return r.abort('connectionrefused');
@@ -30,6 +37,7 @@ const PF = require('./_pfad');
     const erwartet = async wert => p.waitForFunction(wert => $('profil-terminal-eingabe').value === wert, wert);
     const ausgabe = async wert => p.waitForFunction(wert => $('profil-terminal-chat').textContent.includes(wert), wert);
     await chatBereit(p);
+    assert.deepEqual(signale, ['gate','auth'], 'signals fail silently without delaying access');
     const prefix = '/sendfile /pgcl-eu3.arch07/';
     await taste('/sendfile /pg', 'Tab');   /* Paket 4: Pfadergänzung wie in der Shell (ab dem Arbeitsverzeichnis, Archiv über die Wurzel) */
     await erwartet(prefix);
@@ -55,6 +63,7 @@ const PF = require('./_pfad');
     assert.equal(await p.locator('#gate-reconnect').isVisible(), false);
     assert.match(await p.locator('#gate-archiv-neustart').textContent(), /START_TERMINAL\.bat erneut/);
     assert.deepEqual(antworten, ['ls','send','ls','ls','send','disconnect']);
+    assert.deepEqual(signale, ['gate','auth']);
     console.log('OK: Tab und /sendfile bei fehlender Brücke, Wiederherstellung und richtiger Neustart nach Abmeldung');
   } finally { await b.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

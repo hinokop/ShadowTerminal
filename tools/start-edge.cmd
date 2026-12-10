@@ -25,6 +25,33 @@ if not exist "%SHADOW_ROOT%terminal-recherche.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-sys.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-dateibefehle.js" goto fehlt
 
+if not exist "%SHADOW_ROOT%karte.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte2.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-geometrie.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-geometrie-profil.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-zustand-validierung.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-codec.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-migration.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-idb.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-aufloesung.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-schreiben.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-aktion.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-koordinator.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-start.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-export.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-bild-import.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-sicherungen.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-nutzlast-inventar.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-geometrie-entwurf.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-messung.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-v2-quellensteuerung.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-v2-oberflaeche.js" goto fehlt
+if not exist "%SHADOW_ROOT%karte-v2-anbindung.js" goto fehlt
+if not exist "%SHADOW_ROOT%satellite.min.js" goto fehlt
+if not exist "%SHADOW_ROOT%profil-modul.js" goto fehlt
+if not exist "%SHADOW_ROOT%arbeitsstand-modul.js" goto fehlt
+if not exist "%SHADOW_ROOT%shadow-start.js" goto fehlt
+
 set "EDGE="
 if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" set "EDGE=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 if not defined EDGE if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" set "EDGE=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
