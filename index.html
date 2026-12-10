@@ -6152,7 +6152,9 @@ async function nutzlastUiOeffnen(anchor){
             sperren(result.grund||'Entfernung nach Freigabe nicht bestätigt');return;
           }
           if(!gate())return;
-          if(!result.ok)throw Error(result.grund);
+          // Not ok without sperren: the core confirmed that nothing was
+          // deleted (no delete attempted or a confirmed rollback).
+          if(!result.ok){status.textContent='Keine Nutzlast entfernt: '+(result.grund||'Fehler');return;}
           // Remove stale UI selection immediately, then refresh from
           // actual storage. A failed refresh must not re-enable it.
           kandidaten=[];r=null;auswahl.replaceChildren();nachweisVerwerfen();
@@ -6179,7 +6181,7 @@ async function nutzlastUiOeffnen(anchor){
       h('p',{class:'warn'},'Nur nachweislich entbehrliche lokale Bild- und Dateidatensätze werden angeboten. Aktive Bezüge, Sicherungswurzeln und unklare Bestände bleiben geschützt. Keine automatische oder vollständige Speicherbereinigung.'),
       anzahl,h('label',{for:'nutzlast-auswahl'},'Einzelne Nutzlast'),auswahl,info,ex,
       h('label',{for:'nutzlast-datei'},'Heruntergeladene externe Sicherungsdatei erneut auswählen'),file,status,
-      h('p',{class:'note'},'Einzelsicherung, keine vollständige Profilsicherung. Unverschlüsselte Datei dauerhaft außerhalb des Profilordners aufbewahren. Die Wiederleseprüfung allein erlaubt keine Entfernung. Logische Bytes entsprechen nicht zwingend freigegebenem Plattenplatz; keine sichere physische Überschreibung.'),
+      h('p',{class:'note'},'Einzelsicherung, keine vollständige Profilsicherung. Unverschlüsselte Datei dauerhaft außerhalb des Profilordners aufbewahren. Die Wiederleseprüfung allein erlaubt keine Entfernung. Logische Bytes entsprechen nicht zwingend freigegebenem Plattenplatz; keine sichere physische Überschreibung. Die Einzelsicherung wird nicht in die Anwendung zurückgespielt; der Inhalt lässt sich bei Bedarf mit tools/nutzlast-extrahieren.py entnehmen und als Bild oder Datei neu hinzufügen.'),
       h('div',{class:'row'},pflicht,h('label',{for:'nutzlast-loeschpflicht'},'Ich habe die externe Sicherungsdatei dauerhaft separat aufbewahrt und bestätige die Entfernung genau dieser lokalen Nutzlast.')),
       entfernen);
     k.host=host;

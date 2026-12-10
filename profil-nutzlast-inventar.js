@@ -20,6 +20,24 @@
  const fileKey=k=>typeof k==='string'&&/^(?:ANH-(?:V3|ID|E)-[a-f0-9]{32}|ANH-PAKET-[a-f0-9]{64})$/.test(k);
  const hashOk=h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h);
  const MAX=20*1024*1024;
+ // Cumulative logical budget over every value read into memory (UTF-16
+ // bytes of strings and keys; Blob handles count as 0 because their bytes
+ // stay outside the heap until read one at a time). Exceeding it refuses
+ // the whole inventory: never a partial candidate list. Measured removal
+ // peaks were about 2-3x the logical image bytes (Claude review on #147).
+ const BUDGET=512*1024*1024;
+ const budgetFuer=opt=>{const x=opt?.inventurBudget;return {rest:Number.isSafeInteger(x)&&x>0&&x<BUDGET?x:BUDGET};};
+ function umfang(v){
+  let n=0;const stack=[v],seen=new Set();
+  while(stack.length){
+   const x=stack.pop();
+   if(typeof x==='string'){n+=x.length*2;continue;}
+   if(!x||typeof x!=='object'||seen.has(x)||typeof Blob!=='undefined'&&x instanceof Blob)continue;
+   seen.add(x);
+   for(const [k,w] of Object.entries(x)){n+=k.length*2;stack.push(w);}
+  }
+  return n;
+ }
  const validID=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
  const blobOk=x=>typeof Blob!=='undefined'&&x instanceof Blob&&Number.isSafeInteger(x.size)&&x.size>=0&&x.size<=MAX;
  const fileMeta=b=>({groesse:b.size,typ:b.type||'application/octet-stream',
@@ -211,7 +229,7 @@
    };
   });
  }
- function readStores(db,schema,check){
+ function readStores(db,schema,check,budget){
   return new Promise((ok,no)=>{
    const names=Object.keys(schema.stores),rows=Object.fromEntries(names.map(n=>[n,[]]));
    let t,problem;
@@ -227,6 +245,8 @@
     q.onsuccess=()=>{try{check();const c=q.result;if(!c)return;
      // Bound a single inventory request; no partial candidate list.
      if(rows[n].length>=16384)throw Error('Inventurgrenze überschritten');
+     budget.rest-=umfang(c.primaryKey)+umfang(c.value);
+     if(budget.rest<0)throw Error('Inventurgrenze überschritten: Bestand zu groß für eine vollständige Prüfung');
      rows[n].push({key:c.primaryKey,wert:c.value});c.continue();
     }catch(e){stop(e);}};
    }
@@ -413,7 +433,7 @@
   let db,versionChange=false;
   try{
    check();const roh=rawSnapshot(s),dbs=await dbSnapshot(idb);check();
-   const snapshots={};
+   const snapshots={},budget=budgetFuer(opt);
    for(const [name,schema] of Object.entries(schemas)){
     const rows=Object.fromEntries(Object.keys(schema.stores).map(n=>[n,[]]));
     const hit=dbs.find(d=>d.name===name);
@@ -421,7 +441,7 @@
     if(hit.version!==schema.version)throw Error('Nutzlastdatenbankversion unbekannt');
     db=await openExisting(idb,name,schema);
     const opened=db;db.onversionchange=()=>{versionChange=true;opened.close();};
-    try{check();snapshots[name]={vorhanden:true,...await readStores(db,schema,check)};}
+    try{check();snapshots[name]={vorhanden:true,...await readStores(db,schema,check,budget)};}
     finally{db.close();db=null;}
    }
    const stable=()=>{check();if(versionChange||!same(roh,rawSnapshot(s)))throw Error('Inventurwurzel verändert');};
@@ -466,7 +486,7 @@
    // Strict UTF-8 including BOM as a literal character; never normalize
    // whitespace, key ordering, escapes or line endings.
    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
-   const aktuell=await lesenUndPlanen(s,idb,{vor,freigabe:()=>{check();return true;},validieren:validator},a);
+   const aktuell=await lesenUndPlanen(s,idb,{vor,freigabe:()=>{check();return true;},validieren:validator,inventurBudget:opt.inventurBudget},a);
    check();
    if(!aktuell.ok||aktuell.text!==text||aktuell.umfang.bytesUtf8!==bytes.length)return fail('Externe Sicherungsdatei stimmt nicht exakt mit dem aktuellen Kandidaten überein');
    return {ok:true,status:'extern-wiederlesen-bestaetigt',umfang:aktuell.umfang,loeschfreigabe:false};
@@ -491,7 +511,7 @@
    const bytes=new Uint8Array(await datei.arrayBuffer());check();
    if(bytes.length!==datei.size)return fail('Externe Datei nicht vollständig gelesen');
    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
-   const r=await lesenUndPlanen(s,idb,{vor,freigabe:()=>{check();return true;},validieren:validator},a,
+   const r=await lesenUndPlanen(s,idb,{vor,freigabe:()=>{check();return true;},validieren:validator,inventurBudget:opt.inventurBudget},a,
     Object.freeze({text,bytesUtf8:bytes.length}),stand);
    if(r.ok)check();
    return r;
