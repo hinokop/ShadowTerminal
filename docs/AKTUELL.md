@@ -112,3 +112,5 @@ Weder die Bestätigung dieser Reihenfolge noch eine erfolgreiche CI ist eine Fre
 Historische Dokumente werden nicht gelöscht; eine Umorganisation nach `docs/historie/` erfolgt erst nach einer Prüfung der Verweise.
 
 B1.6b abgeschlossen: beide P2-Befunde behoben, vollständiges PR-Gate grün, Merge #148 nach ausdrücklicher Freigabe. Neuer Post-Merge-Lauf siehe oben.
+
+UX1a: isolierter Kartenvertrag und reiner Teilplan mit gegenseitiger Pin-/Sichtungsprüfung, expliziter ID-Abbildung und Vorschauwerten. Gezielte isolierte JS-Probe bestanden; noch keine produktive Einbindung, kein Gesamtgate, kein PR. ZIP/Gesamtvertrag und transaktionale Live-Integration folgen gemeinsam geprüft.
