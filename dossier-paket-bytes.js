@@ -105,8 +105,7 @@
    // compressed-size/output limits while obtaining them, not afterwards.
    for(const e of dateien){
     need(keys(e,['pfad','bytes'])&&typeof e.pfad==='string'&&e.pfad.length<=130&&e.bytes instanceof Uint8Array,'Dateieintrag ungültig');
-    const json=e.pfad==='dossier.json'||e.pfad==='manifest.json';
-    need(e.bytes.length>0&&e.bytes.length<=(json?P.MAX_JSON:P.MAX_IMAGE),'Dateigröße ungültig');
+    need(e.bytes.length>0&&e.bytes.length<=P.dateiLimit(e.pfad),'Dateigröße ungültig');
     const f=e.pfad.toLowerCase();need(!fold.has(f),'Dateipfad mehrfach oder kollidierend');fold.add(f);
     total+=e.bytes.length;need(total<=P.MAX_TOTAL,'Paket zu groß');
     m.set(e.pfad,new Uint8Array(e.bytes));
@@ -130,6 +129,12 @@
     const expected=new Map(manifest.dateien.map(d=>[d.pfad,d.sha256]));
     need(hashes.every(d=>expected.get(d.pfad)===d.sha256),'Dateiprüfsumme stimmt nicht mit Manifest überein');
    }
+   const belegdateien=[];
+   for(const ref of s.inventar.belegreferenzen){
+    const h=hashes.find(d=>d.pfad===ref.pfad);
+    need(h&&(!ref.hash||h.sha256===ref.hash),'Belegprüfsumme stimmt nicht mit Metadaten überein');
+    belegdateien.push({pfad:ref.pfad,bytes:m.get(ref.pfad),groesse:h.groesse,sha256:h.sha256});
+   }
    const bilder=[];
    for(const pfad of s.inventar.referenzen){
     const bild=await bildPruefen(m.get(pfad));
@@ -140,7 +145,7 @@
     dateien:hashes.filter(d=>d.pfad!=='dossier.json')
    })));
    return {ok:true,status:'bytes-geprueft',identitaet,paket:s.paket,kartenteil:s.kartenteil,
-    vorschau:s.vorschau,manifestGeprueft:!!manifest,dateien:hashes,bilder};
+    vorschau:s.vorschau,manifestGeprueft:!!manifest,dateien:hashes,bilder,belegdateien};
   }catch(e){return fail(e.message||'Dateibytes ungültig');}
  }
  return Object.freeze({pruefen,jpegInfo,MAX_DIM,MAX_PIXELS});

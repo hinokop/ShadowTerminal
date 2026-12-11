@@ -2,9 +2,9 @@
    NOT a complete export: no payload read, no authorization, no ZIP. */
 (function(root,factory){
  'use strict';
- if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-struktur'));
- else root.DOSSIER_PAKET_PROJEKTION=factory(root.DOSSIER_PAKET_STRUKTUR);
-})(typeof globalThis==='object'?globalThis:this,function(P){
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-struktur'),require('./dossier-paket-belege'));
+ else root.DOSSIER_PAKET_PROJEKTION=factory(root.DOSSIER_PAKET_STRUKTUR,root.DOSSIER_PAKET_BELEGE);
+})(typeof globalThis==='object'?globalThis:this,function(P,E){
  'use strict';
  const own=(x,k)=>Object.hasOwn(x,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
  const copy=x=>JSON.parse(JSON.stringify(x));
@@ -32,15 +32,13 @@
    const e={...basis,...override};
    need(only(e,['id','typ','land','mission','name','bild','aliase','rolle','eckdaten','bedrohung','reg','verteiler','aktMin','nachtraege','eigen','_orig','landHinweis']),'Dossier enthält nicht unterstützte Stammdaten');
    need(only(d,['status','statusAm','notizen','sichtungen','reg','kurzlage','erkenntnis','durch','aktualisiert','selbstBearbeitet']),'Dossier enthält nicht unterstützte Zustandsdaten');
-   const pins=list(pr.pins).filter(x=>x.dossier===id),pinIds=new Set(pins.map(x=>x.id));
-   const R=pr.recherche,obs=list(R.beobachtungen),falls=list(R.faelle);
+   const pins=list(pr.pins).filter(x=>x.dossier===id);
    const edges=list(S.verbindungen).concat(list(S.standard.verbindungen)).filter(x=>!list(pr.ausgeblendeteKanten??[]).includes(x.id)).concat(list(D.eigeneKanten));
    // Do not leak foreign names, notes, identifiers or attachment keys in
    // the error. No partial package if any required scope is not supported.
    need(!edges.some(x=>x.von===id||x.nach===id),'Beziehungsprojektion noch erforderlich');
    need(!list(pr.zonen??[]).some(z=>z.dossier===id),'Zonenprojektion noch erforderlich');
-   need(!obs.some(b=>list(b.dossiers??[]).includes(id))&&!falls.some(f=>list(f.dossiers??[]).includes(id)||list(f.pins??[]).some(p=>pinIds.has(p))),
-    'Fall-/Belegprojektion noch erforderlich');
+
    const dossier={typ:e.typ,name:e.name,land:e.land,...pick(e,['aliase','eckdaten','bedrohung','landHinweis'])};
    if(own(e,'rolle'))dossier.beschreibung=e.rolle;
    if(own(d,'status'))dossier.status=d.status;
@@ -72,6 +70,7 @@
    });
    // The read plan holds selected payload sources only. A later adapter
    // must check the lease, read and hash the actual bytes and revalidate.
+   const beleg=E.projektion(pr,id,pm);need(beleg.ok,beleg.grund);
    const bilder=[],leseplan=[];
    function bild(art,quelle,meta={}){
     const datei=art==='hauptbild'?'bilder/profil.jpg':'bilder/aufnahme-'+String(bilder.filter(b=>b.art==='galerie').length+1).padStart(2,'0')+'.jpg';
@@ -89,11 +88,12 @@
    for(const g of list(pr.galerie[id]??[])){
     need(only(g,['id','t','bild','text']),'Galerie enthält nicht unterstützte Metadaten');bild('galerie',verwaltet(g.bild),pick(g,['t','text']));
    }
-   const paket={format:P.FORMAT,v:1,dossier,kartenobjekte,sichtungen,bilder};
+   const paket={format:P.FORMAT,v:1,dossier,kartenobjekte,sichtungen,bilder,belege:beleg.belege};
+   leseplan.push(...beleg.leseplan);
    // Verify the exact portable structure with placeholder image sizes:
    // actual byte/inventory/decoder verification is a distinct later step.
    const raw=JSON.stringify(paket),laender=Object.keys(S.laender),groesse=Array.from(raw).reduce((n,c)=>n+(c.codePointAt(0)<128?1:c.codePointAt(0)<2048?2:c.codePointAt(0)<65536?3:4),0);
-   const v=P.pruefen(raw,bilder.length?{modus:'zip',laender,eintraege:[{pfad:'dossier.json',groesse},...leseplan.map(x=>({pfad:x.pfad,groesse:1}))]}:{modus:'json',laender});
+   const v=P.pruefen(raw,leseplan.length?{modus:'zip',laender,eintraege:[{pfad:'dossier.json',groesse},...leseplan.map(x=>({pfad:x.pfad,groesse:x.art==='beleg-idb'?x.bindung.groesse:1}))]}:{modus:'json',laender});
    need(v.ok,v.grund);
    return {ok:true,status:'projektion-teilplan',paket:copy(paket),leseplan:copy(leseplan),vorschau:v.vorschau};
   }catch(e){return fail(e.message||'Dossierprojektion ungültig');}

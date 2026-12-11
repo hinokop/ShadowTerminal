@@ -6,7 +6,7 @@
  else root.DOSSIER_PAKET_ZIP=factory(root.DOSSIER_PAKET_STRUKTUR,root.DOSSIER_PAKET_BYTES,root.zip,root);
 })(typeof globalThis==='object'?globalThis:this,function(P,B,Z,root){
  'use strict';
- const MAX_ARCHIVE=64*1024*1024,MAX_ENTRIES=64;
+ const MAX_ARCHIVE=64*1024*1024,MAX_ENTRIES=65;
  const need=(x,msg)=>{if(!x)throw Error(msg);};
  const fail=grund=>({ok:false,grund});
  const u16=(b,i)=>b[i]+b[i+1]*256;
@@ -25,11 +25,8 @@
   return {n,off};
  }
  function pfad(name){
-  if(name==='dossier.json'||name==='manifest.json')return P.MAX_JSON;
-  if(name==='bilder/')return 0;
-  if(typeof name!=='string'||!/^bilder\/[A-Za-z0-9][A-Za-z0-9 _.-]{0,119}\.(?:jpg|jpeg)$/i.test(name)||!name.startsWith('bilder/'))return -1;
-  const n=name.slice(7),base=n.split('.')[0];
-  return !n.includes('..')&&!/[ .]\./.test(n)&&!/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(base)?P.MAX_IMAGE:-1;
+  if(name==='bilder/'||name==='belege/')return 0;
+  return P.dateiLimit(name);
  }
  // Only harmless time/owner extras from common ZIP tools. Reject
  // alternate Unicode paths, ZIP64, encryption and unknown semantics
