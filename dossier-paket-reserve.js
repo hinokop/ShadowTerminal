@@ -99,15 +99,15 @@
    }
    const id=next(p,8999,4),pins=Object.create(null),sichtungen=Object.create(null),siUids=Object.create(null);
    for(const pin of teil.kartenobjekte||[])pins[pin.id]=next('PIN',MAX,3);
-   for(const si of teil.sichtungen||[]){
-    sichtungen[si.id]=next('SI',MAX,3);
+   function neueUid(){
     let uid=null;
     for(let i=0;i<32;i++){
      const x=option.uid();need(typeof x==='string'&&/^[a-f0-9]{12}$/.test(x),'Sichtungs-UID ungültig');
      if(!uids.has(x)){uid=x;uids.add(x);break;}
     }
-    need(uid!==null,'Sichtungs-UID nicht eindeutig');siUids[si.id]=uid;
+    need(uid!==null,'Sichtungs-UID nicht eindeutig');return uid;
    }
+   for(const si of teil.sichtungen||[]){sichtungen[si.id]=next('SI',MAX,3);siUids[si.id]=neueUid();}
    const out=K.abbilden(teil,{dossier:id,pins,sichtungen,uids:siUids,zeit:option.zeit});need(out.ok,out.grund);
    const notizen=notes.map(n=>({id:next('DN',Number.MAX_SAFE_INTEGER,3),text:n.text,...(own(n,'t')?{t:n.t}:{})}));
    // Confirm exact graph parity on detached copies. Reserve dangling
@@ -124,8 +124,10 @@
     const e=E.pruefen(belege,pids,sids);need(e.ok,e.grund);
     const r=R.pruefen(zonen,beziehungen,belege,pids,sids);need(r.ok,r.grund);
     const zuordnung=Object.fromEntries(['faelle','quellen','fassungen','beobachtungen','zonen','kanten'].map(k=>[k,Object.create(null)]));
+    const eintragUids=Object.create(null);
     for(const f of belege){
      zuordnung.faelle[f.id]=next('F',EXTRA.F[2],3);
+     if(own(f,'eintraege'))eintragUids[f.id]=f.eintraege.map(()=>neueUid());
      for(const q of f.quellen){
       zuordnung.quellen[q.id]=next('Q',EXTRA.Q[2],3);
       for(const v of q.fassungen){
@@ -137,7 +139,7 @@
     for(const z of zonen)zuordnung.zonen[z.id]=next('ZO',MAX,3);
     for(const k of beziehungen)zuordnung.kanten[k.id]=next('KE',EXTRA.KE[2],1);
     // Detached ID maps only; no target matching, byte allocation or writes.
-    erweitert={zuordnung:copy(zuordnung),reserve:{profil:{zone:hoch.ZO},zustand:{kante:hoch.KE},
+    erweitert={zuordnung:copy(zuordnung),...(Object.keys(eintragUids).length?{eintragUids:copy(eintragUids)}:{}),reserve:{profil:{zone:hoch.ZO},zustand:{kante:hoch.KE},
      recherche:{fall:hoch.F,quelle:hoch.Q,fassung:hoch.V,beobachtung:hoch.B}},vorschau:{...e.vorschau,...r.vorschau}};
    }
    return {ok:true,status:'reserve-teilplan',dossier:id,koord:out.koord,pins:out.pins,sichtungen:out.sichtungen,notizen,
@@ -172,7 +174,7 @@
    const ziele=new Set(p.beziehungen.map(b=>b.ziel.id));
    need(option.ziele.size===ziele.size&&[...option.ziele.keys()].every(k=>ziele.has(k)),'Beziehungszielauftrag nicht vollständig oder zusätzlich');
    const e=E.abbilden(p.belege,{dossier:a.dossier,zuordnung:m,pins,sichtungen:si,dateien:option.dateien,
-    altKennungen:alt,altDateien:dateien});need(e.ok,e.grund);
+    altKennungen:new Set([...alt,...Object.values(a.zuordnung.uids)]),altDateien:dateien,eintragUids:a.erweitert.eintragUids});need(e.ok,e.grund);
    const r=R.abbilden(p.zonen,p.beziehungen,{dossier:a.dossier,zonen:new Map(Object.entries(m.zonen)),
     beobachtungen:new Map(Object.entries(m.beobachtungen)),kanten:new Map(Object.entries(m.kanten)),ziele:option.ziele,
     entitaeten:S.entitaeten.concat(S.standard.dossiers,st.dossiers.eigene),gesperrt:pr.gesperrt,

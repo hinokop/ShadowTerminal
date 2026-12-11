@@ -188,3 +188,14 @@ check(!V.dossierImportUebergang(removed,resurrected,fullScenario),'retired recei
 check(!V.dossierImportUebergang(removed,{...resurrected,dossierImporte:{v:1,eintraege:[...history.eintraege,{...history.eintraege[0],identitaet:'e'.repeat(64)}]}},fullScenario),'duplicate dossier receipt refused');
 history.eintraege[0].herkunft.register='changed';same(np.dossierImporte.eintraege[0].herkunft.register,'ALT','history reader detached');
 console.log('UX1d-5e: '+n+' total assertions passed (receipt admission, append-only transition, tombstone duplicate)');
+
+/* Briefing UID reservation uses the same collision set as sighting UIDs. */
+const briefingPack=JSON.parse(JSON.stringify(pkg));
+Object.assign(briefingPack.belege[0],{frage:'Lage',frageFormat:'<b>Lage</b>',eintraege:[{art:'lage',text:'<b>Text</b>',erfasst:time}]});
+const briefingOpt=co();let ui=0;briefingOpt.uid=()=>['cccccccccccc','dddddddddddd','cccccccccccc','aaaaaaaaaaaa','eeeeeeeeeeee'][ui++];
+const bc=cand(fullRaw,bytes(briefingPack),briefingOpt);check(bc.ok,bc.grund);
+const bp=JSON.parse(bc.nach.profil),bs=JSON.parse(bc.nach.zustand);
+same(bp.recherche.faelle.at(-1).eintraege[0].uid,'eeeeeeeeeeee','fresh uid avoids old and newly reserved sighting uid');
+same(bp.recherche.faelle.at(-1).frageFormat,'<b>Lage</b>','candidate briefing format');
+check(!bs.dossiers.entitaeten[bc.dossier].sichtungen.some(x=>x.uid===bp.recherche.faelle.at(-1).eintraege[0].uid),'no sighting UID collision');
+console.log('UX1d-6a: '+n+' total reserve assertions passed (briefing UID integration)');

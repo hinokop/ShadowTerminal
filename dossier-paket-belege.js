@@ -22,6 +22,52 @@
   if(typeof p!=='string'||p.length>130||!/^belege\/[A-Za-z0-9][A-Za-z0-9 _.-]{0,119}\.[A-Za-z0-9]{1,12}$/.test(p)||/[\r\n]/.test(p))return false;
   const n=p.slice(7);return !n.includes('..')&&!/[ .]\./.test(n)&&!/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(n.split('.')[0]);
  }
+ // Conservative portable subset of the existing briefing sanitizer.
+ // No links, attributes, embedded B IDs or DOM-dependent repair.
+ // Reject ambiguous HTML and unknown entities; preserve exact markup.
+ function briefingPlain(html){
+  need(text(html,24000),'Briefingformat ungültig');
+  const re=/<\/?(?:b|strong|i|em|u|div|p|ul|li)>|<br>|[^<]+/gy,stack=[];
+  const block=new Set(['div','p','ul','li']);
+  const line=s=>s&&!s.endsWith('\n')?s+'\n':s;
+  let i=0,out='';
+  while(i<html.length){
+   re.lastIndex=i;const m=re.exec(html);need(m,'Briefingformat nicht unterstützt');i=re.lastIndex;
+   const tok=m[0];
+   if(tok==='<br>'){out+='\n';continue;}
+   if(tok[0]==='<'){
+    const close=tok[1]==='/',tag=tok.slice(close?2:1,-1);
+    if(close){need(stack.pop()===tag,'Briefingformat mehrdeutig');if(block.has(tag))out=line(out);}
+    else{
+     // Exclude HTML implied-end-tag repair in the portable subset.
+     need(stack.length<32&&!(stack.includes('p')&&block.has(tag))&&!(tag==='li'&&stack.at(-1)!=='ul')&&
+      !(stack.at(-1)==='ul'&&tag!=='li'),'Briefingstruktur nicht unterstützt');
+     if(block.has(tag))out=line(out);stack.push(tag);
+    }
+   }else{
+    need(stack.at(-1)!=='ul'||!tok.trim(),'Listentext nicht unterstützt');
+    const parts=tok.split(/(&[^;]*;)/);
+    for(const part of parts){
+     if(!part.startsWith('&')){need(!part.includes('&'),'Briefingzeichen mehrdeutig');out+=part;continue;}
+     const codes={'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&#39;':"'",'&nbsp;':' '};
+     need(own(codes,part),'Briefingentität nicht unterstützt');out+=codes[part];
+    }
+   }
+  }
+  need(!stack.length,'Briefingformat unvollständig');
+  return out.replace(/\u00a0/g,' ').trim();
+ }
+ function briefingPruefen(f){
+  if(own(f,'frageFormat'))need(!!f.frage&&briefingPlain(f.frageFormat)===f.frage,'Formatierte Leitfrage weicht vom Klartext ab');
+  if(own(f,'eintraege')){
+   need(list(f.eintraege,200),'Briefingeinträge ungültig');
+   for(const x of f.eintraege){
+    need(keys(x,['art','text','erfasst'],['geaendert'])&&['lage','schritt','frage'].includes(x.art)&&utc(x.erfasst)&&
+     (!own(x,'geaendert')||utc(x.geaendert)),'Briefingeintrag ungültig');
+    const klar=briefingPlain(x.text);need(klar.length>0&&klar.length<=500,'Briefingeintrag zu lang oder leer');
+   }
+  }
+ }
  function pruefen(belege,pins=[],andere=[]){
   try{
    need(list(belege)&&list(pins)&&list(andere),'Belegliste ungültig');
@@ -29,11 +75,12 @@
    let knoten=0,quellen=0,fassungen=0,beobachtungen=0;
    function add(x){need(id(x)&&!ids.has(x)&&++knoten<=MAX_KNOTEN,'Belegkennung mehrfach oder ungültig');ids.add(x);}
    for(const f of belege){
-    need(keys(f,['id','titel','frage','zustand','erfasst','dossierbezug','pins','quellen'],['bewertung','begruendung'])&&text(f.titel,120,true)&&text(f.frage,300)&&
+    need(keys(f,['id','titel','frage','zustand','erfasst','dossierbezug','pins','quellen'],['bewertung','begruendung','frageFormat','eintraege'])&&text(f.titel,120,true)&&text(f.frage,300)&&
      ['sammlung','laufend','on-hold','ruhend','abgeschlossen'].includes(f.zustand)&&utc(f.erfasst)&&typeof f.dossierbezug==='boolean'&&list(f.pins)&&new Set(f.pins).size===f.pins.length&&f.pins.every(p=>pinSet.has(p))&&list(f.quellen),'Fall ungültig');
     add(f.id);
     if(own(f,'bewertung'))need(['unbewertet','duenn','vorlaeufig','belastbar'].includes(f.bewertung),'Fallbewertung ungültig');
     if(own(f,'begruendung'))need(text(f.begruendung,500),'Fallbegründung ungültig');
+    briefingPruefen(f);
     let hatBeobachtung=false;
     for(const q of f.quellen){
      need(keys(q,['id','art','herkunft','erfasst','notiz','aktuelleFassung','fassungen'])&&['Text','Datei'].includes(q.art)&&text(q.herkunft,300)&&utc(q.erfasst)&&text(q.notiz,300)&&list(q.fassungen)&&q.fassungen.length>0,'Quelle ungültig');
@@ -87,10 +134,18 @@
    const belege=[],leseplan=[],files=new Map(),beobMap=new Map();let qn=0,vn=0,bn=0;
    for(const fid of selected){
     const f=maps.faelle.get(fid);
-    need(keys(f,['id','titel','frage','zustand','erfasst'],['dossiers','pins','bewertung','begruendung'])&&list(f.dossiers??[])&&list(f.pins??[])&&
+    need(keys(f,['id','titel','frage','zustand','erfasst'],['dossiers','pins','bewertung','begruendung','frageFormat','eintraege'])&&list(f.dossiers??[])&&list(f.pins??[])&&
      (f.dossiers??[]).every(x=>x===id)&&(f.pins??[]).every(x=>pm.has(x)),'Gemeinsamer oder erweiterter Fall benötigt eigenen Austauschvertrag');
     need(!all('aussagen').some(a=>a.fall===fid),'Fall enthält noch nicht unterstützte Aussagen');
-    const fall={id:'f'+(belege.length+1),...pick(f,['titel','frage','zustand','erfasst','bewertung','begruendung']),dossierbezug:(f.dossiers??[]).includes(id),pins:(f.pins??[]).map(x=>pm.get(x)),quellen:[]};
+    const fall={id:'f'+(belege.length+1),...pick(f,['titel','frage','zustand','erfasst','bewertung','begruendung','frageFormat']),dossierbezug:(f.dossiers??[]).includes(id),pins:(f.pins??[]).map(x=>pm.get(x)),quellen:[]};
+    if(own(f,'eintraege')){
+     need(list(f.eintraege,200),'Briefingbestand ungültig');
+     const seen=new Set();
+     fall.eintraege=f.eintraege.map(x=>{
+      need(keys(x,['uid','art','text','erfasst'],['geaendert'])&&text(x.uid,128,true)&&!seen.has(x.uid),'Briefingkennung mehrdeutig');
+      seen.add(x.uid);return pick(x,['art','text','erfasst','geaendert']);
+     });
+    }
     for(const q of all('quellen').filter(q=>q.fall===fid)){
      need(keys(q,['id','fall','art','herkunft','erfasst','notiz','aktuelleFassung']),'Quellenmetadaten nicht vollständig darstellbar');
      const quelle={id:'q'+(++qn),...pick(q,['art','herkunft','erfasst','notiz']),aktuelleFassung:null,fassungen:[]};
@@ -163,10 +218,21 @@
     dateien.set(d.pfad,d);usedFiles.add(d.anhang);
    }
    need(dateien.size===geprueft.referenzen.length&&geprueft.referenzen.every(d=>dateien.has(d.pfad)),'Dateibindungsinventar unvollständig');
+   const brief=auftrag.eintragUids??{},briefUsed=new Set(auftrag.altKennungen);
+   need(obj(brief),'Briefingkennungsplan ungültig');
    for(const f of belege){
     const fid=local('faelle',f.id,'F-');
-    rows.faelle.push({id:fid,...pick(f,['titel','frage','zustand','erfasst','bewertung','begruendung']),
-     dossiers:f.dossierbezug?[auftrag.dossier]:[],pins:f.pins.map(p=>auftrag.pins.get(p))});
+    const fall={id:fid,...pick(f,['titel','frage','zustand','erfasst','bewertung','begruendung','frageFormat']),
+     dossiers:f.dossierbezug?[auftrag.dossier]:[],pins:f.pins.map(p=>auftrag.pins.get(p))};
+    if(own(f,'eintraege')){
+     const u=brief[f.id];
+     need(own(brief,f.id)&&Array.isArray(u)&&u.length===f.eintraege.length,'Briefingkennungsplan unvollständig');
+     fall.eintraege=f.eintraege.map((x,i)=>{
+      const uid=u[i];need(typeof uid==='string'&&/^[a-f0-9]{12}$/.test(uid)&&!briefUsed.has(uid),'Briefingkennung kollidiert');
+      briefUsed.add(uid);return {uid,...pick(x,['art','text','erfasst','geaendert'])};
+     });
+    }
+    rows.faelle.push(fall);
     for(const q of f.quellen){
      const qid=local('quellen',q.id,'Q-'),quelle={id:qid,fall:fid,...pick(q,['art','herkunft','erfasst','notiz']),aktuelleFassung:null};
      rows.quellen.push(quelle);
@@ -187,6 +253,7 @@
      }
     }
    }
+   need(Object.keys(brief).length===belege.filter(f=>own(f,'eintraege')).length,'Briefingkennungsplan enthält zusätzliche Einträge');
    for(const k of ['faelle','quellen','fassungen','beobachtungen'])
     need(obj(z[k])&&Object.keys(z[k]).length===rows[k].length,'Kennungsplan enthält zusätzliche Einträge');
    return {ok:true,status:'beleg-teilplan',recherche:copy(rows)};

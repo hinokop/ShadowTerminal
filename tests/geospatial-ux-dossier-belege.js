@@ -90,3 +90,28 @@ const before=JSON.stringify(p.belege);a.beobachtungen[0].pruefung.notiz='changed
 const tx=E.abbilden(textOnly,{...auftrag,zuordnung:{faelle:{f1:'F-101'},quellen:{q2:'Q-102'},fassungen:{v2:'V-102'},beobachtungen:{b2:'B-102'}},dateien:[]});
 check(tx.ok,tx.grund);check(V.rechercheGraphGueltig(tx.recherche),'text-only graph');
 console.log('UX1d-5b: '+n+' total assertions passed (evidence mapping, roundtrip, binding refusal)');
+
+/* UX1d-6a: dossier-local briefing fields, exact HTML subset and fresh UIDs. */
+const bf=copy(pr);
+Object.assign(bf.recherche.faelle[0],{frage:'Frage & Antwort',frageFormat:'<b>Frage</b> &amp; Antwort',
+ eintraege:[{uid:'abcdef012345',art:'lage',text:'<b>Lage</b><br>Text',erfasst:t,geaendert:t},{uid:'abcdef012346',art:'frage',text:'<ul><li>Offen</li></ul>',erfasst:t}]});
+const bfp=E.projektion(bf,id,pm);check(bfp.ok,bfp.grund);
+same(bfp.belege[0].frageFormat,bf.recherche.faelle[0].frageFormat,'formatted question retained');
+check(!JSON.stringify(bfp.belege).includes('abcdef012345'),'no source entry uid');
+same(bfp.belege[0].eintraege[0],{art:'lage',text:'<b>Lage</b><br>Text',erfasst:t,geaendert:t},'entry metadata');
+const bu={...auftrag,eintragUids:{f1:['111111111111','222222222222']}};
+const ba=E.abbilden(bfp.belege,bu);check(ba.ok,ba.grund);
+same(ba.recherche.faelle[0].eintraege.map(x=>x.uid),bu.eintragUids.f1,'fresh entry uids');
+const bfr=E.projektion({recherche:ba.recherche,zonen:[],gesperrt:[]},'O-0011',new Map([['PIN-101','p1']]));
+check(bfr.ok,bfr.grund);same(bfr.belege,bfp.belege,'briefing roundtrip');
+for(const [label,mut] of [
+ ['wrong plain',q=>q[0].frage='other'],['script',q=>q[0].eintraege[0].text='<script>x</script>'],
+ ['attribute',q=>q[0].eintraege[0].text='<b onclick="x">x</b>'],['wrong nesting',q=>q[0].eintraege[0].text='<p><div>x</div></p>'],
+ ['unknown entity',q=>q[0].eintraege[0].text='&unknown;'],['long plain',q=>q[0].eintraege[0].text='x'.repeat(501)],
+ ['empty',q=>q[0].eintraege[0].text='<b> </b>'],['local uid supplied',q=>q[0].eintraege[0].uid='111111111111'],
+ ['unknown entry type',q=>q[0].eintraege[0].art='other']
+]){const q=copy(bfp.belege);mut(q);check(!E.pruefen(q,['p1']).ok,label);}
+check(!E.abbilden(bfp.belege,{...auftrag,eintragUids:{}}).ok,'missing uids');
+check(!E.abbilden(bfp.belege,{...bu,eintragUids:{f1:['111111111111','111111111111']}}).ok,'duplicate uids');
+check(!E.abbilden(bfp.belege,{...bu,altKennungen:new Set(['111111111111'])}).ok,'old uid');
+console.log('UX1d-6a: '+n+' total assertions passed (briefing HTML, metadata, fresh UID and roundtrip)');
