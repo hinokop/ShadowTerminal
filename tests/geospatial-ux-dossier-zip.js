@@ -119,7 +119,11 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
    await txpage.addScriptTag({path:path.join(__dirname,'..',f)});
   const combinedRaw=Buffer.from(JSON.stringify({...pack,bilder:[{art:'hauptbild',datei:image.name}],belege:[evidence]}));
   const combinedZip=archive([{name:'dossier.json',raw:combinedRaw},image,belegEntry]);
-  const tx=await txpage.evaluate(async({zip,expected,raw,jpeg})=>{
+  // Checked-in user examples, not generated test substitutes.
+  const fs=require('node:fs'),exampleRoot=path.join(__dirname,'..','beispiele','dossier');
+  const exampleJson=fs.readFileSync(path.join(exampleRoot,'beispiel.json')),exampleZip=fs.readFileSync(path.join(exampleRoot,'beispiel.zip'));
+  assert.equal(sha(exampleZip),'fc3e0dec1f1a17a1b56b3b8fe0192fb4e9ecb2af21e3c803ccd76e5e43296872');
+  const tx=await txpage.evaluate(async({zip,expected,raw,jpeg,exampleJson,exampleZip})=>{
    const A=DOSSIER_PAKET_IMPORT,V=PROFIL_ZUSTAND_VALIDIERUNG,C=PROFIL_BILD_CODEC,I=PROFIL_BILD_IDB,K=PROFIL_BILD_KOORDINATOR.schluessel;
    const t='2026-12-11T00:00:00.000Z',sid='P-0017',sc={entitaeten:[{id:sid,typ:'Person'}],standard:{dossiers:[],verbindungen:[]},verbindungen:[],laender:{DE:'Deutschland'},missionen:[{legenden:[{id:'leg'}]}]};
    const st={version:5,idv:2,t0:t,ui:{modul:'dossier'},seq:{log:0,eigen:0,kante:0},agent:{status:'Aktiv',legende:'leg',checkin:{t},dokumente:{},notizen:'',einschraenkungen:''},log:[],dossiers:{eigene:[],eigeneKanten:[],auswahl:sid,entitaeten:{[sid]:{notizen:[],sichtungen:[]}}}};
@@ -216,9 +220,42 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
    }});
    const standardRead=standard.ok&&requested==='bilder/test.jpg'&&
     (await Z.pruefen(new Uint8Array(await output.arrayBuffer()),['DE'])).bilder[0].roh===jpeg&&same(snap)&&writes===oldWrites;
-   return {cancel,revoke,dom,noForged,rollback,retained,commit,duplicate,jsonCommit,noOutput,exportZip,exportJson,corruptDenied,lockedDenied,noReaderDenied,standardRead};
-  },{zip:[...combinedZip],expected:[...belegBytes],raw:[...raw],jpeg:'data:image/jpeg;base64,'+jpeg.toString('base64')});
-  assert.deepEqual(tx,{cancel:true,revoke:true,dom:true,noForged:true,rollback:true,retained:true,commit:true,duplicate:true,jsonCommit:true,noOutput:true,exportZip:true,exportJson:true,corruptDenied:true,lockedDenied:true,noReaderDenied:true,standardRead:true});
+   // Both examples travel through the actual byte verifier, writer and
+   // export adapter. Compare graph semantics and original payload bytes,
+   // not package identity (new local provenance is expected on export).
+   const demoJson=await DOSSIER_PAKET_BYTES.pruefen([{pfad:'dossier.json',bytes:Uint8Array.from(exampleJson)}],{modus:'json',laender:['DE']});
+   const demoZip=await Z.pruefen(Uint8Array.from(exampleZip),['DE']);
+   if(!demoJson.ok||!demoZip.ok)throw Error(demoJson.grund||demoZip.grund);
+   let demoPair=snap,exampleRoundtrip=true;
+   for(const [idx,demo,bytes,modus] of [[3,demoJson,exampleJson,'json'],[4,demoZip,exampleZip,'zip']]){
+    const a={...args,vor:demoPair,datei:new Blob([Uint8Array.from(bytes)]),modus,option:{...args.option,register:'REG-12345678-0000000'+idx}};
+    const before=demoPair,im=await A.ausfuehren(store,indexedDB,{...a,bestaetigen:(v,files)=>same(before)&&v.paket.dossier.name===demo.paket.dossier.name&&files.length===(modus==='zip'?3:0)});
+    if(!im.ok)throw Error(im.grund);
+    demoPair=im.paar;
+    const id=im.umfang.dossier,pp=JSON.parse(demoPair.profil),ss=JSON.parse(demoPair.zustand),dd=ss.dossiers.entitaeten[id];
+    exampleRoundtrip=exampleRoundtrip&&same(demoPair)&&JSON.stringify(pp.koord[id])==='[52.52,13.405]'&&dd.notizen.some(n=>n.text==='Fiktive Testnotiz');
+    const cnt=pp.pins.filter(p=>p.dossier===id).length;
+    if(modus==='zip'){
+     const pin=pp.pins.find(p=>p.dossier===id),si=dd.sichtungen[0],zone=pp.zonen.find(z=>z.dossier===id);
+     const f=pp.recherche.faelle.find(f=>f.dossiers.includes(id)),obs=pp.recherche.beobachtungen.find(b=>b.dossiers.includes(id));
+     exampleRoundtrip=exampleRoundtrip&&cnt===1&&pin.sichtung?.id===si.id&&si.pin===pin.id&&si.zone===zone.id&&zone.unterlagen.includes(obs.id)&&f.pins.includes(pin.id)&&dd.kurzlage.includes('data-unterlage="'+obs.id+'"')&&pp.galerie[id].length===1;
+    }else exampleRoundtrip=exampleRoundtrip&&cnt===0;
+    const count=writes,dup=await A.ausfuehren(store,indexedDB,{...a,vor:demoPair,bestaetigen:()=>{throw Error('Duplicate confirmation');}});
+    exampleRoundtrip=exampleRoundtrip&&dup.ok&&dup.status==='bereits-importiert'&&same(demoPair)&&writes===count;
+    const ex=await X.ausfuehren(store,indexedDB,{...opts,vor:demoPair,id,bestaetigen:()=>true,ausgeben:out});
+    if(!ex.ok)throw Error(ex.grund);
+    const rb=new Uint8Array(await output.arrayBuffer());
+    const reread=modus==='zip'?await Z.pruefen(rb,['DE']):await DOSSIER_PAKET_BYTES.pruefen([{pfad:'dossier.json',bytes:rb}],{modus:'json',laender:['DE']});
+    if(!reread.ok)throw Error(reread.grund);
+    exampleRoundtrip=exampleRoundtrip&&same(demoPair)&&writes===count&&reread.paket.dossier.name===demo.paket.dossier.name&&JSON.stringify(reread.paket.dossier.position)===JSON.stringify(demo.paket.dossier.position);
+    if(modus==='zip'){
+     const images=q=>q.bilder.map(b=>b.roh).sort(),p=reread.paket;
+     exampleRoundtrip=exampleRoundtrip&&reread.manifestGeprueft&&JSON.stringify(images(reread))===JSON.stringify(images(demoZip))&&reread.belegdateien[0].sha256===demoZip.belegdateien[0].sha256&&p.kartenobjekte.length===1&&p.sichtungen.length===1&&p.zonen.length===1&&p.sichtungen[0].pin===p.kartenobjekte[0].id&&p.kartenobjekte[0].sichtung===p.sichtungen[0].id&&p.sichtungen[0].zone===p.zonen[0].id;
+    }
+   }
+   return {cancel,revoke,dom,noForged,rollback,retained,commit,duplicate,jsonCommit,noOutput,exportZip,exportJson,corruptDenied,lockedDenied,noReaderDenied,standardRead,exampleRoundtrip};
+  },{zip:[...combinedZip],expected:[...belegBytes],raw:[...raw],jpeg:'data:image/jpeg;base64,'+jpeg.toString('base64'),exampleJson:[...exampleJson],exampleZip:[...exampleZip]});
+  assert.deepEqual(tx,{cancel:true,revoke:true,dom:true,noForged:true,rollback:true,retained:true,commit:true,duplicate:true,jsonCommit:true,noOutput:true,exportZip:true,exportJson:true,corruptDenied:true,lockedDenied:true,noReaderDenied:true,standardRead:true,exampleRoundtrip:true});
   await txpage.close();
   assert.deepEqual(net,[]);assert.deepEqual(errors,[]);
   console.log('UX1c-2: '+cases.length+' ZIP cases passed (native inflate, CRC, exact image/hash, ambiguous archives, bounded output)');
