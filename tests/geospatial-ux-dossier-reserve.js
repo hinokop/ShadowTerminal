@@ -61,8 +61,8 @@ const ep={...pack,belege:[{id:'f',titel:'Fall',frage:'',zustand:'laufend',erfass
  beziehungen:[{id:'r',ziel:{id:'ziel',typ:'Organisation',name:'Ziel',land:'DE'},typ:'Kontakt',richtung:'beidseitig',bezug:'von',bewertung:'A1',quelle:''}]};
 const rr={zustand:JSON.stringify(sr),profil:JSON.stringify(pp)},epBefore=JSON.stringify(ep),rrBefore=JSON.stringify(rr);
 const x=run(rr,ep,sc);check(x.ok,x.grund);
-same(x.erweitert.zuordnung,{faelle:{f:'F-022'},quellen:{q:'Q-032'},fassungen:{v:'V-042'},beobachtungen:{b:'B-052'},zonen:{z:'ZO-020'},kanten:{r:'V-E31'}},'extended ID reserve incl dangling refs and scenario edges');
-same(x.erweitert.reserve,{profil:{zone:20},zustand:{kante:31},recherche:{fall:22,quelle:32,fassung:42,beobachtung:52}},'extended counters');
+same(x.erweitert.zuordnung,{faelle:{f:'F-022'},quellen:{q:'Q-032'},fassungen:{v:'V-042'},beobachtungen:{b:'B-052'},aussagen:{},zonen:{z:'ZO-020'},kanten:{r:'V-E31'}},'extended ID reserve incl dangling refs and scenario edges');
+same(x.erweitert.reserve,{profil:{zone:20},zustand:{kante:31},recherche:{fall:22,quelle:32,fassung:42,beobachtung:52,aussage:0}},'extended counters');
 const R2=require('../dossier-paket-referenzen'),m=x.erweitert.zuordnung;
 const mapped=R2.abbilden(ep.zonen,ep.beziehungen,{dossier:x.dossier,zonen:new Map(Object.entries(m.zonen)),beobachtungen:new Map(Object.entries(m.beobachtungen)),kanten:new Map(Object.entries(m.kanten)),ziele:new Map([['ziel','O-0005']]),entitaeten:[{id:'O-0005',typ:'Organisation'}],gesperrt:[],belege:ep.belege,pins:['p'],sichtungen:['s','frei']});
 check(mapped.ok,mapped.grund);same(mapped.zonen[0].unterlagen,['B-052'],'allocated observation used by zone');same(mapped.kanten[0].nach,'O-0005','only explicit target');
@@ -199,3 +199,15 @@ same(bp.recherche.faelle.at(-1).eintraege[0].uid,'eeeeeeeeeeee','fresh uid avoid
 same(bp.recherche.faelle.at(-1).frageFormat,'<b>Lage</b>','candidate briefing format');
 check(!bs.dossiers.entitaeten[bc.dossier].sichtungen.some(x=>x.uid===bp.recherche.faelle.at(-1).eintraege[0].uid),'no sighting UID collision');
 console.log('UX1d-6a: '+n+' total reserve assertions passed (briefing UID integration)');
+
+/* UX1d-6b: combined A-counter, historical ID reserve and candidate. */
+const statementPack=JSON.parse(JSON.stringify(pkg));
+statementPack.belege[0].aussagen=[{id:'a',text:'Alt',status:'offen',einschaetzung:'dafuer',begruendung:'Grund',dossierbezug:true,stuetzend:[{beob:'b',pruefstand:'geprueft',geprueftAm:time}],widersprechend:[],erfasst:time}];
+const arP=JSON.parse(fullRaw.profil);arP.historisch.refs.push('A-090');arP.recherche.seq.aussage=30;
+const ac=cand({...fullRaw,profil:JSON.stringify(arP)},bytes(statementPack),co());check(ac.ok,ac.grund);
+const apP=JSON.parse(ac.nach.profil);
+same(apP.recherche.aussagen[0].id,'A-091','dangling A reservation');same(apP.recherche.seq.aussage,91,'A high-water mark');
+same(apP.recherche.aussagen[0].stuetzend[0].beob,'B-052','candidate observation link');
+check(V.v3BezuegeGueltig(apP),'actual validator candidate statement');
+const clash=JSON.parse(JSON.stringify(statementPack));clash.zonen[0].id='a';check(!cand(fullRaw,bytes(clash),co()).ok,'A/zone package ID conflict');
+console.log('UX1d-6b: '+n+' total reserve assertions passed (statement candidate)');

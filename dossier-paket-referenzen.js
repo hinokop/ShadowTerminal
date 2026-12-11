@@ -45,7 +45,7 @@
   try{
    need(list(zonen,100)&&list(beziehungen,1000)&&list(belege,1000),'Referenzliste ungültig');
    const ids=new Set(pins.concat(sichtungen)),obs=new Set(),ziele=new Map();
-   for(const f of belege){ids.add(f.id);for(const q of f.quellen){ids.add(q.id);for(const v of q.fassungen){ids.add(v.id);for(const b of v.beobachtungen){ids.add(b.id);obs.add(b.id);}}}}
+   for(const f of belege){ids.add(f.id);for(const a of f.aussagen??[])ids.add(a.id);for(const q of f.quellen){ids.add(q.id);for(const v of q.fassungen){ids.add(v.id);for(const b of v.beobachtungen){ids.add(b.id);obs.add(b.id);}}}}
    const add=x=>{need(id(x)&&!ids.has(x),'Referenzkennung ungültig oder mehrfach');ids.add(x);};
    for(const z of zonen){
     need(keys(z,['id','name','form','dossierbezug','unterlagen'],['notiz','t','stand','standBemerkung'])&&text(z.name,60,true)&&typeof z.dossierbezug==='boolean'&&list(z.unterlagen,1000)&&new Set(z.unterlagen).size===z.unterlagen.length&&z.unterlagen.every(b=>obs.has(b))&&(z.dossierbezug||z.unterlagen.length>0),'Zone oder Unterlagenbezug ungültig');

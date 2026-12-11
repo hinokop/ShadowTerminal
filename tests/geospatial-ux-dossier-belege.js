@@ -115,3 +115,29 @@ check(!E.abbilden(bfp.belege,{...auftrag,eintragUids:{}}).ok,'missing uids');
 check(!E.abbilden(bfp.belege,{...bu,eintragUids:{f1:['111111111111','111111111111']}}).ok,'duplicate uids');
 check(!E.abbilden(bfp.belege,{...bu,altKennungen:new Set(['111111111111'])}).ok,'old uid');
 console.log('UX1d-6a: '+n+' total assertions passed (briefing HTML, metadata, fresh UID and roundtrip)');
+
+/* UX1d-6b: legacy statements with exact, closed observation references. */
+const asrc=copy(pr);
+asrc.recherche.beobachtungen[1].dossiers=[];
+asrc.recherche.aussagen=[{id:'A-009',fall:'F-001',text:'Alte Aussage',status:'entwurf',einschaetzung:'dafuer',begruendung:'Begründung',dossiers:[id],
+ stuetzend:[{beob:'B-001',pruefstand:'geprueft',geprueftAm:t}],widersprechend:[{beob:'B-002',pruefstand:'eingetragen',geprueftAm:null}],erfasst:t,geaendert:t}];
+const ap=E.projektion(asrc,id,pm);check(ap.ok,ap.grund);same(ap.vorschau.aussagen,1,'statement preview');
+const ast=ap.belege[0].aussagen[0];same(ast.stuetzend[0].beob,'b1','portable statement link');same(ast.widersprechend[0].beob,'b2','portable counterevidence');
+same(ap.belege[0].quellen[1].fassungen[0].beobachtungen[0].dossierbezug,false,'unlinked observation stays unlinked');
+const am={...mapping,aussagen:{a1:'A-101'}},ar=E.abbilden(ap.belege,{...auftrag,zuordnung:am});check(ar.ok,ar.grund);
+same(ar.recherche.aussagen[0].id,'A-101','fresh statement ID');same(ar.recherche.aussagen[0].fall,'F-101','fresh case ID');
+same(ar.recherche.aussagen[0].stuetzend,[{beob:'B-101',pruefstand:'geprueft',geprueftAm:t}],'historical evidence status');
+same(ar.recherche.aussagen[0].widersprechend,[{beob:'B-102',pruefstand:'eingetragen',geprueftAm:null}],'historical counterevidence status');
+same(ar.recherche.beobachtungen[1].dossiers,[],'no invented ownership');same(ar.recherche.aussagen[0].dossiers,['O-0011'],'mapped statement ownership');
+const ap2=E.projektion({recherche:ar.recherche,zonen:[],gesperrt:[]},'O-0011',new Map([['PIN-101','p1']]));check(ap2.ok,ap2.grund);same(ap2.belege,ap.belege,'statement roundtrip');
+for(const [label,mut] of [
+ ['dangling support',q=>q[0].aussagen[0].stuetzend[0].beob='missing'],['duplicate statement ID',q=>q[0].aussagen[0].id='b1'],
+ ['duplicate link',q=>q[0].aussagen[0].stuetzend.push(q[0].aussagen[0].stuetzend[0])],
+ ['unknown field',q=>q[0].aussagen[0].extra=true],['bad date',q=>q[0].aussagen[0].geaendert='yesterday']
+]){const q=copy(ap.belege);mut(q);check(!E.pruefen(q,['p1']).ok,label);}
+check(!E.abbilden(ap.belege,auftrag).ok,'no A mapping');
+check(!E.abbilden(ap.belege,{...auftrag,zuordnung:am,altKennungen:new Set(['A-101'])}).ok,'old A collision');
+const foreignA=copy(asrc);foreignA.recherche.aussagen[0].dossiers.push(other);check(!E.projektion(foreignA,id,pm).ok,'foreign statement refused');
+const onlyA=copy(asrc);onlyA.recherche.faelle[0].dossiers=[];onlyA.recherche.faelle[0].pins=[];onlyA.recherche.beobachtungen.forEach(b=>b.dossiers=[]);
+check(E.projektion(onlyA,id,new Map()).ok,'selected via statement only');
+console.log('UX1d-6b: '+n+' total assertions passed (historic statements, remaps, absent ownership and closed links)');

@@ -7,7 +7,7 @@
 })(typeof globalThis==='object'?globalThis:this,function(K,V,E,R,P,C){
  'use strict';
  const MAX=999999999999999,BASE=Object.freeze({P:17,O:5,L:9,PIN:0,SI:0,DN:0});
- const EXTRA=Object.freeze({ZO:['zone','profil',MAX],KE:['kante','zustand',Number.MAX_SAFE_INTEGER],F:['fall','recherche',Number.MAX_SAFE_INTEGER],Q:['quelle','recherche',Number.MAX_SAFE_INTEGER],V:['fassung','recherche',Number.MAX_SAFE_INTEGER],B:['beobachtung','recherche',Number.MAX_SAFE_INTEGER]});
+ const EXTRA=Object.freeze({ZO:['zone','profil',MAX],KE:['kante','zustand',Number.MAX_SAFE_INTEGER],F:['fall','recherche',Number.MAX_SAFE_INTEGER],Q:['quelle','recherche',Number.MAX_SAFE_INTEGER],V:['fassung','recherche',Number.MAX_SAFE_INTEGER],B:['beobachtung','recherche',Number.MAX_SAFE_INTEGER],A:['aussage','recherche',Number.MAX_SAFE_INTEGER]});
  const typ=Object.freeze({Person:'P',Organisation:'O',Ort:'L'});
  const own=(x,k)=>Object.hasOwn(x,k);
  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&[Object.prototype,null].includes(Object.getPrototypeOf(x));
@@ -54,7 +54,7 @@
    const m=/^(PIN|SI|DN)-(\d+)$/.exec(s);
    if(m)reserve(m[1],Number(m[2]),m[1]==='DN'?Number.MAX_SAFE_INTEGER:MAX);
    if(extra){
-    const e=/^(ZO|F|Q|V|B)-(\d+)$/.exec(s),k=/^V-E(\d+)$/.exec(s);
+    const e=/^(ZO|F|Q|V|B|A)-(\d+)$/.exec(s),k=/^V-E(\d+)$/.exec(s);
     if(e)reserve(e[1],Number(e[2]),EXTRA[e[1]][2]);
     if(k)reserve('KE',Number(k[1]),EXTRA.KE[2]);
    }
@@ -123,11 +123,12 @@
     for(const key of ['belege','zonen','beziehungen'])if(own(paket,key))need(Array.isArray(paket[key]),'Referenzliste ungültig');
     const e=E.pruefen(belege,pids,sids);need(e.ok,e.grund);
     const r=R.pruefen(zonen,beziehungen,belege,pids,sids);need(r.ok,r.grund);
-    const zuordnung=Object.fromEntries(['faelle','quellen','fassungen','beobachtungen','zonen','kanten'].map(k=>[k,Object.create(null)]));
+    const zuordnung=Object.fromEntries(['faelle','quellen','fassungen','beobachtungen','aussagen','zonen','kanten'].map(k=>[k,Object.create(null)]));
     const eintragUids=Object.create(null);
     for(const f of belege){
      zuordnung.faelle[f.id]=next('F',EXTRA.F[2],3);
      if(own(f,'eintraege'))eintragUids[f.id]=f.eintraege.map(()=>neueUid());
+     for(const a of f.aussagen??[])zuordnung.aussagen[a.id]=next('A',EXTRA.A[2],3);
      for(const q of f.quellen){
       zuordnung.quellen[q.id]=next('Q',EXTRA.Q[2],3);
       for(const v of q.fassungen){
@@ -140,7 +141,7 @@
     for(const k of beziehungen)zuordnung.kanten[k.id]=next('KE',EXTRA.KE[2],1);
     // Detached ID maps only; no target matching, byte allocation or writes.
     erweitert={zuordnung:copy(zuordnung),...(Object.keys(eintragUids).length?{eintragUids:copy(eintragUids)}:{}),reserve:{profil:{zone:hoch.ZO},zustand:{kante:hoch.KE},
-     recherche:{fall:hoch.F,quelle:hoch.Q,fassung:hoch.V,beobachtung:hoch.B}},vorschau:{...e.vorschau,...r.vorschau}};
+     recherche:{fall:hoch.F,quelle:hoch.Q,fassung:hoch.V,beobachtung:hoch.B,aussage:hoch.A}},vorschau:{...e.vorschau,...r.vorschau}};
    }
    return {ok:true,status:'reserve-teilplan',dossier:id,koord:out.koord,pins:out.pins,sichtungen:out.sichtungen,notizen,
     zuordnung:{pins:copy(pins),sichtungen:copy(sichtungen),uids:copy(siUids)},
@@ -183,7 +184,7 @@
    st.dossiers.entitaeten[a.dossier]={sichtungen:a.sichtungen,notizen:a.notizen};
    pr.pins.push(...a.pins);if(a.koord)pr.koord[a.dossier]=a.koord;
    pr.zonen.push(...r.zonen);st.dossiers.eigeneKanten.push(...r.kanten);
-   for(const k of ['faelle','quellen','fassungen','beobachtungen'])pr.recherche[k].push(...e.recherche[k]);
+   for(const k of ['faelle','quellen','fassungen','beobachtungen','aussagen'])pr.recherche[k].push(...e.recherche[k]);
    const reserve={profil:{...a.reserve.profil,...ext.profil,kante:ext.zustand.kante},
     zustand:{...a.reserve.zustand,...ext.zustand},recherche:ext.recherche};
    Object.assign(pr.seq,reserve.profil);Object.assign(st.seq,reserve.zustand);Object.assign(pr.recherche.seq,reserve.recherche);
@@ -278,7 +279,7 @@
    st.dossiers.eigene.push(e);st.dossiers.entitaeten[id]=record;st.dossiers.eigeneKanten.push(...g.kanten);
    pr.eigene.push(copy(e));pr.daten[id]=copy(record);pr.eigeneKanten.push(...g.kanten);
    pr.pins.push(...g.pins);if(g.koord)pr.koord[id]=g.koord;pr.zonen.push(...g.zonen);
-   for(const k of ['faelle','quellen','fassungen','beobachtungen'])pr.recherche[k].push(...g.recherche[k]);
+   for(const k of ['faelle','quellen','fassungen','beobachtungen','aussagen'])pr.recherche[k].push(...g.recherche[k]);
    Object.assign(pr.seq,g.reserve.profil);Object.assign(st.seq,g.reserve.zustand);Object.assign(pr.recherche.seq,g.reserve.recherche);
    const eigen=Math.max(st.seq.eigen??0,pr.seq.eigen??0);
    need(Number.isSafeInteger(eigen)&&eigen>=0&&eigen<Number.MAX_SAFE_INTEGER,'Dossierzähler ungültig');
