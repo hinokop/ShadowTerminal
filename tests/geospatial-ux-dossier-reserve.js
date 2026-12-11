@@ -157,7 +157,15 @@ same(V.dossierImportHistorie(fp,fullScenario),{v:1,eintraege:[]},'absent legacy 
 check(V.dossierImportUebergang(fp,np,fullScenario),'one receipt with new dossier');
 check(V.dossierImportUebergang(np,np,fullScenario),'ordinary edit retains receipts');
 const removed=JSON.parse(candidate.nach.profil);removed.eigene=removed.eigene.filter(e=>e.id!==candidate.dossier);delete removed.daten[candidate.dossier];
-check(V.dossierImportUebergang(np,removed,fullScenario),'deletion keeps receipt tombstone');
+check(!V.dossierImportUebergang(np,removed,fullScenario),'deletion must remove detailed provenance');
+check(V.dossierImportHerkunftEntfernen(removed,new Set([candidate.dossier])),'redact on actual deletion');
+check(V.dossierImportUebergang(np,removed,fullScenario),'deletion keeps minimal receipt tombstone');
+check(!Object.hasOwn(removed.dossierImporte.eintraege[0],'herkunft'),'source provenance removed');
+same(removed.dossierImporte.eintraege[0].identitaet,history.eintraege[0].identitaet,'duplicate identity retained');
+const redactActive=JSON.parse(candidate.nach.profil);
+check(V.dossierImportHerkunftEntfernen(redactActive,new Set([candidate.dossier]))&&!V.dossierImportUebergang(np,redactActive,fullScenario),'active provenance cannot be silently removed');
+const restoreSource=JSON.parse(JSON.stringify(removed));restoreSource.dossierImporte.eintraege[0].herkunft=history.eintraege[0].herkunft;
+check(!V.dossierImportUebergang(removed,restoreSource,fullScenario),'retired provenance cannot be restored by forward write');
 const deleted=JSON.parse(candidate.nach.zustand);deleted.dossiers.eigene=deleted.dossiers.eigene.filter(e=>e.id!==candidate.dossier);delete deleted.dossiers.entitaeten[candidate.dossier];
 same(cand({zustand:JSON.stringify(deleted),profil:JSON.stringify(removed)}),{ok:true,status:'bereits-importiert'},'deleted duplicate neutral');
 for(const [label,change] of [

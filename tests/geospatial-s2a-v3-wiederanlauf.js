@@ -251,6 +251,59 @@ const {APP_STANDARD}=require('./_pfad');
   });
   assert.deepEqual(crossStats,{ok:true,querbezuege:1});
   assert.ok(!(await read()).reason.includes('PIN-999999'));
+  // UX1 closeout: real v3 recovery and preloader with receipt-bearing
+  // raw pairs, separate fixture storage, real existing image DB.
+  const receipts=await p.evaluate(async({k,pk,jk,base})=>{
+   const P=KARTE_GEOMETRIE_PROFIL,V=PROFIL_ZUSTAND_VALIDIERUNG,B=PROFIL_BILD_START;
+   const st=JSON.parse(base.vor.zustand),pr=JSON.parse(base.vor.profil),known=new Set(SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers,st.dossiers.eigene).map(x=>x.id));
+   let id='P-8999';for(let n=8999;known.has(id)&&n>1;)id='P-'+String(--n).padStart(4,'0');
+   const receipt={identitaet:'c'.repeat(64),dossier:id,zeit:'2026-12-11T00:00:00Z',bewertungUebermittelt:false,herkunft:{register:'ALT',durch:{cn:'Fixture',fp:'fp'}}};
+   const row={id,typ:'Person',name:'Receipt fixture',land:'DE',eigen:true},d={notizen:[],sichtungen:[]};
+   const vor=base.vor;
+   st.dossiers.eigene.push(row);st.dossiers.entitaeten[id]=d;
+   pr.eigene.push(row);pr.daten=pr.daten||{};pr.daten[id]=d;pr.dossierImporte={v:1,eintraege:[receipt]};
+   const active={zustand:JSON.stringify(st),profil:JSON.stringify(pr)};
+   const gone=JSON.parse(active.profil),gs=JSON.parse(active.zustand);
+   gone.eigene=gone.eigene.filter(e=>e.id!==id);delete gone.daten[id];
+   gs.dossiers.eigene=gs.dossiers.eigene.filter(e=>e.id!==id);delete gs.dossiers.entitaeten[id];
+   if(!V.dossierImportHerkunftEntfernen(gone,new Set([id])))throw Error('fixture redaction');
+   const deleted={zustand:JSON.stringify(gs),profil:JSON.stringify(gone)};
+   function fixture(a,b){
+    const map=new Map([[k,a.zustand],[pk,a.profil]]);let journal=null,writes=0;
+    const s={getItem:x=>map.get(x)??null,setItem(x,y){writes++;if(x===jk)journal=y;map.set(x,y);},removeItem(x){writes++;map.delete(x);}};
+    if(!P.transaktion(s,k,a,b,{v3:true,bilderGueltig:()=>true}).ok||!journal)throw Error('Receipt journal fixture');
+    const exact=(pair,j)=>map.get(k)===pair.zustand&&map.get(pk)===pair.profil&&(map.get(jk)??null)===j;
+    return {s,map,journal,exact,writes:()=>writes};
+   }
+   const opt={scenario:SCENARIO,freigabe:()=>true};
+   const append=fixture(vor,active);
+   const started=await B.v3Laden(append.s,indexedDB,opt);
+   const activeStart=started.ok&&started.profil.dossierImporte.eintraege[0].herkunft.register==='ALT'&&append.exact(active,null);
+   append.map.set(jk,append.journal);
+   const a=await B.v3Wiederanlauf(append.s,indexedDB,opt);
+   const appendUndo=a.ok&&append.exact(vor,null);
+   const removal=fixture(active,deleted);
+   const tomb=await B.v3Laden(removal.s,indexedDB,opt);
+   const tombStart=tomb.ok&&!Object.hasOwn(tomb.profil.dossierImporte.eintraege[0],'herkunft')&&removal.exact(deleted,null);
+   removal.map.set(jk,removal.journal);
+   const del=await B.v3Wiederanlauf(removal.s,indexedDB,opt);
+   const deletionUndo=del.ok&&removal.exact(active,null);
+   const bad=JSON.parse(active.profil);bad.dossierImporte.eintraege[0].identitaet='d'.repeat(64);
+   const forged={...active,profil:JSON.stringify(bad)},wrong=fixture(active,forged);wrong.map.set(jk,wrong.journal);
+   const count=wrong.writes(),open=IDBFactory.prototype.open;let opens=0;
+   IDBFactory.prototype.open=function(...args){opens++;return open.apply(this,args);};
+   let refusal,invalidStart;
+   try{
+    const x=await B.v3Wiederanlauf(wrong.s,indexedDB,opt);
+    refusal=!x.ok&&x.code==='REFERENCE_INVALID'&&opens===0&&wrong.writes()===count&&wrong.exact(forged,wrong.journal);
+    const q=JSON.parse(active.profil);q.dossierImporte.eintraege[0].dossier=SCENARIO.entitaeten[0].id;
+    wrong.map.delete(jk);wrong.map.set(pk,JSON.stringify(q));
+    const y=await B.v3Laden(wrong.s,indexedDB,opt);
+    invalidStart=!y.ok&&y.code==='REFERENCE_INVALID'&&opens===0&&wrong.writes()===count;
+   }finally{IDBFactory.prototype.open=open;}
+   return {activeStart,appendUndo,tombStart,deletionUndo,refusal,invalidStart};
+  },{k,pk,jk,base});
+  assert.deepEqual(receipts,{activeStart:true,appendUndo:true,tombStart:true,deletionUndo:true,refusal:true,invalidStart:true});
   assert.deepEqual(errors,[]);
   console.log('S2a-4: real v3 journal recovery, four interruption states, old-only payload, conflicting marker and revoked gate');
  }finally{await b.close();}

@@ -2483,6 +2483,7 @@ const ACTIONS = {
       if(!/^[POL]-\d{4}$/.test(e.id)||nr>=9000)throw Error('Dossierkennung ungültig');
       pr.seq[k]=Math.max(pr.seq[k]||0,nr);
       if(!PROFIL_BILD_CODEC.galerieReservieren(pr))throw Error('Galeriereserve ungültig');
+      if(!PROFIL_ZUSTAND_VALIDIERUNG.dossierImportHerkunftEntfernen(pr,new Set([e.id])))throw Error('Importhistorie ungültig');
     }
     st.dossiers.eigene = st.dossiers.eigene.filter(function (x) { return x.id !== e.id; });
     st.dossiers.eigeneKanten = st.dossiers.eigeneKanten.filter(function (v) { return v.von !== e.id && v.nach !== e.id; });
@@ -4500,6 +4501,7 @@ function profilLeerenPlanV3(vor,rohOutbox,zeit=nowIso()){
     if(ids.has(st.dossiers.auswahl))st.dossiers.auswahl=SCENARIO.standard.dossiers[0].id;
     const bildbindungen=PROFIL_BILD_CODEC.referenzen(vor.profil).bindungen;
     if(!PROFIL_BILD_CODEC.galerieReservieren(pr))throw Error('Galeriereserve ungültig');
+    if(!PROFIL_ZUSTAND_VALIDIERUNG.dossierImportHerkunftEntfernen(pr,ids))throw Error('Importhistorie ungültig');
     for(const k of ['eigene','eigeneKanten','ausgeblendeteKanten','ausgang','pins','zonen','gesperrt'])pr[k]=[];
     for(const k of ['daten','bilder','galerie','koord','aenderungen','dossierDaten'])pr[k]={};
     pr.xmpp=null;

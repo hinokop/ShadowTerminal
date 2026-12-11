@@ -67,6 +67,15 @@ const {chromium}=require('playwright'),path=require('node:path');
    let reserveExport;
    try{reserveExport=await plan(reservePair);}finally{set(vor);}
    const reserveScope=reserveExport.ok&&!Object.hasOwn(JSON.parse(reserveExport.text).seq,'galerie:P-0003')&&reserveExport.umfang.nichtEnthalten.includes('Lokale Galeriereserven')&&exact(vor);
+   const receiptProfile=JSON.parse(vor.profil);receiptProfile.dossierImporte={v:1,eintraege:[{identitaet:'a'.repeat(64),dossier:'P-8999',zeit:'2026-12-11T00:00:00Z',bewertungUebermittelt:false,herkunft:{register:'PRIVATE-FIXTURE'}}]};
+   const receiptPair={...vor,profil:JSON.stringify(receiptProfile)};
+   set(receiptPair);let receiptScope;
+   try{
+    const receiptExport=await plan(receiptPair);
+    receiptScope=receiptExport.ok&&!Object.hasOwn(JSON.parse(receiptExport.text),'dossierImporte')&&
+     !receiptExport.text.includes('PRIVATE-FIXTURE')&&receiptExport.umfang.nichtEnthalten.includes('Lokale Dossierimporthistorie')&&exact(receiptPair)&&
+     JSON.parse(localStorage.getItem(k.profil)).dossierImporte.eintraege[0].herkunft.register==='PRIVATE-FIXTURE';
+   }finally{set(vor);}
    const counts=full.ok&&full.umfang.bilddatensaetze===2&&full.umfang.bildbindungen===4&&full.umfang.externeFassungen===1&&!full.umfang.vollsicherung&&full.umfang.nichtEnthalten.includes('Recherchedateien');
    const once=JSON.stringify(firstReads)===JSON.stringify(stage.datensaetze.map(d=>d.ref.id))&&opensBefore===1;
    const noPartial=x=>!x.ok&&!Object.hasOwn(x,'text');
@@ -79,9 +88,9 @@ const {chromium}=require('playwright'),path=require('node:path');
    const missing=noPartial(await plan(vor));
    await mutate(s=>s.add(record));db2.close();
    const restored=await plan(vor);
-   return {reserveScope,emptyOK,noCreate,roundtrip,counts,once,refused,readOnly,corrupt,missing,recovered:restored.ok&&restored.text===full.text&&exact(vor)};
+   return {receiptScope,reserveScope,emptyOK,noCreate,roundtrip,counts,once,refused,readOnly,corrupt,missing,recovered:restored.ok&&restored.text===full.text&&exact(vor)};
   });
-  assert.deepEqual(result,{reserveScope:true,emptyOK:true,noCreate:true,roundtrip:true,counts:true,once:true,refused:true,readOnly:true,corrupt:true,missing:true,recovered:true});
+  assert.deepEqual(result,{receiptScope:true,reserveScope:true,emptyOK:true,noCreate:true,roundtrip:true,counts:true,once:true,refused:true,readOnly:true,corrupt:true,missing:true,recovered:true});
   assert.deepEqual(errors,[]);
   console.log('S2c-1: isolated v2 export, exact image roundtrip, geometry, scope and revoked/missing/corrupt reads');
  }finally{await b.close();}

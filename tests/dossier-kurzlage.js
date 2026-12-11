@@ -96,6 +96,27 @@ const PF = require('./_pfad.js');
     await click('kl-einfuegen');
     await click('kl-speichern');
     assert.match(await p.locator('#kl-text').locator('b,strong').innerText(), /^Belegte Kurzlage\b/);
+    // Detached exchange contract vs. actual DOM serializer, on the real
+    // editor output and a representative supported briefing subset.
+    for(const f of ['dossier-paket-karte.js','dossier-paket-belege.js','dossier-paket-referenzen.js','dossier-paket-struktur.js'])
+      await p.addScriptTag({path:require('node:path').join(__dirname,'..',f)});
+    const parity=await p.evaluate(({id,unterlage})=>{
+      const P=DOSSIER_PAKET_STRUKTUR,E=DOSSIER_PAKET_BELEGE;
+      const original=STATE.dossiers.entitaeten[id].kurzlage;
+      const ex=P.kurzlageUmschreiben(original,'export',new Map([[unterlage,'b1']]));
+      const im=ex.ok?P.kurzlageUmschreiben(ex.html,'import',new Map([['b1','B-812']])):{ok:false};
+      const remap=im.ok&&ex.anzahl===1&&im.anzahl===1&&kurzlageKanon(im.html)===im.html&&im.html.includes('data-unterlage="B-812"');
+      const samples=['<b>Fett</b><br>Zeile','<div>Ein &amp; zwei</div><div><i>Drei</i></div>','<ul><li>Ein</li><li>Zwei</li></ul>','&lt;Text&gt; &nbsp; Ende'];
+      const brief=samples.every(html=>{
+        const canonical=xTextKanon(html),plain=xTextPlain(canonical),t='2026-12-11T00:00:00Z';
+        return E.pruefen([{id:'f',titel:'Fall',frage:plain,frageFormat:canonical,zustand:'sammlung',erfasst:t,dossierbezug:true,pins:[],quellen:[],eintraege:[{art:'lage',text:canonical,erfasst:t}]}]).ok;
+      });
+      // Future live adapter must refuse noncanonical input rather than
+      // silently repair it after confirmation.
+      const bad='<p><div>Text</div></p>',changed=kurzlageKanon(bad)!==bad;
+      return {canonical:kurzlageKanon(original)===original,remap,brief,changed};
+    },{id,unterlage});
+    assert.deepEqual(parity,{canonical:true,remap:true,brief:true,changed:true});
     await titelUnterlagen.click();
     assert.equal(await bereich.getAttribute('open'), null);
     await p.locator('#kl-text button').click();

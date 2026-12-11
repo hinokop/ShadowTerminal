@@ -195,17 +195,30 @@ function pinsGueltig(p){
    return JSON.parse(JSON.stringify(l));
   }catch(e){return null;}
  }
- // Append-only receipts. Existing rows cannot be altered, removed or
- // reordered. A new receipt must identify a newly created own dossier.
- // Deleted targets remain tombstones; no new entry may use their IDs.
+ // Append-only receipt identities. On actual own-dossier deletion the
+ // source provenance must be removed, while the duplicate/ID tombstone
+ // survives. No other change, reordering or resurrection is admitted.
+ function dossierImportHerkunftEntfernen(pr,ids){
+  try{
+   if(!(ids instanceof Set)||!dossierImportHistorie(pr))return false;
+   if(own(pr,'dossierImporte'))for(const e of pr.dossierImporte.eintraege)
+    if(ids.has(e.dossier))delete e.herkunft;
+   return true;
+  }catch(e){return false;}
+ }
  function dossierImportUebergang(vor,nach,S){
   try{
    const a=dossierImportHistorie(vor,S),b=dossierImportHistorie(nach,S);
    if(!a||!b||b.eintraege.length<a.eintraege.length||b.eintraege.length>a.eintraege.length+1)return false;
    if(own(vor,'dossierImporte')&&!own(nach,'dossierImporte'))return false;
-   if(!a.eintraege.every((e,i)=>JSON.stringify(e)===JSON.stringify(b.eintraege[i])))return false;
    if(a.eintraege.length&&(!Array.isArray(vor.eigene)||!Array.isArray(nach.eigene)))return false;
-   for(const e of a.eintraege)if(!vor.eigene.some(x=>x.id===e.dossier)&&nach.eigene.some(x=>x.id===e.dossier))return false;
+   for(const [i,e] of a.eintraege.entries()){
+    const alt=vor.eigene.some(x=>x.id===e.dossier),neu=nach.eigene.some(x=>x.id===e.dossier);
+    if(!alt&&neu)return false;
+    const erwartet={...e};
+    if(alt&&!neu)delete erwartet.herkunft;
+    if(JSON.stringify(erwartet)!==JSON.stringify(b.eintraege[i]))return false;
+   }
    if(b.eintraege.length===a.eintraege.length)return true;
    const e=b.eintraege.at(-1),old=vor.eigene,newRows=nach.eigene;
    return Array.isArray(old)&&Array.isArray(newRows)&&!old.some(x=>x.id===e.dossier)&&
@@ -266,5 +279,5 @@ function pinsGueltig(p){
   const alt=new Set(vor);
   return querbezuege(st,p,S).every(x=>alt.has(x));
  }
- return Object.freeze({dossierImportHistorie,dossierImportUebergang,gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,rechercheGraphGueltig,pinsGueltig,v3BezuegeGueltig,querbezuege,querbezuegeNichtErweitert,DATEI_MAX,MODULE_IDS,STATUS});
+ return Object.freeze({dossierImportHistorie,dossierImportHerkunftEntfernen,dossierImportUebergang,gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,rechercheGraphGueltig,pinsGueltig,v3BezuegeGueltig,querbezuege,querbezuegeNichtErweitert,DATEI_MAX,MODULE_IDS,STATUS});
 });
