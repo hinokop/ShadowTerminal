@@ -146,5 +146,52 @@
     vorschau:k.vorschau,...(erweitert?{erweitert}:{})};
   }catch(e){return fail(e.message||'Kennungsreservierung ungültig');}
  }
- return Object.freeze({planen});
+ // Combine the three detached graph projections and test them against
+ // a single candidate snapshot. This is deliberately not a writable
+ // dossier pair: the entity stub below is only a graph-validation node.
+ function graphPlanen(roh,paket,S,option){
+  try{
+   need(obj(option)&&option.ziele instanceof Map&&Array.isArray(option.dateien)&&option.altDateien instanceof Set,
+    'Graphplanauftrag ungültig');
+   const st=JSON.parse(roh.zustand),pr=JSON.parse(roh.profil);
+   need(V.v3BezuegeGueltig(pr)&&V.dateireferenzen([pr]),'Alter Recherche- oder Dateigraph ungültig');
+   const before=V.querbezuege(st,pr,S);
+   // Normalize only absent lists, not explicit null or malformed lists.
+   const p={...paket};
+   for(const k of ['belege','zonen','beziehungen'])if(!own(p,k))p[k]=[];
+   const a=planen(roh,p,S,option);need(a.ok,a.grund);
+   const m=a.erweitert.zuordnung,ext=a.erweitert.reserve,pins=new Map(Object.entries(a.zuordnung.pins)),
+    si=(p.sichtungen??[]).map(x=>x.id);
+   // All exact old strings, including keys and historical references,
+   // remain reserved. Unreferenced stored file keys must be supplied by
+   // the later storage adapter, then rechecked under its live lease.
+   const alt=new Set(),dateien=new Set(option.altDateien),stack=[st,pr];
+   const add=x=>{if(typeof x==='string'){alt.add(x);if(x.startsWith('ANH-'))dateien.add(x);}};
+   while(stack.length){const x=stack.pop();if(typeof x==='string')add(x);
+    else if(x&&typeof x==='object')for(const k of Object.keys(x)){add(k);stack.push(x[k]);}}
+   const ziele=new Set(p.beziehungen.map(b=>b.ziel.id));
+   need(option.ziele.size===ziele.size&&[...option.ziele.keys()].every(k=>ziele.has(k)),'Beziehungszielauftrag nicht vollständig oder zusätzlich');
+   const e=E.abbilden(p.belege,{dossier:a.dossier,zuordnung:m,pins,sichtungen:si,dateien:option.dateien,
+    altKennungen:alt,altDateien:dateien});need(e.ok,e.grund);
+   const r=R.abbilden(p.zonen,p.beziehungen,{dossier:a.dossier,zonen:new Map(Object.entries(m.zonen)),
+    beobachtungen:new Map(Object.entries(m.beobachtungen)),kanten:new Map(Object.entries(m.kanten)),ziele:option.ziele,
+    entitaeten:S.entitaeten.concat(S.standard.dossiers,st.dossiers.eigene),gesperrt:pr.gesperrt,
+    belege:p.belege,pins:[...pins.keys()],sichtungen:si});need(r.ok,r.grund);
+   st.dossiers.eigene.push({id:a.dossier,typ:p.dossier.typ});
+   st.dossiers.entitaeten[a.dossier]={sichtungen:a.sichtungen,notizen:a.notizen};
+   pr.pins.push(...a.pins);if(a.koord)pr.koord[a.dossier]=a.koord;
+   pr.zonen.push(...r.zonen);st.dossiers.eigeneKanten.push(...r.kanten);
+   for(const k of ['faelle','quellen','fassungen','beobachtungen'])pr.recherche[k].push(...e.recherche[k]);
+   const reserve={profil:{...a.reserve.profil,...ext.profil,kante:ext.zustand.kante},
+    zustand:{...a.reserve.zustand,...ext.zustand},recherche:ext.recherche};
+   Object.assign(pr.seq,reserve.profil);Object.assign(st.seq,reserve.zustand);Object.assign(pr.recherche.seq,reserve.recherche);
+   need(V.v3BezuegeGueltig(pr)&&V.dateireferenzen([pr]),'Neuer Recherche- oder Dateigraph ungültig');
+   need(JSON.stringify(V.querbezuege(st,pr,S))===JSON.stringify(before),'Altbezüge verändert oder neue Bezüge offen');
+   // Do not return the artificial pair or claim a complete import.
+   return {ok:true,status:'graph-teilplan',dossier:a.dossier,koord:a.koord,pins:a.pins,sichtungen:a.sichtungen,notizen:a.notizen,
+    recherche:e.recherche,zonen:r.zonen,kanten:r.kanten,reserve,zuordnung:{...a.zuordnung,...m},
+    vorschau:{...a.vorschau,...a.erweitert.vorschau}};
+  }catch(e){return fail(e.message||'Graphplan ungültig');}
+ }
+ return Object.freeze({planen,graphPlanen});
 });

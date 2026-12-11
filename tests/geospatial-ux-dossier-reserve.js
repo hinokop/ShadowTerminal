@@ -74,3 +74,38 @@ for(const [label,change] of [['unknown observation',p=>p.zonen[0].unterlagen=['m
 }
 same(JSON.stringify(ep),epBefore,'extended package immutable');same(JSON.stringify(rr),rrBefore,'extended raw pair immutable');
 console.log('UX1d-5a: '+n+' total assertions passed (extended reservation and reference mapping)');
+
+/* UX1d-5c: combine the actual graph mappers and validate both snapshots. */
+const scenario={...sc,standard:{...sc.standard,dossiers:[{id:'O-0005',typ:'Organisation'},{id:'L-0009',typ:'Ort'}]}};
+const oldP=JSON.parse(rr.profil);oldP.recherche.faelle.push({id:'F-004',dossiers:['P-0040'],pins:['PIN-040']});
+const graphRaw={zustand:rr.zustand,profil:JSON.stringify(oldP)},graphBefore=JSON.stringify(graphRaw);
+const opts=()=>({zeit:time,uid:uid(),ziele:new Map([['ziel','O-0005']]),dateien:[],altDateien:new Set()});
+const go=(raw=graphRaw,p=ep,o=opts())=>R.graphPlanen(raw,p,scenario,o);
+const g=go();check(g.ok,g.grund);same(g.status,'graph-teilplan','not a writable pair');
+same(g.dossier,'P-0041','reserve old dangling dossier');same(g.recherche.faelle[0].pins,['PIN-041'],'combined case pin');
+same(g.recherche.quellen[0].aktuelleFassung,'V-042','current version');same(g.recherche.beobachtungen[0].dossiers,['P-0041'],'own observation');
+same(g.zonen[0].unterlagen,['B-052'],'combined zone and evidence');same(g.kanten[0].nach,'O-0005','actual snapshot target');
+same(g.reserve.profil.kante,g.reserve.zustand.kante,'mirror counter');
+check(!Object.hasOwn(g,'zustand')&&!Object.hasOwn(g,'profil'),'no artificial primary pair returned');
+same(JSON.stringify(graphRaw),graphBefore,'old pair untouched');same(JSON.stringify(ep),epBefore,'package untouched');
+const oldRefs=V.querbezuege(JSON.parse(graphRaw.zustand),oldP,scenario);
+const gs=JSON.parse(graphRaw.zustand),gp=JSON.parse(graphRaw.profil);
+gs.dossiers.eigene.push({id:g.dossier,typ:'Person'});gs.dossiers.entitaeten[g.dossier]={sichtungen:g.sichtungen,notizen:g.notizen};
+gs.dossiers.eigeneKanten.push(...g.kanten);gp.pins.push(...g.pins);gp.zonen.push(...g.zonen);
+for(const k of ['faelle','quellen','fassungen','beobachtungen'])gp.recherche[k].push(...g.recherche[k]);
+same(V.querbezuege(gs,gp,scenario),oldRefs,'combined real validator old graph parity');
+check(V.v3BezuegeGueltig(gp),'combined valid research graph');
+for(const [label,change] of [['no target',o=>o.ziele.clear()],['extra target',o=>o.ziele.set('x','L-0009')],['wrong type',o=>o.ziele.set('ziel','L-0009')],['file surplus',o=>o.dateien.push({pfad:'belege/extra.bin',anhang:'ANH-V3-'+'1'.repeat(32),groesse:1,typ:'application/octet-stream',hash:'a'.repeat(64)})]]){
+ const o=opts();change(o);const y=go(graphRaw,ep,o);check(!y.ok&&!Object.hasOwn(y,'recherche'),label);
+}
+const locked=JSON.parse(graphRaw.profil);locked.gesperrt.push('O-0005');check(!go({...graphRaw,profil:JSON.stringify(locked)}).ok,'locked snapshot target');
+const malformed=JSON.parse(graphRaw.profil);malformed.recherche.quellen.push({id:'Q-001',fall:'F-999'});check(!go({...graphRaw,profil:JSON.stringify(malformed)}).ok,'invalid old graph');
+const empty=go(graphRaw,{dossier:{typ:'Person',name:'Minimal',land:'DE'}},{...opts(),ziele:new Map()});
+check(empty.ok,empty.grund);same(empty.recherche.faelle,[],'minimal graph');
+const binary=JSON.parse(epBefore),q=binary.belege[0].quellen[0];q.art='Datei';delete q.fassungen[0].textgroesse;
+q.fassungen[0].datei={pfad:'belege/x.bin',dateiname:'x.bin',typ:'application/octet-stream',groesse:1,hash:'a'.repeat(64)};
+const bo=opts();bo.dateien=[{pfad:'belege/x.bin',anhang:'ANH-V3-'+'1'.repeat(32),groesse:1,typ:'application/octet-stream',hash:'a'.repeat(64)}];
+const bg=go(graphRaw,binary,bo);check(bg.ok,bg.grund);same(bg.recherche.fassungen[0].anhang,bo.dateien[0].anhang,'combined explicit binary binding');
+bo.altDateien.add(bo.dateien[0].anhang);check(!go(graphRaw,binary,bo).ok,'unreferenced storage key supplied by adapter reserved');
+g.recherche.beobachtungen[0].zitat='changed';same(JSON.stringify(ep),epBefore,'detached combined result');
+console.log('UX1d-5c: '+n+' total assertions passed (combined graph, old reference parity, explicit binding)');
