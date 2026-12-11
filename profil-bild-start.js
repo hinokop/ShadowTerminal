@@ -246,7 +246,7 @@
       ['pins','zonen','ausgang','gesperrt'].some(f=>!Array.isArray(p.profil[f])||p.profil[f].length)||
       !V.v3BezuegeGueltig(p.profil)||!C.galerieReserven(p.profil)||V.dossierImportHistorie(p.profil,scenario)?.eintraege.length!==0||
       V.querbezuege(st,p.profil,scenario).length)return null;
-   const dateien=V.dateireferenzen(p.profil);
+   const dateien=V.dateireferenzen([p.profil]);
    if(!dateien||dateien.referenzen.length||dateien.fehlend||dateien.anlagen)return null;
    return {n,st,pr:p.profil,werte:[n.auth,n.zustand,n.profil]};
   }catch(e){return null;}
