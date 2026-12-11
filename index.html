@@ -1125,6 +1125,8 @@ function einsatzLaeuft() { const d = LM(); return !!d && Date.now() >= einsatzBe
    ===================================================================== */
 const ALTSTAND_SICHERUNG_KEY = STORAGE_KEY + '.v4-sicherung';   /* roher Text des gespeicherten Zustands vor einer Formatüberführung, wird nie überschrieben */
 let V3_MIGRATION_AKTIV=false;
+// Set exclusively by the verified virgin-origin preloader, not by a URL.
+let ERSTSTART_OFFEN=!!window.K5_ERSTSTART;
 const Store = (function () {
   let ok = false, lastSaved = null, probeOk = false;
   try {
@@ -1138,7 +1140,7 @@ const Store = (function () {
     /* Ergebnis der Schreibprobe beim Start (unabhängig von späteren Schreibfehlern) */
     sondeOk: function () { return probeOk; },
     isPersistent: function () { return ok && !Store.sperrgrund && K5_SCHREIBZUGRIFF.schreibbar; },
-    schreibenErlaubt: function () { return !V3_MIGRATION_AKTIV&&!Store.sperrgrund && K5_SCHREIBZUGRIFF.schreibbar; },
+    schreibenErlaubt: function () { return !ERSTSTART_OFFEN&&!V3_MIGRATION_AKTIV&&!Store.sperrgrund && K5_SCHREIBZUGRIFF.schreibbar; },
     lastSaved: function () { return lastSaved; },
     /* Only after the raw two-key journal has confirmed the commit. */
     geometrieBestaetigt: function () { lastSaved = new Date(); ok = true; },
@@ -3731,7 +3733,7 @@ function dossierProfilText() { const o = {}; Object.keys(PROFIL).forEach(functio
    An exclusive recovery document is isolated from cooperating writers. */
 let K5_FREMDSTAND = false, K5_FREMDSPERRE = false;
 window.addEventListener('storage',function(ev){
-  if(ev.storageArea!==window.localStorage||!(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===STORAGE_KEY+'.bildmigration'))return;
+  if(ev.storageArea!==window.localStorage||!(ev.key===null||ev.key===STORAGE_KEY||ev.key===PROFIL_KEY||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===STORAGE_KEY+'.bildmigration'||ev.key===PROFIL_BILD_START.neuMarker))return;
   K5_FREMDSTAND=true; // stale editor/commit baseline even in shared v1
   sicherungenWiderrufen();
   if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
@@ -3741,7 +3743,7 @@ window.addEventListener('storage',function(ev){
   }
   // Routine shared-v1 writes do not revoke the historical live-session
   // read contract. Foreign journal/v2/deletion or exclusive drift does.
-  const hart=K5_SCHREIBZUGRIFF.exklusiv||fremdProfil||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===STORAGE_KEY+'.bildmigration'||ev.key===null;
+  const hart=K5_SCHREIBZUGRIFF.exklusiv||fremdProfil||ev.key===STORAGE_KEY+'.geometrie-transaktion'||ev.key===STORAGE_KEY+'.bildmigration'||ev.key===PROFIL_BILD_START.neuMarker||ev.key===null;
   if(hart){
     K5_FREMDSPERRE=true;
     if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
@@ -4210,7 +4212,7 @@ function bildSchreibWiderrufen(){
 function bildSchreibFreigabe(){
   try{return PROFIL.v===3&&APP_BEREIT&&!!STATE&&!document.body.classList.contains('locked')&&!Zugang.beendet()&&
     K5_SCHREIBZUGRIFF.exklusiv&&Store.schreibenErlaubt()&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&
-    localStorage.getItem(STORAGE_KEY+'.bildmigration')===null&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;}
+    localStorage.getItem(STORAGE_KEY+'.bildmigration')===null&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null&&localStorage.getItem(PROFIL_BILD_START.neuMarker)===null;}
   catch(e){return false;}
 }
 // Cooperative local application access control, not a cryptographic
@@ -6166,6 +6168,34 @@ function profilErstpaarV3(t0){
   if(!profilStartZielV3(st,pr)||!PROFIL_BILD_CODEC.referenzen(paar.profil).ok)throw Error('Ersteinrichtungsziel nicht bestätigt');
   return paar;
 }
+// The only fresh-profile publication path. The app is still locked and
+// legacy writers disabled throughout every await. The initial candidate
+// was never visible in the ordinary modules before durable readback.
+async function profilErstAnlegenV3(neu){
+  const gate=()=>ERSTSTART_OFFEN&&K5_SCHREIBZUGRIFF.exklusiv&&!K5_FREMDSTAND&&!Store.sperrgrund&&
+    !APP_BEREIT&&STATE===null&&document.body.classList.contains('locked')&&!Zugang.beendet();
+  try{
+    if(!gate()||!Store.sondeOk())return false;
+    const paar=profilErstpaarV3(Date.now()),auth=JSON.stringify(neu);
+    const r=await PROFIL_BILD_START.neuAnlegen(localStorage,indexedDB,{paar,auth,scenario:SCENARIO,freigabe:gate,zielPruefen:profilStartZielV3});
+    if(!r.ok||r.status!=='neu'||!gate())return false;
+    const v=await PROFIL_BILD_START.v3Laden(localStorage,indexedDB,{scenario:SCENARIO,freigabe:gate});
+    if(!v.ok||!v.aktuell()||!gate()||v.paar.zustand!==paar.zustand||v.paar.profil!==paar.profil||
+       localStorage.getItem(AUTH_KEY)!==auth||localStorage.getItem(PROFIL_BILD_START.neuMarker)!==null)return false;
+    const st=JSON.parse(paar.zustand),pr=JSON.parse(paar.profil);
+    if(!profilStartZielV3(st,pr))return false;
+    // Fresh document: retain the root object (and its leer factory) for
+    // classic-script consumers; publish only the exact confirmed pair.
+    for(const k of Object.keys(PROFIL))if(k!=='leer')delete PROFIL[k];
+    Object.assign(PROFIL,pr);
+    STATE=st;
+    if(!bildSchreibRohGleich(bildSchreibPaar())||JSON.stringify(authLaden())!==auth)return false;
+    ERSTSTART_OFFEN=false;
+    Store.geometrieBestaetigt();
+    window.K5_STARTSTATUS='Profil eingerichtet. Referenzbestand geprüft.';
+    return true;
+  }catch(e){return false;}
+}
 // UX3d-1: the authenticated migration order is independent of the UI.
 // Preparing an order is read-only. Only a deliberate caller may execute
 // it; execution is single-use and rechecks the exact original snapshot.
@@ -7363,8 +7393,8 @@ const Zugang = (function () {
     else { if(PROFIL.v===3){renderModule();void authNachfuehrenV3().then(()=>{if(bildSchreibFreigabe()&&autosaveEntwuerfeV3().length)void autosaveBatchV3();});} if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.mount(); const b = $('btn-lock'); if (b) b.focus(); }
   }
 
-  function erfolg() {
-    rec.fehl = 0; rec.stufe = 0; rec.sperreBis = 0; authSpeichern(rec);
+  function erfolg(erstBestaetigt=false) {
+    rec.fehl = 0; rec.stufe = 0; rec.sperreBis = 0; if(!erstBestaetigt)authSpeichern(rec);
     authLog(wieder ? 'Sitzung wieder freigegeben' : 'Zugang freigegeben', 'Authentifizierung erfolgreich');
     if(!wieder&&dienstAnzeigeErlaubt())terminalStartSignal('auth');
     aufbau(wieder, freigeben);
@@ -7400,8 +7430,23 @@ const Zugang = (function () {
       if (pw !== pw2) { msg('Die beiden Eingaben stimmen nicht überein.', 'crit'); return; }
       beschaeftigt = true; $('gate-go').disabled = true; msg('Kennung wird verarbeitet …', '');
       const salt = zufallHex(16), algo = subtleOk() ? 'pbkdf2' : 'fb';
-      kennungHash(pw, salt, algo).then(function (hx) {
+      kennungHash(pw, salt, algo).then(async function (hx) {
         const neu = { v: 1, algo: algo, salt: salt, hash: hx, fehl: 0, stufe: 0, sperreBis: 0, erstellt: nowIso() };
+        if(ERSTSTART_OFFEN){
+          msg('Profil wird eingerichtet …','');
+          const ok=await profilErstAnlegenV3(neu);
+          if(!ok){
+            Store.sperren('Ersteinrichtung nicht bestätigt');
+            $('gate-pw').value='';$('gate-pw2').value='';
+            $('gate-form').hidden=true;$('gate-service').hidden=true;$('gate-seq').hidden=true;
+            msg('Profil konnte nicht sicher eingerichtet werden. Anwendung neu starten; vorhandene Daten nicht löschen.','crit');
+            return;
+          }
+          rec=neu;einrichtung=false;
+          authLog('Zugangskennung festgelegt','Als gesalzener Hash lokal gespeichert');
+          erfolg(true);
+          return;
+        }
         const dauerhaft = authSpeichern(neu);
         rec = neu;
         authLog('Zugangskennung festgelegt', dauerhaft ? 'Als gesalzener Hash lokal gespeichert' : 'Nur für diese Sitzung (kein lokaler Speicher)');
@@ -7606,6 +7651,7 @@ function shadowAnwendungStarten() {
       if(!bildSchreibRohGleich(bildSchreibPaar())||!profilStartZielV3(STATE,JSON.parse(dossierProfilText()))||!authLaden())throw Error('v3-Startbestand nicht kompatibel');
       Store.geometrieBestaetigt();
     }
+    if(ERSTSTART_OFFEN&&(!window.K5_ERSTSTART?.aktuell()||!K5_SCHREIBZUGRIFF.exklusiv||!Store.sondeOk()||Store.sperrgrund||authLaden()))throw Error('Ersteinrichtungsstand nicht bestätigt');
     Zugang.start(init);
   }
 }

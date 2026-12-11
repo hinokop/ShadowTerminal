@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright'),path=require('node:path');
-const {APP_STANDARD}=require('./_pfad');
+const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
 (async()=>{
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  const k='fieldterminal.v1',pk=k+'.profil',ak=k+'.auth',mk=k+'.ersteinrichtung-v3';
@@ -11,7 +11,7 @@ const {APP_STANDARD}=require('./_pfad');
   // credential record, then exercise the detached transaction on a
   // different, intercepted local fixture origin. No real user data.
   const source=await b.newContext({reducedMotion:'reduce'}),p0=await source.newPage();
-  await p0.route(/^https?:/,r=>r.abort());await p0.goto(APP_STANDARD);
+  await p0.route(/^https?:/,r=>r.abort());await p0.goto(APP_LEGACY);
   await p0.fill('#gate-pw','pw-test-123');await p0.fill('#gate-pw2','pw-test-123');await p0.click('#gate-go');
   await p0.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
   const seed=await p0.evaluate(()=>{
@@ -134,7 +134,7 @@ const {APP_STANDARD}=require('./_pfad');
     }else window.__erstRaw=key=>localStorage.getItem(key);
    },{mode,k,pk,ak,mk,raw});
    try{
-    await p.goto(APP_STANDARD);
+    await p.goto(APP_PRODUCTION);
     if(mode==='valid'){
      await p.waitForFunction(()=>!!window.K5_STARTSTATUS||window.K5_SCHREIBZUGRIFF?.modus==='gesperrt');
      const restored=await p.evaluate(({k,pk,ak,mk})=>({state:localStorage.getItem(k),profile:localStorage.getItem(pk),auth:localStorage.getItem(ak),marker:localStorage.getItem(mk),status:window.K5_STARTSTATUS,mode:K5_SCHREIBZUGRIFF.modus,form:!document.getElementById('gate-form').hidden}),{k,pk,ak,mk});

@@ -60,10 +60,16 @@
   // application initialization runs until the appropriate lock is held.
   // Read failures also require exclusivity, then the real loader reports
   // its established protected-session diagnostic.
+  // A genuinely empty origin must acquire the exclusive lease before
+  // a loader may display its first credential form. Existing origins
+  // keep their established storage and recovery contracts.
+  function ersteinrichtungMoeglich(){
+    try{return root.localStorage.length===0;}catch(e){return false;}
+  }
   function brauchtExklusiv(){
     try{
       const s=root.localStorage;
-      if(s.getItem(NEU)!==null||s.getItem(BASIS+'.bildmigration')!==null||s.getItem(BASIS+'.geometrie-transaktion')!==null)return true;
+      if(s.getItem(NEU)!==null||s.getItem(BASIS+'.bildmigration')!==null||s.getItem(BASIS+'.geometrie-transaktion')!==null||ersteinrichtungMoeglich())return true;
       const raw=s.getItem(BASIS+'.profil');
       if(raw===null)return false;
       try{return [2,3].includes(JSON.parse(raw)?.v);}catch(e){return false;}
@@ -156,7 +162,20 @@
     }
     if(erstWiederanlauf){sperre('Ersteinrichtung nicht bestätigt. Profilordner sichern und Anwendung neu starten; keine Daten löschen.');return;}
     if(ersteinrichtungSperre())return;
-    try{await laden();}catch(e){sperre('Start fehlgeschlagen. Alle Anwendungsdateien prüfen und neu laden.');return;}
+    if(ersteinrichtungMoeglich()){
+      const ablehnen=()=>sperre('Neues Profil konnte nicht sicher eingerichtet werden. Lokalen Speicher und Browser prüfen, andere Fenster schließen und Anwendung neu starten. Keine Daten löschen.');
+      if(m!=='exklusiv'||!root.PROFIL_BILD_START||!root.indexedDB){ablehnen();return;}
+      try{
+        const s=root.localStorage;
+        const aktuell=()=>modus==='exklusiv'&&ersteinrichtungMoeglich()&&!ersteinrichtungBlockiert();
+        const leer=await root.PROFIL_BILD_START.neuLeer(s,root.indexedDB,{freigabe:aktuell});
+        if(!leer.ok||!aktuell()){ablehnen();return;}
+        root.K5_ERSTSTART=Object.freeze({aktuell});
+        try{await laden();}finally{delete root.K5_ERSTSTART;}
+      }catch(e){ablehnen();return;}
+    }else{
+      try{await laden();}catch(e){sperre('Start fehlgeschlagen. Alle Anwendungsdateien prüfen und neu laden.');return;}
+    }
     // Browser releases the lock on document destruction, not on logout.
     // Only the explicit upgrade may release an ordinary shared lease.
     await new Promise(frei=>{freigeben=frei;});
@@ -216,7 +235,12 @@
   }
   async function starten(){
     if(!root.navigator?.locks?.request){
-      modus='altbrowser';if(!ersteinrichtungSperre()&&!bildmigrationSperre())await laden();return;
+      modus='altbrowser';
+      if(ersteinrichtungSperre()||bildmigrationSperre())return;
+      if(ersteinrichtungMoeglich()){
+        sperre('Neues Profil benötigt sicheren exklusiven Speicherzugriff. Browser aktualisieren und Anwendung neu starten.');return;
+      }
+      await laden();return;
     }
     const belegt=()=>sperre('Exklusiver Profilzugriff ist in einem anderen Fenster belegt oder erforderlich. Andere Fenster schließen und hier neu laden.');
     let exklusivNoetig=false;

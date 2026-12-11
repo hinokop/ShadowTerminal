@@ -5,3 +5,6 @@ node_modules/
 tests/*.png
 terminal-home/
 __pycache__/
+
+# Generated legacy test entries, never production assets
+.shadow-test-legacy-*
