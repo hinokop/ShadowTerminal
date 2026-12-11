@@ -142,7 +142,11 @@
    need(exakt()&&zielOk(),'Dossierkandidat oder DOM-Format nicht bestätigt');
    const umfang={art:'dossier-import',dossier:plan.dossier,vorschau:copy(plan.vorschau),paket:copy(paket),
     dateien:copy(geprueft.dateien),manifestGeprueft:geprueft.manifestGeprueft,ziele:[...opt.ziele]};
-   need(await bestaetigen(copy(umfang))===true&&exakt()&&zielOk(),'Dossierimport nicht bestätigt');
+   // Immutable review copies of the verified payload, not arbitrary
+   // source URLs and not references to mutable staging buffers.
+   const review=geprueft.bilder.map(b=>({pfad:b.pfad,blob:new root.Blob([Uint8Array.from(root.atob(b.roh.slice(23)),c=>c.charCodeAt(0))],{type:'image/jpeg'})}))
+    .concat(geprueft.belegdateien.map(b=>({pfad:b.pfad,blob:new root.Blob([b.bytes],{type:'application/octet-stream'})})));
+   need(await bestaetigen(copy(umfang),review)===true&&exakt()&&zielOk(),'Dossierimport nicht bestätigt');
    const erneut=await S.v3Laden(s,idb,{scenario:sc,freigabe:exakt});
    need(erneut.ok&&same(erneut.paar,alt)&&exakt(),'Ausgangsbestand geändert');
    writer=await W.erstellen(s,idb,{vor:alt,freigabe:frei,validieren});

@@ -5816,7 +5816,7 @@ function profilAustauschDialogV3(titel,inhalt,okLabel,opt){
       if(PROFIL_AUSTAUSCH_DIALOG_ABBRUCH===abbruch)PROFIL_AUSTAUSCH_DIALOG_ABBRUCH=null;
       // Do not keep the scope or filenames in a closed dialog.
       if(dlg.open)dlg.close();
-      $('dlg-body').replaceChildren();$('dlg-title').textContent='';
+      $('dlg-body').replaceChildren();$('dlg-body').oninput=null;$('dlg-title').textContent='';
       $('dlg-ok').onclick=null;$('dlg-cancel').onclick=null;
       resolve(ok===true);
     }
@@ -5837,6 +5837,125 @@ function profilAustauschErgebnisV3(r,exportieren){
   }else if(r?.gespeichert||r?.sperren||Store.sperrgrund){
     meldung((r?.grund||Store.sperrgrund||'Austausch nicht bestätigt')+'. Anwendung neu laden; nicht erneut importieren.');
   }else meldung((exportieren?'Profilexport nicht ausgegeben: ':'Profil nicht übernommen: ')+(r?.grund||'Vorgang nicht bestätigt'));
+}
+// UX3a: visible dossier exchange, distinct from legacy whole-profile
+// actions. All imported strings are text nodes; no external URLs or HTML
+// execution in a review. Shared-case export selection is a separate step.
+function dossierAustauschErgebnisV3(r,exportieren){
+  if(document.body.classList.contains('locked')||Zugang.beendet())return r;
+  if(r?.ok){
+    meldung(r.status==='bereits-importiert'?'Dieses Dossierpaket wurde bereits importiert.':
+      exportieren?'Dossierpaket ausgegeben. Externe Speicherung nicht bestätigt.':'Dossierpaket als neues eigenes Dossier übernommen.');
+  }else if(r?.gespeichert||r?.sperren||Store.sperrgrund){
+    meldung((r?.grund||Store.sperrgrund||'Austausch nicht bestätigt')+'. Anwendung neu laden; Vorgang nicht wiederholen.');
+  }else meldung((exportieren?'Dossierpaket nicht ausgegeben: ':'Dossierpaket nicht übernommen: ')+(r?.grund||'Vorgang nicht bestätigt'));
+  return r;
+}
+async function dossierAustauschVorschauV3(s,files,exportieren){
+  const p=s.paket,v=s.vorschau,urls=[];
+  try{
+    if(!Array.isArray(files)||files.length!==s.dateien.filter(d=>d.pfad!=='dossier.json').length||
+      files.some(f=>!(f.blob instanceof Blob)||!s.dateien.some(d=>d.pfad===f.pfad&&d.groesse===f.blob.size)))return false;
+    const ziele=s.ziele??[];
+    const zuordnung=ziele.length?h('div',null,h('strong',null,'Explizite lokale Beziehungsziele'),
+      h('ul',null,ziele.map(([pid,id])=>h('li',null,pid+' → '+id+' · '+(entitaet(id)?.name||''))))):null;
+    const bilder=files.filter(f=>f.blob.type==='image/jpeg').map(f=>{
+      const url=URL.createObjectURL(f.blob);urls.push(url);
+      return h('figure',{style:'margin:6px;max-width:180px'},h('img',{src:url,alt:f.pfad,style:'display:block;max-width:180px;max-height:140px;object-fit:contain'}),h('figcaption',null,f.pfad));
+    });
+    const inhalt=h('div',{id:'dossier-paket-vorschau'},
+      h('p',null,p.dossier.typ+' · '+p.dossier.name+' · '+p.dossier.land),
+      h('p',null,exportieren?'Nur das ausgewählte Dossier und die im Paket sichtbaren Referenzen. Keine Vollsicherung.':
+        'Ein neues eigenes Dossier mit neuen lokalen Kennungen. Bestehende Dossiers werden nicht überschrieben.'),
+      h('p',null,'Notizen: '+v.notizen+' · Bilder: '+(v.hauptbilder+v.galeriebilder)+' · Belegdateien: '+(v.belegdateien??0)+' · Beziehungen: '+(v.beziehungen??0)),
+      h('p',null,s.manifestGeprueft?'Integritätsmanifest geprüft (keine Herkunftssignatur).':'Kein Manifest; tatsächliche Paketbytes lokal geprüft (keine Herkunftssignatur).'),
+      !Object.hasOwn(p.dossier,'bedrohung')?h('p',{class:'warn'},'Keine Bedrohungsbewertung übermittelt; beim Import gilt der technische Standardwert.'):null,
+      (v.teilfaelle??0)>0?h('p',{class:'warn',id:'dossier-paket-teilfall'},'Fallauszug: '+v.teilfaelle+' Fall/Fälle sind ausdrücklich unvollständig. Historische Bewertung bezieht sich ggf. auf einen größeren Bestand.'):null,
+      zuordnung,
+      h('details',{open:true},h('summary',null,'Vollständiger Paketinhalt (JSON, nur Text)'),
+        h('pre',{id:'dossier-paket-inhalt',style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;user-select:text'},JSON.stringify(p,null,2))),
+      files.length?h('div',null,h('strong',null,'Originaldateien im Paket'),
+        h('ul',null,s.dateien.filter(d=>d.pfad!=='dossier.json').map(d=>h('li',null,d.pfad+' · '+d.groesse+' Bytes · SHA-256 '+d.sha256))),
+        h('div',{class:'row',style:'flex-wrap:wrap'},bilder),
+        h('p',{class:'warn'},'Binäre Belegdateien werden nicht automatisch geöffnet oder inhaltlich bewertet. Prüfen Sie die Originale selbst.')):null);
+    return await profilAustauschDialogV3(exportieren?'Dossier sichern':'Dossier laden',inhalt,
+      exportieren?(s.modus==='zip'?'ZIP herunterladen':'JSON herunterladen'):'Dossier übernehmen',
+      {pflicht:exportieren?'Ich habe Paketinhalt und Originaldateien geprüft und gebe diesen Umfang zur Ausgabe frei.':
+        'Ich habe Paketinhalt, Dateien und Zuordnungen geprüft und möchte eine neue lokale Kopie anlegen.'});
+  }finally{for(const url of urls)URL.revokeObjectURL(url);}
+}
+async function dossierImportUiV3(file,auswahlKontext){
+  if(PROFIL_AUSTAUSCH_UI_AKTIV)return dossierAustauschErgebnisV3({ok:false,grund:'Datenaustausch läuft bereits'},false);
+  if(PROFIL.v!==3)return dossierAustauschErgebnisV3({ok:false,grund:'Einzeldossierpakete benötigen den bestätigten Bildspeicher (Profilformat 3). Die Umstellung ist separat erreichbar.'},false);
+  PROFIL_AUSTAUSCH_UI_AKTIV=true;
+  const fail=grund=>dossierAustauschErgebnisV3({ok:false,grund},false);
+  try{
+    const k=auswahlKontext===undefined?profilAustauschKontextV3():auswahlKontext;
+    const aktuell=()=>!!k&&k.freigabe()&&bildSchreibRohGleich(k.vor);
+    if(!aktuell()||BILD_SCHREIB_AKTIV)return fail('Dateiauswahl nicht freigegeben oder veraltet');
+    const modus=file instanceof File&&/\.zip$/i.test(file.name)?'zip':file instanceof File&&/\.json$/i.test(file.name)?'json':null;
+    if(!modus||!file.size||file.size>(modus==='zip'?DOSSIER_PAKET_ZIP.MAX_ARCHIVE:DOSSIER_PAKET_STRUKTUR.MAX_JSON))return fail('JSON-/ZIP-Dossierpaket fehlt oder Größenlimit überschritten');
+    const ziele=new Map();
+    // An initial read-only inspection discovers only validated relation
+    // descriptors. Re-read and independently verify the immutable File
+    // inside the actual live import; never submit a claimed result.
+    BILD_SCHREIB_AKTIV=true;
+    try{
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      if(!aktuell()||bytes.length!==file.size)return fail('Dateiauswahl widerrufen');
+      const laender=Object.keys(SCENARIO.laender),v=modus==='zip'?await DOSSIER_PAKET_ZIP.pruefen(bytes,laender):
+        await DOSSIER_PAKET_BYTES.pruefen([{pfad:'dossier.json',bytes}],{modus:'json',laender});
+      if(!aktuell()||!v.ok)return fail(v.grund||'Dateiauswahl widerrufen');
+      const ledger=PROFIL_ZUSTAND_VALIDIERUNG.dossierImportHistorie(JSON.parse(k.vor.profil),SCENARIO);
+      if(!ledger)return fail('Importhistorie nicht bestätigt');
+      if(ledger.eintraege.some(e=>e.identitaet===v.identitaet))return dossierAustauschErgebnisV3({ok:true,status:'bereits-importiert'},false);
+      const descriptors=new Map((v.paket.beziehungen??[]).map(b=>[b.ziel.id,b.ziel]));
+      if(descriptors.size){
+        const bestand=dossierRechercheBestand().filter(e=>!dossierGesperrt(e)),fields=[];
+        for(const [pid,d] of descriptors){
+          const kandidaten=bestand.filter(e=>e.typ===d.typ);
+          const select=h('select',{id:'dossier-paket-ziel-'+fields.length,'aria-label':'Lokales Ziel für '+d.name},
+            h('option',{value:''},'– bewusst auswählen –'),kandidaten.map(e=>h('option',{value:e.id},e.id+' · '+e.name+' · '+e.land)));
+          fields.push({pid,select,ids:new Set(kandidaten.map(e=>e.id)),label:d.typ+' · '+d.name+' · '+d.land});
+        }
+        const valid=()=>fields.every(f=>f.ids.has(f.select.value))&&new Set(fields.map(f=>f.select.value)).size===fields.length;
+        const body=h('div',{id:'dossier-paket-ziele'},
+          h('p',null,'Ordnen Sie jedes paketlokale Beziehungsziel ausdrücklich einem vorhandenen, zugänglichen Dossier passenden Typs zu. Es wird nichts automatisch zugeordnet oder angelegt.'),
+          fields.map(f=>h('div',{class:'pad'},h('label',{for:f.select.id},f.label),f.select)));
+        if(await profilAustauschDialogV3('Beziehungsziele zuordnen',body,'Weiter zur Inhaltsprüfung',{pruefer:valid})!==true||
+          !aktuell()||!valid())return fail('Beziehungszuordnung nicht bestätigt');
+        for(const f of fields)ziele.set(f.pid,f.select.value);
+      }
+    }finally{BILD_SCHREIB_AKTIV=false;}
+    if(!aktuell())return fail('Dateiauswahl widerrufen');
+    const r=await dossierImportLiveV3(file,modus,{ziele,bestaetigen:(s,files)=>dossierAustauschVorschauV3(s,files,false)});
+    return dossierAustauschErgebnisV3(r,false);
+  }catch(e){return fail('Dossierpaket nicht bestätigt');}
+  finally{PROFIL_AUSTAUSCH_UI_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
+}
+async function dossierExportUiV3(id){
+  if(PROFIL_AUSTAUSCH_UI_AKTIV)return dossierAustauschErgebnisV3({ok:false,grund:'Datenaustausch läuft bereits'},true);
+  if(PROFIL.v!==3)return dossierAustauschErgebnisV3({ok:false,grund:'Einzeldossierpakete benötigen Profilformat 3. Die Umstellung ist separat erreichbar.'},true);
+  if(!entitaet(id)||dossierGesperrt(entitaet(id)))return dossierAustauschErgebnisV3({ok:false,grund:'Dossier nicht zugänglich'},true);
+  PROFIL_AUSTAUSCH_UI_AKTIV=true;
+  try{
+    const r=await dossierExportLiveV3(id,{bestaetigen:(s,files)=>dossierAustauschVorschauV3(s,files,true),
+      ausgeben:(blob,s)=>{
+        const datei='shadow-dossier-'+id+'-'+dtg(new Date())+'.'+s.modus,url=URL.createObjectURL(blob);let link;
+        try{link=h('a',{href:url,download:datei});document.body.appendChild(link);link.click();return true;}
+        finally{if(link)link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+      }});
+    return dossierAustauschErgebnisV3(r,true);
+  }finally{PROFIL_AUSTAUSCH_UI_AKTIV=false;}
+}
+function dossierAustauschPanel(e){
+  let kontext;
+  return panel('Dossierpaket',null,h('div',{class:'row pad'},
+    h('label',{for:'file-dossier-paket'},'Profil laden'),
+    h('input',{id:'file-dossier-paket',type:'file',accept:'.json,.zip,application/json,application/zip','aria-label':'Profil laden (Dossierpaket)',
+      onclick:ev=>{if(PROFIL.v===3){kontext=profilAustauschKontextV3();if(!kontext){ev.preventDefault();meldung('Austausch nicht freigegeben; offene Eingaben zuerst abschließen');}}},
+      onchange:ev=>{const file=ev.target.files?.[0],k=kontext;kontext=undefined;ev.target.value='';if(file&&ev.target.isConnected)void dossierImportUiV3(file,k);}}),
+    h('button',{id:'btn-dossier-paket-ex',type:'button',disabled:!e||dossierGesperrt(e),onclick:()=>void dossierExportUiV3(e.id)},'Profil sichern')));
 }
 async function profilExportUiV3(){
   if(PROFIL_AUSTAUSCH_UI_AKTIV){meldung('Profilaustausch läuft bereits.');return;}
@@ -6339,15 +6458,15 @@ async function nutzlastUiOeffnen(anchor){
 function profilPanel() {
   let auswahlKontext;
   const n = PROFIL.eigene.length, f = Object.keys(PROFIL.galerie).reduce(function (a, k) { return a + PROFIL.galerie[k].length; }, 0);
-  return panel('Profil', [h('span', { class: 'badge' }, profilGroesseKb() + ' kB')],
+  return panel('Profilwartung', [h('span', { class: 'badge' }, profilGroesseKb() + ' kB')],
     h('p', { class: 'note pad' }, 'Eigene Dossiers (' + n + '), Ausgangsorte (' + PROFIL.ausgang.length + '), Bilder (' + Object.keys(PROFIL.bilder).length + '), Aufnahmen (' + f + ') und Kartenpositionen (' + Object.keys(PROFIL.koord).length +
       ') liegen im Profil und bleiben beim Zurücksetzen erhalten. '+(PROFIL.v===3?'Bilddaten liegen separat im lokalen Bildspeicher. Der kompatible Export enthält keine externen Dateien und ist keine Vollsicherung. Austauschdateien: höchstens 64 MiB.':'Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.')+(PROFIL.v===2?' Profilformat 2: nur mit einer kompatiblen Anwendung und exklusivem Profilzugriff öffnen. Bei der ersten lokalen Umstellung wird der v1-Rohstand gesichert.':'')),
     h('div', { class: 'row top' },
-      h('button', { type: 'button', id: 'btn-profil-ex', onclick: profilExportieren }, 'Profil sichern'),
+      h('button', { type: 'button', id: 'btn-profil-ex', onclick: profilExportieren }, 'Gesamtes Profil exportieren'),
       h('button',{type:'button',id:'btn-profil-sicherungen',onclick:ev=>void sicherungenUiOeffnen(ev.currentTarget)},'Sicherungen verwalten'),
       PROFIL.v===3?h('button',{type:'button',id:'btn-profil-nutzlast',onclick:ev=>void nutzlastUiOeffnen(ev.currentTarget)},'Speicher bereinigen'):null,
       [1,2].includes(PROFIL.v)?h('button',{type:'button',id:'btn-profil-v3',onclick:profilMigrationUiV3},'Bildspeicher umstellen'):null,
-      h('label', { for: 'file-profil' }, 'Profil laden'),
+      h('label', { for: 'file-profil' }, 'Gesamtes Profil importieren'),
       h('input', { type: 'file', id: 'file-profil', accept: 'application/json,.json', onclick: function(ev) { if(PROFIL.v===3){auswahlKontext=profilAustauschKontextV3();if(!auswahlKontext){ev.preventDefault();meldung('Austausch nicht freigegeben; offene Eingaben zuerst abschließen');}} }, onchange: function (ev) { const fl = ev.target.files && ev.target.files[0], k=auswahlKontext; auswahlKontext=undefined; ev.target.value = ''; if (fl&&ev.target.isConnected) profilImportieren(fl,k); } }),
       h('button', { type: 'button', id: 'btn-profil-leer', onclick: function () {
         if(PROFIL.v===3)return datenwechselUiV3('profil-leeren');
@@ -6394,7 +6513,7 @@ function renderDossier(m) {
   let e = entitaet(STATE.dossiers.auswahl);
   if (!e || !dossierRechercheBestand().some(function (x) { return x.id === e.id; })) e = dossierRechercheBestand()[0];
   return [modKopf(m),
-    h('div', { class: 'split' }, dossierListe(), h('div', null, dossierAnsicht(e), dossierGesperrt(e) || typeof rechercheDossier !== 'function' ? null : rechercheDossier(e), dossierGesperrt(e) ? null : beziehungsansicht(e), profilPanel()))];
+    h('div', { class: 'split' }, dossierListe(), h('div', null, dossierAnsicht(e), dossierGesperrt(e) || typeof rechercheDossier !== 'function' ? null : rechercheDossier(e), dossierGesperrt(e) ? null : beziehungsansicht(e), dossierAustauschPanel(e), profilPanel()))];
 }
 
 /* Anzeige "Gegenstelle schreibt …": zwischen Status "gelesen" der eigenen Nachricht und Eingang der Antwort */

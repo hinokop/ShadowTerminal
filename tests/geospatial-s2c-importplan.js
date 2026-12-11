@@ -415,6 +415,47 @@ const {APP_STANDARD}=require('./_pfad');
     return {cancel,revoke,draft,commit,duplicate,next,exportDenied,exportOK,noBridge};
   });
   assert.deepEqual(liveDossier,{cancel:true,revoke:true,draft:true,commit:true,duplicate:true,next:true,exportDenied:true,exportOK:true,noBridge:true});
+  // UX3a: ordinary dossier panel, real file input, explicit mapping,
+  // full text-only preview, checkbox, no output on cancel, real download.
+  const uxPacket={format:'shadow-terminal-dossierpaket',v:1,dossier:{typ:'Organisation',name:'UX3 GUI Fixture',land:'DE',kurzlage:'<script>window.__ux3Unsafe=true</script>'},
+    beziehungen:[{id:'r1',ziel:{id:'z1',typ:'Person',name:'Quellperson',land:'DE'},typ:'Kontakt',richtung:'beidseitig',bezug:'von',bewertung:'A1',quelle:''}],
+    belege:[{id:'f1',titel:'UX3 Fallauszug',frage:'',zustand:'sammlung',erfasst:'2026-12-11T00:00:00Z',dossierbezug:true,pins:[],quellen:[],ausschnitt:true}]};
+  const chooseUx=()=>p.locator('#file-dossier-paket').setInputFiles({name:'UX3.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(uxPacket))});
+  const baseUx=await snap();
+  await chooseUx();await modal.waitFor({state:'visible'});
+  assert.match(await p.locator('#dlg-title').innerText(),/Beziehungsziele/);
+  assert.equal(await p.locator('#dlg-ok').isDisabled(),true);
+  await p.selectOption('#dossier-paket-ziel-0','P-0003');
+  assert.equal(await p.locator('#dlg-ok').isEnabled(),true);
+  await p.click('#dlg-ok');
+  await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+  assert.match(await p.locator('#dossier-paket-inhalt').innerText(),/window\.__ux3Unsafe/);
+  assert.equal(await p.evaluate(()=>window.__ux3Unsafe),undefined);
+  assert.match(await p.locator('#dossier-paket-teilfall').innerText(),/unvollständig/);
+  assert.equal(await p.locator('#dlg-ok').isDisabled(),true);
+  await p.click('#dlg-cancel');await idle();assert.deepEqual(await snap(),baseUx);
+  await chooseUx();await modal.waitFor({state:'visible'});await p.selectOption('#dossier-paket-ziel-0','P-0003');await p.click('#dlg-ok');
+  await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+  await p.check('#dlg-pflicht');await p.click('#dlg-ok');await idle();
+  const uxState=await p.evaluate(()=>{
+    const e=PROFIL.eigene.find(e=>e.name==='UX3 GUI Fixture'),f=PROFIL.recherche.faelle.find(f=>f.titel==='UX3 Fallauszug');
+    return {id:e?.id,fall:f?.id,partial:f?.ausschnitt,edge:STATE.dossiers.eigeneKanten.some(k=>k.von===e?.id&&k.nach==='P-0003'),
+      exact:bildSchreibRohGleich(bildSchreibPaar()),unsafe:window.__ux3Unsafe};
+  });
+  assert.equal(uxState.partial,true);assert.equal(uxState.edge,true);assert.equal(uxState.exact,true);assert.equal(uxState.unsafe,undefined);
+  await p.evaluate(async id=>{await xOeffnen(id);},uxState.fall);
+  await p.locator('#x-fall-ausschnitt').waitFor({state:'visible'});
+  await p.evaluate(async id=>{const r=await dispatch({type:'DOSSIER_GEOEFFNET',id,navigieren:true});if(!r.ok)throw Error(r.grund);renderModule();},uxState.id);
+  const exportUx=await snap();
+  await p.click('#btn-dossier-paket-ex');await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+  assert.match(await p.locator('#dossier-paket-teilfall').innerText(),/unvollständig/);
+  await p.click('#dlg-cancel');await idle();assert.deepEqual(await snap(),exportUx);
+  await p.click('#btn-dossier-paket-ex');await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+  await p.check('#dlg-pflicht');const uxDownload=p.waitForEvent('download');await p.click('#dlg-ok');
+  const ud=await uxDownload,us=await ud.createReadStream(),up=[];for await(const chunk of us)up.push(chunk);
+  const exportedUx=JSON.parse(Buffer.concat(up).toString('utf8'));await idle();
+  assert.equal(exportedUx.dossier.name,'UX3 GUI Fixture');assert.equal(exportedUx.belege[0].ausschnitt,true);
+  assert.match(ud.suggestedFilename(),/^shadow-dossier-.*\.json$/);assert.deepEqual(await snap(),exportUx);
   // A publication exception after a confirmed commit must be reported
   // as stored and locked, not as a retryable cancelled import.
   await choose();await modal.waitFor({state:'visible'});

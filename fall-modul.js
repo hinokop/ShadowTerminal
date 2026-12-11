@@ -591,10 +591,11 @@ function renderX(m) {
     xBtn('x-neu', 'Neuer Fall', function () { xNeu(null); }),
     L.length ? h('ul', { class: 'x-faelle', 'aria-label': 'Fälle' }, L.map(function (x) {
       return h('li', null, h('button', { type: 'button', id: 'x-fall-' + x.id, 'aria-current': f === x ? 'true' : null, onclick: function () { xOeffnen(x.id); } },
-        h('span', { class: 'dim' }, x.id + ' · ' + xStatus(x.zustand)[1]), h('strong', null, x.titel)));
+        h('span', { class: 'dim' }, x.id + ' · ' + xStatus(x.zustand)[1]+(x.ausschnitt===true?' · Fallauszug':'')), h('strong', null, x.titel)));
     })) : h('p', { class: 'note' }, 'Noch keine Fälle.')));
   if (!f) return [modKopf(m), h('div', null, liste, xPaketPanel(null))];
   return [modKopf(m), h('div', { class: 'split x-layout' }, h('div', null, liste, xPaketPanel(f)), h('div', null,
+    f.ausschnitt===true?panel('Fallauszug',null,h('p',{class:'warn pad',id:'x-fall-ausschnitt'},'Dieser Fall wurde als unvollständiger Ausschnitt übernommen. Die ursprüngliche Bewertung kann sich auf nicht enthaltene Unterlagen beziehen.')):null,
     xBriefing(f),
     panel(f.id + ' · ' + f.titel, [xBtn('x-terminal', 'Im Terminal', function () { if (typeof terminalImTerminal === 'function') terminalImTerminal('fall', f.id); })], h('div', { class: 'pad' }, xForm(f))),
     xBezugPanel(f, false), xBezugPanel(f, true), xUnterlagen(f),
