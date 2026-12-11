@@ -141,3 +141,37 @@ const foreignA=copy(asrc);foreignA.recherche.aussagen[0].dossiers.push(other);ch
 const onlyA=copy(asrc);onlyA.recherche.faelle[0].dossiers=[];onlyA.recherche.faelle[0].pins=[];onlyA.recherche.beobachtungen.forEach(b=>b.dossiers=[]);
 check(E.projektion(onlyA,id,new Map()).ok,'selected via statement only');
 console.log('UX1d-6b: '+n+' total assertions passed (historic statements, remaps, absent ownership and closed links)');
+
+/* UX1d-6c: shared case scope is explicit, never inferred from foreign IDs. */
+const sh=copy(pr);sh.gesperrt=[];sh.pins=[{id:'PIN-005',dossier:id},{id:'PIN-006',dossier:other}];
+sh.recherche.faelle[0].dossiers.push(other);sh.recherche.faelle[0].pins.push('PIN-006');
+sh.recherche.beobachtungen[0].dossiers.push(other);
+sh.recherche.beobachtungen[1].dossiers=[other];sh.recherche.beobachtungen[1].zitat='FOREIGN-ONLY';
+const shOpt={bekannteDossiers:new Set([id,other]),gemeinsam:[{fall:'F-001',falltext:true,beobachtungen:['B-001'],fassungen:['V-001'],aussagen:[]}]};
+const beforeShared=JSON.stringify(sh);
+check(!E.projektion(sh,id,pm).ok,'shared requires explicit selection');
+const shPlan=E.projektion(sh,id,pm,shOpt);check(shPlan.ok,shPlan.grund);
+same(shPlan.belege[0].ausschnitt,true,'portable partial marker');same(shPlan.belege[0].pins,['p1'],'foreign pins omitted');
+same(shPlan.belege[0].quellen.length,1,'only selected source');same(shPlan.leseplan.length,1,'exact selected file');
+check(!JSON.stringify(shPlan.belege).includes('FOREIGN-ONLY')&&!JSON.stringify(shPlan.belege).includes(other)&&!JSON.stringify(shPlan.belege).includes('PIN-006'),'foreign content and structured ids excluded');
+same(shPlan.teilumfang,[{fall:'F-001',beobachtungen:1,ausgelasseneBeobachtungen:1,fassungen:1,ausgelasseneFassungen:1,aussagen:0,ausgelasseneAussagen:0,ausgelasseneDossierbezuege:1,ausgelassenePins:1}],'local explicit omission preview');
+same(shPlan.vorschau.teilfaelle,1,'portable preview partial');
+const shMapped=E.abbilden(shPlan.belege,{...auftrag,zuordnung:{faelle:{f1:'F-101'},quellen:{q1:'Q-101'},fassungen:{v1:'V-101'},beobachtungen:{b1:'B-101'}}});
+check(shMapped.ok,shMapped.grund);same(shMapped.recherche.faelle[0].ausschnitt,true,'persisted partial marker');
+const shRound=E.projektion({recherche:shMapped.recherche,zonen:[],gesperrt:[]},'O-0011',new Map([['PIN-101','p1']]));check(shRound.ok,shRound.grund);same(shRound.belege,shPlan.belege,'partial re-export retains marker');
+for(const [label,mut] of [
+ ['foreign-only observation',x=>{x.beobachtungen.push('B-002');x.fassungen.push('V-002');}],
+ ['extra version',x=>x.fassungen.push('V-002')],['missing version',x=>x.fassungen=[]],['foreign case',x=>x.fall='F-002'],
+ ['header unapproved',x=>x.falltext=false],['duplicate selection',x=>x.beobachtungen.push('B-001')],['unknown assertion',x=>x.aussagen.push('A-999')]
+]){const opt={...shOpt,gemeinsam:copy(shOpt.gemeinsam)};mut(opt.gemeinsam[0]);const a=E.projektion(sh,id,pm,opt);check(!a.ok&&!Object.hasOwn(a,'leseplan')&&!Object.hasOwn(a,'teilumfang'),label);}
+for(const [label,mut] of [['locked foreign',x=>x.gesperrt.push(other)],['unknown foreign pin',x=>x.pins.pop()],['unknown foreign owner',x=>x.recherche.beobachtungen[1].dossiers=['P-9999']]]){
+ const q=copy(sh);mut(q);const a=E.projektion(q,id,pm,shOpt);check(!a.ok&&!Object.hasOwn(a,'belege'),label);
+}
+const current=copy(sh);current.recherche.fassungen.push({...current.recherche.fassungen[0],id:'V-003',anhang:'ANH-foreign'});current.recherche.quellen[0].aktuelleFassung='V-003';
+const cur=E.projektion(current,id,pm,shOpt);check(cur.ok,cur.grund);same(cur.belege[0].quellen[0].aktuelleFassung,null,'omitted current version not fabricated');same(cur.leseplan.length,1,'unselected current file excluded');
+const ss=copy(sh);ss.recherche.aussagen=[{id:'A-001',fall:'F-001',text:'Alt',status:'offen',einschaetzung:'dafuer',begruendung:'Grund',dossiers:[id,other],stuetzend:[{beob:'B-001',pruefstand:'geprueft',geprueftAm:t}],widersprechend:[],erfasst:t}];
+const sOpt={...shOpt,gemeinsam:[{...shOpt.gemeinsam[0],aussagen:['A-001']}]};
+const sa=E.projektion(ss,id,pm,sOpt);check(sa.ok,sa.grund);same(sa.belege[0].aussagen[0].stuetzend[0].beob,'b1','explicit shared statement closed');
+ss.recherche.aussagen[0].widersprechend.push({beob:'B-002',pruefstand:'eingetragen',geprueftAm:null});check(!E.projektion(ss,id,pm,sOpt).ok,'selected statement cannot lose counterevidence');
+same(JSON.stringify(sh),beforeShared,'shared raw graph unchanged');
+console.log('UX1d-6c: '+n+' total assertions passed (explicit shared selection, partial marker, no foreign-only data)');

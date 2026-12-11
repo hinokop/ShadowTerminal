@@ -46,3 +46,16 @@ cp.gesperrt=['P-0004'];check(!run(cp,cs).ok,'locked related dossier');
 cp.gesperrt=[];cp.zonen[1].unterlagen.push('B-999');check(!run(cp,cs).ok,'unresolved indirect zone');
 x.paket.dossier.aliase[0]='changed';same(JSON.stringify(raw),before,'raw pair unchanged');same(e.aliase,['A'],'no alias to input');
 console.log('UX1d-2: '+n+' assertions passed (detached projection, metadata, scope barriers, selected image inventory)');
+
+/* Shared projection derives known IDs from the actual detached scenario. */
+const shared=JSON.parse(JSON.stringify(cp));shared.zonen=[];shared.gesperrt=[];
+shared.recherche.faelle[0].dossiers.push('P-0004');
+shared.recherche.beobachtungen[0].dossiers.push('P-0004');
+const sx={gemeinsam:[{fall:'F-001',falltext:true,beobachtungen:['B-001'],fassungen:['V-001'],aussagen:[]}]};
+const sp=()=>X.planen({zustand:JSON.stringify(st),profil:JSON.stringify(shared)},id,S,sx);
+check(!run(shared).ok,'default shared projection refused');
+const shx=sp();check(shx.ok,shx.grund);same(shx.paket.belege[0].ausschnitt,true,'shared marker at package boundary');
+same(shx.teilumfang[0].ausgelasseneDossierbezuege,1,'scope available for local confirmation');
+check(!JSON.stringify(shx.paket.belege).includes('P-0004'),'no foreign structured identity');
+shared.gesperrt.push('P-0004');check(!sp().ok,'locked shared case not exported');
+console.log('UX1d-6c: '+n+' total projection assertions passed');

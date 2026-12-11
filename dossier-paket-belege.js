@@ -72,12 +72,13 @@
   try{
    need(list(belege)&&list(pins)&&list(andere),'Belegliste ungültig');
    const ids=new Set(pins.concat(andere)),pinSet=new Set(pins),refs=new Map();
-   let knoten=0,quellen=0,fassungen=0,beobachtungen=0,aussagen=0;
+   let knoten=0,quellen=0,fassungen=0,beobachtungen=0,aussagen=0,teilfaelle=0;
    function add(x){need(id(x)&&!ids.has(x)&&++knoten<=MAX_KNOTEN,'Belegkennung mehrfach oder ungültig');ids.add(x);}
    for(const f of belege){
-    need(keys(f,['id','titel','frage','zustand','erfasst','dossierbezug','pins','quellen'],['bewertung','begruendung','frageFormat','eintraege','aussagen'])&&text(f.titel,120,true)&&text(f.frage,300)&&
+    need(keys(f,['id','titel','frage','zustand','erfasst','dossierbezug','pins','quellen'],['bewertung','begruendung','frageFormat','eintraege','aussagen','ausschnitt'])&&text(f.titel,120,true)&&text(f.frage,300)&&
      ['sammlung','laufend','on-hold','ruhend','abgeschlossen'].includes(f.zustand)&&utc(f.erfasst)&&typeof f.dossierbezug==='boolean'&&list(f.pins)&&new Set(f.pins).size===f.pins.length&&f.pins.every(p=>pinSet.has(p))&&list(f.quellen),'Fall ungültig');
     add(f.id);
+    if(own(f,'ausschnitt')){need(f.ausschnitt===true,'Fallumfang ungültig');teilfaelle++;}
     if(own(f,'bewertung'))need(['unbewertet','duenn','vorlaeufig','belastbar'].includes(f.bewertung),'Fallbewertung ungültig');
     if(own(f,'begruendung'))need(text(f.begruendung,500),'Fallbegründung ungültig');
     briefingPruefen(f);
@@ -131,15 +132,22 @@
     }
     need(f.dossierbezug||f.pins.length>0||hatBeobachtung||hatAussage,'Fall hat keinen Dossierbezug');
    }
-   return {ok:true,referenzen:[...refs.values()].map(copy),vorschau:{faelle:belege.length,quellen,fassungen,beobachtungen,belegdateien:refs.size,...(aussagen?{aussagen}:{})}};
+   return {ok:true,referenzen:[...refs.values()].map(copy),vorschau:{faelle:belege.length,quellen,fassungen,beobachtungen,belegdateien:refs.size,...(aussagen?{aussagen}:{}),...(teilfaelle?{teilfaelle}:{})}};
   }catch(e){return fail(e.message||'Beleggraph ungültig');}
  }
  // Selected whole-case closure, not a transitive export of other dossiers.
  // Never resolve a supplied file path to a RIDB key; only the internal
  // read descriptors produced here carry confirmed source keys.
- function projektion(pr,id,pm,{zonenFolgen=false}={}){
+ function projektion(pr,id,pm,{zonenFolgen=false,gemeinsam=[],bekannteDossiers=new Set()}={}){
   try{
    const R=pr.recherche;
+   need(list(gemeinsam)&&bekannteDossiers instanceof Set,'Gemeinsamer Fallauftrag ungültig');
+   const freigaben=new Map(),teilumfang=[];
+   for(const x of gemeinsam){
+    need(keys(x,['fall','falltext','beobachtungen','fassungen','aussagen'])&&typeof x.fall==='string'&&x.falltext===true&&
+     !freigaben.has(x.fall)&&['beobachtungen','fassungen','aussagen'].every(k=>list(x[k])&&x[k].every(v=>typeof v==='string')&&new Set(x[k]).size===x[k].length),
+     'Gemeinsamer Fallauftrag ungültig');freigaben.set(x.fall,x);
+   }
    for(const k of ['faelle','quellen','fassungen','beobachtungen','aussagen'])need(list(R[k]??[],100000),'Recherchebestand ungültig');
    const all=k=>R[k]??[],maps={};
    for(const k of ['faelle','quellen','fassungen','beobachtungen','aussagen']){
@@ -155,9 +163,43 @@
    const belege=[],leseplan=[],files=new Map(),beobMap=new Map();let qn=0,vn=0,bn=0,an=0;
    for(const fid of selected){
     const f=maps.faelle.get(fid);
-    need(keys(f,['id','titel','frage','zustand','erfasst'],['dossiers','pins','bewertung','begruendung','frageFormat','eintraege'])&&list(f.dossiers??[])&&list(f.pins??[])&&
-     (f.dossiers??[]).every(x=>x===id)&&(f.pins??[]).every(x=>pm.has(x)),'Gemeinsamer oder erweiterter Fall benötigt eigenen Austauschvertrag');
-    const fall={id:'f'+(belege.length+1),...pick(f,['titel','frage','zustand','erfasst','bewertung','begruendung','frageFormat']),dossierbezug:(f.dossiers??[]).includes(id),pins:(f.pins??[]).map(x=>pm.get(x)),quellen:[]};
+    need(keys(f,['id','titel','frage','zustand','erfasst'],['dossiers','pins','bewertung','begruendung','frageFormat','eintraege','ausschnitt'])&&list(f.dossiers??[])&&list(f.pins??[])&&
+     (!own(f,'ausschnitt')||f.ausschnitt===true),'Gemeinsamer oder erweiterter Fall benötigt eigenen Austauschvertrag');
+    const fq=all('quellen').filter(q=>q.fall===fid),qids=new Set(fq.map(q=>q.id)),
+     fv=all('fassungen').filter(v=>qids.has(v.quelle)),vids=new Set(fv.map(v=>v.id)),
+     fb=all('beobachtungen').filter(b=>vids.has(b.fassung)),fa=all('aussagen').filter(a=>a.fall===fid);
+    const dos=[f,...fb,...fa].flatMap(x=>{
+     need(list(x.dossiers??[])&&new Set(x.dossiers??[]).size===(x.dossiers??[]).length,'Fallbezug ungültig');
+     return x.dossiers??[];
+    });
+    const fremdPins=(f.pins??[]).filter(x=>!pm.has(x)),geteilt=dos.some(x=>x!==id)||fremdPins.length>0;
+    let useB=null,useV=null,useA=null;
+    if(geteilt){
+     const x=freigaben.get(fid);
+     need(x,'Gemeinsamer Fall benötigt ausdrückliche Auswahl');
+     // A shared fall with any locked/unresolved binding is refused even
+     // if the row would have been omitted. Do not expose its text/counts.
+     need(Array.isArray(pr.gesperrt)&&Array.isArray(pr.pins)&&bekannteDossiers.has(id)&&!pr.gesperrt.includes(id)&&
+      dos.every(d=>bekannteDossiers.has(d)&&!pr.gesperrt.includes(d)),'Gemeinsamer Fall nicht freigegeben');
+     for(const pin of fremdPins){
+      const hits=pr.pins.filter(p=>p.id===pin);
+      need(hits.length===1&&bekannteDossiers.has(hits[0].dossier)&&!pr.gesperrt.includes(hits[0].dossier),'Gemeinsamer Fall nicht freigegeben');
+     }
+     useB=new Set(x.beobachtungen);useV=new Set(x.fassungen);useA=new Set(x.aussagen);
+     const bs=fb.filter(b=>useB.has(b.id)),as=fa.filter(a=>useA.has(a.id)),vs=new Set(bs.map(b=>b.fassung));
+     need(bs.length===useB.size&&bs.every(b=>(b.dossiers??[]).includes(id))&&as.length===useA.size&&
+      as.every(a=>(a.dossiers??[]).includes(id))&&vs.size===useV.size&&[...vs].every(v=>useV.has(v)),
+      'Gemeinsamer Fallauftrag enthält fremde oder nicht freigegebene Inhalte');
+     // Source/attachment selection is exact: no unselected version even
+     // when it is marked current. An entire original file may contain
+     // unrelated material and must be reviewed before actual output.
+     teilumfang.push({fall:fid,beobachtungen:bs.length,ausgelasseneBeobachtungen:fb.length-bs.length,
+      fassungen:vs.size,ausgelasseneFassungen:fv.length-vs.size,aussagen:as.length,ausgelasseneAussagen:fa.length-as.length,
+      ausgelasseneDossierbezuege:new Set(dos.filter(d=>d!==id)).size,ausgelassenePins:fremdPins.length});
+     freigaben.delete(fid);
+    }else need(!freigaben.has(fid),'Auswahl für nicht gemeinsamen Fall');
+    const fall={id:'f'+(belege.length+1),...pick(f,['titel','frage','zustand','erfasst','bewertung','begruendung','frageFormat']),
+     ...((geteilt||f.ausschnitt)?{ausschnitt:true}:{}),dossierbezug:(f.dossiers??[]).includes(id),pins:(f.pins??[]).filter(x=>pm.has(x)).map(x=>pm.get(x)),quellen:[]};
     if(own(f,'eintraege')){
      need(list(f.eintraege,200),'Briefingbestand ungültig');
      const seen=new Set();
@@ -166,10 +208,10 @@
       seen.add(x.uid);return pick(x,['art','text','erfasst','geaendert']);
      });
     }
-    for(const q of all('quellen').filter(q=>q.fall===fid)){
+    for(const q of fq.filter(q=>!useV||fv.some(v=>v.quelle===q.id&&useV.has(v.id)))){
      need(keys(q,['id','fall','art','herkunft','erfasst','notiz','aktuelleFassung']),'Quellenmetadaten nicht vollständig darstellbar');
      const quelle={id:'q'+(++qn),...pick(q,['art','herkunft','erfasst','notiz']),aktuelleFassung:null,fassungen:[]};
-     for(const v of all('fassungen').filter(v=>v.quelle===q.id)){
+     for(const v of fv.filter(v=>v.quelle===q.id&&(!useV||useV.has(v.id)))){
       need(keys(v,['id','quelle','erfasst','dateiname','groesse','typ','hash','anhang']),'Fassung enthält nicht unterstützte Metadaten');
       const fassung={id:'v'+(++vn),erfasst:v.erfasst,beobachtungen:[]};
       if(q.aktuelleFassung===v.id)quelle.aktuelleFassung=fassung.id;
@@ -188,9 +230,9 @@
        need(q.art==='Text'&&v.anhang===false&&v.dateiname===null&&v.typ==='text/plain'&&v.hash===null,'Textfassung nicht vollständig darstellbar');
        fassung.textgroesse=v.groesse;
       }
-      for(const b of all('beobachtungen').filter(b=>b.fassung===v.id)){
+      for(const b of fb.filter(b=>b.fassung===v.id&&(!useB||useB.has(b.id)))){
        need(keys(b,['id','fassung','fundstelle','zitat','ereignis','dossiers','erfasst'],['pruefung'])&&b.ereignis===null&&
-        list(b.dossiers)&&b.dossiers.length<=1&&b.dossiers.every(x=>x===id),'Gemeinsame oder erweiterte Beobachtung benötigt eigenen Austauschvertrag');
+        list(b.dossiers)&&(geteilt?b.dossiers.includes(id):b.dossiers.length<=1&&b.dossiers.every(x=>x===id)),'Gemeinsame oder erweiterte Beobachtung benötigt eigenen Austauschvertrag');
        need(!all('aussagen').some(a=>a.fall!==fid&&['stuetzend','widersprechend'].some(k=>(a[k]??[]).some(x=>x.beob===b.id)))&&
         (zonenFolgen||!(pr.zonen??[]).some(z=>(z.unterlagen??[]).includes(b.id))),'Beobachtung besitzt weitere Referenzen');
        const bid='b'+(++bn);beobMap.set(b.id,bid);
@@ -198,13 +240,13 @@
       }
       quelle.fassungen.push(fassung);
      }
-     need(q.aktuelleFassung===null||quelle.aktuelleFassung!==null,'Aktuelle Fassung nicht auflösbar');
+     need(q.aktuelleFassung===null||quelle.aktuelleFassung!==null||geteilt&&fv.some(v=>v.id===q.aktuelleFassung&&v.quelle===q.id&&!useV.has(v.id)),'Aktuelle Fassung nicht auflösbar');
      fall.quellen.push(quelle);
     }
-    const altA=all('aussagen').filter(a=>a.fall===fid);
+    const altA=fa.filter(a=>!useA||useA.has(a.id));
     if(altA.length)fall.aussagen=altA.map(a=>{
      need(keys(a,['id','fall','text','status','einschaetzung','begruendung','dossiers','stuetzend','widersprechend','erfasst'],['geaendert'])&&
-      list(a.dossiers)&&a.dossiers.length<=1&&a.dossiers.every(x=>x===id),'Gemeinsame oder erweiterte Aussage nicht darstellbar');
+      list(a.dossiers)&&(geteilt?a.dossiers.includes(id):a.dossiers.length<=1&&a.dossiers.every(x=>x===id)),'Gemeinsame oder erweiterte Aussage nicht darstellbar');
      const out={id:'a'+(++an),...pick(a,['text','status','einschaetzung','begruendung','erfasst','geaendert']),dossierbezug:a.dossiers.includes(id)};
      for(const k of ['stuetzend','widersprechend']){
       need(list(a[k]),'Aussagenbezüge ungültig');out[k]=a[k].map(l=>{
@@ -216,9 +258,10 @@
     });
     belege.push(fall);
    }
+   need(!freigaben.size,'Gemeinsamer Fallauftrag enthält zusätzliche Fälle');
    const result=pruefen(belege,[...pm.values()]);
    need(result.ok,result.grund);
-   return {ok:true,belege:copy(belege),leseplan:copy(leseplan),beobMap,vorschau:result.vorschau};
+   return {ok:true,belege:copy(belege),leseplan:copy(leseplan),beobMap,vorschau:result.vorschau,...(teilumfang.length?{teilumfang:copy(teilumfang)}:{})};
   }catch(e){return fail(e.message||'Belegprojektion ungültig');}
  }
  // Detached import projection. File descriptors come from the later trusted
@@ -255,7 +298,7 @@
    need(obj(brief),'Briefingkennungsplan ungültig');
    for(const f of belege){
     const fid=local('faelle',f.id,'F-');
-    const fall={id:fid,...pick(f,['titel','frage','zustand','erfasst','bewertung','begruendung','frageFormat']),
+    const fall={id:fid,...pick(f,['titel','frage','zustand','erfasst','bewertung','begruendung','frageFormat','ausschnitt']),
      dossiers:f.dossierbezug?[auftrag.dossier]:[],pins:f.pins.map(p=>auftrag.pins.get(p))};
     if(own(f,'eintraege')){
      const u=brief[f.id];

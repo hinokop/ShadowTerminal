@@ -14,7 +14,7 @@
  const pick=(x,fields)=>Object.fromEntries(fields.filter(k=>own(x,k)).map(k=>[k,x[k]]));
  const only=(x,keys)=>obj(x)&&Object.keys(x).every(k=>keys.includes(k));
  function position(ll){need(Array.isArray(ll)&&ll.length===2,'Kartenposition ungültig');return {breite:ll[0],laenge:ll[1]};}
- function planen(roh,id,S){
+ function planen(roh,id,S,{gemeinsam=[]}={}){
   try{
    need(typeof roh?.zustand==='string'&&typeof roh?.profil==='string'&&typeof id==='string'&&/^[POL]-\d{4}$/.test(id),'Exportauftrag ungültig');
    const st=JSON.parse(roh.zustand),pr=JSON.parse(roh.profil),D=st.dossiers;
@@ -69,7 +69,7 @@
    });
    // The read plan holds selected payload sources only. A later adapter
    // must check the lease, read and hash the actual bytes and revalidate.
-   const beleg=E.projektion(pr,id,pm,{zonenFolgen:true});need(beleg.ok,beleg.grund);
+   const beleg=E.projektion(pr,id,pm,{zonenFolgen:true,gemeinsam,bekannteDossiers:new Set(standards.concat(ownRows).map(e=>e.id))});need(beleg.ok,beleg.grund);
    const refs=R.projektion(pr,id,edges,standards.concat(ownRows),beleg.beobMap);need(refs.ok,refs.grund);
    const bilder=[],leseplan=[];
    function bild(art,quelle,meta={}){
@@ -95,7 +95,7 @@
    const raw=JSON.stringify(paket),laender=Object.keys(S.laender),groesse=Array.from(raw).reduce((n,c)=>n+(c.codePointAt(0)<128?1:c.codePointAt(0)<2048?2:c.codePointAt(0)<65536?3:4),0);
    const v=P.pruefen(raw,leseplan.length?{modus:'zip',laender,eintraege:[{pfad:'dossier.json',groesse},...leseplan.map(x=>({pfad:x.pfad,groesse:x.art==='beleg-idb'?x.bindung.groesse:1}))]}:{modus:'json',laender});
    need(v.ok,v.grund);
-   return {ok:true,status:'projektion-teilplan',paket:copy(paket),leseplan:copy(leseplan),vorschau:v.vorschau};
+   return {ok:true,status:'projektion-teilplan',paket:copy(paket),leseplan:copy(leseplan),vorschau:v.vorschau,...(beleg.teilumfang?{teilumfang:copy(beleg.teilumfang)}:{})};
   }catch(e){return fail(e.message||'Dossierprojektion ungültig');}
  }
  return Object.freeze({planen});
