@@ -115,7 +115,7 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
   txpage.on('pageerror',e=>errors.push(e.message));
   await txpage.route('https://dossier-import.invalid/**',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>Dossier import</title>'}));
   await txpage.goto('https://dossier-import.invalid/');
-  for(const f of ['karte-geometrie.js','karte-geometrie-profil.js','profil-zustand-validierung.js','profil-bild-codec.js','profil-bild-migration.js','profil-bild-koordinator.js','profil-bild-idb.js','profil-bild-start.js','profil-bild-schreiben.js','dossier-paket-karte.js','dossier-paket-belege.js','dossier-paket-referenzen.js','dossier-paket-struktur.js','dossier-paket-bytes.js','vendor/zipjs/zip-core.min.js','dossier-paket-zip.js','dossier-paket-reserve.js','dossier-paket-import.js'])
+  for(const f of ['karte-geometrie.js','karte-geometrie-profil.js','profil-zustand-validierung.js','profil-bild-codec.js','profil-bild-migration.js','profil-bild-koordinator.js','profil-bild-idb.js','profil-bild-start.js','profil-bild-schreiben.js','dossier-paket-karte.js','dossier-paket-belege.js','dossier-paket-referenzen.js','dossier-paket-struktur.js','dossier-paket-bytes.js','vendor/zipjs/zip-core.min.js','dossier-paket-zip.js','dossier-paket-reserve.js','dossier-paket-import.js','dossier-paket-projektion.js','dossier-paket-export.js'])
    await txpage.addScriptTag({path:path.join(__dirname,'..',f)});
   const combinedRaw=Buffer.from(JSON.stringify({...pack,bilder:[{art:'hauptbild',datei:image.name}],belege:[evidence]}));
   const combinedZip=archive([{name:'dossier.json',raw:combinedRaw},image,belegEntry]);
@@ -123,7 +123,7 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
    const A=DOSSIER_PAKET_IMPORT,V=PROFIL_ZUSTAND_VALIDIERUNG,C=PROFIL_BILD_CODEC,I=PROFIL_BILD_IDB,K=PROFIL_BILD_KOORDINATOR.schluessel;
    const t='2026-12-11T00:00:00.000Z',sid='P-0017',sc={entitaeten:[{id:sid,typ:'Person'}],standard:{dossiers:[],verbindungen:[]},verbindungen:[],laender:{DE:'Deutschland'},missionen:[{legenden:[{id:'leg'}]}]};
    const st={version:5,idv:2,t0:t,ui:{modul:'dossier'},seq:{log:0,eigen:0,kante:0},agent:{status:'Aktiv',legende:'leg',checkin:{t},dokumente:{},notizen:'',einschraenkungen:''},log:[],dossiers:{eigene:[],eigeneKanten:[],auswahl:sid,entitaeten:{[sid]:{notizen:[],sichtungen:[]}}}};
-   const pr={v:3,idv:2,eigene:[],eigeneKanten:[],daten:{},dossierDaten:{},pins:[],zonen:[],koord:{},gesperrt:[],bilder:{},galerie:{},seq:{eigen:0,kante:0,zone:0},recherche:{faelle:[],quellen:[],fassungen:[],beobachtungen:[],aussagen:[],seq:{fall:0,quelle:0,fassung:0,beobachtung:0,aussage:0}}};
+   const pr={v:3,idv:2,eigene:[],eigeneKanten:[],daten:{},dossierDaten:{},pins:[],zonen:[],koord:{},gesperrt:[],bilder:{},galerie:{},aenderungen:{},seq:{eigen:0,kante:0,zone:0},recherche:{faelle:[],quellen:[],fassungen:[],beobachtungen:[],aussagen:[],seq:{fall:0,quelle:0,fassung:0,beobachtung:0,aussage:0}}};
    const vor={zustand:JSON.stringify(st),profil:JSON.stringify(pr)},map=new Map([[K.zustand,vor.zustand],[K.profil,vor.profil]]);
    let writes=0,failKey=null,allowed=true;
    const store={getItem:x=>map.get(x)??null,setItem(x,y){if(x===failKey){failKey=null;throw new DOMException('Quota','QuotaExceededError');}writes++;map.set(x,y);},removeItem(x){writes++;map.delete(x);}};
@@ -169,9 +169,46 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
    // A JSON-only package uses the same internal verification boundary.
    const json=await A.ausfuehren(store,indexedDB,{...args,vor:imported.paar,datei:new Blob([Uint8Array.from(raw)]),modus:'json',option:{...args.option,register:'REG-12345678-00000002'},bestaetigen:()=>true});
    const jsonCommit=json.ok&&same(json.paar)&&JSON.parse(json.paar.profil).dossierImporte.eintraege.length===2&&JSON.stringify(await readKeys())===JSON.stringify(keys);
-   return {cancel,revoke,dom,noForged,rollback,retained,commit,duplicate,jsonCommit};
+   // Export actual persisted images and evidence, then independently read
+   // the returned archive. Do not copy any orphan or local store key.
+   const X=DOSSIER_PAKET_EXPORT,Z=DOSSIER_PAKET_ZIP;
+   const snap=json.paar,oldWrites=writes;
+   const opts={vor:snap,id:did,scenario:sc,freigabe:()=>allowed,validieren:valid,kanonisch:()=>true};
+   let output=null,preview=null,reviewed=false,outputCount=0;
+   const out=(b,x)=>{output=b;outputCount++;return true;};
+   const cancelledEx=await X.ausfuehren(store,indexedDB,{...opts,bestaetigen:()=>false,ausgeben:out});
+   const revokedEx=await X.ausfuehren(store,indexedDB,{...opts,bestaetigen:()=>{allowed=false;return true;},ausgeben:out});
+   allowed=true;
+   const noOutput=!cancelledEx.ok&&!revokedEx.ok&&outputCount===0&&writes===oldWrites&&same(snap);
+   const ex=await X.ausfuehren(store,indexedDB,{...opts,bestaetigen:async(x,files)=>{
+    preview=x;reviewed=files.length===2&&files.every(f=>f.blob instanceof Blob)&&x.manifestGeprueft&&x.modus==='zip';
+    x.paket.dossier.name='MUTATED';files.length=0;return true;
+   },ausgeben:out});
+   if(!ex.ok)throw Error(ex.grund);
+   const z=await Z.pruefen(new Uint8Array(await output.arrayBuffer()),['DE']);
+   const exportZip=reviewed&&z.ok&&z.manifestGeprueft&&z.identitaet===ex.umfang.identitaet&&z.paket.dossier.name==='Beispiel Ö'&&
+    z.bilder[0].roh===jpeg&&JSON.stringify([...z.belegdateien[0].bytes])===JSON.stringify(expected)&&
+    !JSON.stringify(z.paket).includes(ref.anhang)&&!JSON.stringify(z.paket).includes(orphan[0])&&same(snap)&&writes===oldWrites&&JSON.stringify(await readKeys())===JSON.stringify(keys);
+   const jsonId=json.umfang.dossier;
+   const exJson=await X.ausfuehren(store,indexedDB,{...opts,id:jsonId,bestaetigen:x=>x.modus==='json',ausgeben:out});
+   const exportJson=exJson.ok&&output.type==='application/json'&&JSON.parse(await output.text()).dossier.name==='Beispiel Ö'&&same(snap)&&writes===oldWrites;
+   // Actual wrong byte content with unchanged size and MIME. Never deliver
+   // a partial package even though the source metadata is still valid.
+   const corruptDB=await new Promise((ok,no)=>{const q=indexedDB.open('fieldterminal.recherche',1);q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);});
+   const mutate=b=>new Promise((ok,no)=>{const t=corruptDB.transaction('dateien','readwrite');t.objectStore('dateien').put(b,ref.anhang);t.oncomplete=ok;t.onabort=()=>no(t.error);});
+   await mutate(new Blob([new Uint8Array(expected.length).fill(65)],{type:ref.typ}));
+   const oldOutputs=outputCount;
+   const corrupt=await X.ausfuehren(store,indexedDB,{...opts,bestaetigen:()=>true,ausgeben:out});
+   await mutate(blob);corruptDB.close();
+   const corruptDenied=!corrupt.ok&&outputCount===oldOutputs&&same(snap)&&writes===oldWrites;
+   const lockedProfile=JSON.parse(snap.profil);lockedProfile.gesperrt.push(did);
+   const locked={...snap,profil:JSON.stringify(lockedProfile)};map.set(K.profil,locked.profil);
+   const blocked=await X.ausfuehren(store,indexedDB,{...opts,vor:locked,bestaetigen:()=>true,ausgeben:out});
+   map.set(K.profil,snap.profil);
+   const lockedDenied=!blocked.ok&&outputCount===oldOutputs&&same(snap);
+   return {cancel,revoke,dom,noForged,rollback,retained,commit,duplicate,jsonCommit,noOutput,exportZip,exportJson,corruptDenied,lockedDenied};
   },{zip:[...combinedZip],expected:[...belegBytes],raw:[...raw],jpeg:'data:image/jpeg;base64,'+jpeg.toString('base64')});
-  assert.deepEqual(tx,{cancel:true,revoke:true,dom:true,noForged:true,rollback:true,retained:true,commit:true,duplicate:true,jsonCommit:true});
+  assert.deepEqual(tx,{cancel:true,revoke:true,dom:true,noForged:true,rollback:true,retained:true,commit:true,duplicate:true,jsonCommit:true,noOutput:true,exportZip:true,exportJson:true,corruptDenied:true,lockedDenied:true});
   await txpage.close();
   assert.deepEqual(net,[]);assert.deepEqual(errors,[]);
   console.log('UX1c-2: '+cases.length+' ZIP cases passed (native inflate, CRC, exact image/hash, ambiguous archives, bounded output)');

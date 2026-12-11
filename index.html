@@ -860,6 +860,8 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 <script src="dossier-paket-zip.js"></script>
 <script src="dossier-paket-reserve.js"></script>
 <script src="dossier-paket-import.js"></script>
+<script src="dossier-paket-projektion.js"></script>
+<script src="dossier-paket-export.js"></script>
 <script src="profil-sicherungen.js"></script>
 <script src="profil-nutzlast-inventar.js"></script>
 <script src="karte-geometrie-entwurf.js"></script>
@@ -3560,6 +3562,27 @@ async function profilExportLiveV3(bestaetigen,ausgeben){
     return {ok:true,status:'ausgegeben',umfang:r.umfang};
   }catch(e){return {ok:false,grund:'Exportausgabe nicht bestätigt'};}
   finally{BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
+}
+// UX2c: read-only export through the same authenticated live boundary.
+function dossierExportDomKanonischV3(st,pr,id,paket){
+  try{
+    const d=st.dossiers.entitaeten[id];
+    if(!d||Object.hasOwn(d,'kurzlage')&&kurzlageKanon(d.kurzlage)!==d.kurzlage)return false;
+    for(const f of paket.belege){
+      if(Object.hasOwn(f,'frageFormat')&&(xTextKanon(f.frageFormat)!==f.frageFormat||xTextPlain(f.frageFormat)!==f.frage))return false;
+      for(const x of f.eintraege??[])if(xTextKanon(x.text)!==x.text||!xTextPlain(x.text).trim()||xTextPlain(x.text).length>500)return false;
+    }
+    return true;
+  }catch(e){return false;}
+}
+async function dossierExportLiveV3(id,{gemeinsam=[],bestaetigen,ausgeben}={}){
+  const k=profilAustauschKontextV3();
+  if(!k||typeof bestaetigen!=='function'||typeof ausgeben!=='function')return {ok:false,grund:'Austausch nicht freigegeben; offene Eingaben zuerst abschließen'};
+  BILD_SCHREIB_AKTIV=true;
+  try{
+    return await DOSSIER_PAKET_EXPORT.ausfuehren(localStorage,indexedDB,{vor:k.vor,id,scenario:SCENARIO,gemeinsam,
+      freigabe:k.freigabe,validieren:profilStartZielV3,kanonisch:dossierExportDomKanonischV3,bestaetigen,ausgeben});
+  }finally{BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
 }
 async function datenwechselAusfuehrenV3(art,planen,bestaetigen,dossierAuftrag){
   const k=profilAustauschKontextV3();
