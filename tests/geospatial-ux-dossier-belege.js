@@ -53,3 +53,40 @@ const textOnly=copy(p.belege);textOnly[0].quellen.shift();
 const textPack={...pack,belege:textOnly};check(P.pruefen(JSON.stringify(textPack),{modus:'json',laender:['DE']}).ok,'text evidence JSON');
 same(JSON.stringify(pr),raw,'source unchanged');
 console.log('UX1d-3: '+n+' assertions passed (closed evidence scope, metadata, local refs, inventory, fail closed)');
+
+/* UX1d-5b: detached projection back into the real research schema. */
+const V=require('../profil-zustand-validierung');
+const binding={pfad:path,anhang:'ANH-V3-'+'1'.repeat(32),groesse:5,hash,typ:'application/pdf'};
+const mapping={faelle:{f1:'F-101'},quellen:{q1:'Q-101',q2:'Q-102'},fassungen:{v1:'V-101',v2:'V-102'},beobachtungen:{b1:'B-101',b2:'B-102'}};
+const auftrag={dossier:'O-0011',zuordnung:mapping,pins:new Map([['p1','PIN-101']]),sichtungen:[],dateien:[binding],altKennungen:new Set(['F-001','Q-001','V-001','B-001']),altDateien:new Set(['ANH-source'])};
+const plan=E.abbilden(p.belege,auftrag);check(plan.ok,plan.grund);same(plan.status,'beleg-teilplan','detached only');
+const a=plan.recherche;check(V.rechercheGraphGueltig(a),'actual research graph validator');
+same(a.faelle[0].dossiers,['O-0011'],'new dossier only');same(a.faelle[0].pins,['PIN-101'],'reserved pin');
+same(a.quellen.map(x=>[x.id,x.fall,x.aktuelleFassung]),[['Q-101','F-101','V-101'],['Q-102','F-101','V-102']],'source version edges');
+same(a.fassungen[0],{id:'V-101',quelle:'Q-101',erfasst:t,dateiname:'Test.pdf',groesse:5,typ:'application/pdf',hash,anhang:binding.anhang},'file metadata bound');
+same(a.fassungen[1],{id:'V-102',quelle:'Q-102',erfasst:t,dateiname:null,groesse:4,typ:'text/plain',hash:null,anhang:false},'text version');
+same(a.beobachtungen[0].dossiers,['O-0011'],'observation scope');same(a.beobachtungen[0].pruefung,R.beobachtungen[0].pruefung,'review metadata preserved');
+const round=E.projektion({recherche:a,zonen:[],gesperrt:[]},'O-0011',new Map([['PIN-101','p1']]));
+check(round.ok,round.grund);same(round.belege,p.belege,'portable evidence roundtrip');
+for(const [label,change] of [
+ ['old id',q=>q.zuordnung.faelle.f1='F-001'],
+ ['duplicate id',q=>q.zuordnung.quellen.q2='Q-101'],
+ ['surplus id',q=>q.zuordnung.fassungen.extra='V-999'],
+ ['missing id',q=>delete q.zuordnung.beobachtungen.b1],
+ ['old file',q=>q.altDateien.add(binding.anhang)],
+ ['missing file',q=>q.dateien=[]],
+ ['wrong hash',q=>q.dateien[0].hash='b'.repeat(64)],
+ ['wrong length',q=>q.dateien[0].groesse=4],
+ ['wrong MIME',q=>q.dateien[0].typ='text/plain'],
+ ['foreign file key',q=>q.dateien[0].anhang='ANH-source'],
+ ['duplicate path',q=>q.dateien.push({...q.dateien[0],anhang:'ANH-V3-'+'2'.repeat(32)})],
+ ['extra path',q=>q.dateien.push({...q.dateien[0],pfad:'belege/extra.bin',anhang:'ANH-V3-'+'3'.repeat(32)})],
+ ['missing pin',q=>q.pins.clear()]
+]){
+ const q={...auftrag,zuordnung:copy(mapping),pins:new Map(auftrag.pins),dateien:copy([binding]),altDateien:new Set(auftrag.altDateien)};change(q);
+ const y=E.abbilden(p.belege,q);check(!y.ok&&!Object.hasOwn(y,'recherche'),label);
+}
+const before=JSON.stringify(p.belege);a.beobachtungen[0].pruefung.notiz='changed';same(JSON.stringify(p.belege),before,'detached review metadata');
+const tx=E.abbilden(textOnly,{...auftrag,zuordnung:{faelle:{f1:'F-101'},quellen:{q2:'Q-102'},fassungen:{v2:'V-102'},beobachtungen:{b2:'B-102'}},dateien:[]});
+check(tx.ok,tx.grund);check(V.rechercheGraphGueltig(tx.recherche),'text-only graph');
+console.log('UX1d-5b: '+n+' total assertions passed (evidence mapping, roundtrip, binding refusal)');

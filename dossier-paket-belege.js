@@ -133,5 +133,64 @@
    return {ok:true,belege:copy(belege),leseplan:copy(leseplan),beobMap,vorschau:result.vorschau};
   }catch(e){return fail(e.message||'Belegprojektion ungültig');}
  }
- return Object.freeze({pruefen,projektion,dateiPfad,MAX_DATEI});
+ // Detached import projection. File descriptors come from the later trusted
+ // byte/staging adapter; never derive storage keys from paths.
+ // No byte read, hash, stage, publication or authorization here.
+ function abbilden(belege,auftrag){
+  try{
+   need(obj(auftrag)&&/^[POL]-\d{4}$/.test(auftrag.dossier)&&
+    obj(auftrag.zuordnung)&&auftrag.pins instanceof Map&&Array.isArray(auftrag.sichtungen)&&
+    Array.isArray(auftrag.dateien)&&auftrag.altKennungen instanceof Set&&auftrag.altDateien instanceof Set,
+    'Belegabbildung ungültig');
+   const pids=[...auftrag.pins.keys()],geprueft=pruefen(belege,pids,auftrag.sichtungen);
+   need(geprueft.ok,geprueft.grund);
+   const z=auftrag.zuordnung,used=new Set(auftrag.altKennungen),usedFiles=new Set(auftrag.altDateien);
+   const local=(art,id,prefix)=>{
+    need(obj(z[art])&&own(z[art],id),'Belegkennung nicht reserviert');
+    const x=z[art][id],n=typeof x==='string'&&x.startsWith(prefix)?Number(x.slice(prefix.length)):NaN;
+    need(Number.isSafeInteger(n)&&n>0&&n<Number.MAX_SAFE_INTEGER-1002&&x===prefix+String(n).padStart(3,'0')&&!used.has(x),
+     'Belegkennung kollidiert oder ist ungültig');used.add(x);return x;
+   };
+   const rows={faelle:[],quellen:[],fassungen:[],beobachtungen:[],aussagen:[]},dateien=new Map(),pinZiele=new Set(),dateinamen=new Map();
+   for(const [p,x] of auftrag.pins){
+    const n=typeof x==='string'&&/^PIN-\d{3,15}$/.test(x)?Number(x.slice(4)):NaN;
+    need(id(p)&&Number.isSafeInteger(n)&&n>0&&x==='PIN-'+String(n).padStart(3,'0')&&!pinZiele.has(x),'Pinabbildung ungültig');pinZiele.add(x);
+   }
+   for(const d of auftrag.dateien){
+    need(keys(d,['pfad','anhang','groesse','hash','typ'])&&dateiPfad(d.pfad)&&typeof d.anhang==='string'&&/^ANH-V3-[a-f0-9]{32}$/.test(d.anhang)&&
+     Number.isSafeInteger(d.groesse)&&d.groesse>0&&d.groesse<=MAX_DATEI&&sha(d.hash)&&text(d.typ,1024,true)&&
+     !dateien.has(d.pfad)&&!usedFiles.has(d.anhang),'Dateibindung ungültig oder kollidierend');
+    dateien.set(d.pfad,d);usedFiles.add(d.anhang);
+   }
+   need(dateien.size===geprueft.referenzen.length&&geprueft.referenzen.every(d=>dateien.has(d.pfad)),'Dateibindungsinventar unvollständig');
+   for(const f of belege){
+    const fid=local('faelle',f.id,'F-');
+    rows.faelle.push({id:fid,...pick(f,['titel','frage','zustand','erfasst','bewertung','begruendung']),
+     dossiers:f.dossierbezug?[auftrag.dossier]:[],pins:f.pins.map(p=>auftrag.pins.get(p))});
+    for(const q of f.quellen){
+     const qid=local('quellen',q.id,'Q-'),quelle={id:qid,fall:fid,...pick(q,['art','herkunft','erfasst','notiz']),aktuelleFassung:null};
+     rows.quellen.push(quelle);
+     for(const v of q.fassungen){
+      const vid=local('fassungen',v.id,'V-');
+      if(v.id===q.aktuelleFassung)quelle.aktuelleFassung=vid;
+      let meta;
+      if(q.art==='Datei'){
+       const d=v.datei,b=dateien.get(d.pfad);
+       need(b&&b.typ===d.typ&&(!own(d,'groesse')||b.groesse===d.groesse)&&(!d.hash||b.hash===d.hash),'Dateibindung weicht von Fassung ab');
+       need(!dateinamen.has(d.pfad)||dateinamen.get(d.pfad)===d.dateiname,'Gemeinsame Dateinamen widersprüchlich');
+       dateinamen.set(d.pfad,d.dateiname);
+       meta={dateiname:d.dateiname,groesse:b.groesse,typ:b.typ,hash:b.hash,anhang:b.anhang};
+      }else meta={dateiname:null,groesse:v.textgroesse,typ:'text/plain',hash:null,anhang:false};
+      rows.fassungen.push({id:vid,quelle:qid,erfasst:v.erfasst,...meta});
+      for(const b of v.beobachtungen)rows.beobachtungen.push({id:local('beobachtungen',b.id,'B-'),fassung:vid,
+       ...pick(b,['erfasst','fundstelle','zitat','pruefung']),ereignis:null,dossiers:[auftrag.dossier]});
+     }
+    }
+   }
+   for(const k of ['faelle','quellen','fassungen','beobachtungen'])
+    need(obj(z[k])&&Object.keys(z[k]).length===rows[k].length,'Kennungsplan enthält zusätzliche Einträge');
+   return {ok:true,status:'beleg-teilplan',recherche:copy(rows)};
+  }catch(e){return fail(e.message||'Belegabbildung ungültig');}
+ }
+ return Object.freeze({pruefen,projektion,abbilden,dateiPfad,MAX_DATEI});
 });
