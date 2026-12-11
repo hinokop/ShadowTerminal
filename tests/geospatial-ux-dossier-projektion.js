@@ -28,5 +28,21 @@ const s=JSON.parse(raw.zustand);s.dossiers.eigeneKanten.push({von:id,nach:'P-000
 const p3=JSON.parse(raw.profil);p3.v=3;const ref={typ:'jpeg-data-url',id:'B1-'+'a'.repeat(64),v:1,laenge:30,hash:'a'.repeat(64)};
 p3.bilder[id]=ref;p3.galerie[id][0].bild=ref;const v3=run(p3);check(v3.ok,v3.grund);same(v3.leseplan[0].ref,ref,'v3 read descriptor');
 p3.bilder[id]={...ref,hash:'b'.repeat(64)};check(!run(p3).ok,'mismatched image ref');
+// Full projection must not merely validate independently: it must carry
+// the same evidence IDs into both directly and indirectly bound zones.
+const cp=JSON.parse(raw.profil),cs=JSON.parse(raw.zustand);
+cp.recherche={faelle:[{id:'F-001',titel:'Fall',frage:'',zustand:'sammlung',erfasst:t,dossiers:[id],pins:['PIN-005']}],
+ quellen:[{id:'Q-001',fall:'F-001',art:'Text',herkunft:'',notiz:'',erfasst:t,aktuelleFassung:'V-001'}],
+ fassungen:[{id:'V-001',quelle:'Q-001',erfasst:t,dateiname:null,groesse:1,typ:'text/plain',hash:null,anhang:false}],
+ beobachtungen:[{id:'B-001',fassung:'V-001',erfasst:t,fundstelle:null,zitat:'X',ereignis:null,dossiers:[id]}],aussagen:[]};
+cp.zonen=[{id:'ZO-001',name:'Direkt',ll:[52,13],r:100,dossier:id,unterlagen:['B-001']},{id:'ZO-002',name:'Indirekt',ll:[52,13],r:200,unterlagen:['B-001']}];
+cs.dossiers.eigeneKanten=[{id:'V-E1',von:'P-0004',nach:id,typ:'Kontakt',richtung:'gerichtet',bewertung:'B2',quelle:'Angabe',t}];
+const combined=run(cp,cs);check(combined.ok,combined.grund);
+same(combined.paket.zonen.map(z=>z.unterlagen),[['b1'],['b1']],'zone evidence binding across modules');
+same(combined.paket.zonen.map(z=>z.dossierbezug),[true,false],'distinct zone ownership');
+same(combined.paket.beziehungen[0].bezug,'nach','incoming relationship direction');
+same(combined.paket.beziehungen[0].ziel.quellkennung,'P-0004','minimal relationship source');
+cp.gesperrt=['P-0004'];check(!run(cp,cs).ok,'locked related dossier');
+cp.gesperrt=[];cp.zonen[1].unterlagen.push('B-999');check(!run(cp,cs).ok,'unresolved indirect zone');
 x.paket.dossier.aliase[0]='changed';same(JSON.stringify(raw),before,'raw pair unchanged');same(e.aliase,['A'],'no alias to input');
 console.log('UX1d-2: '+n+' assertions passed (detached projection, metadata, scope barriers, selected image inventory)');
