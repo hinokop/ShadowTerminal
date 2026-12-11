@@ -2604,7 +2604,8 @@ function karteSteuerung(svg) {
    Ausgangsorte), nicht aber Mausbewegungen, Zoom oder Auswahl. Verfall nach Wahl: 24, 48, 72 Stunden oder nie (Voreinstellung nie).
    Der Verfall entfernt nur Protokolleinträge, nie die Sichtungen, Zonen oder Pins selbst. Liegt im Profil und überlebt das Zurücksetzen.
    ===================================================================== */
-PROFIL.kartenProtokoll = Object.assign({ frist: 0, eintraege: [], seq: 0 }, PROFIL.kartenProtokoll || {});
+function kartenProtokollLeerbestand(){return { frist: 0, eintraege: [], seq: 0 };}
+PROFIL.kartenProtokoll = Object.assign(kartenProtokollLeerbestand(), PROFIL.kartenProtokoll || {});
 PROFIL.kartenProtokoll.eintraege = Array.isArray(PROFIL.kartenProtokoll.eintraege) ? PROFIL.kartenProtokoll.eintraege : [];
 PROFIL_AKTIONEN.KARTENPROTOKOLL_FRIST = 1; PROFIL_AKTIONEN.KARTENPROTOKOLL_LEEREN = 1;
 const KP_FRISTEN = [[24, '24 Stunden'], [48, '48 Stunden'], [72, '72 Stunden'], [0, 'nie']];

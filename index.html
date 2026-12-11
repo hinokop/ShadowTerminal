@@ -1504,14 +1504,14 @@ function profiltexteNormal(o) {
   return out;
 }
 /* Einmalige Übernahme aus dem Sitzungszustand (Format 4); ein leerer Alttext gilt als nie gesetzt. Rückgabe: true, wenn neu angelegt. */
-function profiltexteAnlegen(z) {
-  if (PROFIL.profiltexte) { PROFIL.profiltexte = profiltexteNormal(PROFIL.profiltexte); return false; }
+function profiltexteAnlegen(z,profil=PROFIL) {
+  if (profil.profiltexte) { profil.profiltexte = profiltexteNormal(profil.profiltexte); return false; }
   const ag = (z && z.agent) || {}, p = {};
   PROFILTEXT_FELDER.forEach(function (f) {
     const text = typeof ag[f] === 'string' ? ag[f] : '', t = ag[f + 'Geaendert'];
     p[f] = { text: text, t: text ? (typeof t === 'string' && !isNaN(Date.parse(t)) ? t : nowIso()) : null, verdraengt: [] };
   });
-  PROFIL.profiltexte = p;
+  profil.profiltexte = p;
   return true;
 }
 function profiltexteSpiegeln(z, profil=PROFIL) {
@@ -6147,6 +6147,24 @@ function profilStartZielV3(st,pr){
     profilSpiegeln(st,spiegel);
     return JSON.stringify(spiegel)===JSON.stringify(pr);
   }catch(e){return false;}
+}
+// UX3d-2b1: detached first-installation candidate. Use the actual
+// initial-state builder and shared default constructors; never mirror
+// the current live profile or write a primary as a side effect.
+function profilErstpaarV3(t0){
+  const pr=PROFIL.leer();
+  pr.v=3;
+  pr.recherche=rechercheLeerbestand();
+  pr.kartenProtokoll=kartenProtokollLeerbestand();
+  const st=buildInitialState(t0,pr);
+  st.idv=2;
+  profiltexteAnlegen(st,pr);
+  profiltexteSpiegeln(st,pr);
+  identitaetUebernehmen(st,pr);
+  profilSpiegeln(st,pr);
+  const paar=Object.freeze({zustand:JSON.stringify(st),profil:JSON.stringify(pr)});
+  if(!profilStartZielV3(st,pr)||!PROFIL_BILD_CODEC.referenzen(paar.profil).ok)throw Error('Ersteinrichtungsziel nicht bestätigt');
+  return paar;
 }
 // UX3d-1: the authenticated migration order is independent of the UI.
 // Preparing an order is read-only. Only a deliberate caller may execute
