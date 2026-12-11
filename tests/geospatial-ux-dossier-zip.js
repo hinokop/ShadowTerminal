@@ -109,6 +109,70 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
     }
    }else assert.ok(!Object.hasOwn(result,'paket')&&!Object.hasOwn(result,'bilder'),name+' no partial result');
   }
+  // UX2a: actual ZIP+JPEG+evidence bytes, actual IDB and common writer
+  // on a separate local test origin. No live application publication.
+  const txpage=await browser.newPage();
+  txpage.on('pageerror',e=>errors.push(e.message));
+  await txpage.route('https://dossier-import.invalid/**',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>Dossier import</title>'}));
+  await txpage.goto('https://dossier-import.invalid/');
+  for(const f of ['karte-geometrie.js','karte-geometrie-profil.js','profil-zustand-validierung.js','profil-bild-codec.js','profil-bild-migration.js','profil-bild-koordinator.js','profil-bild-idb.js','profil-bild-start.js','profil-bild-schreiben.js','dossier-paket-karte.js','dossier-paket-belege.js','dossier-paket-referenzen.js','dossier-paket-struktur.js','dossier-paket-bytes.js','vendor/zipjs/zip-core.min.js','dossier-paket-zip.js','dossier-paket-reserve.js','dossier-paket-import.js'])
+   await txpage.addScriptTag({path:path.join(__dirname,'..',f)});
+  const combinedRaw=Buffer.from(JSON.stringify({...pack,bilder:[{art:'hauptbild',datei:image.name}],belege:[evidence]}));
+  const combinedZip=archive([{name:'dossier.json',raw:combinedRaw},image,belegEntry]);
+  const tx=await txpage.evaluate(async({zip,expected,raw,jpeg})=>{
+   const A=DOSSIER_PAKET_IMPORT,V=PROFIL_ZUSTAND_VALIDIERUNG,C=PROFIL_BILD_CODEC,I=PROFIL_BILD_IDB,K=PROFIL_BILD_KOORDINATOR.schluessel;
+   const t='2026-12-11T00:00:00.000Z',sid='P-0017',sc={entitaeten:[{id:sid,typ:'Person'}],standard:{dossiers:[],verbindungen:[]},verbindungen:[],laender:{DE:'Deutschland'},missionen:[{legenden:[{id:'leg'}]}]};
+   const st={version:5,idv:2,t0:t,ui:{modul:'dossier'},seq:{log:0,eigen:0,kante:0},agent:{status:'Aktiv',legende:'leg',checkin:{t},dokumente:{},notizen:'',einschraenkungen:''},log:[],dossiers:{eigene:[],eigeneKanten:[],auswahl:sid,entitaeten:{[sid]:{notizen:[],sichtungen:[]}}}};
+   const pr={v:3,idv:2,eigene:[],eigeneKanten:[],daten:{},dossierDaten:{},pins:[],zonen:[],koord:{},gesperrt:[],bilder:{},galerie:{},seq:{eigen:0,kante:0,zone:0},recherche:{faelle:[],quellen:[],fassungen:[],beobachtungen:[],aussagen:[],seq:{fall:0,quelle:0,fassung:0,beobachtung:0,aussage:0}}};
+   const vor={zustand:JSON.stringify(st),profil:JSON.stringify(pr)},map=new Map([[K.zustand,vor.zustand],[K.profil,vor.profil]]);
+   let writes=0,failKey=null,allowed=true;
+   const store={getItem:x=>map.get(x)??null,setItem(x,y){if(x===failKey){failKey=null;throw new DOMException('Quota','QuotaExceededError');}writes++;map.set(x,y);},removeItem(x){writes++;map.delete(x);}};
+   const db=await I.oeffnen(indexedDB);db.close();
+   const same=p=>map.get(K.zustand)===p.zustand&&map.get(K.profil)===p.profil&&!map.has(K.k5)&&!map.has(K.marker);
+   const valid=(st,pr)=>V.gueltig(st,sc)&&V.v3BezuegeGueltig(pr)&&!!V.dateireferenzen([pr]);
+   const actual=new Blob([Uint8Array.from(zip)],{type:'application/zip'});
+   const args={vor,datei:actual,modus:'zip',scenario:sc,option:{zeit:t,register:'REG-12345678-00000001',akteur:{cn:'Fixture',fp:'fp'},ziele:new Map()},freigabe:()=>allowed,validieren:valid,kanonisch:()=>true};
+   const noDB=async()=>!(await indexedDB.databases()).some(x=>x.name==='fieldterminal.recherche');
+   let beforeConfirm=false;
+   const cancelled=await A.ausfuehren(store,indexedDB,{...args,bestaetigen:async x=>{beforeConfirm=same(vor)&&writes===0&&await noDB()&&x.paket.dossier.name==='Beispiel Ö'&&x.dateien.length===3;return false;}});
+   const cancel=!cancelled.ok&&beforeConfirm&&same(vor)&&writes===0&&await noDB();
+   const revoked=await A.ausfuehren(store,indexedDB,{...args,bestaetigen:()=>{allowed=false;return true;}});
+   const revoke=!revoked.ok&&same(vor)&&writes===0&&await noDB();allowed=true;
+   let called=false;
+   const rejected=await A.ausfuehren(store,indexedDB,{...args,kanonisch:()=>false,bestaetigen:()=>{called=true;return true;}});
+   const dom=!rejected.ok&&!called&&same(vor)&&writes===0&&await noDB();
+   const forged=await A.ausfuehren(store,indexedDB,{...args,datei:{ok:true,status:'bytes-geprueft'},bestaetigen:()=>true});
+   const noForged=!forged.ok&&same(vor)&&writes===0;
+   // Force the common primary transaction to roll back after both stores
+   // have staged; the staged payload stays available but unreferenced.
+   failKey=K.profil;
+   const failed=await A.ausfuehren(store,indexedDB,{...args,bestaetigen:()=>true});
+   const rollback=!failed.ok&&failKey===null&&same(vor);
+   const readKeys=async()=>{
+    const q=indexedDB.open('fieldterminal.recherche',1);
+    const db=await new Promise((ok,no)=>{q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);});
+    try{return await new Promise((ok,no)=>{const t=db.transaction('dateien','readonly'),r=t.objectStore('dateien').getAllKeys();t.oncomplete=()=>ok(r.result);t.onabort=()=>no(t.error);});}finally{db.close();}
+   };
+   const orphan=await readKeys();
+   const retained=orphan.length===1;
+   let previewStable=false;
+   const imported=await A.ausfuehren(store,indexedDB,{...args,bestaetigen:x=>{previewStable=same(vor)&&x.vorschau.belegdateien===1&&x.vorschau.hauptbilder===1;x.paket.dossier.name='MUTATED';return true;}});
+   if(!imported.ok)throw Error(imported.grund);
+   const target=JSON.parse(imported.paar.profil),ts=JSON.parse(imported.paar.zustand),did=imported.umfang.dossier,ref=target.recherche.fassungen[0],keys=await readKeys();
+   const db2=await I.oeffnen(indexedDB,undefined,{nurVorhanden:true});
+   const image=(await I.bildLesen(db2,target.bilder[did])).roh;db2.close();
+   const fileDB=await new Promise((ok,no)=>{const q=indexedDB.open('fieldterminal.recherche',1);q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);});
+   const blob=await new Promise((ok,no)=>{const t=fileDB.transaction('dateien','readonly'),q=t.objectStore('dateien').get(ref.anhang);t.oncomplete=()=>ok(q.result);t.onabort=()=>no(t.error);});fileDB.close();
+   const commit=previewStable&&same(imported.paar)&&ts.dossiers.eigene[0].name==='Beispiel Ö'&&target.dossierImporte.eintraege.length===1&&ref.anhang!==orphan[0]&&keys.length===2&&keys.includes(orphan[0])&&image===jpeg&&ref.typ===blob.type&&JSON.stringify([...new Uint8Array(await blob.arrayBuffer())])===JSON.stringify(expected);
+   const n=writes,dup=await A.ausfuehren(store,indexedDB,{...args,vor:imported.paar,bestaetigen:()=>{called=true;return true;}});
+   const duplicate=JSON.stringify(dup)===JSON.stringify({ok:true,status:'bereits-importiert'})&&!called&&writes===n&&same(imported.paar)&&JSON.stringify(await readKeys())===JSON.stringify(keys);
+   // A JSON-only package uses the same internal verification boundary.
+   const json=await A.ausfuehren(store,indexedDB,{...args,vor:imported.paar,datei:new Blob([Uint8Array.from(raw)]),modus:'json',option:{...args.option,register:'REG-12345678-00000002'},bestaetigen:()=>true});
+   const jsonCommit=json.ok&&same(json.paar)&&JSON.parse(json.paar.profil).dossierImporte.eintraege.length===2&&JSON.stringify(await readKeys())===JSON.stringify(keys);
+   return {cancel,revoke,dom,noForged,rollback,retained,commit,duplicate,jsonCommit};
+  },{zip:[...combinedZip],expected:[...belegBytes],raw:[...raw],jpeg:'data:image/jpeg;base64,'+jpeg.toString('base64')});
+  assert.deepEqual(tx,{cancel:true,revoke:true,dom:true,noForged:true,rollback:true,retained:true,commit:true,duplicate:true,jsonCommit:true});
+  await txpage.close();
   assert.deepEqual(net,[]);assert.deepEqual(errors,[]);
   console.log('UX1c-2: '+cases.length+' ZIP cases passed (native inflate, CRC, exact image/hash, ambiguous archives, bounded output)');
  }finally{await browser.close();}

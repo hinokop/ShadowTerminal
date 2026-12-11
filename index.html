@@ -5855,6 +5855,21 @@ async function datenwechselUiV3(art,file,auswahlKontext){
 }
 // No legacy normalization of an admitted v3 pair. If a historical
 // shape cannot be opened without mutation, keep it protected.
+// UX2: only new dossier/fall HTML is checked; never rewrite existing
+// tolerated historical HTML as an accidental side effect of import.
+function dossierImportDomKanonischV3(st,pr,id,vor){
+  try{
+    const d=st.dossiers.entitaeten[id];
+    if(!d||!st.dossiers.eigene.some(e=>e.id===id))return false;
+    if(Object.hasOwn(d,'kurzlage')&&kurzlageKanon(d.kurzlage)!==d.kurzlage)return false;
+    const alte=new Set(JSON.parse(vor.profil).recherche.faelle.map(f=>f.id));
+    for(const f of pr.recherche.faelle)if(!alte.has(f.id)){
+      if(Object.hasOwn(f,'frageFormat')&&(xTextKanon(f.frageFormat)!==f.frageFormat||xTextPlain(f.frageFormat)!==f.frage))return false;
+      for(const x of f.eintraege??[])if(xTextKanon(x.text)!==x.text||!xTextPlain(x.text).trim()||xTextPlain(x.text).length>500)return false;
+    }
+    return true;
+  }catch(e){return false;}
+}
 function profilStartZielV3(st,pr){
   try{
     if(!bildSchreibValidieren(st,pr)||st.idv!==2||

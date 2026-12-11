@@ -317,6 +317,26 @@ const {APP_STANDARD}=require('./_pfad');
    return {finalReserves,clearReserve,uidDenied,zoneReserve,siNumbers,dossierIdentity,edgeImport,pairRemap,pairIdentity,retiredPin,danglingReserved,sourceIdentity,crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
   assert.deepEqual(result,{finalReserves:true,clearReserve:true,uidDenied:true,zoneReserve:true,siNumbers:true,dossierIdentity:true,edgeImport:true,pairRemap:true,pairIdentity:true,retiredPin:true,danglingReserved:true,sourceIdentity:true,crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
+  // UX2a: candidate from actual confirmed app pair, real production
+  // mirror and DOM validators, but separate primary storage fixture.
+  for(const f of ['dossier-paket-karte.js','dossier-paket-belege.js','dossier-paket-referenzen.js','dossier-paket-struktur.js','dossier-paket-bytes.js','vendor/zipjs/zip-core.min.js','dossier-paket-zip.js','dossier-paket-reserve.js','dossier-paket-import.js'])
+   await p.addScriptTag({path:require('node:path').join(__dirname,'..',f)});
+  const ux=await p.evaluate(async()=>{
+   const K=PROFIL_BILD_KOORDINATOR.schluessel,vor=bildSchreibPaar(),map=new Map([[K.zustand,vor.zustand],[K.profil,vor.profil]]);
+   for(const key of [K.zustand+'.auth',K.zustand+'.auth-ausstehend']){const v=localStorage.getItem(key);if(v!==null)map.set(key,v);}
+   const storage={getItem:x=>map.get(x)??null,setItem(x,y){map.set(x,y);},removeItem(x){map.delete(x);}};
+   const t='2026-12-11T00:00:00.000Z',b={id:'b1',erfasst:t,fundstelle:null,zitat:'Text'},
+    packet={format:'shadow-terminal-dossierpaket',v:1,dossier:{typ:'Organisation',name:'UX2 Fixture',land:'DE',kurzlageFormat:'html-belege',kurzlage:'<b>Lage</b> <span data-beleg="b1">[b1]</span>'},belege:[{id:'f1',titel:'Fall',frage:'Frage',frageFormat:'<b>Frage</b>',zustand:'sammlung',erfasst:t,dossierbezug:true,pins:[],eintraege:[{art:'lage',text:'<b>Text</b>',erfasst:t}],quellen:[{id:'q1',art:'Text',herkunft:'',notiz:'',erfasst:t,aktuelleFassung:'v1',fassungen:[{id:'v1',erfasst:t,textgroesse:4,beobachtungen:[b]}]}]}]};
+   const args={vor,datei:new Blob([JSON.stringify(packet)]),modus:'json',scenario:SCENARIO,option:{zeit:t,register:'REG-12345678-ABCDEF01',akteur:{cn:'Fixture',fp:'fp'},ziele:new Map()},freigabe:()=>true,validieren:profilStartZielV3,kanonisch:dossierImportDomKanonischV3};
+   let seen=false;
+   const result=await DOSSIER_PAKET_IMPORT.ausfuehren(storage,indexedDB,{...args,bestaetigen:x=>{seen=x.paket.dossier.name==='UX2 Fixture'&&map.get(K.profil)===vor.profil;return true;}});
+   if(!result.ok)throw Error(result.grund);
+   const st=JSON.parse(result.paar.zustand),pr=JSON.parse(result.paar.profil),id=result.umfang.dossier,html=st.dossiers.entitaeten[id].kurzlage;
+   const original=JSON.stringify(bildSchreibPaar())===JSON.stringify(vor)&&bildSchreibRohGleich(vor);
+   const committed=seen&&map.get(K.profil)===result.paar.profil&&map.get(K.zustand)===result.paar.zustand&&profilStartZielV3(st,pr)&&kurzlageKanon(html)===html&&html.includes('data-unterlage="'+pr.recherche.beobachtungen.at(-1).id+'"');
+   return {original,committed};
+  });
+  assert.deepEqual(ux,{original:true,committed:true});
   // Actual GUI: existing confirmed v3 fixture, no loader bypass added.
   await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
   const snap=()=>p.evaluate(()=>bildSchreibPaar());
