@@ -84,6 +84,14 @@
   const h=new Uint8Array(await root.crypto.subtle.digest('SHA-256',b));
   return Array.from(h,x=>x.toString(16).padStart(2,'0')).join('');
  }
+ // Content identity is independent of JSON whitespace, member ordering,
+ // archive encoding and the optional manifest. Array order and all values
+ // remain significant. Only call on the strictly validated package tree.
+ function kanonisch(x){
+  if(Array.isArray(x))return '['+x.map(kanonisch).join(',')+']';
+  if(x!==null&&typeof x==='object')return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+kanonisch(x[k])).join(',')+'}';
+  return JSON.stringify(x);
+ }
  function utf8(b){
   // Fatal decode; do not silently repair malformed input or strip BOM.
   return new root.TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);
@@ -127,7 +135,11 @@
     const bild=await bildPruefen(m.get(pfad));
     bilder.push({pfad,...bild});
    }
-   return {ok:true,status:'bytes-geprueft',paket:s.paket,kartenteil:s.kartenteil,
+   const identitaet=await digest(new root.TextEncoder().encode(kanonisch({
+    format:'shadow-terminal-dossieridentitaet',v:1,paket:s.paket,
+    dateien:hashes.filter(d=>d.pfad!=='dossier.json')
+   })));
+   return {ok:true,status:'bytes-geprueft',identitaet,paket:s.paket,kartenteil:s.kartenteil,
     vorschau:s.vorschau,manifestGeprueft:!!manifest,dateien:hashes,bilder};
   }catch(e){return fail(e.message||'Dateibytes ungültig');}
  }

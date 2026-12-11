@@ -78,11 +78,15 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
    ['appended',Buffer.concat([archive([base]),Buffer.of(1)]),false],
    ['truncated',archive([base]).subarray(0,-1),false]
   ];
+  let plainIdentity=null,imageIdentity=null;
   for(const [name,b,valid] of cases){
    const result=await p.evaluate(async a=>DOSSIER_PAKET_ZIP.pruefen(Uint8Array.from(a),['DE']),[...b]);
    assert.equal(result.ok,valid,name+': '+(result.grund||''));
    if(valid){
     assert.equal(result.status,'zip-bytes-geprueft',name);
+    assert.match(result.identitaet,/^[a-f0-9]{64}$/);
+    if(name.startsWith('images')){if(imageIdentity===null)imageIdentity=result.identitaet;else assert.equal(result.identitaet,imageIdentity,'manifest and directory independent');}
+    else{if(plainIdentity===null)plainIdentity=result.identitaet;else assert.equal(result.identitaet,plainIdentity,'compression and descriptor independent');}
     assert.deepEqual(result.vorschau.dossierposition,[52.52,13.405]);
     assert.equal(result.dateien.find(x=>x.pfad==='dossier.json').sha256,sha(name.startsWith('images')?withImage:raw));
     if(name.startsWith('images')){
