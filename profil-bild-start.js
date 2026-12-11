@@ -194,5 +194,133 @@
   }catch(e){return fail('Migration nicht bestätigt; Rohstand und Sicherung prüfen');}
   finally{if(db)db.close();}
  }
- return Object.freeze({vorbereiten,wiederanlauf,v3Wiederanlauf,v3Laden,migrieren});
+ // UX3d-2a: first-setup transaction, independent of the legacy migration.
+ // No caller may infer an empty installation from missing dossier rows.
+ // The complete origin inventory and a continuous exclusive lease are required.
+ const neuMarker=k.zustand+'.ersteinrichtung-v3',NEU_MAX=512*1024;
+ const neuFelder=Object.freeze([authKey,k.zustand,k.profil]);
+ const neuBusy=new WeakSet();
+ const neuGate=f=>typeof f==='function'&&f()===true;
+ function neuSchluessel(s,erwartet){
+  if(!Number.isSafeInteger(s.length)||s.length!==erwartet.length)return false;
+  const gesehen=new Set();
+  for(let i=0;i<s.length;i++){
+   const name=s.key(i);
+   if(!erwartet.includes(name)||gesehen.has(name)||s.getItem(name)===null)return false;
+   gesehen.add(name);
+  }
+  return gesehen.size===erwartet.length&&s.length===erwartet.length;
+ }
+ async function neuDatenbanken(idb){
+  if(typeof idb?.databases!=='function')throw Error('Datenbankinventur nicht verfügbar');
+  const dbs=await idb.databases();
+  if(!Array.isArray(dbs)||dbs.some(d=>typeof d?.name!=='string'||!d.name||!Number.isSafeInteger(d.version)||d.version<1)||
+     new Set(dbs.map(d=>d.name)).size!==dbs.length)throw Error('Datenbankinventur nicht bestätigt');
+  return dbs;
+ }
+ async function neuLeer(s,idb,{freigabe}={}){
+  try{
+   if(!neuGate(freigabe))return fail('Exklusive Erstinstallationsgrenze fehlt','LEASE_OR_MARKER');
+   if(!neuSchluessel(s,[]))return {ok:false,status:'bestand'};
+   const dbs=await neuDatenbanken(idb);
+   if(!neuGate(freigabe)||!neuSchluessel(s,[]))return fail('Erstinstallationsstand verändert','SNAPSHOT_CHANGED');
+   return dbs.length?{ok:false,status:'bestand'}:{ok:true,status:'leer'};
+  }catch(e){return fail('Leerer Speicherbestand nicht bestätigt');}
+ }
+ function neuAuftrag(raw,scenario){
+  try{
+   if(typeof raw!=='string'||raw.length>NEU_MAX)return null;
+   const n=JSON.parse(raw);
+   if(!obj(n)||Object.keys(n).length!==4||n.v!==1||
+      !['auth','zustand','profil'].every(f=>typeof n[f]==='string')||JSON.stringify(n)!==raw)return null;
+   const a=JSON.parse(n.auth),st=JSON.parse(n.zustand),p=C.referenzen(n.profil);
+   if(!obj(a)||Object.keys(a).length!==8||a.v!==1||!['pbkdf2','fb'].includes(a.algo)||
+      typeof a.salt!=='string'||!/^[a-f0-9]{32}$/.test(a.salt)||typeof a.hash!=='string'||
+      !(a.algo==='pbkdf2'?/^[a-f0-9]{64}$/:/^[a-f0-9]{1,14}$/).test(a.hash)||
+      a.fehl!==0||a.stufe!==0||a.sperreBis!==0||typeof a.erstellt!=='string'||!Number.isFinite(Date.parse(a.erstellt))||JSON.stringify(a)!==n.auth)return null;
+   if(!V.gueltig(st,scenario)||st.idv!==2||st.ui.modul!=='profil'||st.log.length||st.seq.log!==0||
+      own(st,'altbestand')||own(st,'authNachweis')||st.dossiers.eigene.length||st.dossiers.eigeneKanten.length||
+      st.agent.notizen||st.agent.einschraenkungen||Object.values(st.dossiers.entitaeten).some(d=>d.notizen.length||d.sichtungen?.length)||
+      !V.authOutboxPruefen(null,st)||JSON.stringify(st)!==n.zustand)return null;
+   if(!p.ok||!strukturOk(p.profil)||p.referenzen.length||p.bindungen||p.profil.eigene.length||p.profil.eigeneKanten.length||
+      ['pins','zonen','ausgang','gesperrt'].some(f=>!Array.isArray(p.profil[f])||p.profil[f].length)||
+      !V.v3BezuegeGueltig(p.profil)||!C.galerieReserven(p.profil)||V.dossierImportHistorie(p.profil,scenario)?.eintraege.length!==0||
+      V.querbezuege(st,p.profil,scenario).length)return null;
+   const dateien=V.dateireferenzen(p.profil);
+   if(!dateien||dateien.referenzen.length||dateien.fehlend||dateien.anlagen)return null;
+   return {n,st,pr:p.profil,werte:[n.auth,n.zustand,n.profil]};
+  }catch(e){return null;}
+ }
+ // A legal interrupted transaction has exactly one durable marker and
+ // a prefix of the three exact candidate primaries. Never replace a
+ // different value, adopt foreign keys, or compensate an uncertain write.
+ function neuPraefix(s,raw,werte,freigabe){
+  if(!neuGate(freigabe)||s.getItem(neuMarker)!==raw)return -1;
+  let nr=0;
+  for(let i=0;i<neuFelder.length;i++){
+   const ist=s.getItem(neuFelder[i]);
+   if(ist===null)continue;
+   if(i!==nr||ist!==werte[i])return -1;
+   nr++;
+  }
+  return neuSchluessel(s,[neuMarker,...neuFelder.slice(0,nr)])?nr:-1;
+ }
+ async function neuAbschliessen(s,idb,raw,auftrag,scenario,freigabe){
+  let db;
+  try{
+   let nr=neuPraefix(s,raw,auftrag.werte,freigabe);
+   if(nr<0)return fail('Ersteinrichtungsstand widersprüchlich','SNAPSHOT_CHANGED');
+   const aktuell=()=>neuPraefix(s,raw,auftrag.werte,freigabe)===nr;
+   const dbs=await neuDatenbanken(idb);
+   if(!aktuell())return fail('Ersteinrichtungsstand verändert','SNAPSHOT_CHANGED');
+   const vorhanden=dbs.length===1&&dbs[0].name==='fieldterminal.bilder'&&dbs[0].version===2;
+   if((dbs.length&&!vorhanden)||(!vorhanden&&nr>0))return fail('Bildspeicherbestand widersprüchlich','IMAGE_UNCONFIRMED');
+   db=await I.oeffnen(idb,undefined,vorhanden?{nurVorhanden:true}:{nurNeu:true});
+   if(!aktuell()||!await I.leerPruefen(db)||!aktuell())return fail('Leerer Bildspeicher nicht bestätigt','IMAGE_UNCONFIRMED');
+   const nach=await neuDatenbanken(idb);
+   if(!aktuell()||nach.length!==1||nach[0].name!=='fieldterminal.bilder'||nach[0].version!==2)
+    return fail('Ersteinrichtungsinventur verändert','IMAGE_UNCONFIRMED');
+   for(;nr<neuFelder.length;){
+    if(!aktuell())return fail('Ersteinrichtungsstand verändert','SNAPSHOT_CHANGED');
+    s.setItem(neuFelder[nr],auftrag.werte[nr]);
+    nr++;
+    if(!aktuell())return fail('Ersteinrichtung nicht bestätigt','SNAPSHOT_CHANGED');
+   }
+   const geprueft=await v3Laden(s,idb,{scenario,freigabe:aktuell});
+   if(!geprueft.ok||!geprueft.aktuell()||!aktuell())return fail('Ersteinrichtungsziel nicht bestätigt');
+   s.removeItem(neuMarker);
+   if(!neuGate(freigabe)||s.getItem(neuMarker)!==null||!neuSchluessel(s,neuFelder)||
+      neuFelder.some((f,i)=>s.getItem(f)!==auftrag.werte[i]))return fail('Ersteinrichtungsabschluss nicht bestätigt');
+   return {ok:true,status:'neu'};
+  }catch(e){return fail('Ersteinrichtung unterbrochen; Speicherbestand prüfen');}
+  finally{if(db)db.close();}
+ }
+ async function neuExklusiv(s,fn){
+  if(!s||typeof s!=='object'||neuBusy.has(s))return fail('Ersteinrichtung bereits aktiv');
+  neuBusy.add(s);
+  try{return await fn();}catch(e){return fail('Ersteinrichtung nicht bestätigt');}
+  finally{neuBusy.delete(s);}
+ }
+ function neuAnlegen(s,idb,{paar,auth,scenario,freigabe,zielPruefen}={}){
+  return neuExklusiv(s,async()=>{
+   const raw=JSON.stringify({v:1,auth,zustand:paar?.zustand,profil:paar?.profil});
+   const auftrag=neuAuftrag(raw,scenario);
+   if(!auftrag||typeof zielPruefen!=='function'||zielPruefen(auftrag.st,auftrag.pr)!==true)return fail('Ersteinrichtungsziel ungültig','PROFILE_INVALID');
+   const leer=await neuLeer(s,idb,{freigabe});
+   if(!leer.ok)return leer;
+   if(!neuGate(freigabe)||!neuSchluessel(s,[]))return fail('Erstinstallationsstand verändert','SNAPSHOT_CHANGED');
+   s.setItem(neuMarker,raw);
+   if(neuPraefix(s,raw,auftrag.werte,freigabe)!==0)return fail('Ersteinrichtungsmarker nicht bestätigt');
+   return neuAbschliessen(s,idb,raw,auftrag,scenario,freigabe);
+  });
+ }
+ function neuWiederanlauf(s,idb,{scenario,freigabe}={}){
+  return neuExklusiv(s,async()=>{
+   if(!neuGate(freigabe))return fail('Exklusive Erstinstallationsgrenze fehlt','LEASE_OR_MARKER');
+   const raw=s.getItem(neuMarker),auftrag=neuAuftrag(raw,scenario);
+   if(!auftrag)return fail('Ersteinrichtungsmarker ungültig');
+   return neuAbschliessen(s,idb,raw,auftrag,scenario,freigabe);
+  });
+ }
+ return Object.freeze({vorbereiten,wiederanlauf,v3Wiederanlauf,v3Laden,migrieren,neuLeer,neuAnlegen,neuWiederanlauf,neuMarker});
 });
