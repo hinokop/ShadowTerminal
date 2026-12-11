@@ -26,7 +26,7 @@
   try{
    if(!V.gueltig(JSON.parse(vor.zustand),scenario))return fail('Zustand entspricht nicht dem produktiven Format 5');
    const p=JSON.parse(vor.profil);
-   if(!strukturOk(p))return fail('Profilstruktur ungültig');
+   if(!strukturOk(p)||own(p,'dossierImporte'))return fail('Profilstruktur ungültig');
    return M.vorbereiten(vor,id);
   }catch(e){return fail('Migrationsbestand nicht prüfbar');}
  }
@@ -110,10 +110,11 @@
    for(const paar of [p.j.vor,p.j.nach]){
     const pr=C.referenzen(paar.profil);
     if(!pr.ok||!strukturOk(pr.profil))return fail('Journalprofil ungültig','PROFILE_INVALID');
-    if(!V.v3BezuegeGueltig(pr.profil)||!C.galerieReserven(pr.profil))return fail('Journalbezugsbestand ungültig','REFERENCE_INVALID');
+    if(!V.v3BezuegeGueltig(pr.profil)||!V.dossierImportHistorie(pr.profil,scenario)||!C.galerieReserven(pr.profil))return fail('Journalbezugsbestand ungültig','REFERENCE_INVALID');
     profile.push(pr.profil);
     querbezuege.push(V.querbezuege(JSON.parse(paar.zustand),pr.profil,scenario).length);
    }
+   if(!V.dossierImportUebergang(profile[0],profile[1],scenario))return fail('Journalimporthistorie widersprüchlich','REFERENCE_INVALID');
    const auth=authSnapshot(s);
    if(!V.authJournalGueltig(auth.outbox,JSON.parse(p.j.vor.zustand),JSON.parse(p.j.nach.zustand)))return fail('Zugangs-Zwischenspeicher widerspricht Journal','AUTH_OUTBOX');
    const aktuell=()=>gate()&&authGleich(s,auth)&&s.getItem(k.k5)===p.raw&&s.getItem(k.zustand)===p.ist.zustand&&s.getItem(k.profil)===p.ist.profil;
@@ -155,7 +156,7 @@
    if(!V.authOutboxPruefen(auth.outbox,st))return fail('Zugangs-Zwischenspeicher widersprüchlich','AUTH_OUTBOX');
    const p=C.referenzen(paar.profil);
    if(!p.ok||!strukturOk(p.profil))return fail('Referenzprofil ungültig','PROFILE_INVALID');
-   if(!V.v3BezuegeGueltig(p.profil)||!C.galerieReserven(p.profil))return fail('Bezugsbestand ungültig','REFERENCE_INVALID');
+   if(!V.v3BezuegeGueltig(p.profil)||!V.dossierImportHistorie(p.profil,scenario)||!C.galerieReserven(p.profil))return fail('Bezugsbestand ungültig','REFERENCE_INVALID');
    if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');
    try{db=await I.oeffnen(idb,undefined,{nurVorhanden:true});}catch(e){return fail('Bildspeicher nicht bestätigt','IMAGE_UNCONFIRMED');}
    if(!aktuell())return fail('Profilstand geändert','SNAPSHOT_CHANGED');

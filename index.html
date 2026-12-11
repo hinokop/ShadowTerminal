@@ -3424,6 +3424,7 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
     if(!r.ok||!bildSchreibValidieren(st,r.profil)||!sicher(st)||!sicher(r.profil)||!obj(q)||!sicher(q)||
        ![1,2].includes(q.v)||!Array.isArray(q.eigene)||!Array.isArray(q.eigeneKanten))return fail('Importbestand ungültig');
     const pr=r.profil;
+    if(Object.hasOwn(q,'dossierImporte'))return fail('Lokale Dossierimporthistorie erfordert einen Sicherungsvertrag');
     if(pr.gesperrt.length||q.gesperrt!==undefined&&(!Array.isArray(q.gesperrt)||q.gesperrt.length))return fail('Profilimport bei gesperrten Dossiers nicht möglich; Dossiers zuvor entsperren');
     if(q.identitaetAnlagen!==undefined&&(!obj(q.identitaetAnlagen)||Object.keys(q.identitaetAnlagen).length))return fail('Anlagenimport erfordert eigenen Dateivertrag');
     if(!profilImportPinsGueltigV3(pr)||!profilImportPinsGueltigV3(q)||!profilImportRechercheGraphV3(pr.recherche))return fail('Lokaler oder eingehender Bezugsbestand ungültig');
@@ -3484,6 +3485,7 @@ async function profilImportPlanV3(vor,quelltext,datei,{freigabe,zeit=nowIso(),lo
     const z=C.auslagern(x.nach.profil);
     if(!z.ok)return fail('Importziel nicht verlustfrei auslagerbar');
     const ziel=z.profil,nach={zustand:x.nach.zustand,profil:JSON.stringify(ziel)};
+    if(!PROFIL_ZUSTAND_VALIDIERUNG.dossierImportUebergang(pr,ziel,SCENARIO))return fail('Lokale Dossierimporthistorie verändert');
     if(!bildSchreibValidieren(x.zustand,ziel)||!C.referenzen(nach.profil).ok||
       !same(pr.identitaetAnlagen,ziel.identitaetAnlagen)||!same(st.authNachweis,x.zustand.authNachweis)||
       !profilImportDateirefsV3(pr,ziel,zugelassen)||!profilImportFehlendeErhaltenV3(pr,ziel,fehlend)||
@@ -4167,7 +4169,7 @@ function bildSchreibRohGleich(p){
 }
 function bildSchreibValidieren(st,pr){
   return isValidState(st)&&pr.v===3&&pr.idv===2&&Array.isArray(pr.eigene)&&Array.isArray(pr.eigeneKanten)&&
-    !!pr.bilder&&!!pr.galerie&&Array.isArray(pr.gesperrt)&&!!pr.seq&&!!PROFIL_BILD_CODEC.galerieReserven(pr)&&identitaetAnlagenGueltigV3(pr)&&profilImportFehlendeGueltigV3(pr);
+    !!pr.bilder&&!!pr.galerie&&Array.isArray(pr.gesperrt)&&!!pr.seq&&!!PROFIL_BILD_CODEC.galerieReserven(pr)&&identitaetAnlagenGueltigV3(pr)&&profilImportFehlendeGueltigV3(pr)&&!!PROFIL_ZUSTAND_VALIDIERUNG.dossierImportHistorie(pr,SCENARIO);
 }
 async function bildAktionV3(action,nochAktuell=()=>true){
   if(BILD_SCHREIB_AKTIV)return {ok:false,grund:'Bildspeicherung läuft; Aktion erneut ausführen'};

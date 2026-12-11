@@ -201,24 +201,7 @@
  const pick=(x,ks)=>Object.fromEntries(ks.filter(k=>own(x,k)).map(k=>[k,x[k]]));
  const text=(x,n)=>typeof x==='string'&&x.length<=n&&!x.includes('\0');
  function historie(pr,S){
-  const l=own(pr,'dossierImporte')?pr.dossierImporte:{v:1,eintraege:[]};
-  need(obj(l)&&Object.keys(l).length===2&&l.v===1&&Array.isArray(l.eintraege)&&l.eintraege.length<=10000,'Importhistorie ungültig');
-  const hashes=new Set(),ids=new Set(),standards=new Set(S.entitaeten.concat(S.standard.dossiers).map(e=>e.id));
-  for(const x of l.eintraege){
-   need(obj(x)&&Object.keys(x).every(k=>['identitaet','dossier','zeit','herkunft','bewertungUebermittelt'].includes(k))&&
-    sha(x.identitaet)&&/^[POL]-\d{4}$/.test(x.dossier)&&Number(x.dossier.slice(2))>0&&Number(x.dossier.slice(2))<9000&&
-    !standards.has(x.dossier)&&utc(x.zeit)&&typeof x.bewertungUebermittelt==='boolean'&&
-    !hashes.has(x.identitaet)&&!ids.has(x.dossier),'Importhistorie widersprüchlich');
-   if(own(x,'herkunft')){
-    const h=x.herkunft;
-    need(obj(h)&&Object.keys(h).length>0&&Object.keys(h).every(k=>['quellkennung','register','aktualisiert','durch'].includes(k))&&
-     (!own(h,'quellkennung')||text(h.quellkennung,64)&&h.quellkennung.trim())&&(!own(h,'register')||text(h.register,200)&&h.register.trim())&&
-     (!own(h,'aktualisiert')||utc(h.aktualisiert))&&(!own(h,'durch')||obj(h.durch)&&Object.keys(h.durch).length===2&&
-      text(h.durch.cn,200)&&h.durch.cn.trim()&&text(h.durch.fp,200)&&h.durch.fp.trim()),'Importherkunft ungültig');
-   }
-   hashes.add(x.identitaet);ids.add(x.dossier);
-  }
-  return copy(l);
+  const l=V.dossierImportHistorie(pr,S);need(l,'Importhistorie ungültig');return l;
  }
  // Input is the internal output of the byte validator, never a package
  // supplied by the UI. Recheck shape/inventory and bind the supplied
@@ -313,6 +296,7 @@
    need(V.gueltig(st,S)&&V.v3BezuegeGueltig(pr)&&V.dateireferenzen([pr])&&C.referenzen(nach.profil).ok&&C.galerieReserven(pr)&&
     exact(V.querbezuege(st,pr,S),before),'Importkandidat verletzt bestehenden Vertrag');
    historie(pr,S);
+   need(V.dossierImportUebergang(JSON.parse(roh.profil),pr,S),'Importhistorie widersprüchlich');
    // Explicitly a proposed candidate. Live mirror/start validation,
    // receipt lifecycle, readback and joint transaction are mandatory.
    return {ok:true,status:'kandidat-entwurf',dossier:id,nach,bilddatensaetze:[...datensaetze.values()].map(copy),vorschau:struktur.vorschau};

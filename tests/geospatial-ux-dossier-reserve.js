@@ -150,3 +150,41 @@ const ic=cand(fullRaw,ib);check(ic.ok,ic.grund);const ip=JSON.parse(ic.nach.prof
 same(ic.bilddatensaetze.length,1,'same image data dedup');same(ip.bilder[ic.dossier],ip.galerie[ic.dossier][0].bild,'same reference');same(ip.galerie[ic.dossier][0].text,'Aufnahme','gallery metadata');same(ip.seq['galerie:'+ic.dossier],1,'gallery reserve');
 ib.bilder=[];check(!cand(fullRaw,ib).ok,'missing image rejected');
 console.log('UX1d-5d: '+n+' total assertions passed (candidate draft, source audit separation, receipt deduplication)');
+
+/* UX1d-5e: shared persisted receipt admission and monotonic lifecycle. */
+const history=V.dossierImportHistorie(np,fullScenario);check(!!history,'valid persisted history');
+same(V.dossierImportHistorie(fp,fullScenario),{v:1,eintraege:[]},'absent legacy history remains compatible');
+check(V.dossierImportUebergang(fp,np,fullScenario),'one receipt with new dossier');
+check(V.dossierImportUebergang(np,np,fullScenario),'ordinary edit retains receipts');
+const removed=JSON.parse(candidate.nach.profil);removed.eigene=removed.eigene.filter(e=>e.id!==candidate.dossier);delete removed.daten[candidate.dossier];
+check(V.dossierImportUebergang(np,removed,fullScenario),'deletion keeps receipt tombstone');
+const deleted=JSON.parse(candidate.nach.zustand);deleted.dossiers.eigene=deleted.dossiers.eigene.filter(e=>e.id!==candidate.dossier);delete deleted.dossiers.entitaeten[candidate.dossier];
+same(cand({zustand:JSON.stringify(deleted),profil:JSON.stringify(removed)}),{ok:true,status:'bereits-importiert'},'deleted duplicate neutral');
+for(const [label,change] of [
+ ['history removed',p=>delete p.dossierImporte],
+ ['receipt removed',p=>p.dossierImporte.eintraege=[]],
+ ['hash changed',p=>p.dossierImporte.eintraege[0].identitaet='e'.repeat(64)],
+ ['date changed',p=>p.dossierImporte.eintraege[0].zeit='2026-12-10T00:00:00Z'],
+ ['source changed',p=>p.dossierImporte.eintraege[0].herkunft.register='new'],
+ ['receipt retargeted',p=>p.dossierImporte.eintraege[0].dossier='P-0025']
+]){
+ const p=JSON.parse(candidate.nach.profil);change(p);check(!V.dossierImportUebergang(np,p,fullScenario),label);
+}
+for(const [label,change] of [
+ ['wrong version',p=>p.dossierImporte.v=2],
+ ['unknown field',p=>p.dossierImporte.eintraege[0].extra=true],
+ ['standard ID',p=>p.dossierImporte.eintraege[0].dossier='P-0017'],
+ ['bad hash',p=>p.dossierImporte.eintraege[0].identitaet='bad'],
+ ['bad time',p=>p.dossierImporte.eintraege[0].zeit='2026-02-31T00:00:00Z'],
+ ['bad source audit',p=>p.dossierImporte.eintraege[0].herkunft.durch.fp=''],
+ ['duplicate receipt',p=>p.dossierImporte.eintraege.push(p.dossierImporte.eintraege[0])]
+]){
+ const p=JSON.parse(candidate.nach.profil);change(p);check(!V.dossierImportHistorie(p,fullScenario),label);
+}
+const forged=JSON.parse(candidate.nach.profil);forged.dossierImporte.eintraege.push({...history.eintraege[0],identitaet:'f'.repeat(64),dossier:'P-0025'});
+check(!V.dossierImportUebergang(np,forged,fullScenario),'receipt cannot be added for preexisting dossier');
+const resurrected=JSON.parse(JSON.stringify(removed));resurrected.eigene.push(ne);resurrected.daten[candidate.dossier]=nd;
+check(!V.dossierImportUebergang(removed,resurrected,fullScenario),'retired receipt ID cannot be resurrected');
+check(!V.dossierImportUebergang(removed,{...resurrected,dossierImporte:{v:1,eintraege:[...history.eintraege,{...history.eintraege[0],identitaet:'e'.repeat(64)}]}},fullScenario),'duplicate dossier receipt refused');
+history.eintraege[0].herkunft.register='changed';same(np.dossierImporte.eintraege[0].herkunft.register,'ALT','history reader detached');
+console.log('UX1d-5e: '+n+' total assertions passed (receipt admission, append-only transition, tombstone duplicate)');

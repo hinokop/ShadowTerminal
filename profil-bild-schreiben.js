@@ -4,9 +4,9 @@
    No physical deletion; an abandoned stage is a retained orphan. */
 (function(root,factory){
  'use strict';
- if(typeof module==='object'&&module.exports)module.exports=factory(require('./profil-bild-codec'),require('./profil-bild-idb'),require('./karte-geometrie-profil'));
- else root.PROFIL_BILD_SCHREIBEN=factory(root.PROFIL_BILD_CODEC,root.PROFIL_BILD_IDB,root.KARTE_GEOMETRIE_PROFIL);
-})(typeof globalThis==='object'?globalThis:this,function(C,I,P){
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./profil-bild-codec'),require('./profil-bild-idb'),require('./karte-geometrie-profil'),require('./profil-zustand-validierung'));
+ else root.PROFIL_BILD_SCHREIBEN=factory(root.PROFIL_BILD_CODEC,root.PROFIL_BILD_IDB,root.KARTE_GEOMETRIE_PROFIL,root.PROFIL_ZUSTAND_VALIDIERUNG);
+})(typeof globalThis==='object'?globalThis:this,function(C,I,P,V){
  'use strict';
  const BASIS='fieldterminal.v1',PROFIL=BASIS+'.profil',MARKER=BASIS+'.bildmigration',K5=BASIS+'.geometrie-transaktion';
  const busy=new WeakSet();
@@ -25,7 +25,7 @@
  }
  function pruefen(p,validieren){
   const r=C.referenzen(p.profil);
-  if(!r.ok||typeof validieren!=='function'||validieren(JSON.parse(p.zustand),JSON.parse(p.profil))!==true)throw Error('Rohpaar ungültig');
+  if(!r.ok||!V.dossierImportHistorie(r.profil)||typeof validieren!=='function'||validieren(JSON.parse(p.zustand),JSON.parse(p.profil))!==true)throw Error('Rohpaar ungültig');
   return r.referenzen;
  }
  async function erstellen(s,idb,{vor,freigabe,validieren}={}){
@@ -52,6 +52,7 @@
     const alt=pair(vor),neu=pair(nach);
     const gate=()=>!geschlossen&&typeof aktion==='function'&&aktion()===true&&exakt(s,alt,freigabe)&&same(alt,stand);
     if(!gate())return fail('Bildauftrag veraltet oder nicht freigegeben');
+    if(!V.dossierImportUebergang(JSON.parse(alt.profil),JSON.parse(neu.profil)))return fail('Importhistorie widersprüchlich');
     const vorher=pruefen(alt,validieren),nachher=pruefen(neu,validieren),u=union(vorher,nachher);
     if(vorher.length!==inventar.size||!vorher.every(r=>has(inventar,r)))return fail('Ausgangsinventar widersprüchlich',true);
     if(!Array.isArray(datensaetze))return fail('Bildauftrag ungültig');
