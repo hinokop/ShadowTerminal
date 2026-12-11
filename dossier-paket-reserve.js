@@ -2,9 +2,9 @@
    No live lease, durable allocation, storage, identity ledger or commit. */
 (function(root,factory){
  'use strict';
- if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-karte'),require('./profil-zustand-validierung'),require('./dossier-paket-belege'),require('./dossier-paket-referenzen'));
- else root.DOSSIER_PAKET_RESERVE=factory(root.DOSSIER_PAKET_KARTE,root.PROFIL_ZUSTAND_VALIDIERUNG,root.DOSSIER_PAKET_BELEGE,root.DOSSIER_PAKET_REFERENZEN);
-})(typeof globalThis==='object'?globalThis:this,function(K,V,E,R){
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-karte'),require('./profil-zustand-validierung'),require('./dossier-paket-belege'),require('./dossier-paket-referenzen'),require('./dossier-paket-struktur'),require('./profil-bild-codec'));
+ else root.DOSSIER_PAKET_RESERVE=factory(root.DOSSIER_PAKET_KARTE,root.PROFIL_ZUSTAND_VALIDIERUNG,root.DOSSIER_PAKET_BELEGE,root.DOSSIER_PAKET_REFERENZEN,root.DOSSIER_PAKET_STRUKTUR,root.PROFIL_BILD_CODEC);
+})(typeof globalThis==='object'?globalThis:this,function(K,V,E,R,P,C){
  'use strict';
  const MAX=999999999999999,BASE=Object.freeze({P:17,O:5,L:9,PIN:0,SI:0,DN:0});
  const EXTRA=Object.freeze({ZO:['zone','profil',MAX],KE:['kante','zustand',Number.MAX_SAFE_INTEGER],F:['fall','recherche',Number.MAX_SAFE_INTEGER],Q:['quelle','recherche',Number.MAX_SAFE_INTEGER],V:['fassung','recherche',Number.MAX_SAFE_INTEGER],B:['beobachtung','recherche',Number.MAX_SAFE_INTEGER]});
@@ -193,5 +193,130 @@
     vorschau:{...a.vorschau,...a.erweitert.vorschau}};
   }catch(e){return fail(e.message||'Graphplan ungültig');}
  }
- return Object.freeze({planen,graphPlanen});
+ // Proposed profile-local receipt ledger. No live consumer, import/export
+ // or reset/delete lifecycle is wired yet. Retain tombstones to prevent
+ // repeated import after deletion and reserve their dossier IDs.
+ const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const exact=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const pick=(x,ks)=>Object.fromEntries(ks.filter(k=>own(x,k)).map(k=>[k,x[k]]));
+ const text=(x,n)=>typeof x==='string'&&x.length<=n&&!x.includes('\0');
+ function historie(pr,S){
+  const l=own(pr,'dossierImporte')?pr.dossierImporte:{v:1,eintraege:[]};
+  need(obj(l)&&Object.keys(l).length===2&&l.v===1&&Array.isArray(l.eintraege)&&l.eintraege.length<=10000,'Importhistorie ungültig');
+  const hashes=new Set(),ids=new Set(),standards=new Set(S.entitaeten.concat(S.standard.dossiers).map(e=>e.id));
+  for(const x of l.eintraege){
+   need(obj(x)&&Object.keys(x).every(k=>['identitaet','dossier','zeit','herkunft','bewertungUebermittelt'].includes(k))&&
+    sha(x.identitaet)&&/^[POL]-\d{4}$/.test(x.dossier)&&Number(x.dossier.slice(2))>0&&Number(x.dossier.slice(2))<9000&&
+    !standards.has(x.dossier)&&utc(x.zeit)&&typeof x.bewertungUebermittelt==='boolean'&&
+    !hashes.has(x.identitaet)&&!ids.has(x.dossier),'Importhistorie widersprüchlich');
+   if(own(x,'herkunft')){
+    const h=x.herkunft;
+    need(obj(h)&&Object.keys(h).length>0&&Object.keys(h).every(k=>['quellkennung','register','aktualisiert','durch'].includes(k))&&
+     (!own(h,'quellkennung')||text(h.quellkennung,64)&&h.quellkennung.trim())&&(!own(h,'register')||text(h.register,200)&&h.register.trim())&&
+     (!own(h,'aktualisiert')||utc(h.aktualisiert))&&(!own(h,'durch')||obj(h.durch)&&Object.keys(h.durch).length===2&&
+      text(h.durch.cn,200)&&h.durch.cn.trim()&&text(h.durch.fp,200)&&h.durch.fp.trim()),'Importherkunft ungültig');
+   }
+   hashes.add(x.identitaet);ids.add(x.dossier);
+  }
+  return copy(l);
+ }
+ // Input is the internal output of the byte validator, never a package
+ // supplied by the UI. Recheck shape/inventory and bind the supplied
+ // detached staging descriptors. No claim that these bytes have been
+ // staged or that the caller holds the lease.
+ function kandidatPlanen(roh,geprueft,S,option){
+  try{
+   need(obj(geprueft)&&geprueft.ok===true&&geprueft.status==='bytes-geprueft'&&sha(geprueft.identitaet)&&obj(geprueft.paket)&&
+    Array.isArray(geprueft.dateien)&&Array.isArray(geprueft.bilder)&&Array.isArray(geprueft.belegdateien)&&obj(S?.laender)&&obj(option)&&
+    utc(option.zeit)&&Array.isArray(option.dateien),'Kandidatenauftrag ungültig');
+   const raw=JSON.stringify(geprueft.paket),size=Array.from(raw).reduce((n,c)=>n+(c.codePointAt(0)<128?1:c.codePointAt(0)<2048?2:c.codePointAt(0)<65536?3:4),0);
+   const inventar=new Map();
+   for(const x of geprueft.dateien){
+    need(obj(x)&&Object.keys(x).length===3&&typeof x.pfad==='string'&&sha(x.sha256)&&Number.isSafeInteger(x.groesse)&&
+     x.groesse>0&&x.groesse<=P.dateiLimit(x.pfad)&&!inventar.has(x.pfad)&&x.pfad!=='manifest.json','Byteinventar ungültig');
+    inventar.set(x.pfad,x);
+   }
+   need(inventar.has('dossier.json'),'Byteinventar fehlt');
+   const eintraege=[...inventar.values()].map(x=>({pfad:x.pfad,groesse:x.pfad==='dossier.json'?size:x.groesse}));
+   const struktur=P.pruefen(raw,{modus:inventar.size===1?'json':'zip',laender:Object.keys(S.laender),...(inventar.size===1?{}:{eintraege})});
+   need(struktur.ok,struktur.grund);
+   const p=struktur.paket,d=p.dossier,st=JSON.parse(roh.zustand),pr=JSON.parse(roh.profil);
+   need(st.idv===2&&pr.idv===2&&V.gueltig(st,S)&&V.v3BezuegeGueltig(pr)&&V.dateireferenzen([pr])&&C.referenzen(roh.profil).ok&&
+    obj(pr.daten)&&obj(pr.bilder)&&obj(pr.galerie)&&obj(pr.dossierDaten)&&C.galerieReserven(pr)&&
+    exact(pr.eigene,st.dossiers.eigene)&&exact(pr.eigeneKanten,st.dossiers.eigeneKanten)&&
+    exact(pr.daten,Object.fromEntries(st.dossiers.eigene.filter(e=>own(st.dossiers.entitaeten,e.id)).map(e=>[e.id,st.dossiers.entitaeten[e.id]]))),
+    'Ausgangsbestand oder Profilspiegel ungültig');
+   const ledger=historie(pr,S);
+   // No dossier ID, title or status in duplicate result, even if locked
+   // or deleted. Identical receipt must never allocate or stage again.
+   if(ledger.eintraege.some(x=>x.identitaet===geprueft.identitaet))return {ok:true,status:'bereits-importiert'};
+   need(ledger.eintraege.length<10000,'Importhistorie voll');
+   need(typeof option.register==='string'&&/^REG-[0-9A-F]{8}-[0-9A-F]{8}$/.test(option.register)&&
+    obj(option.akteur)&&Object.keys(option.akteur).length===2&&text(option.akteur.cn,200)&&option.akteur.cn.trim()&&text(option.akteur.fp,200)&&option.akteur.fp.trim(),
+    'Lokaler Register- oder Auditauftrag ungültig');
+   for(const e of S.entitaeten.concat(S.standard.dossiers,st.dossiers.eigene))
+    need(e.reg!==option.register&&st.dossiers.entitaeten[e.id]?.reg!==option.register,'Lokales Register bereits belegt');
+   const fileRefs=new Map();
+   for(const b of geprueft.belegdateien){
+    const x=inventar.get(b?.pfad);
+    need(x&&b.bytes instanceof Uint8Array&&b.bytes.length===b.groesse&&x.groesse===b.groesse&&x.sha256===b.sha256&&!fileRefs.has(b.pfad),'Belegbyteinventar widersprüchlich');
+    fileRefs.set(b.pfad,b);
+   }
+   need(fileRefs.size===struktur.inventar.belegreferenzen.length&&option.dateien.length===fileRefs.size&&
+    struktur.inventar.belegreferenzen.every(x=>fileRefs.has(x.pfad))&&option.dateien.every(x=>{
+     const b=fileRefs.get(x.pfad);return b&&b.groesse===x.groesse&&b.sha256===x.hash;
+    }),'Belegbindungen nicht vollständig bestätigt');
+   const bilder=new Map(),datensaetze=new Map();
+   for(const b of geprueft.bilder){
+    need(b&&struktur.inventar.referenzen.includes(b.pfad)&&!bilder.has(b.pfad)&&typeof b.roh==='string','Bildinventar widersprüchlich');
+    const x=C.referenz(b.roh);need(x.ok,x.grund);
+    const row={ref:x.ref,roh:b.roh},alt=datensaetze.get(x.ref.id);
+    need(C.datensatzOk(row)&&(!alt||alt.roh===row.roh),'Bilddatensatzkonflikt');
+    datensaetze.set(x.ref.id,row);bilder.set(b.pfad,x.ref);
+   }
+   need(bilder.size===struktur.inventar.referenzen.length,'Bildinventar unvollständig');
+   const g=graphPlanen(roh,p,S,option);need(g.ok,g.grund);
+   const id=g.dossier,record={status:d.status??null,statusAm:d.statusAm??null,notizen:g.notizen,sichtungen:g.sichtungen,
+    reg:option.register,aktualisiert:option.zeit,durch:copy(option.akteur)};
+   if(own(d,'erkenntnis'))record.erkenntnis=d.erkenntnis;
+   if(own(d,'kurzlage')){
+    // Attribute-free HTML subset already checked by the portable parser.
+    // Plain text is escaped, never interpreted as imported markup.
+    record.kurzlage=d.kurzlageFormat==='html-basis'?d.kurzlage:d.kurzlage.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\r\n|\r|\n/g,'<br>');
+    need(record.kurzlage.length<=24000,'Kurzlage nach Textkodierung zu groß');
+   }
+   const e={id,typ:d.typ,land:d.land,mission:'STD',name:d.name,bild:null,aliase:d.aliase??[],reg:'ohne',
+    verteiler:'Eigener Eintrag',rolle:d.beschreibung??'',eckdaten:d.eckdaten??[],
+    bedrohung:d.bedrohung??{stufe:2,begruendung:'Keine Bewertung übermittelt (technischer Standardwert).'},nachtraege:[],eigen:true,
+    ...pick(d,['landHinweis'])};
+   const before=V.querbezuege(st,pr,S);
+   st.dossiers.eigene.push(e);st.dossiers.entitaeten[id]=record;st.dossiers.eigeneKanten.push(...g.kanten);
+   pr.eigene.push(copy(e));pr.daten[id]=copy(record);pr.eigeneKanten.push(...g.kanten);
+   pr.pins.push(...g.pins);if(g.koord)pr.koord[id]=g.koord;pr.zonen.push(...g.zonen);
+   for(const k of ['faelle','quellen','fassungen','beobachtungen'])pr.recherche[k].push(...g.recherche[k]);
+   Object.assign(pr.seq,g.reserve.profil);Object.assign(st.seq,g.reserve.zustand);Object.assign(pr.recherche.seq,g.reserve.recherche);
+   const eigen=Math.max(st.seq.eigen??0,pr.seq.eigen??0);
+   need(Number.isSafeInteger(eigen)&&eigen>=0&&eigen<Number.MAX_SAFE_INTEGER,'Dossierzähler ungültig');
+   st.seq.eigen=pr.seq.eigen=eigen+1;
+   const galKey=C.GALERIE_PREFIX+id;need(!own(pr.seq,galKey),'Galeriereserve des neuen Dossiers bereits vorhanden');
+   let nr=0;
+   for(const b of p.bilder??[]){
+    const ref=bilder.get(b.datei);
+    if(b.art==='hauptbild')pr.bilder[id]=copy(ref);
+    else{if(!own(pr.galerie,id))pr.galerie[id]=[];
+     pr.galerie[id].push({id:'G-'+String(++nr).padStart(3,'0'),bild:copy(ref),...pick(b,['t','text'])});}
+   }
+   if(nr)pr.seq[galKey]=nr;
+   ledger.eintraege.push({identitaet:geprueft.identitaet,dossier:id,zeit:option.zeit,bewertungUebermittelt:own(d,'bedrohung'),...pick(d,['herkunft'])});
+   pr.dossierImporte=ledger;
+   const nach={zustand:JSON.stringify(st),profil:JSON.stringify(pr)};
+   need(V.gueltig(st,S)&&V.v3BezuegeGueltig(pr)&&V.dateireferenzen([pr])&&C.referenzen(nach.profil).ok&&C.galerieReserven(pr)&&
+    exact(V.querbezuege(st,pr,S),before),'Importkandidat verletzt bestehenden Vertrag');
+   historie(pr,S);
+   // Explicitly a proposed candidate. Live mirror/start validation,
+   // receipt lifecycle, readback and joint transaction are mandatory.
+   return {ok:true,status:'kandidat-entwurf',dossier:id,nach,bilddatensaetze:[...datensaetze.values()].map(copy),vorschau:struktur.vorschau};
+  }catch(e){return fail(e.message||'Importkandidat ungültig');}
+ }
+ return Object.freeze({planen,graphPlanen,kandidatPlanen});
 });
