@@ -15,9 +15,16 @@ const {ROOT}=require('./_pfad');
   const html=fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
   const assets=new Set(['index.html','libelle.png','karte3d.html','karte-v2-renderer.js','karte-v2-quellen.js','karte-v2-diagnose.js']);
   for(const match of html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+\.(?:js|css))"/g)){
-    if(/^[\w.-]+\.(?:js|css)$/.test(match[1])&&match[1]!=='kartenschluessel.js')assets.add(match[1]);
+    // Include local nested script/style dependencies (e.g. pinned ZIP).
+    // Only safe relative paths; never copy the real key or external URLs.
+    const asset=match[1];
+    if(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:js|css)$/.test(asset)&&asset!=='kartenschluessel.js')assets.add(asset);
   }
-  for(const asset of assets)fs.copyFileSync(path.join(ROOT,asset),path.join(dir,asset));
+  for(const asset of assets){
+    const dest=path.join(dir,asset);
+    fs.mkdirSync(path.dirname(dest),{recursive:true});
+    fs.copyFileSync(path.join(ROOT,asset),dest);
+  }
   fs.cpSync(path.join(ROOT,'vendor','maplibre-gl'),path.join(dir,'vendor','maplibre-gl'),{recursive:true});
   const APP=pathToFileURL(path.join(dir,'index.html')).href;
   const naechsteDatei=key=>{
@@ -35,6 +42,9 @@ const {ROOT}=require('./_pfad');
   const login=async()=>{
     await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');
     await p.click('#gate-go');await p.waitForFunction(()=>!document.body.classList.contains('locked'));
+    const boot=await p.evaluate(()=>({error:document.getElementById('startfehler')?.textContent??null,
+      zip:typeof DOSSIER_PAKET_ZIP!=='undefined'&&typeof window.zip?.ZipReader==='function'}));
+    assert.deepEqual(boot,{error:null,zip:true},'private application copy must load all dependencies');
   };
   const state=()=>p.evaluate(()=>({key:VIEW.karte.cartoKey,quelle:VIEW.karte.cartoKeyQuelle,
     datei:window.KARTEN_SCHLUESSEL.carto,saved:JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')||'{}'),hinweis:karteSchluesselHinweis()}));
