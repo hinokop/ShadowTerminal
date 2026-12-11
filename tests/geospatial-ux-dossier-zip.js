@@ -47,6 +47,20 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
   const withImage=Buffer.from(JSON.stringify({...pack,bilder:[{art:'hauptbild',datei:'bilder/test.jpg'}]}));
   const image={name:'bilder/test.jpg',raw:jpeg},imageJson={name:'dossier.json',raw:withImage};
   const manifest={name:'manifest.json',raw:Buffer.from(JSON.stringify({format:'shadow-terminal-dossiermanifest',v:1,dateien:[imageJson,image].map(f=>({pfad:f.name,groesse:f.raw.length,sha256:sha(f.raw)}))}))};
+  const belegBytes=Buffer.from('Belegbytes mit Umlaut Ö'),belegPath='belege/anlage.pdf';
+  const evidence={id:'f1',titel:'Fall',frage:'',zustand:'sammlung',erfasst:'2026-12-11T00:00:00Z',dossierbezug:true,pins:[],quellen:[{id:'q1',art:'Datei',herkunft:'Quelle',erfasst:'2026-12-11T00:00:00Z',notiz:'',aktuelleFassung:'v1',fassungen:[{id:'v1',erfasst:'2026-12-11T00:00:00Z',datei:{pfad:belegPath,dateiname:'anlage.pdf',typ:'application/pdf',groesse:belegBytes.length,hash:sha(belegBytes)},beobachtungen:[{id:'b1',erfasst:'2026-12-11T00:00:00Z',fundstelle:null,zitat:'Beleg'}]}]}]};
+  const belegJson=Buffer.from(JSON.stringify({...pack,belege:[evidence]})),belegEntry={name:belegPath,raw:belegBytes};
+  const belegDir={name:'belege/',raw:Buffer.alloc(0),method:0};
+  const belegArchive=archive([{name:'dossier.json',raw:belegJson},belegDir,belegEntry]);
+  const eResult=await p.evaluate(async a=>{const r=await DOSSIER_PAKET_ZIP.pruefen(Uint8Array.from(a),['DE']);return r.ok?{...r,belegdateien:r.belegdateien.map(d=>({...d,bytes:[...d.bytes]}))}:r;},[...belegArchive]);
+  assert.equal(eResult.ok,true,eResult.grund);assert.deepEqual(eResult.belegdateien,[{pfad:belegPath,bytes:[...belegBytes],groesse:belegBytes.length,sha256:sha(belegBytes)}]);
+  assert.equal(eResult.vorschau.belegdateien,1);assert.deepEqual(eResult.bilder,[]);
+  for(const [label,bytes] of [
+   ['missing evidence',archive([{name:'dossier.json',raw:belegJson}])],
+   ['changed evidence',archive([{name:'dossier.json',raw:belegJson},{...belegEntry,raw:Buffer.alloc(belegBytes.length,65)}])],
+   ['oversized evidence',archive([{name:'dossier.json',raw:belegJson},{...belegEntry,size:20*1024*1024+1}])],
+   ['unreferenced evidence',archive([base,belegEntry])]
+  ]){const r=await p.evaluate(async a=>DOSSIER_PAKET_ZIP.pruefen(Uint8Array.from(a),['DE']),[...bytes]);assert.equal(r.ok,false,label);assert.ok(!Object.hasOwn(r,'belegdateien'),label);}
   const cases=[
    ['stored',archive([{...base,method:0}]),true],
    ['deflate',archive([base]),true],
@@ -66,7 +80,7 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
    ['bad CRC',archive([{...base,crc:0}]),false],
    ['false output size',archive([{...base,raw:Buffer.alloc(200000,65),size:50}]),false],
    ['declared oversized',archive([{...base,size:1048577}]),false],
-   ['entry count limit',archive(Array.from({length:65},(_,i)=>({...base,name:'file'+i+'.json'}))),false],
+   ['entry count limit',archive(Array.from({length:66},(_,i)=>({...base,name:'file'+i+'.json'}))),false],
    ['directory mismatch',archive([{...dir,localName:'badxxx/'},imageJson,image]),false],
    ['overlap',archive([imageJson,{...image,offset:0}]),false],
    ['unreferenced',archive([base,image]),false],

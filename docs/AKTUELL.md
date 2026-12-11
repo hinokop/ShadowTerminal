@@ -124,3 +124,5 @@ UX1c-Gate 48672699195: 205/206, alle 29 ZIP-Fälle grün. Einzige rote Probe: ca
 UX1a–c: [CI 48675700235](https://github.com/hinokop/ShadowTerminal/actions/runs/48675700235) vollständig grün (206/206, 8 Python). UX1d-1: isolierter Reserve-/Kartenteilplan mit 36 bestandenen Prüfassertionen, kanonische Paketidentität im Byteadapter, erweiterte Browserproben vorbereitet. Noch keine persistente Deduplizierung, vollständige Projektion oder Live-Integration. Neues Gesamtgate ausstehend.
 
 UX1d-1: CI 48679532729 vollständig grün. UX1d-2: selektive Dossierprojektion und erweiterte Metadaten, 35 isolierte Assertions plus 70 bestehende Strukturassertionen bestanden. Vollständige Beleg-/Beziehungs-/Zonenprojektion, Importhistorie und Live-Adapter noch offen; sichere Abbruchgrenze für nicht unterstützte Bezüge. Neues Gesamtgate ausstehend.
+
+UX1d-2: CI 48683877096 vollständig grün. UX1d-3: geschlossener Beleggraph, Text-/Dateifassungen und begrenzte Binärdaten; isolierte Tests bestanden. Gemeinsame Fälle, erweiterte Briefings, Aussagen, Zonen und Beziehungen noch nicht exportierbar; kein stiller Teilgraph. Browser-/Gesamtgate ausstehend.

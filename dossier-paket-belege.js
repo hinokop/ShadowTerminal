@@ -19,7 +19,7 @@
  const id=x=>typeof x==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(x)&&!['constructor','prototype'].includes(x);
  const utc=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===(x.length===20?x.slice(0,-1)+'.000Z':x);
  function dateiPfad(p){
-  if(typeof p!=='string'||!/^belege\/[A-Za-z0-9][A-Za-z0-9 _.-]{0,119}\.[A-Za-z0-9]{1,12}$/.test(p)||/[\r\n]/.test(p))return false;
+  if(typeof p!=='string'||p.length>130||!/^belege\/[A-Za-z0-9][A-Za-z0-9 _.-]{0,119}\.[A-Za-z0-9]{1,12}$/.test(p)||/[\r\n]/.test(p))return false;
   const n=p.slice(7);return !n.includes('..')&&!/[ .]\./.test(n)&&!/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(n.split('.')[0]);
  }
  function pruefen(belege,pins=[],andere=[]){
@@ -84,7 +84,7 @@
     const v=maps.fassungen.get(b.fassung),q=maps.quellen.get(v?.quelle),f=maps.faelle.get(q?.fall);
     need(f,'Belegkette nicht auflösbar');selected.add(f.id);
    }
-   const belege=[],leseplan=[],beobMap=new Map(),files=new Map();let qn=0,vn=0,bn=0;
+   const belege=[],leseplan=[],files=new Map();let qn=0,vn=0,bn=0;
    for(const fid of selected){
     const f=maps.faelle.get(fid);
     need(keys(f,['id','titel','frage','zustand','erfasst'],['dossiers','pins','bewertung','begruendung'])&&list(f.dossiers??[])&&list(f.pins??[])&&
@@ -118,7 +118,7 @@
         list(b.dossiers)&&b.dossiers.length===1&&b.dossiers[0]===id,'Gemeinsame oder erweiterte Beobachtung benötigt eigenen Austauschvertrag');
        need(!all('aussagen').some(a=>['stuetzend','widersprechend'].some(k=>(a[k]??[]).some(x=>x.beob===b.id)))&&
         !(pr.zonen??[]).some(z=>(z.unterlagen??[]).includes(b.id)),'Beobachtung besitzt weitere Referenzen');
-       const bid='b'+(++bn);beobMap.set(b.id,bid);
+       const bid='b'+(++bn);
        fassung.beobachtungen.push({id:bid,...pick(b,['fundstelle','zitat','erfasst','pruefung'])});
       }
       quelle.fassungen.push(fassung);
