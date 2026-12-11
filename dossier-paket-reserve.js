@@ -2,11 +2,12 @@
    No live lease, durable allocation, storage, identity ledger or commit. */
 (function(root,factory){
  'use strict';
- if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-karte'),require('./profil-zustand-validierung'));
- else root.DOSSIER_PAKET_RESERVE=factory(root.DOSSIER_PAKET_KARTE,root.PROFIL_ZUSTAND_VALIDIERUNG);
-})(typeof globalThis==='object'?globalThis:this,function(K,V){
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-karte'),require('./profil-zustand-validierung'),require('./dossier-paket-belege'),require('./dossier-paket-referenzen'));
+ else root.DOSSIER_PAKET_RESERVE=factory(root.DOSSIER_PAKET_KARTE,root.PROFIL_ZUSTAND_VALIDIERUNG,root.DOSSIER_PAKET_BELEGE,root.DOSSIER_PAKET_REFERENZEN);
+})(typeof globalThis==='object'?globalThis:this,function(K,V,E,R){
  'use strict';
  const MAX=999999999999999,BASE=Object.freeze({P:17,O:5,L:9,PIN:0,SI:0,DN:0});
+ const EXTRA=Object.freeze({ZO:['zone','profil',MAX],KE:['kante','zustand',Number.MAX_SAFE_INTEGER],F:['fall','recherche',Number.MAX_SAFE_INTEGER],Q:['quelle','recherche',Number.MAX_SAFE_INTEGER],V:['fassung','recherche',Number.MAX_SAFE_INTEGER],B:['beobachtung','recherche',Number.MAX_SAFE_INTEGER]});
  const typ=Object.freeze({Person:'P',Organisation:'O',Ort:'L'});
  const own=(x,k)=>Object.hasOwn(x,k);
  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&[Object.prototype,null].includes(Object.getPrototypeOf(x));
@@ -18,7 +19,7 @@
  // Reserve even dangling structured references, not just extant rows.
  // Includes exact ID strings in historical data: conservative, never
  // parse IDs embedded in prose. Legacy dossier numbers >=9000 are distinct.
- function bestand(st,pr,S){
+ function bestand(st,pr,S,extra=false){
   need(obj(st)&&st.version===5&&obj(st.seq)&&obj(st.dossiers)&&obj(st.dossiers.entitaeten)&&
    Array.isArray(st.dossiers.eigene)&&Array.isArray(st.dossiers.eigeneKanten)&&
    obj(pr)&&pr.v===3&&pr.idv===2&&obj(pr.seq)&&Array.isArray(pr.eigene)&&obj(pr.daten)&&
@@ -36,12 +37,27 @@
    // Both copies may retain a higher counter; never lower either.
    reserve(p,st.seq[key]??0,limit);reserve(p,pr.seq[key]??0,limit);
   }
+  if(extra){
+   need(obj(pr.recherche)&&obj(pr.recherche.seq)&&Array.isArray(pr.zonen)&&
+    ['faelle','quellen','fassungen','beobachtungen','aussagen'].every(k=>Array.isArray(pr.recherche[k])),
+    'Erweiterter Kennungsbestand nicht vollständig');
+   for(const [p,[key,ort,max]] of Object.entries(EXTRA)){
+    hoch[p]=0;
+    if(ort==='recherche')reserve(p,pr.recherche.seq[key]??0,max);
+    else{reserve(p,st.seq[key]??0,max);reserve(p,pr.seq[key]??0,max);}
+   }
+  }
   const add=s=>{
    if(typeof s!=='string')return;
    const d=/^([POL])-(\d{4})$/.exec(s);
    if(d){const n=Number(d[2]);if(n<9000)reserve(d[1],n,8999);return;}
    const m=/^(PIN|SI|DN)-(\d+)$/.exec(s);
    if(m)reserve(m[1],Number(m[2]),m[1]==='DN'?Number.MAX_SAFE_INTEGER:MAX);
+   if(extra){
+    const e=/^(ZO|F|Q|V|B)-(\d+)$/.exec(s),k=/^V-E(\d+)$/.exec(s);
+    if(e)reserve(e[1],Number(e[2]),EXTRA[e[1]][2]);
+    if(k)reserve('KE',Number(k[1]),EXTRA.KE[2]);
+   }
    if(/^[a-f0-9]{12}$/.test(s))uids.add(s);
   };
   // Inputs are detached JSON snapshots, not arbitrary objects. Use
@@ -56,6 +72,10 @@
   for(const e of S.entitaeten.concat(S.standard.dossiers)){
    need(e&&typeof e.id==='string'&&/^[POL]-\d{4}$/.test(e.id),'Standardkennung ungültig');add(e.id);
   }
+  if(extra){
+   need(Array.isArray(S.verbindungen)&&Array.isArray(S.standard.verbindungen),'Standardkanten fehlen');
+   for(const e of S.verbindungen.concat(S.standard.verbindungen)){need(typeof e?.id==='string','Standardkante ungültig');add(e.id);}
+  }
   return {hoch,uids};
  }
  function planen(roh,paket,S,option){
@@ -64,7 +84,8 @@
     obj(paket)&&obj(paket.dossier)&&own(typ,paket.dossier.typ)&&
     obj(option)&&utc(option.zeit)&&typeof option.uid==='function','Reservierungsauftrag ungültig');
    const st=JSON.parse(roh.zustand),pr=JSON.parse(roh.profil);
-   const {hoch,uids}=bestand(st,pr,S);
+   const extra=['belege','zonen','beziehungen'].some(k=>own(paket,k));
+   const {hoch,uids}=bestand(st,pr,S,extra);
    const d=paket.dossier,p=typ[d.typ],teil={};
    if(own(d,'position'))teil.position=d.position;
    for(const k of ['kartenobjekte','sichtungen'])if(own(paket,k))teil[k]=paket[k];
@@ -74,7 +95,7 @@
     notes.every(n=>obj(n)&&typeof n.text==='string'&&n.text.trim()&&(!own(n,'t')||utc(n.t))),'Notizen ungültig');
    function next(key,max,pad){
     need(hoch[key]<max,'Kennungsreserve erschöpft: '+key);
-    return key+'-'+String(++hoch[key]).padStart(pad,'0');
+    return (key==='KE'?'V-E':key+'-')+String(++hoch[key]).padStart(pad,'0');
    }
    const id=next(p,8999,4),pins=Object.create(null),sichtungen=Object.create(null),siUids=Object.create(null);
    for(const pin of teil.kartenobjekte||[])pins[pin.id]=next('PIN',MAX,3);
@@ -95,10 +116,34 @@
    st.dossiers.eigene.push({id,typ:d.typ});st.dossiers.entitaeten[id]={sichtungen:out.sichtungen,notizen};
    pr.pins.push(...out.pins);if(out.koord)pr.koord[id]=out.koord;
    need(JSON.stringify(V.querbezuege(st,pr,S))===JSON.stringify(before),'Altbezüge durch Import verändert');
+   let erweitert=null;
+   if(extra){
+    const belege=paket.belege??[],zonen=paket.zonen??[],beziehungen=paket.beziehungen??[];
+    const pids=(teil.kartenobjekte??[]).map(x=>x.id),sids=(teil.sichtungen??[]).map(x=>x.id);
+    for(const key of ['belege','zonen','beziehungen'])if(own(paket,key))need(Array.isArray(paket[key]),'Referenzliste ungültig');
+    const e=E.pruefen(belege,pids,sids);need(e.ok,e.grund);
+    const r=R.pruefen(zonen,beziehungen,belege,pids,sids);need(r.ok,r.grund);
+    const zuordnung=Object.fromEntries(['faelle','quellen','fassungen','beobachtungen','zonen','kanten'].map(k=>[k,Object.create(null)]));
+    for(const f of belege){
+     zuordnung.faelle[f.id]=next('F',EXTRA.F[2],3);
+     for(const q of f.quellen){
+      zuordnung.quellen[q.id]=next('Q',EXTRA.Q[2],3);
+      for(const v of q.fassungen){
+       zuordnung.fassungen[v.id]=next('V',EXTRA.V[2],3);
+       for(const b of v.beobachtungen)zuordnung.beobachtungen[b.id]=next('B',EXTRA.B[2],3);
+      }
+     }
+    }
+    for(const z of zonen)zuordnung.zonen[z.id]=next('ZO',MAX,3);
+    for(const k of beziehungen)zuordnung.kanten[k.id]=next('KE',EXTRA.KE[2],1);
+    // Detached ID maps only; no target matching, byte allocation or writes.
+    erweitert={zuordnung:copy(zuordnung),reserve:{profil:{zone:hoch.ZO},zustand:{kante:hoch.KE},
+     recherche:{fall:hoch.F,quelle:hoch.Q,fassung:hoch.V,beobachtung:hoch.B}},vorschau:{...e.vorschau,...r.vorschau}};
+   }
    return {ok:true,status:'reserve-teilplan',dossier:id,koord:out.koord,pins:out.pins,sichtungen:out.sichtungen,notizen,
     zuordnung:{pins:copy(pins),sichtungen:copy(sichtungen),uids:copy(siUids)},
     reserve:{profil:{['dossier'+p]:hoch[p],pin:hoch.PIN},zustand:{sichtung:hoch.SI,notiz:hoch.DN}},
-    vorschau:k.vorschau};
+    vorschau:k.vorschau,...(erweitert?{erweitert}:{})};
   }catch(e){return fail(e.message||'Kennungsreservierung ungültig');}
  }
  return Object.freeze({planen});

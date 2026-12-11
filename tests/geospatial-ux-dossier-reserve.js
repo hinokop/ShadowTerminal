@@ -50,3 +50,27 @@ check(!run({...raw,zustand:JSON.stringify(oldNote)}).ok,'note exhaustion');
 out.pins[0].ll[0]=0;out.notizen[0].text='changed';
 same(JSON.stringify(pack),packBefore,'output detached');
 console.log('UX1d-1: '+n+' assertions passed (reserve dangling refs, new IDs, UID retries, no mutation, exact old graph)');
+
+/* UX1d-5a: actual extended graph validators and shared high-water plan. */
+const sr=JSON.parse(raw.zustand),pp=JSON.parse(raw.profil);
+sr.seq.kante=12;pp.seq.zone=9;pp.zonen=[];pp.recherche={faelle:[],quellen:[],fassungen:[],beobachtungen:[],aussagen:[],seq:{fall:10,quelle:20,fassung:30,beobachtung:40}};
+pp.historisch.refs=['ZO-019','F-021','Q-031','V-041','B-051','V-E22'];
+const sc={...S,verbindungen:[{id:'V-E30'}],standard:{...S.standard,verbindungen:[]}};
+const ep={...pack,belege:[{id:'f',titel:'Fall',frage:'',zustand:'laufend',erfasst:time,dossierbezug:true,pins:['p'],quellen:[{id:'q',art:'Text',herkunft:'',erfasst:time,notiz:'',aktuelleFassung:'v',fassungen:[{id:'v',erfasst:time,textgroesse:1,beobachtungen:[{id:'b',erfasst:time,fundstelle:null,zitat:'x'}]}]}]}],
+ zonen:[{id:'z',name:'Zone',form:{typ:'kreis',position:{breite:52,laenge:13},radius:20},dossierbezug:true,unterlagen:['b']}],
+ beziehungen:[{id:'r',ziel:{id:'ziel',typ:'Organisation',name:'Ziel',land:'DE'},typ:'Kontakt',richtung:'beidseitig',bezug:'von',bewertung:'A1',quelle:''}]};
+const rr={zustand:JSON.stringify(sr),profil:JSON.stringify(pp)},epBefore=JSON.stringify(ep),rrBefore=JSON.stringify(rr);
+const x=run(rr,ep,sc);check(x.ok,x.grund);
+same(x.erweitert.zuordnung,{faelle:{f:'F-022'},quellen:{q:'Q-032'},fassungen:{v:'V-042'},beobachtungen:{b:'B-052'},zonen:{z:'ZO-020'},kanten:{r:'V-E31'}},'extended ID reserve incl dangling refs and scenario edges');
+same(x.erweitert.reserve,{profil:{zone:20},zustand:{kante:31},recherche:{fall:22,quelle:32,fassung:42,beobachtung:52}},'extended counters');
+const R2=require('../dossier-paket-referenzen'),m=x.erweitert.zuordnung;
+const mapped=R2.abbilden(ep.zonen,ep.beziehungen,{dossier:x.dossier,zonen:new Map(Object.entries(m.zonen)),beobachtungen:new Map(Object.entries(m.beobachtungen)),kanten:new Map(Object.entries(m.kanten)),ziele:new Map([['ziel','O-0005']]),entitaeten:[{id:'O-0005',typ:'Organisation'}],gesperrt:[],belege:ep.belege,pins:['p'],sichtungen:['s','frei']});
+check(mapped.ok,mapped.grund);same(mapped.zonen[0].unterlagen,['B-052'],'allocated observation used by zone');same(mapped.kanten[0].nach,'O-0005','only explicit target');
+for(const [label,change] of [['zone exhaustion',p=>p.seq.zone=999999999999999],['invalid research counter',p=>p.recherche.seq.fall=-1],['missing research list',p=>delete p.recherche.aussagen],['unsafe dangling key',p=>p.historisch.refs.push('B-99999999999999999')]]){
+ const p=JSON.parse(rr.profil);change(p);const y=run({...rr,profil:JSON.stringify(p)},ep,sc);check(!y.ok&&!Object.hasOwn(y,'erweitert'),label);
+}
+for(const [label,change] of [['unknown observation',p=>p.zonen[0].unterlagen=['missing']],['duplicate graph ID',p=>p.belege[0].id='p'],['null list',p=>p.zonen=null],['unpaired current version',p=>p.belege[0].quellen[0].aktuelleFassung='missing']]){
+ const p=JSON.parse(epBefore);change(p);check(!run(rr,p,sc).ok,label);
+}
+same(JSON.stringify(ep),epBefore,'extended package immutable');same(JSON.stringify(rr),rrBefore,'extended raw pair immutable');
+console.log('UX1d-5a: '+n+' total assertions passed (extended reservation and reference mapping)');
