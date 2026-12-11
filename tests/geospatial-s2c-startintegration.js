@@ -89,7 +89,7 @@ const {APP_STANDARD}=require('./_pfad');
     return {ms,counts,chars:dossierProfilText().length};
    });
    const legacyPerf=version===2?await sample():null;
-   await nav('dossier');
+   await nav('profil');await p.click('#reiter-wartung');
    const before=await raw();
    assert.equal(JSON.parse(before.profil).v,version);
    await migrationDialog();await p.click('#dlg-cancel');assert.deepEqual(await raw(),before);
@@ -162,7 +162,8 @@ const {APP_STANDARD}=require('./_pfad');
    });
    assert.deepEqual(edge,{ok:true,exact:true,stand:true,log:true});
    // The actual portable download, followed by old and new exports
-   // through the existing file picker and confirmation.
+   // through the maintenance file picker and confirmation.
+   await nav('profil');await p.click('#reiter-wartung');
    await p.click('#btn-profil-ex');await modal.waitFor({state:'visible'});
    const downloaded=p.waitForEvent('download');await p.click('#dlg-ok');
    const dl=await downloaded,stream=await dl.createReadStream(),parts=[];

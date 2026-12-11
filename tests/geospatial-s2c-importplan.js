@@ -335,8 +335,13 @@ const {APP_STANDARD}=require('./_pfad');
    return {original,committed};
   });
   assert.deepEqual(ux,{original:true,committed:true});
-  // Actual GUI: existing confirmed v3 fixture, no loader bypass added.
-  await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
+  // Actual GUI: maintenance is deliberately separate from dossier exchange.
+  const wartung=async()=>{
+    await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'profil'});if(!r.ok)throw Error(r.grund);renderModule();});
+    await p.click('#reiter-wartung');
+    assert.equal(await p.locator('#file-dossier-paket,#btn-dossier-paket-ex').count(),0);
+  };
+  await wartung();
   const snap=()=>p.evaluate(()=>bildSchreibPaar());
   const idle=()=>p.waitForFunction(()=>!BILD_SCHREIB_AKTIV&&!PROFIL_AUSTAUSCH_UI_AKTIV);
   const base=await snap(),modal=p.locator('#dlg');
@@ -361,6 +366,7 @@ const {APP_STANDARD}=require('./_pfad');
   await idle();assert.equal(await modal.isVisible(),false);assert.deepEqual(await snap(),base);
   await p.fill('#gate-pw','pw-test-123');await p.click('#gate-go');
   await p.waitForFunction(()=>!document.body.classList.contains('locked')&&!BILD_SCHREIB_AKTIV&&!AUTH_V3_AKTIV&&!AUTH_PENDING.length);
+  await wartung();
   const unlockedBase=await snap();
   await choose();await modal.waitFor({state:'visible'});
   await p.evaluate(()=>bildUiWiderrufen());
@@ -415,6 +421,8 @@ const {APP_STANDARD}=require('./_pfad');
     return {cancel,revoke,draft,commit,duplicate,next,exportDenied,exportOK,noBridge};
   });
   assert.deepEqual(liveDossier,{cancel:true,revoke:true,draft:true,commit:true,duplicate:true,next:true,exportDenied:true,exportOK:true,noBridge:true});
+  await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
+  assert.equal(await p.locator('#btn-profil-ex,#file-profil,#btn-profil-sicherungen,#btn-profil-nutzlast,#btn-profil-v3,#btn-profil-leer').count(),0);
   // UX3a: ordinary dossier panel, real file input, explicit mapping,
   // full text-only preview, checkbox, no output on cancel, real download.
   const uxPacket={format:'shadow-terminal-dossierpaket',v:1,dossier:{typ:'Organisation',name:'UX3 GUI Fixture',land:'DE',kurzlage:'<script>window.__ux3Unsafe=true</script>'},
@@ -480,7 +488,7 @@ const {APP_STANDARD}=require('./_pfad');
   assert.deepEqual(await snap(),sharedBase);
   // A publication exception after a confirmed commit must be reported
   // as stored and locked, not as a retryable cancelled import.
-  await choose();await modal.waitFor({state:'visible'});
+  await wartung();await choose();await modal.waitFor({state:'visible'});
   await p.evaluate(()=>{window.__s2cApply=aenderungenAnwenden;aenderungenAnwenden=()=>{throw Error('fixture publication fault');};});
   await p.click('#dlg-ok');await idle();
   const postCommit=await p.evaluate(()=>{

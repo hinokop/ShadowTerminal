@@ -61,8 +61,9 @@ const { APP } = require('./_pfad');
     const warn = await p.evaluate(() => document.documentElement.innerHTML.indexOf('sowie die Notizen und Operativen Einschränkungen') >= 0);
     assert.equal(warn, true, 'Warntexte nennen die beiden Felder');
 
-    /* 5. Profilexport (echter Download über „Profil sichern“ im Modul Dossiers) enthält die Texte */
-    await p.evaluate(() => { dispatch({ type: 'NAVIGATION', modul: 'dossier' }); renderModule(); });
+    /* 5. Profilexport (echter Download über Profil → Wartung → Gesamtes Profil exportieren) enthält die Texte */
+    await p.evaluate(() => { dispatch({ type: 'NAVIGATION', modul: 'profil' }); renderModule(); });
+    await p.click('#reiter-wartung');
     const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#btn-profil-ex')]);
     const export_ = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
     assert.equal(export_.profiltexte.einschraenkungen.text, 'Keine Einsätze nach 22 Uhr', 'Profilexport enthält die Texte');
@@ -121,7 +122,8 @@ const { APP } = require('./_pfad');
       return { alterZustand, t: JSON.parse(JSON.stringify(PROFIL.profiltexte)) };
     });
     assert.ok(vorbereitung.t.notizen.t && vorbereitung.t.einschraenkungen.t, 'bewusstes Leeren trägt Zeitpunkte');
-    await p.evaluate(() => { dispatch({ type: 'NAVIGATION', modul: 'dossier' }); renderModule(); });
+    await p.evaluate(() => { dispatch({ type: 'NAVIGATION', modul: 'profil' }); renderModule(); });
+    await p.click('#reiter-wartung');
     const [dl2] = await Promise.all([p.waitForEvent('download'), p.click('#btn-profil-ex')]);
     const geleertExport = JSON.parse(fs.readFileSync(await dl2.path(), 'utf8'));
     assert.equal(geleertExport.profiltexte.notizen.text + geleertExport.profiltexte.einschraenkungen.text, '', 'Export enthält den Leerstand');

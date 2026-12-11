@@ -4984,7 +4984,7 @@ function reiterLeiste() {
     return h('button', { type: 'button', role: 'tab', id: 'reiter-' + id, class: 'reiter' + (VIEW.profilReiter === id ? ' on' : ''), 'aria-selected': VIEW.profilReiter === id ? 'true' : 'false',
       onclick: function () { VIEW.profilReiter = id; renderModule(); } }, text);
   };
-  return h('div', { class: 'reiterleiste', role: 'tablist', 'aria-label': 'Ansicht des Profils' }, t('agent', 'Profil'), t('tarn', 'Identitäten (' + Object.keys(ARBEITS_IDENTITAETEN).length + ')'), t('orte', 'Ausgangsorte'));
+  return h('div', { class: 'reiterleiste', role: 'tablist', 'aria-label': 'Ansicht des Profils' }, t('agent', 'Profil'), t('tarn', 'Identitäten (' + Object.keys(ARBEITS_IDENTITAETEN).length + ')'), t('orte', 'Ausgangsorte'), t('wartung', 'Wartung'));
 }
 /* Ausgangsorte (privat, nur im Profil): Safehouses, Wohnungen und andere Orte, von denen aus der Agent anreist */
 function neuerAusgang() {
@@ -5902,7 +5902,7 @@ async function dossierAustauschVorschauV3(s,files,exportieren){
 }
 async function dossierImportUiV3(file,auswahlKontext){
   if(PROFIL_AUSTAUSCH_UI_AKTIV)return dossierAustauschErgebnisV3({ok:false,grund:'Datenaustausch läuft bereits'},false);
-  if(PROFIL.v!==3)return dossierAustauschErgebnisV3({ok:false,grund:'Einzeldossierpakete benötigen den bestätigten Bildspeicher (Profilformat 3). Die Umstellung ist separat erreichbar.'},false);
+  if(PROFIL.v!==3)return dossierAustauschErgebnisV3({ok:false,grund:'Einzeldossierpakete benötigen Profilformat 3. Bewusste Umstellung unter Profil → Wartung → Bildspeicher umstellen.'},false);
   PROFIL_AUSTAUSCH_UI_AKTIV=true;
   const fail=grund=>dossierAustauschErgebnisV3({ok:false,grund},false);
   try{
@@ -5986,7 +5986,7 @@ async function dossierGemeinsameAuswahlV3(id,k){
 }
 async function dossierExportUiV3(id){
   if(PROFIL_AUSTAUSCH_UI_AKTIV)return dossierAustauschErgebnisV3({ok:false,grund:'Datenaustausch läuft bereits'},true);
-  if(PROFIL.v!==3)return dossierAustauschErgebnisV3({ok:false,grund:'Einzeldossierpakete benötigen Profilformat 3. Die Umstellung ist separat erreichbar.'},true);
+  if(PROFIL.v!==3)return dossierAustauschErgebnisV3({ok:false,grund:'Einzeldossierpakete benötigen Profilformat 3. Bewusste Umstellung unter Profil → Wartung → Bildspeicher umstellen.'},true);
   if(!entitaet(id)||dossierGesperrt(entitaet(id)))return dossierAustauschErgebnisV3({ok:false,grund:'Dossier nicht zugänglich'},true);
   PROFIL_AUSTAUSCH_UI_AKTIV=true;
   try{
@@ -6513,9 +6513,10 @@ async function nutzlastUiOeffnen(anchor){
 function profilPanel() {
   let auswahlKontext;
   const n = PROFIL.eigene.length, f = Object.keys(PROFIL.galerie).reduce(function (a, k) { return a + PROFIL.galerie[k].length; }, 0);
-  return panel('Profilwartung', [h('span', { class: 'badge' }, profilGroesseKb() + ' kB')],
+  return panel('Profilwartung', [h('span', { class: 'badge' }, 'Format '+PROFIL.v+' · '+profilGroesseKb() + ' kB Rohprofil')],
     h('p', { class: 'note pad' }, 'Eigene Dossiers (' + n + '), Ausgangsorte (' + PROFIL.ausgang.length + '), Bilder (' + Object.keys(PROFIL.bilder).length + '), Aufnahmen (' + f + ') und Kartenpositionen (' + Object.keys(PROFIL.koord).length +
       ') liegen im Profil und bleiben beim Zurücksetzen erhalten. '+(PROFIL.v===3?'Bilddaten liegen separat im lokalen Bildspeicher. Der kompatible Export enthält keine externen Dateien und ist keine Vollsicherung. Austauschdateien: höchstens 64 MiB.':'Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.')+(PROFIL.v===2?' Profilformat 2: nur mit einer kompatiblen Anwendung und exklusivem Profilzugriff öffnen. Bei der ersten lokalen Umstellung wird der v1-Rohstand gesichert.':'')),
+    h('p',{class:'note pad'},'Gesamtes Profil exportieren/importieren betrifft den kompatiblen Profilbestand, nicht ein einzelnes Dossier und nicht den vollständigen geschlossenen Profilordner. Die Sicherungsverwaltung und Speicherbereinigung besitzen eigene Prüf- und Freigabewege.'),
     h('div', { class: 'row top' },
       h('button', { type: 'button', id: 'btn-profil-ex', onclick: profilExportieren }, 'Gesamtes Profil exportieren'),
       h('button',{type:'button',id:'btn-profil-sicherungen',onclick:ev=>void sicherungenUiOeffnen(ev.currentTarget)},'Sicherungen verwalten'),
@@ -6568,7 +6569,7 @@ function renderDossier(m) {
   let e = entitaet(STATE.dossiers.auswahl);
   if (!e || !dossierRechercheBestand().some(function (x) { return x.id === e.id; })) e = dossierRechercheBestand()[0];
   return [modKopf(m),
-    h('div', { class: 'split' }, dossierListe(), h('div', null, dossierAnsicht(e), dossierGesperrt(e) || typeof rechercheDossier !== 'function' ? null : rechercheDossier(e), dossierGesperrt(e) ? null : beziehungsansicht(e), dossierAustauschPanel(e), profilPanel()))];
+    h('div', { class: 'split' }, dossierListe(), h('div', null, dossierAnsicht(e), dossierGesperrt(e) || typeof rechercheDossier !== 'function' ? null : rechercheDossier(e), dossierGesperrt(e) ? null : beziehungsansicht(e), dossierAustauschPanel(e)))];
 }
 
 /* Anzeige "Gegenstelle schreibt …": zwischen Status "gelesen" der eigenen Nachricht und Eingang der Antwort */
