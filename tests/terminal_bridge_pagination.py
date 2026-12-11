@@ -17,7 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from terminal_lokal import (BOOT_LINES, Refused, check_archive, make_server,
-                            startup_sequence, terminal_file_op, tor_line, wait_for_gate)
+                            startup_sequence, terminal_file_op, tor_line, wait_for_gate,
+                            dossier_standardbild, MAX_DOSSIER_JPEG)
 
 
 class BridgePaginationTests(unittest.TestCase):
@@ -60,6 +61,79 @@ class BridgePaginationTests(unittest.TestCase):
                 with self.subTest(op=op):
                     antwort = terminal_file_op(root, {"op": op, "parts": ["ops", name]})
                     self.assertEqual(antwort["file"], name)
+
+
+class DossierStandardbildTests(unittest.TestCase):
+    def test_scoped_original_bytes(self):
+        import base64
+        import hashlib
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / "bilder"
+            folder.mkdir()
+            payload = b"\xff\xd8original bytes\xff\xd9"
+            (folder / "test.jpg").write_bytes(payload)
+            request = {"op": "dossier-standardbild", "name": "test.jpg"}
+            expected = {"ok": True, "name": "test.jpg", "bytes": len(payload),
+                        "sha256": hashlib.sha256(payload).hexdigest(),
+                        "data": base64.b64encode(payload).decode("ascii")}
+            self.assertEqual(dossier_standardbild(root, request), expected)
+            for name in ("../test.jpg", "sub/test.jpg", "test.JPG", "test.jpg:stream", "con.jpg", "", None):
+                with self.subTest(name=name), self.assertRaises(Refused):
+                    dossier_standardbild(root, {**request, "name": name})
+            with self.assertRaises(Refused):
+                dossier_standardbild(root, {**request, "root": str(root)})
+            (folder / "large.jpg").write_bytes(b"x" * (MAX_DOSSIER_JPEG + 1))
+            (folder / "invalid.jpg").write_bytes(b"not JPEG")
+            for name in ("large.jpg", "invalid.jpg"):
+                with self.assertRaises(Refused):
+                    dossier_standardbild(root, {**request, "name": name})
+            outside = root / "outside.jpg"
+            outside.write_bytes(payload)
+            if hasattr(os, "symlink") and os.name != "nt":
+                (folder / "linked.jpg").symlink_to(outside)
+                with self.assertRaises(Refused):
+                    dossier_standardbild(root, {**request, "name": "linked.jpg"})
+            if hasattr(os, "link"):
+                os.link(outside, folder / "hard.jpg")
+                with self.assertRaises(Refused):
+                    dossier_standardbild(root, {**request, "name": "hard.jpg"})
+
+    def test_actual_bridge_auth_and_disconnect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp).resolve()
+            (project / "bilder").mkdir()
+            (project / "bilder" / "test.jpg").write_bytes(b"\xff\xd8test\xff\xd9")
+            archive = project / "archive"
+            archive.mkdir()
+            request = {"op": "dossier-standardbild", "name": "test.jpg"}
+            with patch("terminal_lokal.PROJECT", project), make_server(archive, "fixture-token", output=lambda *a, **k: None) as server:
+                runner = threading.Thread(target=server.serve_forever, daemon=True)
+                runner.start()
+                def post(body, token="fixture-token", origin="null"):
+                    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    try:
+                        conn.request("POST", "/db", json.dumps(body),
+                                     {"Content-Type": "application/json", "X-Shadow-Token": token, "Origin": origin})
+                        response = conn.getresponse()
+                        raw = response.read()
+                        return response.status, json.loads(raw) if raw else None
+                    finally:
+                        conn.close()
+                try:
+                    self.assertEqual(post(request, token="wrong")[0], 403)
+                    self.assertEqual(post(request, origin="https://invalid.test")[0], 403)
+                    self.assertEqual(post(request), (200, {"error": "Permission denied"}))
+                    self.assertEqual(post({"op": "signal", "name": "auth"})[0], 200)
+                    self.assertEqual(post(request), (200, dossier_standardbild(project, request)))
+                    self.assertEqual(post({**request, "name": "../test.jpg"}), (200, {"error": "Permission denied"}))
+                    post({"op": "disconnect"})
+                    self.assertEqual(post(request), (200, {"error": "Lokale Sitzung getrennt"}))
+                finally:
+                    server.finish_session()
+                    server.shutdown()
+                    runner.join()
 
 
 class BootstrapTests(unittest.TestCase):

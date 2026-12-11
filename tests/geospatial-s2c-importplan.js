@@ -402,9 +402,19 @@ const {APP_STANDARD}=require('./_pfad');
     const duplicate=repeat.ok&&repeat.status==='bereits-importiert'&&!called&&same(after)&&STATE.seq.log===logNr+1;
     const note=await dispatch({type:'DOSSIER_NOTIZ',id,text:'Nach Dossierimport'});
     const next=note.ok&&bildSchreibRohGleich(bildSchreibPaar())&&STATE.dossiers.entitaeten[id].notizen.some(n=>n.text==='Nach Dossierimport');
-    return {cancel,revoke,draft,commit,duplicate,next};
+    const exportBase=bildSchreibPaar(),log=STATE.seq.log;let outputs=0,review=false,exported=null;
+    const out=(b,x)=>{outputs++;exported=b;return true;};
+    const cancelledEx=await dossierExportLiveV3(id,{bestaetigen:()=>false,ausgeben:out});
+    const revokedEx=await dossierExportLiveV3(id,{bestaetigen:()=>{bildUiWiderrufen();return true;},ausgeben:out});
+    const exportDenied=!cancelledEx.ok&&!revokedEx.ok&&outputs===0&&same(exportBase)&&!BILD_SCHREIB_AKTIV;
+    const ex=await dossierExportLiveV3(id,{bestaetigen:(x,files)=>{review=x.paket.dossier.name===packet.dossier.name&&files.length===0&&same(exportBase);return true;},ausgeben:out});
+    if(!ex.ok)throw Error(ex.grund);
+    const checked=await DOSSIER_PAKET_BYTES.pruefen([{pfad:'dossier.json',bytes:new Uint8Array(await exported.arrayBuffer())}],{modus:'json',laender:Object.keys(SCENARIO.laender)});
+    const exportOK=review&&outputs===1&&checked.ok&&checked.paket.dossier.notizen.some(n=>n.text==='Nach Dossierimport')&&same(exportBase)&&STATE.seq.log===log&&!BILD_SCHREIB_AKTIV;
+    const noBridge=await dossierStandardbildLesenV3('bilder/test.jpg',()=>true).then(()=>false,()=>true);
+    return {cancel,revoke,draft,commit,duplicate,next,exportDenied,exportOK,noBridge};
   });
-  assert.deepEqual(liveDossier,{cancel:true,revoke:true,draft:true,commit:true,duplicate:true,next:true});
+  assert.deepEqual(liveDossier,{cancel:true,revoke:true,draft:true,commit:true,duplicate:true,next:true,exportDenied:true,exportOK:true,noBridge:true});
   // A publication exception after a confirmed commit must be reported
   // as stored and locked, not as a retryable cancelled import.
   await choose();await modal.waitFor({state:'visible'});

@@ -206,9 +206,19 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
    const blocked=await X.ausfuehren(store,indexedDB,{...opts,vor:locked,bestaetigen:()=>true,ausgeben:out});
    map.set(K.profil,snap.profil);
    const lockedDenied=!blocked.ok&&outputCount===oldOutputs&&same(snap);
-   return {cancel,revoke,dom,noForged,rollback,retained,commit,duplicate,jsonCommit,noOutput,exportZip,exportJson,corruptDenied,lockedDenied};
+   const standardScenario={...sc,entitaeten:[{id:sid,typ:'Person',land:'DE',name:'Standardbild',bild:'bilder/test.jpg'}]};
+   let requested=null;
+   const standardOpts={...opts,id:sid,scenario:standardScenario,bestaetigen:()=>true,ausgeben:out};
+   const noReader=await X.ausfuehren(store,indexedDB,standardOpts);
+   const noReaderDenied=!noReader.ok&&outputCount===oldOutputs;
+   const standard=await X.ausfuehren(store,indexedDB,{...standardOpts,standardbild:(p,gate)=>{
+     requested=p;return gate()?Uint8Array.from(atob(jpeg.slice(23)),c=>c.charCodeAt(0)):null;
+   }});
+   const standardRead=standard.ok&&requested==='bilder/test.jpg'&&
+    (await Z.pruefen(new Uint8Array(await output.arrayBuffer()),['DE'])).bilder[0].roh===jpeg&&same(snap)&&writes===oldWrites;
+   return {cancel,revoke,dom,noForged,rollback,retained,commit,duplicate,jsonCommit,noOutput,exportZip,exportJson,corruptDenied,lockedDenied,noReaderDenied,standardRead};
   },{zip:[...combinedZip],expected:[...belegBytes],raw:[...raw],jpeg:'data:image/jpeg;base64,'+jpeg.toString('base64')});
-  assert.deepEqual(tx,{cancel:true,revoke:true,dom:true,noForged:true,rollback:true,retained:true,commit:true,duplicate:true,jsonCommit:true,noOutput:true,exportZip:true,exportJson:true,corruptDenied:true,lockedDenied:true});
+  assert.deepEqual(tx,{cancel:true,revoke:true,dom:true,noForged:true,rollback:true,retained:true,commit:true,duplicate:true,jsonCommit:true,noOutput:true,exportZip:true,exportJson:true,corruptDenied:true,lockedDenied:true,noReaderDenied:true,standardRead:true});
   await txpage.close();
   assert.deepEqual(net,[]);assert.deepEqual(errors,[]);
   console.log('UX1c-2: '+cases.length+' ZIP cases passed (native inflate, CRC, exact image/hash, ambiguous archives, bounded output)');

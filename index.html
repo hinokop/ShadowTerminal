@@ -3575,13 +3575,49 @@ function dossierExportDomKanonischV3(st,pr,id,paket){
     return true;
   }catch(e){return false;}
 }
+// File-origin Edge cannot fetch sibling file:// assets reliably. Use only
+// the authenticated launcher loopback endpoint, never a caller-supplied URL.
+async function dossierStandardbildLesenV3(pfad,gate){
+  const match=/^bilder\/([A-Za-z0-9_-]+\.jpg)$/.exec(pfad),fragment=window.location.hash,
+    bridge=/^#db=(\d{1,5})\.([\w-]{43})$/.exec(fragment);
+  const aktuell=()=>gate()===true&&window.location.hash===fragment;
+  if(!match||!bridge||+bridge[1]<1||+bridge[1]>65535||!aktuell())throw Error('Standardbild benötigt lokale Dateibrücke');
+  const limit=DOSSIER_PAKET_STRUKTUR.MAX_IMAGE,cap=4*Math.ceil(limit/3)+512;
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+  let reader;
+  try{
+    const response=await fetch('http://127.0.0.1:'+bridge[1]+'/db',{
+      method:'POST',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',
+      headers:{'Content-Type':'application/json','X-Shadow-Token':bridge[2]},
+      body:JSON.stringify({op:'dossier-standardbild',name:match[1]}),signal:controller.signal
+    });
+    if(!aktuell()||!response.ok||!response.body)throw Error('Standardbild nicht lesbar');
+    reader=response.body.getReader();
+    const out=new Uint8Array(cap);let n=0;
+    for(;;){
+      const x=await reader.read();
+      if(!aktuell())throw Error('Standardbildzugriff widerrufen');
+      if(x.done)break;
+      if(!(x.value instanceof Uint8Array)||n+x.value.length>cap)throw Error('Standardbildantwort zu groß');
+      out.set(x.value,n);n+=x.value.length;
+    }
+    const a=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(out.subarray(0,n)));
+    if(!a||Object.keys(a).length!==5||a.ok!==true||a.name!==match[1]||!Number.isInteger(a.bytes)||a.bytes<1||a.bytes>limit||
+      typeof a.data!=='string'||a.data.length!==4*Math.ceil(a.bytes/3)||!/^[a-f0-9]{64}$/.test(a.sha256))throw Error('Standardbildantwort ungültig');
+    const raw=atob(a.data);
+    if(raw.length!==a.bytes||btoa(raw)!==a.data)throw Error('Standardbildkodierung ungültig');
+    const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+    if(!aktuell()||Array.from(hash,c=>c.toString(16).padStart(2,'0')).join('')!==a.sha256)throw Error('Standardbild nicht bestätigt');
+    return bytes;
+  }finally{clearTimeout(timer);if(reader)try{await reader.cancel();}catch(e){}controller.abort();}
+}
 async function dossierExportLiveV3(id,{gemeinsam=[],bestaetigen,ausgeben}={}){
   const k=profilAustauschKontextV3();
   if(!k||typeof bestaetigen!=='function'||typeof ausgeben!=='function')return {ok:false,grund:'Austausch nicht freigegeben; offene Eingaben zuerst abschließen'};
   BILD_SCHREIB_AKTIV=true;
   try{
     return await DOSSIER_PAKET_EXPORT.ausfuehren(localStorage,indexedDB,{vor:k.vor,id,scenario:SCENARIO,gemeinsam,
-      freigabe:k.freigabe,validieren:profilStartZielV3,kanonisch:dossierExportDomKanonischV3,bestaetigen,ausgeben});
+      freigabe:k.freigabe,validieren:profilStartZielV3,kanonisch:dossierExportDomKanonischV3,bestaetigen,ausgeben,standardbild:dossierStandardbildLesenV3});
   }finally{BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
 }
 async function datenwechselAusfuehrenV3(art,planen,bestaetigen,dossierAuftrag){

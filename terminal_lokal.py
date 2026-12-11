@@ -27,6 +27,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DATABASE = "pgcl-eu3.arch07"
 TOKEN_HEADER = "X-Shadow-Token"
 MAX_DOWNLOAD = 20 * 1024 * 1024
+# Same original-JPEG byte limit as dossier-paket-struktur.js.
+MAX_DOSSIER_JPEG = 337482
 MAX_TEXT = 64 * 1024
 MAX_EXPORT_REQUEST = 2 * MAX_TEXT + 1024
 HOME_FOLDER = "terminal-home"   # backups of /home/raizo of the virtual terminal, next to the starter (fixed name, never client-supplied)
@@ -400,6 +402,26 @@ def terminal_home_op(folder, request):
     raise Refused
 
 
+def dossier_standardbild(project, request):
+    """Read only a named JPEG directly under the fixed application images folder."""
+    if not isinstance(request, dict) or set(request) != {"op", "name"} or request["op"] != "dossier-standardbild":
+        raise Refused
+    name = request["name"]
+    if not clean_name(name) or not re.fullmatch(r"[A-Za-z0-9_-]+\.jpg", name):
+        raise Refused
+    folder, meta = resolve_inside(project, ["bilder"])
+    if not stat.S_ISDIR(meta.st_mode) or folder.resolve() != folder:
+        raise Refused
+    path, meta = resolve_inside(folder, [name])
+    if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1 or not 0 < meta.st_size <= MAX_DOSSIER_JPEG:
+        raise Refused
+    data = read_inside(folder, [name], path, MAX_DOSSIER_JPEG)
+    if not 0 < len(data) <= MAX_DOSSIER_JPEG or len(data) != meta.st_size or not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
+        raise Refused
+    return {"ok": True, "name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "data": base64.b64encode(data).decode("ascii")}
+
+
 def terminal_file_op(root, request):
     if not isinstance(request, dict):
         raise Refused
@@ -757,6 +779,10 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
                     result = session_signal(request)
                 elif disconnected.is_set():
                     result = {"error": "Lokale Sitzung getrennt"}
+                elif kind == "dossier-standardbild":
+                    if not auth_reported:
+                        raise Refused
+                    result = dossier_standardbild(PROJECT, request)
                 elif isinstance(request, dict) and str(request.get("op", "")).startswith("nmap-"):
                     result = nmap.op(request)
                 elif isinstance(request, dict) and str(request.get("op", "")).startswith("home-"):
