@@ -103,6 +103,9 @@
  function abbilden(zonen,beziehungen,auftrag){
   try{
    need(obj(auftrag)&&/^[POL]-\d{4}$/.test(auftrag.dossier)&&auftrag.zonen instanceof Map&&auftrag.beobachtungen instanceof Map&&auftrag.ziele instanceof Map&&auftrag.kanten instanceof Map&&Array.isArray(auftrag.entitaeten)&&Array.isArray(auftrag.gesperrt),'Referenzabbildung ungültig');
+   // Validate all portable values again, including observation references.
+   // The caller supplies the complete validated evidence graph and pin/sighting IDs.
+   const checked=pruefen(zonen,beziehungen,auftrag.belege??[],auftrag.pins??[],auftrag.sichtungen??[]);need(checked.ok,checked.grund);
    const used=new Set(),zz=[],kk=[];
    const mapId=(m,k,re)=>{const v=m.get(k);need(typeof v==='string'&&re.test(v)&&!used.has(v),'Zielkennung nicht reserviert oder mehrfach');used.add(v);return v;};
    for(const z of zonen){

@@ -70,7 +70,7 @@
  // Selected whole-case closure, not a transitive export of other dossiers.
  // Never resolve a supplied file path to a RIDB key; only the internal
  // read descriptors produced here carry confirmed source keys.
- function projektion(pr,id,pm){
+ function projektion(pr,id,pm,{zonenFolgen=false}={}){
   try{
    const R=pr.recherche;
    for(const k of ['faelle','quellen','fassungen','beobachtungen','aussagen'])need(list(R[k]??[],100000),'Recherchebestand ungültig');
@@ -116,7 +116,8 @@
       for(const b of all('beobachtungen').filter(b=>b.fassung===v.id)){
        need(keys(b,['id','fassung','fundstelle','zitat','ereignis','dossiers','erfasst'],['pruefung'])&&b.ereignis===null&&
         list(b.dossiers)&&b.dossiers.length===1&&b.dossiers[0]===id,'Gemeinsame oder erweiterte Beobachtung benötigt eigenen Austauschvertrag');
-       need(!all('aussagen').some(a=>['stuetzend','widersprechend'].some(k=>(a[k]??[]).some(x=>x.beob===b.id))),'Beobachtung besitzt weitere Referenzen');
+       need(!all('aussagen').some(a=>['stuetzend','widersprechend'].some(k=>(a[k]??[]).some(x=>x.beob===b.id)))&&
+        (zonenFolgen||!(pr.zonen??[]).some(z=>(z.unterlagen??[]).includes(b.id))),'Beobachtung besitzt weitere Referenzen');
        const bid='b'+(++bn);beobMap.set(b.id,bid);
        fassung.beobachtungen.push({id:bid,...pick(b,['fundstelle','zitat','erfasst','pruefung'])});
       }

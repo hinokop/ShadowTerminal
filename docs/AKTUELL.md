@@ -126,3 +126,5 @@ UX1a–c: [CI 48675700235](https://github.com/hinokop/ShadowTerminal/actions/run
 UX1d-1: CI 48679532729 vollständig grün. UX1d-2: selektive Dossierprojektion und erweiterte Metadaten, 35 isolierte Assertions plus 70 bestehende Strukturassertionen bestanden. Vollständige Beleg-/Beziehungs-/Zonenprojektion, Importhistorie und Live-Adapter noch offen; sichere Abbruchgrenze für nicht unterstützte Bezüge. Neues Gesamtgate ausstehend.
 
 UX1d-2: CI 48683877096 vollständig grün. UX1d-3: geschlossener Beleggraph, Text-/Dateifassungen und begrenzte Binärdaten; isolierte Tests bestanden. Gemeinsame Fälle, erweiterte Briefings, Aussagen, Zonen und Beziehungen noch nicht exportierbar; kein stiller Teilgraph. Browser-/Gesamtgate ausstehend.
+
+UX1d-3: CI 48686775405 vollständig grün. UX1d-4: isolierter Zonen- und Beziehungsreferenzvertrag, K5-Geometrieparität und explizite Zielabbildung. Isolierte Tests bestanden, Gesamtgate ausstehend. Gemeinsame Fälle, erweiterte Briefings und historische Verweise sowie Gesamtplanung/Live-Integration offen.

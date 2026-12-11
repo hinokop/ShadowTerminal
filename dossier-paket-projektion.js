@@ -69,7 +69,7 @@
    });
    // The read plan holds selected payload sources only. A later adapter
    // must check the lease, read and hash the actual bytes and revalidate.
-   const beleg=E.projektion(pr,id,pm);need(beleg.ok,beleg.grund);
+   const beleg=E.projektion(pr,id,pm,{zonenFolgen:true});need(beleg.ok,beleg.grund);
    const refs=R.projektion(pr,id,edges,standards.concat(ownRows),beleg.beobMap);need(refs.ok,refs.grund);
    const bilder=[],leseplan=[];
    function bild(art,quelle,meta={}){
