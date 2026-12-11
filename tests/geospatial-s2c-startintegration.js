@@ -88,6 +88,8 @@ const {APP_STANDARD}=require('./_pfad');
     }finally{IDBObjectStore.prototype.get=get;IDBObjectStore.prototype.put=put;IDBObjectStore.prototype.add=add;}
     return {ms,counts,chars:dossierProfilText().length};
    });
+   // Both timed samples must use the ordinary agent profile, not Wartung.
+   assert.equal(await p.evaluate(()=>STATE.ui.modul==='profil'&&VIEW.profilReiter==='agent'),true);
    const legacyPerf=version===2?await sample():null;
    await nav('profil');await p.click('#reiter-wartung');
    const before=await raw();
@@ -184,10 +186,17 @@ const {APP_STANDARD}=require('./_pfad');
     return {stat:listed.eintrag?.bytes===null,ok:!x.fehler&&x.text.includes('ROUNDTRIP_CAPTION'),revoked:!!dep&&INTEL.gesperrt(dep)};
    });
    assert.deepEqual(terminal,{stat:true,ok:true,revoked:true});
-   await nav('profil');
+   // Profile import retires the writer. With Wartung now inside the
+   // profile module, NAVIGATION('profil') alone would be a no-op. Use
+   // actual different-module navigation before measuring the warm path.
+   // Akten has no dossier portrait rendering, so this is not an image
+   // cache warmup or a test-only initialization of the writer.
+   await nav('akten');
+   await nav('profil');await p.click('#reiter-agent');await idle();
+   assert.equal(await p.evaluate(()=>STATE.ui.modul==='profil'&&VIEW.profilReiter==='agent'&&!!BILD_SCHREIBER&&bildSchreibRohGleich(bildSchreibPaar())),true,'Confirmed warm writer and matching measurement view');
    if(version===2){
-    // Auth/previous confirmed actions initialize the image writer.
-    // Warm metadata operations may not read or write image payloads.
+    // All five measured metadata mutations, including the first, must
+    // have zero image reads and writes with the confirmed warm writer.
     const v3=await sample();
     assert.ok(v3.counts.every(x=>x.reads===0&&x.writes===0),JSON.stringify(v3.counts));
     assert.ok(v3.chars<legacyPerf.chars/2);
