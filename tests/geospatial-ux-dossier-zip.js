@@ -238,7 +238,7 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
     if(modus==='zip'){
      const pin=pp.pins.find(p=>p.dossier===id),si=dd.sichtungen[0],zone=pp.zonen.find(z=>z.dossier===id);
      const f=pp.recherche.faelle.find(f=>f.dossiers.includes(id)),obs=pp.recherche.beobachtungen.find(b=>b.dossiers.includes(id));
-     exampleRoundtrip=exampleRoundtrip&&cnt===1&&pin.sichtung?.id===si.id&&si.pin===pin.id&&si.zone===zone.id&&zone.unterlagen.includes(obs.id)&&f.pins.includes(pin.id)&&dd.kurzlage.includes('data-unterlage="'+obs.id+'"')&&pp.galerie[id].length===1;
+     exampleRoundtrip=exampleRoundtrip&&cnt===1&&pin.sichtung===si.id&&si.pin===pin.id&&si.zone===zone.id&&zone.unterlagen.includes(obs.id)&&f.pins.includes(pin.id)&&dd.kurzlage.includes('data-unterlage="'+obs.id+'"')&&pp.galerie[id].length===1;
     }else exampleRoundtrip=exampleRoundtrip&&cnt===0;
     const count=writes,dup=await A.ausfuehren(store,indexedDB,{...a,vor:demoPair,bestaetigen:()=>{throw Error('Duplicate confirmation');}});
     exampleRoundtrip=exampleRoundtrip&&dup.ok&&dup.status==='bereits-importiert'&&same(demoPair)&&writes===count;
