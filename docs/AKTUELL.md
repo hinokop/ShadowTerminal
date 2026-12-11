@@ -122,3 +122,5 @@ UX1c-2: isolierter ZIP-/Byteadapter mit lokal vendortem zip.js, begrenztem Outpu
 UX1c-Gate 48672699195: 205/206, alle 29 ZIP-Fälle grün. Einzige rote Probe: case-sensitive Erwartung der Manifest-Prüfsummenmeldung. Test auf exakte spezifische Meldung korrigiert, Produktcode unverändert; erneutes Gesamtgate ausstehend.
 
 UX1a–c: [CI 48675700235](https://github.com/hinokop/ShadowTerminal/actions/runs/48675700235) vollständig grün (206/206, 8 Python). UX1d-1: isolierter Reserve-/Kartenteilplan mit 36 bestandenen Prüfassertionen, kanonische Paketidentität im Byteadapter, erweiterte Browserproben vorbereitet. Noch keine persistente Deduplizierung, vollständige Projektion oder Live-Integration. Neues Gesamtgate ausstehend.
+
+UX1d-1: CI 48679532729 vollständig grün. UX1d-2: selektive Dossierprojektion und erweiterte Metadaten, 35 isolierte Assertions plus 70 bestehende Strukturassertionen bestanden. Vollständige Beleg-/Beziehungs-/Zonenprojektion, Importhistorie und Live-Adapter noch offen; sichere Abbruchgrenze für nicht unterstützte Bezüge. Neues Gesamtgate ausstehend.

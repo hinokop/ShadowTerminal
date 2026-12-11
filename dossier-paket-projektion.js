@@ -78,7 +78,7 @@
     bilder.push({art,datei,...meta});leseplan.push({pfad:datei,...quelle});
    }
    function verwaltet(x){
-    if(pr.v===3){need(obj(x)&&x.typ==='jpeg-data-url'&&/^B1-[a-f0-9]{64}$/.test(x.id||''),'Bildreferenz ungültig');return {art:'bild-idb',ref:x};}
+    if(pr.v===3){need(only(x,['v','typ','id','laenge','hash'])&&Object.keys(x).length===5&&x.v===1&&x.typ==='jpeg-data-url'&&typeof x.hash==='string'&&/^[a-f0-9]{64}$/.test(x.hash)&&x.id==='B1-'+x.hash&&Number.isInteger(x.laenge)&&x.laenge>=23&&x.laenge<450000,'Bildreferenz ungültig');return {art:'bild-idb',ref:x};}
     need(typeof x==='string'&&x.startsWith('data:image/jpeg;base64,')&&x.length<450000,'Bildrohtext ungültig');return {art:'bild-roh',roh:x};
    }
    if(own(pr.bilder,id))bild('hauptbild',verwaltet(pr.bilder[id]));

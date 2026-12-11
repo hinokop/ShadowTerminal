@@ -27,5 +27,6 @@ for(const html of ['<script>x</script>','<b onclick="x">x</b>','<span data-unter
 const s=JSON.parse(raw.zustand);s.dossiers.eigeneKanten.push({von:id,nach:'P-0004'});check(!run(pr,s).ok,'relationship blocked');
 const p3=JSON.parse(raw.profil);p3.v=3;const ref={typ:'jpeg-data-url',id:'B1-'+'a'.repeat(64),v:1,laenge:30,hash:'a'.repeat(64)};
 p3.bilder[id]=ref;p3.galerie[id][0].bild=ref;const v3=run(p3);check(v3.ok,v3.grund);same(v3.leseplan[0].ref,ref,'v3 read descriptor');
+p3.bilder[id]={...ref,hash:'b'.repeat(64)};check(!run(p3).ok,'mismatched image ref');
 x.paket.dossier.aliase[0]='changed';same(JSON.stringify(raw),before,'raw pair unchanged');same(e.aliase,['A'],'no alias to input');
 console.log('UX1d-2: '+n+' assertions passed (detached projection, metadata, scope barriers, selected image inventory)');
