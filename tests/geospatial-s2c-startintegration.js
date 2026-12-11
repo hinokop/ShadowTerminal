@@ -106,6 +106,23 @@ const {APP_STANDARD}=require('./_pfad');
      try{profilMigrationUiV3();return !$('dlg').open;}finally{TERMINAL_ZUSTAND.offen=false;}
    });
    assert.equal(quiet,true);assert.deepEqual(await raw(),before);
+   // UX3d-1: order preparation is read-only and the exact authenticated
+   // snapshot is checked again on execution, independently of the dialog.
+   const stale=await p.evaluate(async()=>{
+     const a=profilMigrationAuftragV3();
+     if(!a.ok)return {prepared:false,grund:a.grund};
+     if(Object.hasOwn(VIEW.draft,'UX3d-probe'))throw Error('Fixture draft collision');
+     let rejected;
+     VIEW.draft['UX3d-probe']='unsaved fixture';
+     try{rejected=await a.ausfuehren();}finally{delete VIEW.draft['UX3d-probe'];}
+     const repeated=await a.ausfuehren();
+     TERMINAL_ZUSTAND.offen=true;
+     let busy;
+     try{busy=profilMigrationAuftragV3();}finally{TERMINAL_ZUSTAND.offen=false;}
+     return {prepared:true,rejected:!rejected.ok,repeated:!repeated.ok,busy:!busy.ok,active:V3_MIGRATION_AKTIV,dialog:$('dlg').open};
+   });
+   assert.deepEqual(stale,{prepared:true,rejected:true,repeated:true,busy:true,active:false,dialog:false});
+   assert.deepEqual(await raw(),before);
    await migrationDialog();await p.check('#dlg-pflicht');assert.equal(await p.locator('#dlg-ok').isEnabled(),true);
    await p.evaluate(()=>{
      const set=Storage.prototype.setItem;

@@ -6148,15 +6148,45 @@ function profilStartZielV3(st,pr){
     return JSON.stringify(spiegel)===JSON.stringify(pr);
   }catch(e){return false;}
 }
+// UX3d-1: the authenticated migration order is independent of the UI.
+// Preparing an order is read-only. Only a deliberate caller may execute
+// it; execution is single-use and rechecks the exact original snapshot.
+function profilMigrationAuftragV3(){
+  const fail=grund=>({ok:false,grund});
+  if(![1,2].includes(PROFIL.v)||V3_MIGRATION_AKTIV||!APP_BEREIT||!Store.schreibenErlaubt()||K5_FREMDSTAND)return fail('Profilumstellung nicht freigegeben.');
+  try{
+    const ruhig=()=>!document.body.classList.contains('locked')&&!Zugang.beendet()&&!Object.keys(VIEW.draft).length&&
+      !VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert&&!AK_EINGANG.arbeit&&terminalMigrationRuhig();
+    const vor=Object.freeze(bildSchreibPaar()),auth=localStorage.getItem(AUTH_KEY),outbox=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
+    const aktuell=()=>ruhig()&&!Store.sperrgrund&&!K5_FREMDSTAND&&localStorage.getItem(AUTH_KEY)===auth&&
+      localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outbox&&JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
+    const alt=()=>aktuell()&&bildSchreibRohGleich(vor)&&localStorage.getItem(STORAGE_KEY+'.bildmigration')===null&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
+    if(!alt())return fail('Offene Eingaben und Terminalvorgänge zuerst abschließen, Terminal schließen; Speicherstand muss bestätigt sein.');
+    let verbraucht=false;
+    const ausfuehren=async()=>{
+      if(verbraucht)return fail('Migrationsauftrag bereits verwendet.');
+      verbraucht=true;
+      try{
+        if(V3_MIGRATION_AKTIV||!Store.schreibenErlaubt()||!alt())return fail('Migrationsstand nicht mehr bestätigt.');
+      }catch(e){return fail('Migrationsstand nicht mehr bestätigt.');}
+      V3_MIGRATION_AKTIV=true;
+      try{
+        const lock=await K5_SCHREIBZUGRIFF.exklusivWechseln(alt);
+        if(!lock.ok||!alt())return fail('Exklusiver Profilzugriff nicht bestätigt. Andere Fenster schließen und Anwendung neu laden.');
+        const r=await PROFIL_BILD_START.migrieren(localStorage,indexedDB,{vor,id:zufallHex(16),scenario:SCENARIO,
+          freigabe:()=>V3_MIGRATION_AKTIV&&K5_SCHREIBZUGRIFF.exklusiv&&aktuell(),zielPruefen:profilStartZielV3});
+        if(r.ok){Store.sperren('Profilumstellung bestätigt; Neustart erforderlich');return {ok:true,status:'neustart'};}
+        Store.sperren('Profilumstellung nicht bestätigt');return fail((r.grund||'Migration nicht bestätigt')+'. Profilordner sichern und Anwendung neu laden.');
+      }catch(e){Store.sperren('Profilumstellung nicht bestätigt');return fail('Profilordner sichern und Anwendung neu laden.');}
+      finally{V3_MIGRATION_AKTIV=false;}
+    };
+    return Object.freeze({ok:true,ausfuehren});
+  }catch(e){return fail('Migrationsstand nicht lesbar. Profilordner sichern und Anwendung neu laden.');}
+}
 function profilMigrationUiV3(){
-  if(![1,2].includes(PROFIL.v)||V3_MIGRATION_AKTIV||!APP_BEREIT||!Store.schreibenErlaubt()||K5_FREMDSTAND||typeof $('dlg')?.showModal!=='function')return meldung('Profilumstellung nicht freigegeben.');
-  const ruhig=()=>!document.body.classList.contains('locked')&&!Zugang.beendet()&&!Object.keys(VIEW.draft).length&&
-    !VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert&&!AK_EINGANG.arbeit&&terminalMigrationRuhig();
-  const vor=Object.freeze(bildSchreibPaar()),auth=localStorage.getItem(AUTH_KEY),outbox=localStorage.getItem(AUTH_V3_OUTBOX_KEY);
-  const aktuell=()=>ruhig()&&!Store.sperrgrund&&!K5_FREMDSTAND&&localStorage.getItem(AUTH_KEY)===auth&&
-    localStorage.getItem(AUTH_V3_OUTBOX_KEY)===outbox&&JSON.stringify(STATE)===vor.zustand&&dossierProfilText()===vor.profil;
-  const alt=()=>aktuell()&&bildSchreibRohGleich(vor)&&localStorage.getItem(STORAGE_KEY+'.bildmigration')===null&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
-  if(!alt())return meldung('Offene Eingaben und Terminalvorgänge zuerst abschließen, Terminal schließen; Speicherstand muss bestätigt sein.');
+  if(typeof $('dlg')?.showModal!=='function')return meldung('Profilumstellung nicht freigegeben.');
+  const auftrag=profilMigrationAuftragV3();
+  if(!auftrag.ok)return meldung(auftrag.grund);
   // S4 2.1: name every lasting functional limit before a one-way step.
   bestaetigen('Bildspeicher umstellen',h('div',{id:'dlg-v3-grenzen'},
     h('p',null,'Das lokale Profil wird nach Format 3 umgestellt. Der ursprüngliche Zustand und das Profil werden im Migrationsmanifest gesichert; Bilddaten werden unverändert ausgelagert. Andere Fenster schließen. Nach erfolgreicher Umstellung wird neu geladen.'),
@@ -6169,17 +6199,9 @@ function profilMigrationUiV3(){
       h('li',null,'Fallpakete mit abweichenden oder ungeprüften Belegdateien können zur Beweiserhaltung ausgegeben, aber nicht in Format 3 importiert werden. Fehlende Dateien werden als fehlend gekennzeichnet.'),
       h('li',null,'Entfernte Bild- und Dateiverknüpfungen geben bis zur gesonderten geprüften Speicherbereinigung keine physische Nutzlast frei.')),
     h('p',null,'Vorher den vollständigen Profilordner bei geschlossener Anwendung separat sichern. Für ältere Zustandsimporte die unberührte Kopie mit einer passenden älteren Programmversion verwenden; nie das umgestellte Profil mit einer Altversion öffnen.')),'Umstellen',async()=>{
-    if(!alt()||V3_MIGRATION_AKTIV)return meldung('Migrationsstand nicht mehr bestätigt.');
-    V3_MIGRATION_AKTIV=true;
-    try{
-      const lock=await K5_SCHREIBZUGRIFF.exklusivWechseln(alt);
-      if(!lock.ok||!alt()){meldung('Exklusiver Profilzugriff nicht bestätigt. Andere Fenster schließen und Anwendung neu laden.');return;}
-      const r=await PROFIL_BILD_START.migrieren(localStorage,indexedDB,{vor,id:zufallHex(16),scenario:SCENARIO,
-        freigabe:()=>V3_MIGRATION_AKTIV&&K5_SCHREIBZUGRIFF.exklusiv&&aktuell(),zielPruefen:profilStartZielV3});
-      if(r.ok){Store.sperren('Profilumstellung bestätigt; Neustart erforderlich');window.location.reload();return;}
-      Store.sperren('Profilumstellung nicht bestätigt');meldung((r.grund||'Migration nicht bestätigt')+'. Profilordner sichern und Anwendung neu laden.');
-    }catch(e){Store.sperren('Profilumstellung nicht bestätigt');meldung('Profilordner sichern und Anwendung neu laden.');}
-    finally{V3_MIGRATION_AKTIV=false;}
+    const r=await auftrag.ausfuehren();
+    if(r.ok){window.location.reload();return;}
+    meldung(r.grund);
   },{pflicht:'Profilformat 3 ausdrücklich aktivieren.'});
 }
 // S3b: one revocable, read-only dialog in the existing profile panel.
