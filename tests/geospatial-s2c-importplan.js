@@ -319,8 +319,6 @@ const {APP_STANDARD}=require('./_pfad');
   assert.deepEqual(result,{finalReserves:true,clearReserve:true,uidDenied:true,zoneReserve:true,siNumbers:true,dossierIdentity:true,edgeImport:true,pairRemap:true,pairIdentity:true,retiredPin:true,danglingReserved:true,sourceIdentity:true,crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
   // UX2a: candidate from actual confirmed app pair, real production
   // mirror and DOM validators, but separate primary storage fixture.
-  for(const f of ['dossier-paket-karte.js','dossier-paket-belege.js','dossier-paket-referenzen.js','dossier-paket-struktur.js','dossier-paket-bytes.js','vendor/zipjs/zip-core.min.js','dossier-paket-zip.js','dossier-paket-reserve.js','dossier-paket-import.js'])
-   await p.addScriptTag({path:require('node:path').join(__dirname,'..',f)});
   const ux=await p.evaluate(async()=>{
    const K=PROFIL_BILD_KOORDINATOR.schluessel,vor=bildSchreibPaar(),map=new Map([[K.zustand,vor.zustand],[K.profil,vor.profil]]);
    for(const key of [K.zustand+'.auth',K.zustand+'.auth-ausstehend']){const v=localStorage.getItem(key);if(v!==null)map.set(key,v);}
@@ -373,6 +371,40 @@ const {APP_STANDARD}=require('./_pfad');
   await modal.waitFor({state:'visible'});await p.click('#dlg-ok');await idle();
   const positive=await p.evaluate(()=>({exact:bildSchreibRohGleich(bildSchreibPaar()),message:$('sys-msg').textContent,log:STATE.log.at(-1).detail}));
   assert.equal(positive.exact,true);assert.match(positive.message,/Profil übernommen/);assert.match(positive.log,/GUI-Erfolg\.json/);
+  // UX2b: use the actual shared live boundary, not a fixture store.
+  const liveDossier=await p.evaluate(async()=>{
+    const packet={format:'shadow-terminal-dossierpaket',v:1,dossier:{typ:'Organisation',name:'UX2 Live Fixture',land:'DE',kurzlage:'Lokaler Import'}};
+    const blob=new Blob([JSON.stringify(packet)],{type:'application/json'}),vor=bildSchreibPaar();
+    const same=pair=>bildSchreibRohGleich(pair)&&JSON.stringify(bildSchreibPaar())===JSON.stringify(pair);
+    let shown=false,blocked=false;
+    const cancelled=await dossierImportLiveV3(blob,'json',{bestaetigen:async x=>{
+      shown=x.art==='dossier-import'&&x.paket.dossier.name===packet.dossier.name&&same(vor);
+      const r=await dispatch({type:'DOSSIER_NOTIZ',id:'P-0003',text:'Nicht während Import'});
+      blocked=r?.ok===false;return false;
+    }});
+    const cancel=shown&&blocked&&!cancelled.ok&&same(vor)&&!BILD_SCHREIB_AKTIV;
+    const revoked=await dossierImportLiveV3(blob,'json',{bestaetigen:()=>{bildUiWiderrufen();return true;}});
+    const revoke=!revoked.ok&&same(vor)&&!BILD_SCHREIB_AKTIV;
+    VIEW.draft['ux2-fixture']='offen';let called=false;
+    const draftResult=await dossierImportLiveV3(blob,'json',{bestaetigen:()=>{called=true;return true;}});
+    const draft=!draftResult.ok&&!called&&same(vor)&&VIEW.draft['ux2-fixture']==='offen';
+    delete VIEW.draft['ux2-fixture'];
+    const epoch=BILD_SCHREIB_EPOCHE,rev=BILD_UI_REVISION,logNr=STATE.seq.log,selection=STATE.dossiers.auswahl;
+    const result=await dossierImportLiveV3(blob,'json',{bestaetigen:()=>true});
+    if(!result.ok)throw Error(result.grund);
+    const id=result.umfang.dossier,d=STATE.dossiers.entitaeten[id],after=bildSchreibPaar();
+    const receipt=PROFIL.dossierImporte.eintraege.find(x=>x.dossier===id);
+    const commit=same(after)&&entitaet(id)?.name===packet.dossier.name&&d.kurzlage==='Lokaler Import'&&
+      d.durch.cn===SCENARIO.agent.codename&&/^REG-[A-F0-9]{8}-[A-F0-9]{8}$/.test(d.reg)&&!!receipt&&
+      STATE.seq.log===logNr+1&&STATE.log.at(-1).aktion==='Dossier importiert'&&STATE.log.at(-1).detail.includes(id)&&
+      STATE.dossiers.auswahl===selection&&BILD_SCHREIB_EPOCHE>epoch&&BILD_UI_REVISION>rev&&!BILD_SCHREIB_AKTIV;
+    const repeat=await dossierImportLiveV3(blob,'json',{bestaetigen:()=>{called=true;return true;}});
+    const duplicate=repeat.ok&&repeat.status==='bereits-importiert'&&!called&&same(after)&&STATE.seq.log===logNr+1;
+    const note=await dispatch({type:'DOSSIER_NOTIZ',id,text:'Nach Dossierimport'});
+    const next=note.ok&&bildSchreibRohGleich(bildSchreibPaar())&&STATE.dossiers.entitaeten[id].notizen.some(n=>n.text==='Nach Dossierimport');
+    return {cancel,revoke,draft,commit,duplicate,next};
+  });
+  assert.deepEqual(liveDossier,{cancel:true,revoke:true,draft:true,commit:true,duplicate:true,next:true});
   // A publication exception after a confirmed commit must be reported
   // as stored and locked, not as a retryable cancelled import.
   await choose();await modal.waitFor({state:'visible'});

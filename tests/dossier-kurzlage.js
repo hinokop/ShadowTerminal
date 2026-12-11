@@ -98,8 +98,6 @@ const PF = require('./_pfad.js');
     assert.match(await p.locator('#kl-text').locator('b,strong').innerText(), /^Belegte Kurzlage\b/);
     // Detached exchange contract vs. actual DOM serializer, on the real
     // editor output and a representative supported briefing subset.
-    for(const f of ['dossier-paket-karte.js','dossier-paket-belege.js','dossier-paket-referenzen.js','dossier-paket-struktur.js'])
-      await p.addScriptTag({path:require('node:path').join(__dirname,'..',f)});
     const parity=await p.evaluate(({id,unterlage})=>{
       const P=DOSSIER_PAKET_STRUKTUR,E=DOSSIER_PAKET_BELEGE;
       const original=STATE.dossiers.entitaeten[id].kurzlage;

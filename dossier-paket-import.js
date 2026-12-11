@@ -82,13 +82,13 @@
    }
   }finally{db.close();}
  }
- async function ausfuehren(s,idb,{vor,datei,modus,scenario,option,freigabe,validieren,kanonisch,bestaetigen}={}){
+ async function ausfuehren(s,idb,{vor,datei,modus,scenario,option,freigabe,validieren,kanonisch,bestaetigen,protokoll}={}){
   if(!s||typeof s!=='object'||busy.has(s))return fail('Dossierimport bereits aktiv oder Speicher fehlt');
   busy.add(s);let writer,committed=false;
   try{
    need(vor&&typeof vor.zustand==='string'&&typeof vor.profil==='string'&&datei instanceof root.Blob&&
     ['json','zip'].includes(modus)&&datei.size>0&&datei.size<=(modus==='json'?P.MAX_JSON:Z.MAX_ARCHIVE)&&
-    option&&option.ziele instanceof Map&&[freigabe,validieren,kanonisch,bestaetigen].every(f=>typeof f==='function'),'Dossierimportauftrag ungültig');
+    option&&option.ziele instanceof Map&&[freigabe,validieren,kanonisch,bestaetigen].every(f=>typeof f==='function')&&(protokoll===undefined||typeof protokoll==='function'),'Dossierimportauftrag ungültig');
    const alt=Object.freeze({zustand:vor.zustand,profil:vor.profil}),sc=copy(scenario),
     opt={zeit:option.zeit,register:option.register,akteur:copy(option.akteur),ziele:new Map(option.ziele),uid:()=>hex(6)};
    const auth=s.getItem(k.zustand+'.auth'),outbox=s.getItem(k.zustand+'.auth-ausstehend');
@@ -127,7 +127,16 @@
    // internally verified return value is normalized for the planner.
    const plan=R.kandidatPlanen(alt,{...geprueft,status:'bytes-geprueft'},sc,{...opt,dateien:dateien.map(d=>d.bindung),altDateien:new Set(bestand.keys)});
    need(plan.ok&&plan.status==='kandidat-entwurf',plan.grund||'Dossierkandidat nicht bestätigt');
-   const ziel=Object.freeze({zustand:plan.nach.zustand,profil:plan.nach.profil});
+   let ziel=Object.freeze({zustand:plan.nach.zustand,profil:plan.nach.profil});
+   if(protokoll){
+    const st=JSON.parse(ziel.zustand),pr=JSON.parse(ziel.profil),vorLog=st.seq.log;
+    protokoll(st,pr,plan.dossier);
+    const check=JSON.parse(ziel.zustand),seq=st.seq.log,log=st.log;
+    check.seq.log=seq;check.log=log;
+    need(Number.isSafeInteger(seq)&&seq===vorLog+1&&Array.isArray(log)&&log.at(-1)?.id===seq&&
+     JSON.stringify(check)===JSON.stringify(st)&&JSON.stringify(pr)===ziel.profil,'Importprotokoll ungültig');
+    ziel=Object.freeze({zustand:JSON.stringify(st),profil:ziel.profil});
+   }
    const zielOk=()=>validieren(JSON.parse(ziel.zustand),JSON.parse(ziel.profil))===true&&
     kanonisch(JSON.parse(ziel.zustand),JSON.parse(ziel.profil),plan.dossier,alt)===true;
    need(exakt()&&zielOk(),'Dossierkandidat oder DOM-Format nicht bestätigt');

@@ -851,6 +851,15 @@ if (typeof SCENARIO === 'object' && SCENARIO && !SCENARIO.standard) throw new Er
 <script src="profil-bild-start.js"></script>
 <script src="profil-bild-export.js"></script>
 <script src="profil-bild-import.js"></script>
+<script src="dossier-paket-karte.js"></script>
+<script src="dossier-paket-belege.js"></script>
+<script src="dossier-paket-referenzen.js"></script>
+<script src="dossier-paket-struktur.js"></script>
+<script src="dossier-paket-bytes.js"></script>
+<script src="vendor/zipjs/zip-core.min.js"></script>
+<script src="dossier-paket-zip.js"></script>
+<script src="dossier-paket-reserve.js"></script>
+<script src="dossier-paket-import.js"></script>
 <script src="profil-sicherungen.js"></script>
 <script src="profil-nutzlast-inventar.js"></script>
 <script src="karte-geometrie-entwurf.js"></script>
@@ -3552,15 +3561,34 @@ async function profilExportLiveV3(bestaetigen,ausgeben){
   }catch(e){return {ok:false,grund:'Exportausgabe nicht bestätigt'};}
   finally{BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
 }
-async function datenwechselAusfuehrenV3(art,planen,bestaetigen){
+async function datenwechselAusfuehrenV3(art,planen,bestaetigen,dossierAuftrag){
   const k=profilAustauschKontextV3();
-  if(!k||typeof bestaetigen!=='function'||typeof planen!=='function'||!['profil-import','fallpaket-import','zustand-reset','profil-leeren','zustandsimport-v5'].includes(art))
+  const dossier=art==='dossier-import';
+  if(!k||typeof bestaetigen!=='function'||(dossier?(!dossierAuftrag||planen!==null):typeof planen!=='function')||!['dossier-import','profil-import','fallpaket-import','zustand-reset','profil-leeren','zustandsimport-v5'].includes(art))
     return {ok:false,grund:'Austausch nicht freigegeben; offene Eingaben zuerst abschließen'};
   BILD_SCHREIB_AKTIV=true;
-  const name=({'profil-import':'Profilimport','fallpaket-import':'Fallpaketimport','zustand-reset':'Reset','profil-leeren':'Profilbereinigung','zustandsimport-v5':'Zustandsimport'})[art];
+  const name=({'dossier-import':'Dossierimport','profil-import':'Profilimport','fallpaket-import':'Fallpaketimport','zustand-reset':'Reset','profil-leeren':'Profilbereinigung','zustandsimport-v5':'Zustandsimport'})[art];
   let committed=false;
   try{
-    const r=await PROFIL_BILD_IMPORT.ausfuehren(localStorage,indexedDB,{
+    let r;
+    if(dossier){
+      // Capture local actor and register, not imported identity metadata.
+      const zeit=nowIso(),st=JSON.parse(k.vor.zustand),reg={},stamp={};
+      const bestand=SCENARIO.entitaeten.concat(SCENARIO.standard.dossiers,st.dossiers.eigene);
+      if(!dossierRegisterBeiSpeichern({},reg,st,bestand)||!k.freigabe())throw Error('Register nicht bestätigt');
+      dossierStempel(stamp,zeit);
+      r=await DOSSIER_PAKET_IMPORT.ausfuehren(localStorage,indexedDB,{
+        vor:k.vor,datei:dossierAuftrag.datei,modus:dossierAuftrag.modus,scenario:SCENARIO,
+        option:{zeit,register:reg.reg,akteur:stamp.durch,ziele:dossierAuftrag.ziele},
+        freigabe:k.freigabe,validieren:profilStartZielV3,kanonisch:dossierImportDomKanonischV3,bestaetigen,
+        protokoll:(st,pr,id)=>k5ProtokollEintrag(st,pr,{modul:'Dossier',aktion:'Dossier importiert',t:zeit,
+          detail:id+' · Dossierpaket übernommen'},'DOSSIER_IMPORT')
+      });
+      if(r.ok&&r.status==='bereits-importiert'){
+        if(!k.freigabe()||!bildSchreibRohGleich(k.vor))throw Error('Importstand geändert');
+        return {ok:true,status:'bereits-importiert'};
+      }
+    }else r=await PROFIL_BILD_IMPORT.ausfuehren(localStorage,indexedDB,{
       vor:k.vor,freigabe:k.freigabe,validieren:bildSchreibValidieren,bestaetigen,
       planen:(vor,gate)=>gate()?planen(vor,gate,k.outbox):{ok:false,grund:'Datenwechsel widerrufen'}
     });
@@ -3587,7 +3615,7 @@ async function datenwechselAusfuehrenV3(art,planen,bestaetigen){
     if(p.zustand!==r.paar.zustand||p.profil!==r.paar.profil||!bildSchreibRohGleich(p))throw Error('Live readback');
     aenderungenAnwenden();SPERRE_MASKE.stand='';
     Store.geometrieBestaetigt();
-    if(!['profil-import','fallpaket-import'].includes(art)){
+    if(!['dossier-import','profil-import','fallpaket-import'].includes(art)){
       // Old state timers and view selections belong to the retired pair.
       // Never clear physical side stores as part of this publication.
       planeAlle();
@@ -3611,6 +3639,12 @@ async function datenwechselAusfuehrenV3(art,planen,bestaetigen){
   }finally{BILD_SCHREIB_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
 }
 
+// UX2b internal live boundary. No file-picker/UI binding until UX3.
+async function dossierImportLiveV3(datei,modus,{bestaetigen,ziele=new Map()}={}){
+  if(!(datei instanceof Blob)||!['json','zip'].includes(modus)||!(ziele instanceof Map)||typeof bestaetigen!=='function')
+    return {ok:false,grund:'Dossierimportauftrag unvollständig'};
+  return datenwechselAusfuehrenV3('dossier-import',null,bestaetigen,{datei,modus,ziele:new Map(ziele)});
+}
 async function profilImportLiveV3(quelltext,datei,{bestaetigen,lokaleDateien=false,fehlendeDateien=false}={}){
   if(typeof quelltext!=='string'||typeof datei!=='string')return {ok:false,grund:'Importauftrag unvollständig'};
   return datenwechselAusfuehrenV3('profil-import',(vor,gate)=>profilImportPlanV3(vor,quelltext,datei,{freigabe:gate,lokaleDateien:lokaleDateien===true,fehlendeDateien:fehlendeDateien===true}),bestaetigen);
