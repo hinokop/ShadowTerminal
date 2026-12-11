@@ -10,6 +10,7 @@
     speicherBasis:BASIS,
     get modus(){return modus;},
     get exklusiv(){return modus==='exklusiv';},
+    get automatischeUebernahme(){return bestandsUebernahmeAktiv();},
     get schreibbar(){return ['geteilt','exklusiv','altbrowser'].includes(modus);},
     exklusivWechseln,geteiltWechseln
   });
@@ -63,6 +64,7 @@
   // A genuinely empty origin must acquire the exclusive lease before
   // a loader may display its first credential form. Existing origins
   // keep their established storage and recovery contracts.
+  function bestandsUebernahmeAktiv(){return true;}
   function ersteinrichtungMoeglich(){
     try{return root.localStorage.length===0;}catch(e){return false;}
   }

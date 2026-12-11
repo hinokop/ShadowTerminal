@@ -5,9 +5,9 @@ const ROOT = path.resolve(__dirname, '..');
 let ml = process.env.MAPLIBRE_DIR || '';
 if (!ml) { try { ml = path.dirname(require.resolve('maplibre-gl/dist/maplibre-gl.js')); } catch (e) { ml = ''; } }
 // UX3d-2b2: explicit test-only legacy entry. It uses the current app and
-// current recovery/writer code, but removes *only* virgin-origin selection
+// current recovery/writer code, but removes only automatic format selection
 // in a generated startup script. Existing tests deliberately exercise v1
-// creation, shared leases, legacy writes/imports and migrations. There is
+// creation, shared leases, legacy writes/imports and deliberate migrations. There is
 // no URL parameter or override in the distributed application.
 const fs=require('node:fs'),{randomUUID}=require('node:crypto'),{pathToFileURL}=require('node:url');
 const APP_PRODUCTION=pathToFileURL(path.join(ROOT,'index.html')).href;
@@ -17,9 +17,10 @@ function legacyApp(){
   if(legacy)return legacy;
   const stem='.shadow-test-legacy-'+process.pid+'-'+randomUUID(),hpath=path.join(ROOT,stem+'-index.html'),spath=path.join(ROOT,stem+'-start.js');
   const replace=(s,a,b)=>{if(s.split(a).length!==2)throw Error('Legacy-Fixture: Startanker fehlt oder mehrfach');return s.replace(a,b);};
-  const script=replace(fs.readFileSync(path.join(ROOT,'shadow-start.js'),'utf8'),
+  const script=replace(replace(fs.readFileSync(path.join(ROOT,'shadow-start.js'),'utf8'),
     "function ersteinrichtungMoeglich(){\n    try{return root.localStorage.length===0;}catch(e){return false;}\n  }",
-    "function ersteinrichtungMoeglich(){return false;}"); // fixture only
+    "function ersteinrichtungMoeglich(){return false;}"),
+    "function bestandsUebernahmeAktiv(){return true;}","function bestandsUebernahmeAktiv(){return false;}"); // fixture only
   const html=replace(fs.readFileSync(path.join(ROOT,'index.html'),'utf8'),
     '<script src="shadow-start.js"></script>','<script src="'+path.basename(spath)+'"></script>');
   const cleanup=()=>{for(const f of [hpath,spath])try{fs.unlinkSync(f);}catch(e){}};

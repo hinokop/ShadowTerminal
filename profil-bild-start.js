@@ -322,5 +322,80 @@
    return neuAbschliessen(s,idb,raw,auftrag,scenario,freigabe);
   });
  }
- return Object.freeze({vorbereiten,wiederanlauf,v3Wiederanlauf,v3Laden,migrieren,neuLeer,neuAnlegen,neuWiederanlauf,neuMarker});
+ // UX3d-3: automatic admission is narrower than deliberate migration.
+ const autoGrund=grund=>({ok:false,status:'ausnahme',grund});
+ const autoFelder=new Set(['v','eigene','eigeneKanten','ausgeblendeteKanten','daten','seq','bilder','galerie','koord','ausgang','pins','zonen','idv','idmap','karteBlanko','gesperrt','aenderungen','dossierDaten','tausch','identitaet','dokFristen','xmpp','profiltexte','recherche','kartenProtokoll','arbeitsstand','agentPsycho','agentRadar','arbeitsstatus','assessmentRotation','exporte']);
+ const autoNebenKeys=new Set([authKey,k.zustand+'.erkennung',k.zustand+'.dienste',k.zustand+'.kartenwahl','fieldterminal.vfs.sysStand']);
+ function autoVorbereiten(vor,auth,scenario,zielPruefen){
+  try{
+   const st=JSON.parse(vor.zustand),pr=JSON.parse(vor.profil),a=JSON.parse(auth);
+   if(!a||a.v!==1||!['pbkdf2','fb'].includes(a.algo)||!/^[a-f0-9]{32}$/.test(a.salt||'')||
+      !(a.algo==='pbkdf2'?/^[a-f0-9]{64}$/:/^[a-f0-9]{1,14}$/).test(a.hash||'')||
+      JSON.stringify(a)!==auth)return autoGrund('Die Zugangsdaten müssen zuerst geprüft werden.');
+   if(![1,2].includes(pr?.v)||!V.gueltig(st,scenario)||st.idv!==2||pr.idv!==2||
+      JSON.stringify(st)!==vor.zustand||JSON.stringify(pr)!==vor.profil||own(st,'altbestand')||own(st,'authNachweis'))
+    return autoGrund('Ein älterer oder nicht eindeutig bestätigter Arbeitsstand ist vorhanden.');
+   if(Object.keys(pr).some(f=>!autoFelder.has(f))||!Array.isArray(pr.gesperrt)||pr.gesperrt.length||
+      Object.keys(pr.tausch||{}).length||Object.keys(pr.exporte||{}).length)
+    return autoGrund('Besondere Profil- oder Austauschdaten benötigen eine bewusste Prüfung.');
+   if(st.seq.log>st.log.length||st.log.some(e=>typeof e?.aktion!=='string'||/import|export|übernommen|eingelesen|ausgegeben/i.test(e.aktion)))
+    return autoGrund('Frühere Austauschvorgänge oder ein unvollständiges Protokoll müssen berücksichtigt werden.');
+   const p=vorbereiten(vor,'0'.repeat(32),scenario);
+   if(!p.ok)return autoGrund('Das vorhandene Profil lässt sich nicht eindeutig übernehmen.');
+   const nach=JSON.parse(p.manifest.nach);
+   const dateien=V.dateireferenzen([nach]);
+   if(!dateien||dateien.referenzen.length||dateien.fehlend||dateien.anlagen||own(nach,'identitaetAnlagen'))
+    return autoGrund('Vorhandene Datei- oder Identitätsanlagen müssen zuerst geprüft werden.');
+   if(!V.v3BezuegeGueltig(nach)||!V.dossierImportHistorie(nach,scenario)||!C.galerieReserven(nach)||
+      V.querbezuege(st,nach,scenario).length||typeof zielPruefen!=='function'||zielPruefen(st,nach)!==true)
+    return autoGrund('Die Verknüpfungen des vorhandenen Profils müssen zuerst geprüft werden.');
+   // Only the format field and image binding containers may change.
+   const erwartet={...pr,v:3,bilder:nach.bilder,galerie:nach.galerie};
+   if(JSON.stringify(erwartet)!==p.manifest.nach)return autoGrund('Die Speicherumstellung würde weitere Profilfelder verändern.');
+   return {ok:true,status:'kompatibel',nach:p.manifest.nach};
+  }catch(e){return autoGrund('Das vorhandene Profil konnte nicht eindeutig geprüft werden.');}
+ }
+ // No write or DB creation. Verified historical v1 geometry backups
+ // remain; other historical or unknown stores require explicit review.
+ function autoNebenbestand(s,version){
+  try{
+   const neben=new Map(),l=s.length;
+   if(!Number.isSafeInteger(l)||l<0)return null;
+   for(let i=0;i<l;i++){
+    const name=s.key(i),raw=s.getItem(name);
+    if(typeof name!=='string'||typeof raw!=='string')return null;
+    if(name===k.zustand||name===k.profil)continue;
+    if(neben.has(name))return null;
+    if(!autoNebenKeys.has(name)){
+     if(version!==2||!/^fieldterminal\.v1\.profil\.v1-sicherung(?:\.[1-9]\d?)?$/.test(name))return null;
+     const q=JSON.parse(raw),p=P.vorbereiten(q,{v2:false});
+     if(!p.ok||q.v!==1||!strukturOk(q)||JSON.stringify(q)!==raw||JSON.stringify(p.profil)!==raw||
+        !Array.isArray(q.gesperrt)||q.gesperrt.length||own(q,'identitaetAnlagen')||!C.auslagern(raw).ok)return null;
+     const d=V.dateireferenzen([q]);if(!d||d.referenzen.length||d.fehlend||d.anlagen)return null;
+    }
+    neben.set(name,raw);
+   }
+   if(s.length!==l||neben.size!==l-2||!neben.has(authKey))return null;
+   return neben;
+  }catch(e){return null;}
+ }
+ function autoNebenGleich(s,neben){
+  try{
+   const gesehen=new Set(),l=s.length;
+   for(let i=0;i<l;i++){
+    const name=s.key(i);
+    if(name===k.zustand||name===k.profil||name===k.marker)continue;
+    if(!neben.has(name)||gesehen.has(name)||s.getItem(name)!==neben.get(name))return false;
+    gesehen.add(name);
+   }
+   return s.length===l&&gesehen.size===neben.size;
+  }catch(e){return false;}
+ }
+ async function autoDatenbanken(idb){
+  try{
+   const dbs=await neuDatenbanken(idb);
+   return dbs.every(d=>['fieldterminal.kacheln','fieldterminal.vfs'].includes(d.name));
+  }catch(e){return false;}
+ }
+ return Object.freeze({vorbereiten,wiederanlauf,v3Wiederanlauf,v3Laden,migrieren,neuLeer,neuAnlegen,neuWiederanlauf,neuMarker,autoVorbereiten,autoNebenbestand,autoNebenGleich,autoDatenbanken});
 });

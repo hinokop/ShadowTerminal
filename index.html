@@ -6196,6 +6196,68 @@ async function profilErstAnlegenV3(neu){
     return true;
   }catch(e){return false;}
 }
+// UX3d-3: after the first successful credential check, before any
+// ordinary session rendering or STATE init. Manual maintenance unchanged.
+let AUTO_PROFIL_HINWEIS='';
+async function profilAutoMigrationV3(rec){
+  const A=PROFIL_BILD_START,ausnahme=grund=>({status:'ausnahme',grund}),sperre=()=>{
+    Store.sperren('Automatische Profilübernahme nicht bestätigt');
+    return {status:'gesperrt',grund:'Profil konnte nicht sicher übernommen werden. Anwendung neu starten; vorhandene Daten nicht löschen.'};
+  };
+  if(!K5_SCHREIBZUGRIFF.automatischeUebernahme||![1,2].includes(PROFIL.v))return {status:'entfaellt'};
+  try{
+    if(!Store.schreibenErlaubt()||!K5_WIEDERANLAUF.ok||K5_WIEDERANLAUF.status==='zurueckgenommen'||
+       K5_FREMDSTAND||!Store.sondeOk()||!K5_SCHREIBZUGRIFF.schreibbar)return ausnahme('Der bisherige Speicherzugriff muss zuerst geprüft werden.');
+    const vor=Object.freeze({zustand:localStorage.getItem(STORAGE_KEY),profil:localStorage.getItem(PROFIL_KEY)}),
+      auth=localStorage.getItem(AUTH_KEY),version=PROFIL.v;
+    if(!vor.zustand||!vor.profil||auth!==JSON.stringify(rec)||dossierProfilText()!==vor.profil||
+       localStorage.getItem(AUTH_V3_OUTBOX_KEY)!==null)return ausnahme('Der bisherige Arbeitsstand muss zuerst bestätigt werden.');
+    const plan=A.autoVorbereiten(vor,auth,SCENARIO,profilStartZielV3);
+    if(!plan.ok)return plan;
+    const neben=A.autoNebenbestand(localStorage,version);
+    if(!neben)return ausnahme('Vorhandene Sicherungen oder weitere lokale Daten müssen zuerst geprüft werden.');
+    const ruhig=()=>!APP_BEREIT&&STATE===null&&document.body.classList.contains('locked')&&!Zugang.beendet()&&
+      !Store.sperrgrund&&!K5_FREMDSTAND&&!PROFIL_AUFSCHUB.an&&!Object.keys(VIEW.draft).length&&
+      !VIEW.karte?.formEditor&&!VIEW.karte?.messErweitert&&!AK_EINGANG.arbeit&&terminalMigrationRuhig();
+    const aktuell=()=>ruhig()&&dossierProfilText()===vor.profil&&A.autoNebenGleich(localStorage,neben)&&
+      localStorage.getItem(PROFIL_BILD_START.neuMarker)===null&&localStorage.getItem(STORAGE_KEY+'.geometrie-transaktion')===null;
+    const alt=()=>aktuell()&&bildSchreibRohGleich(vor)&&localStorage.getItem(STORAGE_KEY+'.bildmigration')===null;
+    if(!alt())return ausnahme('Der bisherige Arbeitsstand muss zuerst bestätigt werden.');
+    if(!await A.autoDatenbanken(indexedDB))return ausnahme('Vorhandene Dateispeicher oder Sicherungen müssen zuerst geprüft werden.');
+    if(!alt())return sperre();
+    const warGeteilt=K5_SCHREIBZUGRIFF.modus==='geteilt';
+    if(!warGeteilt&&!K5_SCHREIBZUGRIFF.exklusiv)return ausnahme('Sicherer exklusiver Zugriff ist nicht verfügbar.');
+    V3_MIGRATION_AKTIV=true;
+    try{
+      const lock=await K5_SCHREIBZUGRIFF.exklusivWechseln(alt);
+      if(!lock.ok){
+        if(K5_SCHREIBZUGRIFF.modus==='geteilt'&&alt())return ausnahme('Andere Fenster sind geöffnet; schließen Sie diese vor der Umstellung.');
+        return sperre();
+      }
+      if(!alt())return sperre();
+      if(!await A.autoDatenbanken(indexedDB)){
+        if(!alt())return sperre();
+        if(warGeteilt){const r=await K5_SCHREIBZUGRIFF.geteiltWechseln(alt);if(!r.ok||!alt())return sperre();}
+        return ausnahme('Vorhandene Dateispeicher oder Sicherungen müssen zuerst geprüft werden.');
+      }
+      if(!alt())return sperre();
+      const gate=()=>V3_MIGRATION_AKTIV&&K5_SCHREIBZUGRIFF.exklusiv&&aktuell();
+      const r=await A.migrieren(localStorage,indexedDB,{vor,id:zufallHex(16),scenario:SCENARIO,freigabe:gate,zielPruefen:profilStartZielV3});
+      if(!r.ok||r.status!=='neu'||!gate())return sperre();
+      const v=await A.v3Laden(localStorage,indexedDB,{scenario:SCENARIO,freigabe:gate});
+      if(!v.ok||!v.aktuell()||!gate()||v.paar.zustand!==vor.zustand||v.paar.profil!==plan.nach)return sperre();
+      const st=JSON.parse(v.paar.zustand),pr=JSON.parse(v.paar.profil);
+      if(!profilStartZielV3(st,pr))return sperre();
+      // Preserve every non-image live alias; publish only the fields
+      // permitted to change by the detached admission contract.
+      PROFIL.v=3;PROFIL.bilder=pr.bilder;PROFIL.galerie=pr.galerie;STATE=st;
+      if(!bildSchreibRohGleich(bildSchreibPaar())||localStorage.getItem(AUTH_KEY)!==auth)return sperre();
+      Store.geometrieBestaetigt();
+      window.K5_STARTSTATUS='Profil übernommen und gesichert. Referenzbestand geprüft.';
+      return {status:'neu'};
+    }finally{V3_MIGRATION_AKTIV=false;}
+  }catch(e){return sperre();}
+}
 // UX3d-1: the authenticated migration order is independent of the UI.
 // Preparing an order is read-only. Only a deliberate caller may execute
 // it; execution is single-use and rechecks the exact original snapshot.
@@ -6587,6 +6649,7 @@ function profilPanel() {
     h('p', { class: 'note pad' }, 'Eigene Dossiers (' + n + '), Ausgangsorte (' + PROFIL.ausgang.length + '), Bilder (' + Object.keys(PROFIL.bilder).length + '), Aufnahmen (' + f + ') und Kartenpositionen (' + Object.keys(PROFIL.koord).length +
       ') liegen im Profil und bleiben beim Zurücksetzen erhalten. '+(PROFIL.v===3?'Bilddaten liegen separat im lokalen Bildspeicher. Der kompatible Export enthält keine externen Dateien und ist keine Vollsicherung. Austauschdateien: höchstens 64 MiB.':'Der Browser fasst rund 5 MB; ein Export sichert das Profil als Datei.')+(PROFIL.v===2?' Profilformat 2: nur mit einer kompatiblen Anwendung und exklusivem Profilzugriff öffnen. Bei der ersten lokalen Umstellung wird der v1-Rohstand gesichert.':'')),
     h('p',{class:'note pad'},'Gesamtes Profil exportieren/importieren betrifft den kompatiblen Profilbestand, nicht ein einzelnes Dossier und nicht den vollständigen geschlossenen Profilordner. Die Sicherungsverwaltung und Speicherbereinigung besitzen eigene Prüf- und Freigabewege.'),
+    [1,2].includes(PROFIL.v)&&AUTO_PROFIL_HINWEIS?h('p',{class:'note pad'},AUTO_PROFIL_HINWEIS):null,
     h('div', { class: 'row top' },
       h('button', { type: 'button', id: 'btn-profil-ex', onclick: profilExportieren }, 'Gesamtes Profil exportieren'),
       h('button',{type:'button',id:'btn-profil-sicherungen',onclick:ev=>void sicherungenUiOeffnen(ev.currentTarget)},'Sicherungen verwalten'),
@@ -7462,7 +7525,20 @@ const Zugang = (function () {
     const t0 = Date.now(), warte = rnd(500, 950);
     kennungHash(pw, rec.salt, rec.algo).then(function (hx) { return gleich(hx, rec.hash); }, function () { return false; })
       .then(function (ok) {
-        setTimeout(function () { if (ok) erfolg(); else fehlversuch(); }, Math.max(0, warte - (Date.now() - t0)));
+        setTimeout(async function () {
+          if(!ok){fehlversuch();return;}
+          if(!wieder&&initCb&&[1,2].includes(PROFIL.v)&&K5_SCHREIBZUGRIFF.automatischeUebernahme){
+            msg('Profil wird geprüft …','');
+            const r=await profilAutoMigrationV3(rec);
+            if(r.status==='gesperrt'){
+              $('gate-pw').value='';$('gate-pw2').value='';
+              $('gate-form').hidden=true;$('gate-service').hidden=true;$('gate-seq').hidden=true;
+              msg(r.grund,'crit');return;
+            }
+            if(r.status==='ausnahme')AUTO_PROFIL_HINWEIS=r.grund+' Die Speicherumstellung bleibt aus. Weitere Informationen unter Profil → Wartung.';
+          }
+          erfolg();
+        }, Math.max(0, warte - (Date.now() - t0)));
       });
   }
 
@@ -7636,6 +7712,7 @@ function init() {
   if (Store.defektGesichert) meldung('Der gespeicherte Zustand war nicht lesbar. Der alte Inhalt liegt unter "' + STORAGE_KEY + '.defekt" im Browserspeicher, ein neuer Zustand wurde angelegt.');
   if(PROFIL.v===3){if(window.K5_STARTSTATUS)meldung(window.K5_STARTSTATUS);void authNachfuehrenV3();}
   else if (AUTH_PENDING.length) dispatch({ type: 'AUTH_EREIGNIS', liste: AUTH_PENDING.splice(0) });
+  if(PROFIL.v!==3&&AUTO_PROFIL_HINWEIS&&!Store.sperrgrund)meldung(AUTO_PROFIL_HINWEIS);
   tick();
   setInterval(tick, 1000);
 }
