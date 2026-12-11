@@ -41,19 +41,21 @@
   const k=g.typ==='rechteck'?'ecken':'punkte';
   return {typ:g.typ,[k]:g[k].map(pos)};
  }
- function pruefen(zonen,beziehungen,belege=[],pins=[],sichtungen=[]){
+ function pruefen(zonen,beziehungen,belege=[],pins=[],sichtungen=[],sichtungszonen=[]){
   try{
    need(list(zonen,100)&&list(beziehungen,1000)&&list(belege,1000),'Referenzliste ungültig');
-   const ids=new Set(pins.concat(sichtungen)),obs=new Set(),ziele=new Map();
+   need(list(sichtungszonen,1000)&&sichtungszonen.every(id),'Sichtungszonen ungültig');
+   const sz=new Set(sichtungszonen),ids=new Set(pins.concat(sichtungen)),obs=new Set(),ziele=new Map();
    for(const f of belege){ids.add(f.id);for(const a of f.aussagen??[])ids.add(a.id);for(const q of f.quellen){ids.add(q.id);for(const v of q.fassungen){ids.add(v.id);for(const b of v.beobachtungen){ids.add(b.id);obs.add(b.id);}}}}
    const add=x=>{need(id(x)&&!ids.has(x),'Referenzkennung ungültig oder mehrfach');ids.add(x);};
    for(const z of zonen){
-    need(keys(z,['id','name','form','dossierbezug','unterlagen'],['notiz','t','stand','standBemerkung'])&&text(z.name,60,true)&&typeof z.dossierbezug==='boolean'&&list(z.unterlagen,1000)&&new Set(z.unterlagen).size===z.unterlagen.length&&z.unterlagen.every(b=>obs.has(b))&&(z.dossierbezug||z.unterlagen.length>0),'Zone oder Unterlagenbezug ungültig');
+    need(keys(z,['id','name','form','dossierbezug','unterlagen'],['notiz','t','stand','standBemerkung'])&&text(z.name,60,true)&&typeof z.dossierbezug==='boolean'&&list(z.unterlagen,1000)&&new Set(z.unterlagen).size===z.unterlagen.length&&z.unterlagen.every(b=>obs.has(b))&&(z.dossierbezug||z.unterlagen.length>0||sz.has(z.id)),'Zone oder Unterlagenbezug ungültig');
     add(z.id);form(z.form);
     for(const k of ['t','stand'])if(own(z,k))need(utc(z[k]),'Zonenzeit ungültig');
     if(own(z,'notiz'))need(text(z.notiz,1500),'Zonennotiz ungültig');
     if(own(z,'standBemerkung'))need(text(z.standBemerkung,300),'Zonenstand ungültig');
    }
+   need([...sz].every(id=>zonen.some(z=>z.id===id)),'Sichtungszone fehlt');
    for(const b of beziehungen){
     need(keys(b,['id','ziel','typ','richtung','bezug','bewertung','quelle'],['t'])&&TYPEN.includes(b.typ)&&['gerichtet','beidseitig'].includes(b.richtung)&&['von','nach'].includes(b.bezug)&&/^[A-F][1-6]$/.test(b.bewertung)&&text(b.quelle,32000),'Beziehung ungültig');
     add(b.id);
@@ -67,12 +69,12 @@
    return {ok:true,vorschau:{zonen:zonen.length,beziehungen:beziehungen.length,beziehungsziele:ziele.size}};
   }catch(e){return fail(e.message||'Referenzen ungültig');}
  }
- function projektion(pr,id,edges,entitaeten,beobMap){
+ function projektion(pr,id,edges,entitaeten,beobMap,sichtungszonen=new Set()){
   try{
-   need(Array.isArray(pr.gesperrt)&&Array.isArray(pr.zonen??[])&&Array.isArray(edges)&&Array.isArray(entitaeten)&&beobMap instanceof Map,'Referenzbestand ungültig');
+   need(Array.isArray(pr.gesperrt)&&Array.isArray(pr.zonen??[])&&Array.isArray(edges)&&Array.isArray(entitaeten)&&beobMap instanceof Map&&sichtungszonen instanceof Set,'Referenzbestand ungültig');
    const zonen=[],beziehungen=[],ziele=new Map(),zonenMap=new Map();
    for(const z of pr.zonen??[]){
-    if(z.dossier!==id&&!(z.unterlagen??[]).some(b=>beobMap.has(b)))continue;
+    if(z.dossier!==id&&!(z.unterlagen??[]).some(b=>beobMap.has(b))&&!sichtungszonen.has(z.id))continue;
     need(keys(z,['id','name','ll'],['r','geometrie','dossier','unterlagen','notiz','t','stand','standBemerkung'])&&(!z.dossier||z.dossier===id)&&Array.isArray(z.unterlagen??[])&&(z.unterlagen??[]).every(b=>beobMap.has(b)),'Zone enthält fremde oder nicht unterstützte Bezüge');
     need(typeof z.id==='string'&&!zonenMap.has(z.id),'Zonenkennung mehrdeutig');
     if(own(z,'geometrie'))need(keys(z.geometrie,['typ','v',z.geometrie.typ==='rechteck'?'ecken':'punkte']),'Geometrie enthält unbekannte Felder');
@@ -80,6 +82,7 @@
     const zid='z'+(zonen.length+1);zonenMap.set(z.id,zid);
     zonen.push({id:zid,name:z.name,form:portable(n),dossierbezug:z.dossier===id,unterlagen:(z.unterlagen??[]).map(b=>beobMap.get(b)),...pick(z,['notiz','t','stand','standBemerkung'])});
    }
+   need([...sichtungszonen].every(id=>zonenMap.has(id)),'Sichtungszone nicht vollständig darstellbar');
    const seen=new Set();
    for(const v of edges){
     if(v.von!==id&&v.nach!==id)continue;
@@ -105,7 +108,7 @@
    need(obj(auftrag)&&/^[POL]-\d{4}$/.test(auftrag.dossier)&&auftrag.zonen instanceof Map&&auftrag.beobachtungen instanceof Map&&auftrag.ziele instanceof Map&&auftrag.kanten instanceof Map&&Array.isArray(auftrag.entitaeten)&&Array.isArray(auftrag.gesperrt),'Referenzabbildung ungültig');
    // Validate all portable values again, including observation references.
    // The caller supplies the complete validated evidence graph and pin/sighting IDs.
-   const checked=pruefen(zonen,beziehungen,auftrag.belege??[],auftrag.pins??[],auftrag.sichtungen??[]);need(checked.ok,checked.grund);
+   const checked=pruefen(zonen,beziehungen,auftrag.belege??[],auftrag.pins??[],auftrag.sichtungen??[],auftrag.sichtungszonen??[]);need(checked.ok,checked.grund);
    const used=new Set(),zz=[],kk=[];
    const mapId=(m,k,re)=>{const v=m.get(k);need(typeof v==='string'&&re.test(v)&&!used.has(v),'Zielkennung nicht reserviert oder mehrfach');used.add(v);return v;};
    for(const z of zonen){

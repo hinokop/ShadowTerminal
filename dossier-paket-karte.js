@@ -33,7 +33,9 @@
    Math.abs(x.breite)<=85&&Math.abs(x.laenge)<=180,'Kartenposition ungültig');
   return [x.breite,x.laenge];
  }
- function lesen(teil){
+ function lesen(teil,zonen=[]){
+  need(list(zonen,100)&&zonen.every(id)&&new Set(zonen).size===zonen.length,'Zonenkennungen ungültig');
+  const zSet=new Set(zonen);
   need(keys(teil,[],['position','kartenobjekte','sichtungen']),'Kartenteil enthält unbekannte Felder');
   const ps=own(teil,'kartenobjekte')?teil.kartenobjekte:[],ss=own(teil,'sichtungen')?teil.sichtungen:[];
   need(list(ps,MAX_PINS)&&list(ss,MAX_SICHTUNGEN),'Kartenobjekt- oder Sichtungsliste ungültig');
@@ -55,11 +57,12 @@
    aufnehmen(p,pins);
   }
   for(const s of ss){
-   need(keys(s,['id','t','ort','text'],['guete','quelle','pin']),'Sichtung enthält nicht unterstützte Felder');
+   need(keys(s,['id','t','ort','text'],['guete','quelle','pin','zone']),'Sichtung enthält nicht unterstützte Felder');
    need(utc(s.t)&&text(s.ort,160)&&text(s.text,400)&&(s.ort.trim()||s.text.trim()),'Sichtungszeit oder Inhalt ungültig');
    if(own(s,'guete'))need(GUETE.includes(s.guete),'Sichtungsgüte ungültig');
    if(own(s,'quelle'))need(text(s.quelle,160,true),'Sichtungsquelle ungültig');
    if(own(s,'pin'))need(id(s.pin),'Sichtungs-Pinreferenz ungültig');
+   if(own(s,'zone'))need(id(s.zone)&&zSet.has(s.zone),'Sichtungs-Zonenreferenz nicht auflösbar');
    aufnehmen(s,sichtungen);
   }
   // Both directions are mandatory. Never infer a sighting from a pin,
@@ -73,11 +76,11 @@
  function vorschau(x){
   return {dossierposition:x.ll?x.ll.slice():null,dossiermarker:x.ll?1:0,
    pins:x.pins.map(p=>({paketId:p.id,name:p.name,ll:position(p.position),sichtung:p.sichtung??null})),
-   sichtungen:x.sichtungen.map(s=>({paketId:s.id,ort:s.ort,t:s.t,pin:s.pin??null,guete:s.guete??'unbewertet'})),
+   sichtungen:x.sichtungen.map(s=>({paketId:s.id,ort:s.ort,t:s.t,pin:s.pin??null,guete:s.guete??'unbewertet',...(own(s,'zone')?{zone:s.zone}:{})})),
    gekoppelt:x.pins.filter(p=>own(p,'sichtung')).length};
  }
- function pruefen(teil){
-  try{return {ok:true,vorschau:vorschau(lesen(teil))};}
+ function pruefen(teil,zonen=[]){
+  try{return {ok:true,vorschau:vorschau(lesen(teil,zonen))};}
   catch(e){return fail(e.message||'Kartenteil ungültig');}
  }
  const lokalId=(x,prefix)=>{
@@ -92,8 +95,10 @@
  }
  function abbilden(teil,auftrag){
   try{
-   const x=lesen(teil);
-   need(keys(auftrag,['dossier','pins','sichtungen','uids','zeit'])&&dossierId(auftrag.dossier)&&utc(auftrag.zeit),'Lokaler Kartenauftrag ungültig');
+   need(keys(auftrag,['dossier','pins','sichtungen','uids','zeit'],['zonen'])&&dossierId(auftrag.dossier)&&utc(auftrag.zeit),'Lokaler Kartenauftrag ungültig');
+   const z=auftrag.zonen??{};need(obj(z),'Zonenabbildung ungültig');
+   const x=lesen(teil,Object.keys(z));
+   zuordnung(z,[...new Set(x.sichtungen.filter(s=>own(s,'zone')).map(s=>s.zone))].map(id=>({id})),v=>lokalId(v,'ZO-'));
    zuordnung(auftrag.pins,x.pins,v=>lokalId(v,'PIN-'));
    zuordnung(auftrag.sichtungen,x.sichtungen,v=>lokalId(v,'SI-'));
    zuordnung(auftrag.uids,x.sichtungen,v=>typeof v==='string'&&/^[a-f0-9]{12}$/.test(v));
@@ -110,6 +115,7 @@
     // must not invent a source or a historical observation time.
     if(own(s,'quelle'))out.quelle=s.quelle;
     if(own(s,'pin'))out.pin=auftrag.pins[s.pin];
+    if(own(s,'zone'))out.zone=z[s.zone];
     return out;
    });
    return {ok:true,status:'teilplan',dossier:auftrag.dossier,koord:x.ll,pins,sichtungen,vorschau:vorschau(x)};

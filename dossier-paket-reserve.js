@@ -89,7 +89,8 @@
    const d=paket.dossier,p=typ[d.typ],teil={};
    if(own(d,'position'))teil.position=d.position;
    for(const k of ['kartenobjekte','sichtungen'])if(own(paket,k))teil[k]=paket[k];
-   const k=K.pruefen(teil);need(k.ok,k.grund);
+   const zz=own(paket,'zonen')?paket.zonen:[];need(Array.isArray(zz),'Zonenliste ungültig');
+   const k=K.pruefen(teil,zz.map(z=>z.id));need(k.ok,k.grund);
    const notes=d.notizen??[];
    need(Array.isArray(notes)&&notes.length<=1000&&Object.keys(notes).length===notes.length&&
     notes.every(n=>obj(n)&&typeof n.text==='string'&&n.text.trim()&&(!own(n,'t')||utc(n.t))),'Notizen ungültig');
@@ -108,21 +109,14 @@
     need(uid!==null,'Sichtungs-UID nicht eindeutig');return uid;
    }
    for(const si of teil.sichtungen||[]){sichtungen[si.id]=next('SI',MAX,3);siUids[si.id]=neueUid();}
-   const out=K.abbilden(teil,{dossier:id,pins,sichtungen,uids:siUids,zeit:option.zeit});need(out.ok,out.grund);
    const notizen=notes.map(n=>({id:next('DN',Number.MAX_SAFE_INTEGER,3),text:n.text,...(own(n,'t')?{t:n.t}:{})}));
-   // Confirm exact graph parity on detached copies. Reserve dangling
-   // IDs above, so no old edge may be silently repaired by an import.
-   const before=V.querbezuege(st,pr,S);
-   st.dossiers.eigene.push({id,typ:d.typ});st.dossiers.entitaeten[id]={sichtungen:out.sichtungen,notizen};
-   pr.pins.push(...out.pins);if(out.koord)pr.koord[id]=out.koord;
-   need(JSON.stringify(V.querbezuege(st,pr,S))===JSON.stringify(before),'Altbezüge durch Import verändert');
    let erweitert=null;
    if(extra){
     const belege=paket.belege??[],zonen=paket.zonen??[],beziehungen=paket.beziehungen??[];
     const pids=(teil.kartenobjekte??[]).map(x=>x.id),sids=(teil.sichtungen??[]).map(x=>x.id);
     for(const key of ['belege','zonen','beziehungen'])if(own(paket,key))need(Array.isArray(paket[key]),'Referenzliste ungültig');
     const e=E.pruefen(belege,pids,sids);need(e.ok,e.grund);
-    const r=R.pruefen(zonen,beziehungen,belege,pids,sids);need(r.ok,r.grund);
+    const r=R.pruefen(zonen,beziehungen,belege,pids,sids,(teil.sichtungen??[]).filter(s=>own(s,'zone')).map(s=>s.zone));need(r.ok,r.grund);
     const zuordnung=Object.fromEntries(['faelle','quellen','fassungen','beobachtungen','aussagen','zonen','kanten'].map(k=>[k,Object.create(null)]));
     const eintragUids=Object.create(null);
     for(const f of belege){
@@ -143,6 +137,14 @@
     erweitert={zuordnung:copy(zuordnung),...(Object.keys(eintragUids).length?{eintragUids:copy(eintragUids)}:{}),reserve:{profil:{zone:hoch.ZO},zustand:{kante:hoch.KE},
      recherche:{fall:hoch.F,quelle:hoch.Q,fassung:hoch.V,beobachtung:hoch.B,aussage:hoch.A}},vorschau:{...e.vorschau,...r.vorschau}};
    }
+   const zBezug=Object.fromEntries([...new Set((teil.sichtungen??[]).filter(s=>own(s,'zone')).map(s=>s.zone))].map(z=>[z,erweitert?.zuordnung.zonen[z]]));
+   const out=K.abbilden(teil,{dossier:id,pins,sichtungen,uids:siUids,zeit:option.zeit,...(Object.keys(zBezug).length?{zonen:zBezug}:{})});need(out.ok,out.grund);
+   // Confirm exact graph parity on detached copies. Reserve dangling
+   // IDs above, so no old edge may be silently repaired by an import.
+   const before=V.querbezuege(st,pr,S);
+   st.dossiers.eigene.push({id,typ:d.typ});st.dossiers.entitaeten[id]={sichtungen:out.sichtungen,notizen};
+   pr.pins.push(...out.pins);if(out.koord)pr.koord[id]=out.koord;
+   need(JSON.stringify(V.querbezuege(st,pr,S))===JSON.stringify(before),'Altbezüge durch Import verändert');
    return {ok:true,status:'reserve-teilplan',dossier:id,koord:out.koord,pins:out.pins,sichtungen:out.sichtungen,notizen,
     zuordnung:{pins:copy(pins),sichtungen:copy(sichtungen),uids:copy(siUids)},
     reserve:{profil:{['dossier'+p]:hoch[p],pin:hoch.PIN},zustand:{sichtung:hoch.SI,notiz:hoch.DN}},
@@ -179,7 +181,8 @@
    const r=R.abbilden(p.zonen,p.beziehungen,{dossier:a.dossier,zonen:new Map(Object.entries(m.zonen)),
     beobachtungen:new Map(Object.entries(m.beobachtungen)),kanten:new Map(Object.entries(m.kanten)),ziele:option.ziele,
     entitaeten:S.entitaeten.concat(S.standard.dossiers,st.dossiers.eigene),gesperrt:pr.gesperrt,
-    belege:p.belege,pins:[...pins.keys()],sichtungen:si});need(r.ok,r.grund);
+    belege:p.belege,pins:[...pins.keys()],sichtungen:si,sichtungszonen:(p.sichtungen??[]).filter(s=>own(s,'zone')).map(s=>s.zone)});need(r.ok,r.grund);
+   need(a.sichtungen.every(s=>!own(s,'zone')||r.zonen.some(z=>z.id===s.zone)),'Lokale Sichtungszone nicht auflösbar');
    st.dossiers.eigene.push({id:a.dossier,typ:p.dossier.typ});
    st.dossiers.entitaeten[a.dossier]={sichtungen:a.sichtungen,notizen:a.notizen};
    pr.pins.push(...a.pins);if(a.koord)pr.koord[a.dossier]=a.koord;
@@ -268,7 +271,9 @@
    if(own(d,'kurzlage')){
     // Attribute-free HTML subset already checked by the portable parser.
     // Plain text is escaped, never interpreted as imported markup.
-    record.kurzlage=d.kurzlageFormat==='html-basis'?d.kurzlage:d.kurzlage.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\r\n|\r|\n/g,'<br>');
+    if(d.kurzlageFormat==='html-belege'){
+     const v=P.kurzlageUmschreiben(d.kurzlage,'import',new Map(Object.entries(g.zuordnung.beobachtungen)));need(v.ok,v.grund);record.kurzlage=v.html;
+    }else record.kurzlage=d.kurzlageFormat==='html-basis'?d.kurzlage:d.kurzlage.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\r\n|\r|\n/g,'<br>');
     need(record.kurzlage.length<=24000,'Kurzlage nach Textkodierung zu groß');
    }
    const e={id,typ:d.typ,land:d.land,mission:'STD',name:d.name,bild:null,aliase:d.aliase??[],reg:'ohne',

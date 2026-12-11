@@ -92,6 +92,44 @@
   }
   return {m,total};
  }
+ // References are separate from prose: only an exact canonical token
+ // is remapped, never a B-like string in ordinary text.
+ function kurzlageUmschreiben(html,modus,zuordnung=new Map()){
+  try{
+   need(text(html,24000)&&['basis','export','import','paket'].includes(modus)&&zuordnung instanceof Map,'Kurzlageauftrag ungültig');
+   const lokal=/<span data-unterlage="(B-\d{1,12})" contenteditable="false" class="kl-verweis">\[\1\]<\/span>/gy;
+   const portable=/<span data-beleg="([A-Za-z][A-Za-z0-9_-]{0,63})">\[\1\]<\/span>/gy;
+   const tag=/<\/?(?:b|strong|i|em|u|div|p|ul|li)>|<br>|[^<]+/gy,stack=[];
+   let i=0,out='',anzahl=0;
+   while(i<html.length){
+    const re=modus==='export'?lokal:modus==='basis'?null:portable;
+    let m=null;if(re){re.lastIndex=i;m=re.exec(html);}
+    if(m){
+     const key=m[1],v=zuordnung.get(key);need(typeof v==='string','Kurzlagebeleg nicht auflösbar');
+     if(modus==='import'){
+      need(/^B-\d{1,12}$/.test(v),'Lokale Kurzlagekennung nicht darstellbar');
+      out+='<span data-unterlage="'+v+'" contenteditable="false" class="kl-verweis">['+v+']</span>';
+     }else{
+      need(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(v)&&!['constructor','prototype'].includes(v),'Kurzlagebelegkennung ungültig');
+      out+='<span data-beleg="'+v+'">['+v+']</span>';
+     }
+     i=re.lastIndex;anzahl++;continue;
+    }
+    tag.lastIndex=i;m=tag.exec(html);need(m,'Kurzlage enthält nicht unterstützte Formatierung');i=tag.lastIndex;
+    const t=m[0];out+=t;if(t==='<br>'||!t.startsWith('<'))continue;
+    if(t.startsWith('</'))need(stack.pop()===t.slice(2,-1),'Kurzlageformatierung mehrdeutig');
+    else{need(stack.length<32,'Kurzlage zu tief');stack.push(t.slice(1,-1));}
+   }
+   need(!stack.length&&out.length<=24000,'Kurzlageformatierung unvollständig oder zu groß');
+   return {ok:true,html:out,anzahl};
+  }catch(e){return fail(e.message||'Kurzlageformat ungültig');}
+ }
+ function belegKennungen(belege){
+  const m=new Map();
+  for(const f of belege)for(const q of f.quellen)for(const v of q.fassungen)for(const b of v.beobachtungen)
+   if(b.dossierbezug!==false)m.set(b.id,b.id);
+  return m;
+ }
  function pruefen(raw,auftrag){
   try{
    need(keys(auftrag,['modus','laender'],['eintraege'])&&['json','zip'].includes(auftrag.modus)&&
@@ -116,20 +154,7 @@
     if(own(h,'durch'))need(keys(h.durch,['cn','fp'])&&text(h.durch.cn,200,true)&&text(h.durch.fp,200,true),'Quellvermerk ungültig');
    }
    if(own(d,'kurzlage'))need(d.kurzlage.length<=24000,'Kurzlage zu groß');
-   if(own(d,'kurzlageFormat')){
-    need(d.kurzlageFormat==='html-basis'&&own(d,'kurzlage'),'Kurzlageformat ungültig');
-    // Narrow, attribute-free subset of the existing inert DOM sanitizer.
-    // No embedded local B IDs, active tags, attributes or malformed nesting.
-    const re=/<\/?(?:b|strong|i|em|u|div|p|ul|li)>|<br>|[^<]+/gy,stack=[];
-    let i=0;
-    while(i<d.kurzlage.length){
-     re.lastIndex=i;const m=re.exec(d.kurzlage);need(m,'Kurzlage enthält nicht unterstützte Formatierung');i=re.lastIndex;
-     const t=m[0];if(t==='<br>'||!t.startsWith('<'))continue;
-     if(t.startsWith('</'))need(stack.pop()===t.slice(2,-1),'Kurzlageformatierung mehrdeutig');
-     else{need(stack.length<32,'Kurzlage zu tief');stack.push(t.slice(1,-1));}
-    }
-    need(!stack.length,'Kurzlageformatierung unvollständig');
-   }
+   if(own(d,'kurzlageFormat'))need(['html-basis','html-belege'].includes(d.kurzlageFormat)&&own(d,'kurzlage'),'Kurzlageformat ungültig');
    const notes=own(d,'notizen')?d.notizen:[];
    need(list(notes,MAX_NOTES)&&notes.every(n=>keys(n,['text'],['t'])&&text(n.text,32000,true)&&(!own(n,'t')||utc(n.t))),'Notizen ungültig');
    // Explicit rejection until the ownership/attachment/zone contract is
@@ -137,9 +162,15 @@
    for(const k of ['dateien'])if(own(p,k))need(Array.isArray(p[k])&&p[k].length===0,k+' noch nicht unterstützt');
    const teil={};if(own(d,'position'))teil.position=d.position;
    for(const k of ['kartenobjekte','sichtungen'])if(own(p,k))teil[k]=p[k];
-   const karte=K.pruefen(teil);need(karte.ok,karte.grund);
+   const zz=own(p,'zonen')?p.zonen:[];need(Array.isArray(zz),'Zonenliste ungültig');
+   const karte=K.pruefen(teil,zz.map(z=>z.id));need(karte.ok,karte.grund);
    const beleg=E.pruefen(own(p,'belege')?p.belege:[],(teil.kartenobjekte??[]).map(x=>x.id),(teil.sichtungen??[]).map(x=>x.id));need(beleg.ok,beleg.grund);
-   const referenzen=R.pruefen(own(p,'zonen')?p.zonen:[],own(p,'beziehungen')?p.beziehungen:[],own(p,'belege')?p.belege:[],(teil.kartenobjekte??[]).map(x=>x.id),(teil.sichtungen??[]).map(x=>x.id));need(referenzen.ok,referenzen.grund);
+   const referenzen=R.pruefen(zz,own(p,'beziehungen')?p.beziehungen:[],own(p,'belege')?p.belege:[],(teil.kartenobjekte??[]).map(x=>x.id),(teil.sichtungen??[]).map(x=>x.id),(teil.sichtungen??[]).filter(s=>own(s,'zone')).map(s=>s.zone));need(referenzen.ok,referenzen.grund);
+   let kurzlageBelege=0;
+   if(own(d,'kurzlageFormat')){
+    const v=kurzlageUmschreiben(d.kurzlage,d.kurzlageFormat==='html-basis'?'basis':'paket',belegKennungen(p.belege??[]));
+    need(v.ok&&v.html===d.kurzlage&&(d.kurzlageFormat!=='html-belege'||v.anzahl>0),v.grund||'Kurzlagebeleg fehlt');kurzlageBelege=v.anzahl;
+   }
    for(const b of p.beziehungen??[])need(auftrag.laender.includes(b.ziel.land),'Beziehungsland ungültig');
    const bilder=own(p,'bilder')?p.bilder:[];
    need(list(bilder,61),'Bildliste ungültig');
@@ -163,7 +194,7 @@
    }
    return {ok:true,status:'struktur-geprueft',paket:copy(p),kartenteil:copy(teil),
     inventar:{bytes:total,manifest,referenzen:[...refs].sort(),belegreferenzen:beleg.referenzen},
-    vorschau:{typ:d.typ,name:d.name,land:d.land,notizen:notes.length,hauptbilder:haupt,galeriebilder:galerie,...karte.vorschau,...beleg.vorschau,...referenzen.vorschau}};
+    vorschau:{typ:d.typ,name:d.name,land:d.land,notizen:notes.length,hauptbilder:haupt,galeriebilder:galerie,...karte.vorschau,...beleg.vorschau,...referenzen.vorschau,...(kurzlageBelege?{kurzlageBelege}:{})}};
   }catch(e){return fail(e.message||'Paketstruktur ungültig');}
  }
  // Manifest semantics for native export, independently of archive bytes.
@@ -182,5 +213,5 @@
    return {ok:true,status:'manifest-struktur-geprueft',dateien};
   }catch(e){return fail(e.message||'Manifeststruktur ungültig');}
  }
- return Object.freeze({pruefen,manifestPruefen,dateiLimit,FORMAT,MAX_JSON,MAX_TOTAL,MAX_IMAGE});
+ return Object.freeze({pruefen,kurzlageUmschreiben,manifestPruefen,dateiLimit,FORMAT,MAX_JSON,MAX_TOTAL,MAX_IMAGE});
 });

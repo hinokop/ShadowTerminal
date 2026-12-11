@@ -211,3 +211,26 @@ same(apP.recherche.aussagen[0].stuetzend[0].beob,'B-052','candidate observation 
 check(V.v3BezuegeGueltig(apP),'actual validator candidate statement');
 const clash=JSON.parse(JSON.stringify(statementPack));clash.zonen[0].id='a';check(!cand(fullRaw,bytes(clash),co()).ok,'A/zone package ID conflict');
 console.log('UX1d-6b: '+n+' total reserve assertions passed (statement candidate)');
+
+/* UX1d-6d: candidate receives fresh local zone and B references. */
+const linked=JSON.parse(JSON.stringify(pkg));
+linked.zonen[0].dossierbezug=false;linked.zonen[0].unterlagen=[];
+linked.sichtungen[0].zone='z';
+linked.dossier.kurzlageFormat='html-belege';
+linked.dossier.kurzlage='<b>Text</b> <span data-beleg="b">[b]</span> [B-001]';
+const lc=cand(fullRaw,bytes(linked),co());check(lc.ok,lc.grund);
+const ls=JSON.parse(lc.nach.zustand),lp=JSON.parse(lc.nach.profil),lr=ls.dossiers.entitaeten[lc.dossier];
+same(lr.sichtungen[0].zone,'ZO-020','candidate fresh zone');
+same(lp.zonen.at(-1).id,'ZO-020','mapped actual zone');
+check(!Object.hasOwn(lp.zonen.at(-1),'dossier'),'zone not made dossier-owned');
+same(lr.kurzlage,'<b>Text</b> <span data-unterlage="B-052" contenteditable="false" class="kl-verweis">[B-052]</span> [B-001]','canonical local B token and unchanged prose');
+same(lp.daten[lc.dossier].kurzlage,lr.kurzlage,'profile mirror exact');
+for(const [label,mut] of [
+ ['missing zone',q=>q.sichtungen[0].zone='missing'],
+ ['missing B',q=>q.dossier.kurzlage=q.dossier.kurzlage.replaceAll('"b"','"missing"').replace('[b]','[missing]')],
+ ['unbound B',q=>q.belege[0].quellen[0].fassungen[0].beobachtungen[0].dossierbezug=false],
+ ['wrong token label',q=>q.dossier.kurzlage=q.dossier.kurzlage.replace('[b]','[other]')],
+ ['extra attribute',q=>q.dossier.kurzlage=q.dossier.kurzlage.replace('data-beleg="b"','data-beleg="b" onclick="x"')],
+ ['wrong format',q=>q.dossier.kurzlageFormat='html-basis']
+]){const q=JSON.parse(JSON.stringify(linked));mut(q);check(!cand(fullRaw,bytes(q),co()).ok,label);}
+console.log('UX1d-6d: '+n+' total reserve assertions passed (zone and B links)');

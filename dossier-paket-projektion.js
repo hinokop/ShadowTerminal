@@ -62,7 +62,7 @@
     return x;
    });
    const sichtungen=ss.map(s=>{
-    need(only(s,['id','uid','t','ort','text','guete','quelle','pin']),'Sichtung enthält nicht unterstützte Metadaten');
+    need(only(s,['id','uid','t','ort','text','guete','quelle','pin','zone']),'Sichtung enthält nicht unterstützte Metadaten');
     const x={id:sm.get(s.id),...pick(s,['t','ort','text','guete','quelle'])};
     if(s.pin!=null){need(pm.has(s.pin),'Sichtung/Pin nicht auflösbar');x.pin=pm.get(s.pin);}
     return x;
@@ -70,7 +70,20 @@
    // The read plan holds selected payload sources only. A later adapter
    // must check the lease, read and hash the actual bytes and revalidate.
    const beleg=E.projektion(pr,id,pm,{zonenFolgen:true,gemeinsam,bekannteDossiers:new Set(standards.concat(ownRows).map(e=>e.id))});need(beleg.ok,beleg.grund);
-   const refs=R.projektion(pr,id,edges,standards.concat(ownRows),beleg.beobMap);need(refs.ok,refs.grund);
+   const sz=new Set(ss.filter(s=>own(s,'zone')).map(s=>s.zone));
+   for(const zid of sz){
+    need(typeof zid==='string'&&/^ZO-\d{3,15}$/.test(zid)&&list(pr.zonen??[]).filter(z=>z.id===zid).length===1,'Historische Sichtungszone nicht eindeutig darstellbar');
+    need(!Object.entries(D.entitaeten).some(([d,r])=>d!==id&&(r.sichtungen??[]).some(s=>s.zone===zid)),'Gemeinsame Sichtungszone nicht freigegeben');
+   }
+   const refs=R.projektion(pr,id,edges,standards.concat(ownRows),beleg.beobMap,sz);need(refs.ok,refs.grund);
+   for(let i=0;i<ss.length;i++)if(own(ss[i],'zone')){
+    need(refs.zonenMap.has(ss[i].zone),'Sichtungszone nicht auflösbar');sichtungen[i].zone=refs.zonenMap.get(ss[i].zone);
+   }
+   if(own(d,'kurzlage')){
+    const direct=new Map([...beleg.beobMap].filter(([b])=>list(pr.recherche.beobachtungen??[]).some(x=>x.id===b&&(x.dossiers??[]).includes(id))));
+    const v=P.kurzlageUmschreiben(d.kurzlage,'export',direct);need(v.ok,v.grund);
+    dossier.kurzlage=v.html;dossier.kurzlageFormat=v.anzahl?'html-belege':'html-basis';
+   }
    const bilder=[],leseplan=[];
    function bild(art,quelle,meta={}){
     const datei=art==='hauptbild'?'bilder/profil.jpg':'bilder/aufnahme-'+String(bilder.filter(b=>b.art==='galerie').length+1).padStart(2,'0')+'.jpg';

@@ -59,3 +59,22 @@ same(shx.teilumfang[0].ausgelasseneDossierbezuege,1,'scope available for local c
 check(!JSON.stringify(shx.paket.belege).includes('P-0004'),'no foreign structured identity');
 shared.gesperrt.push('P-0004');check(!sp().ok,'locked shared case not exported');
 console.log('UX1d-6c: '+n+' total projection assertions passed');
+
+/* UX1d-6d: combined source projection for canonical reference and zone. */
+const zPr=JSON.parse(JSON.stringify(cp)),zSt=JSON.parse(JSON.stringify(cs));zPr.gesperrt=[];
+zPr.zonen=[{id:'ZO-007',name:'Historischer Kontext',ll:[52,13],r:100}];
+zSt.dossiers.entitaeten[id].sichtungen[0].zone='ZO-007';
+zSt.dossiers.entitaeten[id].kurzlage='<b>Text</b> <span data-unterlage="B-001" contenteditable="false" class="kl-verweis">[B-001]</span> [B-001]';
+const zr=run(zPr,zSt);check(zr.ok,zr.grund);
+same(zr.paket.sichtungen[0].zone,'z1','portable sighting zone');same(zr.paket.zonen[0].dossierbezug,false,'no invented ownership');
+same(zr.paket.zonen[0].unterlagen,[],'no invented zone evidence');
+same(zr.paket.dossier.kurzlageFormat,'html-belege','reference-bearing format');
+same(zr.paket.dossier.kurzlage,'<b>Text</b> <span data-beleg="b1">[b1]</span> [B-001]','only canonical token remapped, prose unchanged');
+same(zr.vorschau.kurzlageBelege,1,'reference count');
+const zBad=JSON.parse(JSON.stringify(zSt));zBad.dossiers.entitaeten[id].sichtungen[0].zone='ZN-001';check(!run(zPr,zBad).ok,'mission zone not misbound');
+zBad.dossiers.entitaeten[id].sichtungen[0].zone='ZO-999';check(!run(zPr,zBad).ok,'dangling zone not discarded');
+const zOther=JSON.parse(JSON.stringify(zPr));zOther.zonen[0].dossier='P-0004';check(!run(zOther,zSt).ok,'foreign zone refused');
+const zShared=JSON.parse(JSON.stringify(zSt));zShared.dossiers.entitaeten['P-0004'].sichtungen=[{zone:'ZO-007'}];check(!run(zPr,zShared).ok,'shared sighting zone refused');
+const zRef=JSON.parse(JSON.stringify(zSt));zRef.dossiers.entitaeten[id].kurzlage=zRef.dossiers.entitaeten[id].kurzlage.replaceAll('B-001','B-999');check(!run(zPr,zRef).ok,'dangling B reference refused');
+const zUnbound=JSON.parse(JSON.stringify(zPr));zUnbound.recherche.beobachtungen[0].dossiers=[];check(!run(zUnbound,zSt).ok,'unbound B refused');
+console.log('UX1d-6d: '+n+' total projection assertions passed');

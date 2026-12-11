@@ -63,3 +63,15 @@ for(const [i,change] of badAssignments.entries()){
  check(!K.abbilden(base,a).ok,'bad assignment accepted '+i);same(JSON.stringify(a),before,'assignment mutated '+i);
 }
 console.log('UX1a: '+checks+' assertions passed (detached map slice, reciprocal remap, reference validator, fail-closed)');
+
+/* UX1d-6d: explicit zone context, no synthetic dossier/zone relation. */
+const zt=clone(base);zt.sichtungen[0].zone='z1';zt.sichtungen[1].zone='z1';
+check(!K.pruefen(zt).ok,'zone without inventory');
+check(K.pruefen(zt,['z1']).ok,'zone in portable inventory');
+const za={...assignment,zonen:{z1:'ZO-070'}},zo=K.abbilden(zt,za);check(zo.ok,zo.grund);
+same(zo.sichtungen.map(s=>s.zone),['ZO-070','ZO-070'],'both sighting refs remapped');
+same(zo.vorschau.sichtungen[0].zone,'z1','zone context in preview');
+check(!K.abbilden(zt,assignment).ok,'zone mapping mandatory');
+check(!K.abbilden(zt,{...za,zonen:{z1:'ZO-0070'}}).ok,'noncanonical zone mapping');
+check(!K.abbilden(zt,{...za,zonen:{z1:'ZO-070',extra:'ZO-071'}}).ok,'extra map refused');
+console.log('UX1d-6d: '+checks+' total map assertions passed');
