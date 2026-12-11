@@ -94,10 +94,37 @@
    const p=lesen(raw);
    need(keys(p,['format','v','dossier'],['bilder','kartenobjekte','sichtungen','beziehungen','belege','dateien'])&&p.format===FORMAT&&p.v===1,'Dossierformat oder Version ungültig');
    const d=p.dossier;
-   need(keys(d,['typ','name','land'],['aliase','beschreibung','eckdaten','kurzlage','erkenntnis','notizen','position'])&&
+   need(keys(d,['typ','name','land'],['aliase','beschreibung','eckdaten','kurzlage','kurzlageFormat','erkenntnis','notizen','position','landHinweis','status','statusAm','bedrohung','herkunft'])&&
     ['Person','Organisation','Ort'].includes(d.typ)&&text(d.name,200,true)&&auftrag.laender.includes(d.land),'Dossierstammdaten ungültig');
    for(const k of ['aliase','eckdaten'])if(own(d,k))need(list(d[k],100)&&d[k].every(x=>text(x,1000,true)),k+' ungültig');
    for(const k of ['beschreibung','kurzlage','erkenntnis'])if(own(d,k))need(text(d[k],32000),k+' ungültig');
+   if(own(d,'landHinweis'))need(text(d.landHinweis,1000),'Länderhinweis ungültig');
+   if(own(d,'status'))need(d.status===null||['beobachtet','relevant','abgeschlossen','archiviert','beendet','eliminiert'].includes(d.status),'Status ungültig');
+   if(own(d,'statusAm'))need(own(d,'status')&&d.status!==null&&utc(d.statusAm),'Statuszeit ungültig');
+   if(own(d,'bedrohung'))need(keys(d.bedrohung,['stufe','begruendung'])&&Number.isInteger(d.bedrohung.stufe)&&d.bedrohung.stufe>=1&&d.bedrohung.stufe<=5&&text(d.bedrohung.begruendung,32000),'Bewertung ungültig');
+   if(own(d,'herkunft')){
+    const h=d.herkunft;
+    need(keys(h,[],['quellkennung','register','aktualisiert','durch'])&&Object.keys(h).length>0,'Herkunft ungültig');
+    if(own(h,'quellkennung'))need(text(h.quellkennung,64,true),'Quellkennung ungültig');
+    if(own(h,'register'))need(text(h.register,200,true),'Quellregister ungültig');
+    if(own(h,'aktualisiert'))need(utc(h.aktualisiert),'Quellzeit ungültig');
+    if(own(h,'durch'))need(keys(h.durch,['cn','fp'])&&text(h.durch.cn,200,true)&&text(h.durch.fp,200,true),'Quellvermerk ungültig');
+   }
+   if(own(d,'kurzlage'))need(d.kurzlage.length<=24000,'Kurzlage zu groß');
+   if(own(d,'kurzlageFormat')){
+    need(d.kurzlageFormat==='html-basis'&&own(d,'kurzlage'),'Kurzlageformat ungültig');
+    // Narrow, attribute-free subset of the existing inert DOM sanitizer.
+    // No embedded local B IDs, active tags, attributes or malformed nesting.
+    const re=/<\/?(?:b|strong|i|em|u|div|p|ul|li)>|<br>|[^<]+/gy,stack=[];
+    let i=0;
+    while(i<d.kurzlage.length){
+     re.lastIndex=i;const m=re.exec(d.kurzlage);need(m,'Kurzlage enthält nicht unterstützte Formatierung');i=re.lastIndex;
+     const t=m[0];if(t==='<br>'||!t.startsWith('<'))continue;
+     if(t.startsWith('</'))need(stack.pop()===t.slice(2,-1),'Kurzlageformatierung mehrdeutig');
+     else{need(stack.length<32,'Kurzlage zu tief');stack.push(t.slice(1,-1));}
+    }
+    need(!stack.length,'Kurzlageformatierung unvollständig');
+   }
    const notes=own(d,'notizen')?d.notizen:[];
    need(list(notes,MAX_NOTES)&&notes.every(n=>keys(n,['text'],['t'])&&text(n.text,32000,true)&&(!own(n,'t')||utc(n.t))),'Notizen ungültig');
    // Explicit rejection until the ownership/attachment/zone contract is
