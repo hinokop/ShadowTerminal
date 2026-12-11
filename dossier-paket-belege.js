@@ -84,7 +84,7 @@
     const v=maps.fassungen.get(b.fassung),q=maps.quellen.get(v?.quelle),f=maps.faelle.get(q?.fall);
     need(f,'Belegkette nicht auflösbar');selected.add(f.id);
    }
-   const belege=[],leseplan=[],files=new Map();let qn=0,vn=0,bn=0;
+   const belege=[],leseplan=[],files=new Map(),beobMap=new Map();let qn=0,vn=0,bn=0;
    for(const fid of selected){
     const f=maps.faelle.get(fid);
     need(keys(f,['id','titel','frage','zustand','erfasst'],['dossiers','pins','bewertung','begruendung'])&&list(f.dossiers??[])&&list(f.pins??[])&&
@@ -116,9 +116,8 @@
       for(const b of all('beobachtungen').filter(b=>b.fassung===v.id)){
        need(keys(b,['id','fassung','fundstelle','zitat','ereignis','dossiers','erfasst'],['pruefung'])&&b.ereignis===null&&
         list(b.dossiers)&&b.dossiers.length===1&&b.dossiers[0]===id,'Gemeinsame oder erweiterte Beobachtung benötigt eigenen Austauschvertrag');
-       need(!all('aussagen').some(a=>['stuetzend','widersprechend'].some(k=>(a[k]??[]).some(x=>x.beob===b.id)))&&
-        !(pr.zonen??[]).some(z=>(z.unterlagen??[]).includes(b.id)),'Beobachtung besitzt weitere Referenzen');
-       const bid='b'+(++bn);
+       need(!all('aussagen').some(a=>['stuetzend','widersprechend'].some(k=>(a[k]??[]).some(x=>x.beob===b.id))),'Beobachtung besitzt weitere Referenzen');
+       const bid='b'+(++bn);beobMap.set(b.id,bid);
        fassung.beobachtungen.push({id:bid,...pick(b,['fundstelle','zitat','erfasst','pruefung'])});
       }
       quelle.fassungen.push(fassung);
@@ -130,7 +129,7 @@
    }
    const result=pruefen(belege,[...pm.values()]);
    need(result.ok,result.grund);
-   return {ok:true,belege:copy(belege),leseplan:copy(leseplan),vorschau:result.vorschau};
+   return {ok:true,belege:copy(belege),leseplan:copy(leseplan),beobMap,vorschau:result.vorschau};
   }catch(e){return fail(e.message||'Belegprojektion ungültig');}
  }
  return Object.freeze({pruefen,projektion,dateiPfad,MAX_DATEI});

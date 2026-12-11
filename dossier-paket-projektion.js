@@ -2,9 +2,9 @@
    NOT a complete export: no payload read, no authorization, no ZIP. */
 (function(root,factory){
  'use strict';
- if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-struktur'),require('./dossier-paket-belege'));
- else root.DOSSIER_PAKET_PROJEKTION=factory(root.DOSSIER_PAKET_STRUKTUR,root.DOSSIER_PAKET_BELEGE);
-})(typeof globalThis==='object'?globalThis:this,function(P,E){
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-struktur'),require('./dossier-paket-belege'),require('./dossier-paket-referenzen'));
+ else root.DOSSIER_PAKET_PROJEKTION=factory(root.DOSSIER_PAKET_STRUKTUR,root.DOSSIER_PAKET_BELEGE,root.DOSSIER_PAKET_REFERENZEN);
+})(typeof globalThis==='object'?globalThis:this,function(P,E,R){
  'use strict';
  const own=(x,k)=>Object.hasOwn(x,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
  const copy=x=>JSON.parse(JSON.stringify(x));
@@ -36,8 +36,7 @@
    const edges=list(S.verbindungen).concat(list(S.standard.verbindungen)).filter(x=>!list(pr.ausgeblendeteKanten??[]).includes(x.id)).concat(list(D.eigeneKanten));
    // Do not leak foreign names, notes, identifiers or attachment keys in
    // the error. No partial package if any required scope is not supported.
-   need(!edges.some(x=>x.von===id||x.nach===id),'Beziehungsprojektion noch erforderlich');
-   need(!list(pr.zonen??[]).some(z=>z.dossier===id),'Zonenprojektion noch erforderlich');
+
 
    const dossier={typ:e.typ,name:e.name,land:e.land,...pick(e,['aliase','eckdaten','bedrohung','landHinweis'])};
    if(own(e,'rolle'))dossier.beschreibung=e.rolle;
@@ -71,6 +70,7 @@
    // The read plan holds selected payload sources only. A later adapter
    // must check the lease, read and hash the actual bytes and revalidate.
    const beleg=E.projektion(pr,id,pm);need(beleg.ok,beleg.grund);
+   const refs=R.projektion(pr,id,edges,standards.concat(ownRows),beleg.beobMap);need(refs.ok,refs.grund);
    const bilder=[],leseplan=[];
    function bild(art,quelle,meta={}){
     const datei=art==='hauptbild'?'bilder/profil.jpg':'bilder/aufnahme-'+String(bilder.filter(b=>b.art==='galerie').length+1).padStart(2,'0')+'.jpg';
@@ -88,7 +88,7 @@
    for(const g of list(pr.galerie[id]??[])){
     need(only(g,['id','t','bild','text']),'Galerie enthält nicht unterstützte Metadaten');bild('galerie',verwaltet(g.bild),pick(g,['t','text']));
    }
-   const paket={format:P.FORMAT,v:1,dossier,kartenobjekte,sichtungen,bilder,belege:beleg.belege};
+   const paket={format:P.FORMAT,v:1,dossier,kartenobjekte,sichtungen,bilder,belege:beleg.belege,zonen:refs.zonen,beziehungen:refs.beziehungen};
    leseplan.push(...beleg.leseplan);
    // Verify the exact portable structure with placeholder image sizes:
    // actual byte/inventory/decoder verification is a distinct later step.

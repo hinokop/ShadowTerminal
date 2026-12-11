@@ -2,9 +2,9 @@
    No archive parsing, byte verification, storage or import authorization. */
 (function(root,factory){
  'use strict';
- if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-karte'),require('./dossier-paket-belege'));
- else root.DOSSIER_PAKET_STRUKTUR=factory(root.DOSSIER_PAKET_KARTE,root.DOSSIER_PAKET_BELEGE);
-})(typeof globalThis==='object'?globalThis:this,function(K,E){
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./dossier-paket-karte'),require('./dossier-paket-belege'),require('./dossier-paket-referenzen'));
+ else root.DOSSIER_PAKET_STRUKTUR=factory(root.DOSSIER_PAKET_KARTE,root.DOSSIER_PAKET_BELEGE,root.DOSSIER_PAKET_REFERENZEN);
+})(typeof globalThis==='object'?globalThis:this,function(K,E,R){
  'use strict';
  const FORMAT='shadow-terminal-dossierpaket',MAX_JSON=1024*1024,MAX_TOTAL=64*1024*1024,MAX_IMAGE=337482,MAX_NOTES=1000;
  const own=(o,k)=>Object.hasOwn(o,k),obj=o=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&[Object.prototype,null].includes(Object.getPrototypeOf(o));
@@ -97,7 +97,7 @@
    need(keys(auftrag,['modus','laender'],['eintraege'])&&['json','zip'].includes(auftrag.modus)&&
     list(auftrag.laender,300)&&auftrag.laender.every(x=>typeof x==='string'&&/^[A-Z]{2}$/.test(x)),'Prüfauftrag ungültig');
    const p=lesen(raw);
-   need(keys(p,['format','v','dossier'],['bilder','kartenobjekte','sichtungen','beziehungen','belege','dateien'])&&p.format===FORMAT&&p.v===1,'Dossierformat oder Version ungültig');
+   need(keys(p,['format','v','dossier'],['bilder','kartenobjekte','sichtungen','beziehungen','belege','dateien','zonen'])&&p.format===FORMAT&&p.v===1,'Dossierformat oder Version ungültig');
    const d=p.dossier;
    need(keys(d,['typ','name','land'],['aliase','beschreibung','eckdaten','kurzlage','kurzlageFormat','erkenntnis','notizen','position','landHinweis','status','statusAm','bedrohung','herkunft'])&&
     ['Person','Organisation','Ort'].includes(d.typ)&&text(d.name,200,true)&&auftrag.laender.includes(d.land),'Dossierstammdaten ungültig');
@@ -134,11 +134,13 @@
    need(list(notes,MAX_NOTES)&&notes.every(n=>keys(n,['text'],['t'])&&text(n.text,32000,true)&&(!own(n,'t')||utc(n.t))),'Notizen ungültig');
    // Explicit rejection until the ownership/attachment/zone contract is
    // implemented. Never accept these objects and then silently discard them.
-   for(const k of ['beziehungen','dateien'])if(own(p,k))need(Array.isArray(p[k])&&p[k].length===0,k+' noch nicht unterstützt');
+   for(const k of ['dateien'])if(own(p,k))need(Array.isArray(p[k])&&p[k].length===0,k+' noch nicht unterstützt');
    const teil={};if(own(d,'position'))teil.position=d.position;
    for(const k of ['kartenobjekte','sichtungen'])if(own(p,k))teil[k]=p[k];
    const karte=K.pruefen(teil);need(karte.ok,karte.grund);
    const beleg=E.pruefen(own(p,'belege')?p.belege:[],(teil.kartenobjekte??[]).map(x=>x.id),(teil.sichtungen??[]).map(x=>x.id));need(beleg.ok,beleg.grund);
+   const referenzen=R.pruefen(own(p,'zonen')?p.zonen:[],own(p,'beziehungen')?p.beziehungen:[],own(p,'belege')?p.belege:[],(teil.kartenobjekte??[]).map(x=>x.id),(teil.sichtungen??[]).map(x=>x.id));need(referenzen.ok,referenzen.grund);
+   for(const b of p.beziehungen??[])need(auftrag.laender.includes(b.ziel.land),'Beziehungsland ungültig');
    const bilder=own(p,'bilder')?p.bilder:[];
    need(list(bilder,61),'Bildliste ungültig');
    let haupt=0,galerie=0;const refs=new Set();
@@ -161,7 +163,7 @@
    }
    return {ok:true,status:'struktur-geprueft',paket:copy(p),kartenteil:copy(teil),
     inventar:{bytes:total,manifest,referenzen:[...refs].sort(),belegreferenzen:beleg.referenzen},
-    vorschau:{typ:d.typ,name:d.name,land:d.land,notizen:notes.length,hauptbilder:haupt,galeriebilder:galerie,...karte.vorschau,...beleg.vorschau}};
+    vorschau:{typ:d.typ,name:d.name,land:d.land,notizen:notes.length,hauptbilder:haupt,galeriebilder:galerie,...karte.vorschau,...beleg.vorschau,...referenzen.vorschau}};
   }catch(e){return fail(e.message||'Paketstruktur ungültig');}
  }
  // Manifest semantics for native export, independently of archive bytes.
