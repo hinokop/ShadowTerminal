@@ -175,3 +175,14 @@ const sa=E.projektion(ss,id,pm,sOpt);check(sa.ok,sa.grund);same(sa.belege[0].aus
 ss.recherche.aussagen[0].widersprechend.push({beob:'B-002',pruefstand:'eingetragen',geprueftAm:null});check(!E.projektion(ss,id,pm,sOpt).ok,'selected statement cannot lose counterevidence');
 same(JSON.stringify(sh),beforeShared,'shared raw graph unchanged');
 console.log('UX1d-6c: '+n+' total assertions passed (explicit shared selection, partial marker, no foreign-only data)');
+
+const choices=E.auswahl(sh,id,pm,shOpt.bekannteDossiers);
+check(choices.ok&&choices.status==='auswahl-entwurf',choices.grund);
+same(choices.faelle,[{fall:'F-001',titel:'Fall',beobachtungen:[{id:'B-001',fassung:'V-001',zitat:'Zitat'}],aussagen:[]}],'eligible selection only');
+check(!Object.hasOwn(choices,'leseplan')&&!Object.hasOwn(choices,'belege')&&!JSON.stringify(choices).includes('FOREIGN-ONLY')&&!JSON.stringify(choices).includes(other),'no payload or foreign content');
+same(E.auswahl(pr,id,pm,shOpt.bekannteDossiers).faelle,[],'local case needs no shared selection');
+for(const [label,mut] of [['locked',q=>q.gesperrt.push(other)],['unknown pin',q=>q.pins.pop()],['unknown owner',q=>q.recherche.beobachtungen[1].dossiers=['P-9999']]]){
+ const q=copy(sh);mut(q);const c=E.auswahl(q,id,pm,shOpt.bekannteDossiers);check(!c.ok&&!Object.hasOwn(c,'faelle'),'discovery refuses '+label);
+}
+same(JSON.stringify(sh),beforeShared,'discovery read only');
+console.log('UX3b-1: '+n+' total assertions passed (shared discovery and access refusal)');

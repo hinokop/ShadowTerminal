@@ -456,6 +456,28 @@ const {APP_STANDARD}=require('./_pfad');
   const exportedUx=JSON.parse(Buffer.concat(up).toString('utf8'));await idle();
   assert.equal(exportedUx.dossier.name,'UX3 GUI Fixture');assert.equal(exportedUx.belege[0].ausschnitt,true);
   assert.match(ud.suggestedFilename(),/^shadow-dossier-.*\.json$/);assert.deepEqual(await snap(),exportUx);
+  // UX3b-1: actual shared-case binding.
+  await p.evaluate(async ({fall})=>{
+    const r=await dispatch({type:'V3_FALL_BEZUG',modulDaten:{id:fall,art:'dossiers',ziel:'P-0003',loesen:false}});
+    if(!r.ok)throw Error(r.grund);
+  },uxState);
+  const sharedBase=await snap();
+  await p.click('#btn-dossier-paket-ex');
+  await p.locator('#dossier-gemeinsame-auswahl').waitFor({state:'visible'});
+  assert.equal(await p.locator('#dlg-ok').isDisabled(),true);
+  assert.equal(await p.locator('#dossier-falltext-0').isChecked(),false);
+  await p.click('#dlg-cancel');await idle();assert.deepEqual(await snap(),sharedBase);
+  await p.click('#btn-dossier-paket-ex');await p.locator('#dossier-gemeinsame-auswahl').waitFor({state:'visible'});
+  await p.check('#dossier-falltext-0');await p.click('#dlg-ok');
+  await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+  assert.match(await p.locator('#dossier-paket-teilumfang').innerText(),/1 Dossierbezüge/);
+  assert.equal(await p.locator('#dlg-ok').isDisabled(),true);
+  await p.check('#dlg-pflicht');const sharedDownload=p.waitForEvent('download');await p.click('#dlg-ok');
+  const sd=await sharedDownload,sds=await sd.createReadStream(),sharedParts=[];for await(const chunk of sds)sharedParts.push(chunk);
+  const sharedPacket=JSON.parse(Buffer.concat(sharedParts).toString('utf8'));await idle();
+  assert.equal(sharedPacket.belege[0].ausschnitt,true);
+  assert.equal(sharedPacket.belege[0].dossierbezug,true);
+  assert.deepEqual(await snap(),sharedBase);
   // A publication exception after a confirmed commit must be reported
   // as stored and locked, not as a retryable cancelled import.
   await choose();await modal.waitFor({state:'visible'});

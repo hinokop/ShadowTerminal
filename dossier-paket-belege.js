@@ -138,11 +138,16 @@
  // Selected whole-case closure, not a transitive export of other dossiers.
  // Never resolve a supplied file path to a RIDB key; only the internal
  // read descriptors produced here carry confirmed source keys.
- function projektion(pr,id,pm,{zonenFolgen=false,gemeinsam=[],bekannteDossiers=new Set()}={}){
+ // Discovery shares the same access/scope traversal; cannot authorize export.
+ const AUSWAHL=Symbol('shared-case-discovery');
+ function auswahl(pr,id,pm,bekannteDossiers){
+  return projektion(pr,id,pm,{bekannteDossiers},AUSWAHL);
+ }
+ function projektion(pr,id,pm,{zonenFolgen=false,gemeinsam=[],bekannteDossiers=new Set()}={},modus){
   try{
    const R=pr.recherche;
    need(list(gemeinsam)&&bekannteDossiers instanceof Set,'Gemeinsamer Fallauftrag ungültig');
-   const freigaben=new Map(),teilumfang=[];
+   const freigaben=new Map(),teilumfang=[],auswahl=[];
    for(const x of gemeinsam){
     need(keys(x,['fall','falltext','beobachtungen','fassungen','aussagen'])&&typeof x.fall==='string'&&x.falltext===true&&
      !freigaben.has(x.fall)&&['beobachtungen','fassungen','aussagen'].every(k=>list(x[k])&&x[k].every(v=>typeof v==='string')&&new Set(x[k]).size===x[k].length),
@@ -161,6 +166,7 @@
    }
    for(const a of all('aussagen'))if((a.dossiers??[]).includes(id)){need(maps.faelle.has(a.fall),'Aussagenfall nicht auflösbar');selected.add(a.fall);}
    const belege=[],leseplan=[],files=new Map(),beobMap=new Map();let qn=0,vn=0,bn=0,an=0;
+   need(selected.size<=MAX_KNOTEN,'Zu viele ausgewählte Fälle');
    for(const fid of selected){
     const f=maps.faelle.get(fid);
     need(keys(f,['id','titel','frage','zustand','erfasst'],['dossiers','pins','bewertung','begruendung','frageFormat','eintraege','ausschnitt'])&&list(f.dossiers??[])&&list(f.pins??[])&&
@@ -175,8 +181,6 @@
     const fremdPins=(f.pins??[]).filter(x=>!pm.has(x)),geteilt=dos.some(x=>x!==id)||fremdPins.length>0;
     let useB=null,useV=null,useA=null;
     if(geteilt){
-     const x=freigaben.get(fid);
-     need(x,'Gemeinsamer Fall benötigt ausdrückliche Auswahl');
      // A shared fall with any locked/unresolved binding is refused even
      // if the row would have been omitted. Do not expose its text/counts.
      need(Array.isArray(pr.gesperrt)&&Array.isArray(pr.pins)&&bekannteDossiers.has(id)&&!pr.gesperrt.includes(id)&&
@@ -185,6 +189,16 @@
       const hits=pr.pins.filter(p=>p.id===pin);
       need(hits.length===1&&bekannteDossiers.has(hits[0].dossier)&&!pr.gesperrt.includes(hits[0].dossier),'Gemeinsamer Fall nicht freigegeben');
      }
+     if(modus===AUSWAHL){
+      const bs=fb.filter(b=>(b.dossiers??[]).includes(id)),as=fa.filter(a=>(a.dossiers??[]).includes(id));
+      need(bs.length+as.length<=MAX_KNOTEN&&text(f.titel,200,true)&&bs.every(b=>text(b.id,128,true)&&text(b.zitat,32000)&&maps.fassungen.has(b.fassung))&&
+       as.every(a=>text(a.id,128,true)&&text(a.text,32000)),'Gemeinsame Fallauswahl ungültig');
+      auswahl.push({fall:fid,titel:f.titel,beobachtungen:bs.map(b=>({id:b.id,fassung:b.fassung,zitat:b.zitat})),
+       aussagen:as.map(a=>({id:a.id,text:a.text}))});
+      continue;
+     }
+     const x=freigaben.get(fid);
+     need(x,'Gemeinsamer Fall benötigt ausdrückliche Auswahl');
      useB=new Set(x.beobachtungen);useV=new Set(x.fassungen);useA=new Set(x.aussagen);
      const bs=fb.filter(b=>useB.has(b.id)),as=fa.filter(a=>useA.has(a.id)),vs=new Set(bs.map(b=>b.fassung));
      need(bs.length===useB.size&&bs.every(b=>(b.dossiers??[]).includes(id))&&as.length===useA.size&&
@@ -198,6 +212,7 @@
       ausgelasseneDossierbezuege:new Set(dos.filter(d=>d!==id)).size,ausgelassenePins:fremdPins.length});
      freigaben.delete(fid);
     }else need(!freigaben.has(fid),'Auswahl für nicht gemeinsamen Fall');
+    if(modus===AUSWAHL)continue;
     const fall={id:'f'+(belege.length+1),...pick(f,['titel','frage','zustand','erfasst','bewertung','begruendung','frageFormat']),
      ...((geteilt||f.ausschnitt)?{ausschnitt:true}:{}),dossierbezug:(f.dossiers??[]).includes(id),pins:(f.pins??[]).filter(x=>pm.has(x)).map(x=>pm.get(x)),quellen:[]};
     if(own(f,'eintraege')){
@@ -257,6 +272,10 @@
      return out;
     });
     belege.push(fall);
+   }
+   if(modus===AUSWAHL){
+    need(auswahl.reduce((n,f)=>n+1+f.beobachtungen.length+f.aussagen.length,0)<=MAX_KNOTEN,'Gemeinsame Fallauswahl zu groß');
+    return {ok:true,status:'auswahl-entwurf',faelle:copy(auswahl)};
    }
    need(!freigaben.size,'Gemeinsamer Fallauftrag enthält zusätzliche Fälle');
    const result=pruefen(belege,[...pm.values()]);
@@ -343,5 +362,5 @@
    return {ok:true,status:'beleg-teilplan',recherche:copy(rows)};
   }catch(e){return fail(e.message||'Belegabbildung ungültig');}
  }
- return Object.freeze({pruefen,projektion,abbilden,dateiPfad,MAX_DATEI});
+ return Object.freeze({pruefen,projektion,auswahl,abbilden,dateiPfad,MAX_DATEI});
 });
