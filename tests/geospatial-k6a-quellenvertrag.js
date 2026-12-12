@@ -2,7 +2,11 @@
 const assert=require('node:assert/strict');
 const Q=require('../karte-v2-quellen');
 const {basis,...erwartet}=require('./fixtures/k6a-quellen-baseline.json');
-// Captured once from the pre-refactor commit. Never regenerate in CI.
+// Captured before the refactor. Never regenerate in CI.
+assert.equal(typeof URL,'function','native URL implementation required');
+assert.equal(typeof URLSearchParams,'function','native URLSearchParams implementation required');
+assert.ok(erwartet.sources.every(x=>x.valid===true&&typeof x.storageKey==='string'),'positive URL/storage controls required');
+assert.equal(erwartet.sources.filter(x=>x.wmts!==null).length,3,'positive WMTS controls required');
 function charakterisieren(Q){
  const points={berlin:[13.405,52.52],potsdam:[13.06,52.4],mainz:[8.247,49.993],duesseldorf:[6.77,51.23],brooktorkai:[10.002,53.543],atlantik:[-30,40],berlinerRand:[13.1,52.34],ausserhalb:[0,89]};
  const zooms=[0,8,9,10,14,19,20,22],ids=Q.bildListe().map(x=>x.id);

@@ -39,9 +39,9 @@
       },
       "format": "image/png",
       "url": "https://gdi.berlin.de/services/wms/truedop_2024?service=WMS&version=1.3.0&request=GetMap&layers=truedop_2024&styles=&crs=EPSG:3857&bbox=1492050.7921266407,6892785.462644054,1494496.7770317644,6895231.447549179&width=256&height=256&format=image/png&transparent=true",
-      "valid": false,
-      "storageKey": null,
-      "wmts": null,
+      "valid": true,
+      "storageKey": "https://gdi.berlin.de/services/wms/truedop_2024?service=WMS&version=1.3.0&request=GetMap&layers=truedop_2024&styles=&crs=EPSG:3857&bbox=1492050.792,6892785.463,1494496.777,6895231.448&width=256&height=256&format=image/png&transparent=true",
+      "wmts": "https://gdi.berlin.de/services/wmts/truedop_2024?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=fixture&STYLE=default&FORMAT=image%2Fpng&TILEMATRIXSET=fixture-grid&TILEMATRIX=14&TILEROW=5373&TILECOL=8802",
       "rejected": [
         [
           false,
@@ -105,9 +105,9 @@
       },
       "format": "image/jpeg",
       "url": "https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms?service=WMS&version=1.3.0&request=GetMap&layers=bebb_dop20c&styles=&crs=EPSG:3857&bbox=1492050.7921266407,6892785.462644054,1494496.7770317644,6895231.447549179&width=256&height=256&format=image/jpeg",
-      "valid": false,
-      "storageKey": null,
-      "wmts": null,
+      "valid": true,
+      "storageKey": "https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms?service=WMS&version=1.3.0&request=GetMap&layers=bebb_dop20c&styles=&crs=EPSG:3857&bbox=1492050.792,6892785.463,1494496.777,6895231.448&width=256&height=256&format=image/jpeg",
+      "wmts": "https://isk.geobasis-bb.de/mapproxy/dop20c_wmts/service?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=fixture&STYLE=default&FORMAT=image%2Fjpeg&TILEMATRIXSET=fixture-grid&TILEMATRIX=14&TILEROW=5373&TILECOL=8802",
       "rejected": [
         [
           false,
@@ -171,8 +171,8 @@
       },
       "format": "image/png",
       "url": "https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?service=WMS&version=1.1.1&request=GetMap&layers=rp_dop20&styles=&srs=EPSG:3857&bbox=1492050.7921266407,6892785.462644054,1494496.7770317644,6895231.447549179&width=256&height=256&format=image/png&transparent=true",
-      "valid": false,
-      "storageKey": null,
+      "valid": true,
+      "storageKey": "v2-amtlich:YEAR:https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?service=WMS&version=1.1.1&request=GetMap&layers=rp_dop20&styles=&srs=EPSG:3857&bbox=1492050.792,6892785.463,1494496.777,6895231.448&width=256&height=256&format=image/png&transparent=true",
       "wmts": null,
       "rejected": [
         [
@@ -237,9 +237,9 @@
       },
       "format": "image/png",
       "url": "https://www.wms.nrw.de/geobasis/wms_nw_dop?service=WMS&version=1.3.0&request=GetMap&layers=nw_dop_rgb&styles=&crs=EPSG:3857&bbox=1492050.7921266407,6892785.462644054,1494496.7770317644,6895231.447549179&width=256&height=256&format=image/png&transparent=true",
-      "valid": false,
-      "storageKey": null,
-      "wmts": null,
+      "valid": true,
+      "storageKey": "https://www.wms.nrw.de/geobasis/wms_nw_dop?service=WMS&version=1.3.0&request=GetMap&layers=nw_dop_rgb&styles=&crs=EPSG:3857&bbox=1492050.792,6892785.463,1494496.777,6895231.448&width=256&height=256&format=image/png&transparent=true",
+      "wmts": "https://www.wmts.nrw.de/geobasis/wmts_nw_dop?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=fixture&STYLE=default&FORMAT=image%2Fpng&TILEMATRIXSET=fixture-grid&TILEMATRIX=14&TILEROW=5373&TILECOL=8802",
       "rejected": [
         [
           false,
@@ -303,8 +303,8 @@
       },
       "format": "image/jpeg",
       "url": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/14/5373/8802.jpg",
-      "valid": false,
-      "storageKey": null,
+      "valid": true,
+      "storageKey": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/14/5373/8802.jpg",
       "wmts": null,
       "rejected": [
         [
