@@ -106,7 +106,7 @@ def select_layer(contract):
         return None
     return leaf
 
-def select_time(dim):
+def select_time(dim, year=2026):
     if not dim:
         return None
     attrs = dim.get("attributes", {})
@@ -116,13 +116,15 @@ def select_time(dim):
     # Explicit annual ISO8601 periods only: never infer a date from the
     # default or interpolate a nonannual interval. Keep the requested
     # year fixed even when the provider adds later years.
-    if "2026" in tokens:
-        return "2026"
+    if year not in (2025, 2026):
+        return None
+    if str(year) in tokens:
+        return str(year)
     for token in tokens:
         m = re.fullmatch(r"(\d{4})/(\d{4})/P1Y", token)
-        if m and int(m[1]) <= 2026 <= int(m[2]):
-            return "2026"
-    exact = {x for x in tokens if re.fullmatch(r"2026-\d{2}-\d{2}", x)}
+        if m and int(m[1]) <= year <= int(m[2]):
+            return str(year)
+    exact = {x for x in tokens if re.fullmatch(str(year) + r"-\d{2}-\d{2}", x)}
     return next(iter(exact)) if len(exact) == 1 else None
 
 def self_test():
@@ -142,7 +144,10 @@ def self_test():
     assert select_time({**dim, "attributes": {**dim["attributes"], "nearestValue": "1"}}) is None
     assert select_time({**dim, "values": "2026-03-01,2026-04-01"}) is None
     assert select_time(None) is None
-    print("K6b: 12 offline layer/time selection assertions passed")
+    assert select_time(dim, 2025) == "2025"
+    assert select_time(dim, 2023) is None
+    assert select_time({**dim, "values": "2026"}, 2025) is None
+    print("K6b: 15 offline layer/time selection assertions passed")
 
 def bbox(lon, lat, zoom):
     world = 20037508.342789244
@@ -189,19 +194,27 @@ def run(report):
             or image_meta(raw).get("dimensions") != [256, 256]):
         report["status"] = "tile_unconfirmed"
         return
-    # Deliberately invalid year: detect a provider silently ignoring TIME.
-    bad, other = request({**params, "time": "2099"})
-    report["invalid_time"] = {**bad, **image_meta(other),
-                              "identical_to_valid": bool(other and other == raw)}
-    # An invalid time must yield a bounded service error, not imagery.
-    # HTTP errors alone (e.g. throttling) are not a time-contract proof.
-    try:
-        err = ET.fromstring(other) if other and not re.search(br"<!\s*(?:DOCTYPE|ENTITY)", other, re.I) else None
-        errors = [e for e in err.iter() if local(e.tag) in {"ServiceException", "Exception"}] if err is not None else []
-        report["invalid_time"]["exception_codes"] = [e.get("code") or e.get("exceptionCode") for e in errors]
-    except ET.ParseError:
-        errors = []
-    report["status"] = "evidence_collected" if bad["curl_exit"] == 0 and errors and not report["invalid_time"]["identical_to_valid"] else "invalid_time_unconfirmed"
+    # Compare two explicitly available open year slices. The preceding
+    # diagnostic demonstrated silent fallback for invalid TIME=2099.
+    # Do not request closed 2023 imagery or repeat the invalid request.
+    control = select_time(leaf["time"], 2025)
+    if not control:
+        report["status"] = "control_year_unconfirmed"
+        return
+    other_meta, other = request({**params, "time": control})
+    report["control_2025"] = {**other_meta, **image_meta(other),
+                              "time_value": control,
+                              "identical_to_2026": bool(other and other == raw)}
+    valid_control = (other_meta["curl_exit"] == 0 and other_meta["http"] == "200"
+                     and other_meta.get("content-type", "").split(";")[0].strip().lower() == "image/png"
+                     and other_meta.get("access-control-allow-origin") == "*"
+                     and image_meta(other).get("dimensions") == [256, 256])
+    if not valid_control:
+        report["status"] = "control_tile_unconfirmed"
+    elif other == raw:
+        report["status"] = "valid_years_indistinguishable"
+    else:
+        report["status"] = "valid_years_distinct"
     # This status is not a license/visual/CORS/browser acceptance decision.
 
 def main():
