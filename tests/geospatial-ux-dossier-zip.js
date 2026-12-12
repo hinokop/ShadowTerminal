@@ -113,6 +113,18 @@ const dir={name:'bilder/',raw:Buffer.alloc(0),method:0};
     }
    }else assert.ok(!Object.hasOwn(result,'paket')&&!Object.hasOwn(result,'bilder'),name+' no partial result');
   }
+  const stray='bilder/ShadowTerminal-test.zip';
+  const strayResult=await p.evaluate(async a=>DOSSIER_PAKET_ZIP.pruefen(Uint8Array.from(a),['DE']),[...archive([imageJson,image,{name:stray,raw:archive([base])}])]);
+  assert.equal(strayResult.ok,false);assert.ok(strayResult.grund.includes(stray),strayResult.grund);
+  const extraResult=await p.evaluate(async a=>DOSSIER_PAKET_ZIP.pruefen(Uint8Array.from(a),['DE']),[...archive([imageJson,image,{name:'belege/test.txt',raw:Buffer.from('unused')}])]);
+  assert.equal(extraResult.ok,false);assert.ok(extraResult.grund.includes('belege/test.txt'),extraResult.grund);
+  const png=Buffer.from(await p.evaluate(async()=>{
+   const c=document.createElement('canvas');c.width=19;c.height=13;c.getContext('2d').fillRect(0,0,19,13);
+   return [...new Uint8Array(await (await new Promise(r=>c.toBlob(r,'image/png'))).arrayBuffer())];
+  }));
+  const pngArchive=archive([imageJson,{...image,raw:png}]);
+  const converted=await p.evaluate(async a=>DOSSIER_PAKET_ZIP.pruefen(Uint8Array.from(a),['DE']),[...pngArchive]);
+  assert.equal(converted.ok,true,converted.grund);assert.equal(converted.bilder[0].quellformat,'png');assert.equal(converted.dateien.find(f=>f.pfad===image.name).sha256,sha(png));
   // UX2a: actual ZIP+JPEG+evidence bytes, actual IDB and common writer
   // on a separate local test origin. No live application publication.
   const txpage=await browser.newPage();

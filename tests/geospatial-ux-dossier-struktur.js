@@ -25,7 +25,7 @@ for(const [i,s] of ['{"format":"x","format":"y"}','{"x":1,"\\u0078":2}','{"__pro
  raw.replace('"breite":52.52','"breite":0,"\\u0062reite":52.52')].entries())ok(!P.pruefen(s,json).ok,'strict JSON '+i);
 for(const [i,change] of [
  x=>x.pop(),x=>x.push({pfad:'bilder/PROFIL.JPG',groesse:1000}),x=>x.push({pfad:'bilder/profil.jpg',groesse:1000}),
- x=>x.push({pfad:'bilder/extra.jpg',groesse:1000}),x=>x[0].groesse++,x=>x[1].groesse=P.MAX_IMAGE+1,x=>x[1].groesse=0,
+ x=>x.push({pfad:'bilder/extra.jpg',groesse:1000}),x=>x[0].groesse++,x=>x[1].groesse=P.MAX_SOURCE_IMAGE+1,x=>x[1].groesse=0,
  x=>x[1].pfad='../profil.jpg',x=>x[1].pfad='bilder/../profil.jpg',x=>x[1].pfad='bilder\\profil.jpg',
  x=>x[1].pfad='C:/profil.jpg',x=>x[1].pfad='bilder/CON.jpg',x=>x[1].pfad='bilder/profil.jpg.exe',x=>x[1].pfad='bilder/sub/profil.jpg',
  x=>x[1].groesse=1.5,x=>x[1].extra=true
@@ -73,3 +73,7 @@ for(const mutate of [x=>x.sichtungen[0].t=null,x=>x.kartenobjekte[0].name=null,x
 }
 ok(!P.pruefen('{"format":"x","format":"y"}',json).ok,'duplicate JSON remains rejected');
 console.log('UX4 diagnosis: '+n+' cumulative assertions passed');
+
+for(const suffix of ['jpg','jpeg','png','webp'])ok(P.dateiLimit('bilder/aufnahme.'+suffix)===P.MAX_SOURCE_IMAGE,'image source path '+suffix);
+ok(P.dateiLimit('bilder/aufnahme.svg')<0,'SVG excluded');
+console.log('UX4 image paths: '+n+' cumulative assertions passed');

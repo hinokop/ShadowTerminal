@@ -64,20 +64,123 @@
    throw Error('JPEG-Endmarke fehlt');
   }catch(e){return fail(e.message||'JPEG ungültig');}
  }
- async function bildPruefen(b){
-  const info=jpegInfo(b);need(info.ok,info.grund);
-  need(typeof root.createImageBitmap==='function'&&typeof root.Blob==='function','Lokaler JPEG-Decoder nicht verfügbar');
-  const bitmap=await root.createImageBitmap(new root.Blob([b],{type:'image/jpeg'}));
+ // PNG and WebP admission is content-based, never inferred from the
+ // archive suffix or supplied MIME. Bound native decode before allocation;
+ // only static images, no animation, alternative payload or trailing data.
+ const u32be=(b,i)=>b[i]*16777216+b[i+1]*65536+b[i+2]*256+b[i+3];
+ const u32le=(b,i)=>(b[i]+b[i+1]*256+b[i+2]*65536+b[i+3]*16777216)>>>0;
+ const u24le=(b,i)=>b[i]+b[i+1]*256+b[i+2]*65536;
+ const tag=(b,i)=>String.fromCharCode(...b.subarray(i,i+4));
+ const bounded=(w,h)=>Number.isInteger(w)&&Number.isInteger(h)&&w>0&&h>0&&w<=MAX_DIM&&h<=MAX_DIM&&w*h<=MAX_PIXELS;
+ const pngSignature=[137,80,78,71,13,10,26,10];
+ const crcTable=Uint32Array.from({length:256},(_,x)=>{for(let j=0;j<8;j++)x=(x>>>1)^((x&1)?0xedb88320:0);return x>>>0;});
+ function crc32(b,start,end){
+  let x=0xffffffff;
+  for(let i=start;i<end;i++)x=(x>>>8)^crcTable[(x^b[i])&255];
+  return (x^0xffffffff)>>>0;
+ }
+ function pngInfo(b){
+  need(b.length>=45&&pngSignature.every((x,i)=>b[i]===x),'PNG-Signatur ungültig');
+  let i=8,w=0,h=0,ct=-1,plte=false,data=0,dataEnd=false,n=0;
+  while(i<b.length){
+   need(++n<=4096&&i+12<=b.length,'PNG-Chunk unvollständig oder zu viele Chunks');
+   const size=u32be(b,i),type=tag(b,i+4),start=i+8,end=start+size;
+   need(/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type)&&end+4<=b.length&&crc32(b,i+4,end)===u32be(b,end),'PNG-Chunk oder CRC ungültig');
+   if(n===1){
+    need(type==='IHDR'&&size===13,'PNG-Bildkopf fehlt');
+    w=u32be(b,start);h=u32be(b,start+4);ct=b[start+9];
+    const allowed={0:[1,2,4,8,16],2:[8,16],3:[1,2,4,8],4:[8,16],6:[8,16]};
+    need(bounded(w,h)&&allowed[ct]?.includes(b[start+8])&&b[start+10]===0&&b[start+11]===0&&[0,1].includes(b[start+12]),'PNG-Abmessungen oder Farbmodell nicht unterstützt');
+   }else if(type==='PLTE'){
+    need(!plte&&!data&&![0,4].includes(ct)&&size>0&&size<=768&&size%3===0,'PNG-Farbpalette ungültig');plte=true;
+   }else if(type==='IDAT'){
+    need(!dataEnd&&(ct!==3||plte),'PNG-Bilddaten ungültig');data+=size;
+   }else if(type==='IEND'){
+    need(size===0&&data>0&&end+4===b.length,'PNG-Ende oder Bilddaten ungültig');
+    return {ok:true,format:'png',breite:w,hoehe:h};
+   }else{
+    need(type!=='IHDR'&&!['acTL','fcTL','fdAT'].includes(type)&&/^[a-z]/.test(type),'Animiertes PNG oder unbekannter kritischer PNG-Chunk nicht unterstützt');
+    if(data)dataEnd=true;
+   }
+   i=end+4;
+  }
+  throw Error('PNG-Endmarke fehlt');
+ }
+ function webpInfo(b){
+  need(b.length>=20&&tag(b,0)==='RIFF'&&tag(b,8)==='WEBP'&&u32le(b,4)+8===b.length,'WebP-RIFF-Größe ungültig');
+  let i=12,n=0,ext=null,frame=null;
+  const seen=new Set();
+  while(i<b.length){
+   need(++n<=128&&i+8<=b.length,'WebP-Chunk unvollständig');
+   const type=tag(b,i),size=u32le(b,i+4),start=i+8,end=start+size,padded=end+(size&1);
+   need(padded<=b.length&&(!(size&1)||b[end]===0)&&!seen.has(type),'WebP-Chunkgröße oder Mehrfacheintrag ungültig');
+   seen.add(type);
+   if(type==='VP8X'){
+    need(n===1&&size===10&&(b[start]&0xc3)===0&&b[start+1]===0&&b[start+2]===0&&b[start+3]===0,'Animiertes WebP oder WebP-Kopf ungültig');
+    ext={w:u24le(b,start+4)+1,h:u24le(b,start+7)+1};need(bounded(ext.w,ext.h),'WebP-Abmessungen nicht unterstützt');
+   }else if(type==='VP8 '){
+    need(!frame&&size>=10&&(b[start]&1)===0&&b[start+3]===157&&b[start+4]===1&&b[start+5]===42,'WebP-VP8-Bildrahmen ungültig');
+    frame={w:(b[start+6]+256*b[start+7])&16383,h:(b[start+8]+256*b[start+9])&16383};
+   }else if(type==='VP8L'){
+    need(!frame&&size>=5&&b[start]===47&&!seen.has('ALPH'),'WebP-VP8L-Bildrahmen ungültig');
+    const bits=u32le(b,start+1);need((bits>>>29)===0,'WebP-VP8L-Version ungültig');
+    frame={w:(bits&16383)+1,h:((bits>>>14)&16383)+1};
+   }else{
+    need(ext&&['ICCP','ALPH','EXIF','XMP '].includes(type)&&size>0,'Animierter oder unbekannter WebP-Chunk nicht unterstützt');
+    if(type==='ALPH')need(!frame,'WebP-Alpha-Reihenfolge ungültig');
+   }
+   if(frame)need(bounded(frame.w,frame.h)&&(!ext||ext.w===frame.w&&ext.h===frame.h),'WebP-Abmessungen nicht bestätigt');
+   i=padded;
+  }
+  need(frame&&i===b.length,'WebP-Bilddaten fehlen');
+  return {ok:true,format:'webp',breite:frame.w,hoehe:frame.h};
+ }
+ function bildInfo(b){
   try{
-   // Native decoder may apply EXIF orientation. Both valid orientations
-   // must preserve the bounded dimensions; do not resize/re-encode bytes.
+   need(b instanceof Uint8Array&&b.length>0&&b.length<=P.MAX_SOURCE_IMAGE,'Bildquelle zu groß oder ungültig (maximal 8 MiB)');
+   if(b[0]===255&&b[1]===216){const j=jpegInfo(b);need(j.ok,j.grund);return {...j,format:'jpeg'};}
+   if(pngSignature.every((x,i)=>b[i]===x))return pngInfo(b);
+   if(tag(b,0)==='RIFF'&&tag(b,8)==='WEBP')return webpInfo(b);
+   throw Error('Tatsächliches Bildformat nicht unterstützt. Erlaubt: JPEG, PNG oder statisches WebP.');
+  }catch(e){return fail(e.message||'Bildformat ungültig');}
+ }
+ async function jpegKonvertieren(bitmap){
+  need(root.document?.createElement,'Lokale Bildkonvertierung nicht verfügbar');
+  const c=root.document.createElement('canvas');
+  try{
+   const max=Math.max(bitmap.width,bitmap.height),f=Math.min(1,1600/max);
+   let w=Math.max(1,Math.round(bitmap.width*f)),h=Math.max(1,Math.round(bitmap.height*f));
+   for(let pass=0;pass<4;pass++){
+    c.width=w;c.height=h;
+    const ctx=c.getContext('2d',{alpha:false});need(ctx&&typeof c.toBlob==='function','Lokaler JPEG-Encoder nicht verfügbar');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.drawImage(bitmap,0,0,w,h);
+    for(const q of [.88,.75,.62]){
+     const blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',q));
+     need(blob&&blob.type==='image/jpeg','JPEG-Konvertierung fehlgeschlagen');
+     if(blob.size>P.MAX_IMAGE)continue;
+     const bytes=new Uint8Array(await blob.arrayBuffer()),info=jpegInfo(bytes);
+     need(info.ok&&info.breite===w&&info.hoehe===h,'Konvertiertes JPEG nicht bestätigt');
+     return {bytes,breite:w,hoehe:h};
+    }
+    w=Math.max(1,Math.floor(w*.75));h=Math.max(1,Math.floor(h*.75));
+   }
+   throw Error('Bild konnte nicht innerhalb der Profilbildgrenze konvertiert werden');
+  }finally{c.width=0;c.height=0;}
+ }
+ async function bildPruefen(b){
+  const info=bildInfo(b);need(info.ok,info.grund);
+  need(typeof root.createImageBitmap==='function'&&typeof root.Blob==='function','Lokaler Bilddecoder nicht verfügbar');
+  const bitmap=await root.createImageBitmap(new root.Blob([b],{type:'image/'+info.format}));
+  let bytes=b,breite=info.breite,hoehe=info.hoehe;
+  try{
    const w=bitmap.width,h=bitmap.height;
-   need(w===info.breite&&h===info.hoehe||w===info.hoehe&&h===info.breite,'JPEG-Abmessungen nach Dekodierung abweichend');
+   need(w===info.breite&&h===info.hoehe||w===info.hoehe&&h===info.breite,'Bildabmessungen nach Dekodierung abweichend');
+   if(info.format!=='jpeg')({bytes,breite,hoehe}=await jpegKonvertieren(bitmap));
   }finally{bitmap.close();}
-  let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));
+  let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));
   const roh='data:image/jpeg;base64,'+root.btoa(s);
   need(roh.length<450000,'JPEG überschreitet Profilbildgrenze');
-  return {roh,breite:info.breite,hoehe:info.hoehe};
+  return {roh,breite,hoehe,...(info.format!=='jpeg'?{quellformat:info.format}:{})};
  }
  async function digest(b){
   need(root.crypto?.subtle,'SHA-256 lokal nicht verfügbar');
@@ -105,7 +208,7 @@
    // compressed-size/output limits while obtaining them, not afterwards.
    for(const e of dateien){
     need(keys(e,['pfad','bytes'])&&typeof e.pfad==='string'&&e.pfad.length<=130&&e.bytes instanceof Uint8Array,'Dateieintrag ungültig');
-    need(e.bytes.length>0&&e.bytes.length<=P.dateiLimit(e.pfad),'Dateigröße ungültig');
+    need(e.bytes.length>0&&e.bytes.length<=P.dateiLimit(e.pfad),'Dateigröße oder Pfad ungültig: '+e.pfad);
     const f=e.pfad.toLowerCase();need(!fold.has(f),'Dateipfad mehrfach oder kollidierend');fold.add(f);
     total+=e.bytes.length;need(total<=P.MAX_TOTAL,'Paket zu groß');
     m.set(e.pfad,new Uint8Array(e.bytes));
@@ -135,9 +238,11 @@
     need(h&&(!ref.hash||h.sha256===ref.hash),'Belegprüfsumme stimmt nicht mit Metadaten überein');
     belegdateien.push({pfad:ref.pfad,bytes:m.get(ref.pfad),groesse:h.groesse,sha256:h.sha256});
    }
-   const bilder=[];
+   const bilder=[],hinweise=[...(s.hinweise||[])];
    for(const pfad of s.inventar.referenzen){
-    const bild=await bildPruefen(m.get(pfad));
+    let bild;try{bild=await bildPruefen(m.get(pfad));}catch(e){throw Error(pfad+': '+(e.message||'Bildprüfung fehlgeschlagen'));}
+    if(bild.quellformat)hinweise.push(pfad+': '+bild.quellformat.toUpperCase()+' anhand der Dateibytes erkannt und für den Bildspeicher in JPEG umgewandelt (ggf. verkleinert; Transparenz weiß). Originalbytes nicht als Bild gespeichert.');
+    else if(!/\.jpe?g$/i.test(pfad))hinweise.push(pfad+': JPEG-Inhalt erkannt; unverändert als JPEG gespeichert.');
     bilder.push({pfad,...bild});
    }
    const identitaet=await digest(new root.TextEncoder().encode(kanonisch({
@@ -145,8 +250,8 @@
     dateien:hashes.filter(d=>d.pfad!=='dossier.json')
    })));
    return {ok:true,status:'bytes-geprueft',identitaet,paket:s.paket,kartenteil:s.kartenteil,
-    vorschau:s.vorschau,manifestGeprueft:!!manifest,dateien:hashes,bilder,belegdateien,...(s.hinweise?{hinweise:s.hinweise}:{})};
+    vorschau:s.vorschau,manifestGeprueft:!!manifest,dateien:hashes,bilder,belegdateien,...(hinweise.length?{hinweise}:{})};
   }catch(e){return fail(e.message||'Dateibytes ungültig');}
  }
- return Object.freeze({pruefen,jpegInfo,MAX_DIM,MAX_PIXELS});
+ return Object.freeze({pruefen,jpegInfo,bildInfo,MAX_DIM,MAX_PIXELS});
 });

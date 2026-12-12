@@ -12,6 +12,8 @@
  const u16=(b,i)=>b[i]+b[i+1]*256;
  const u32=(b,i)=>(b[i]+b[i+1]*256+b[i+2]*65536+b[i+3]*16777216)>>>0;
  const same=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
+ // Do not display unbounded or invisible filename controls in UI.
+ const anzeigen=x=>typeof x==='string'?JSON.stringify(x.slice(0,180)).replace(/[^\x20-\x7e]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))+(x.length>180?'…':''):'(unlesbarer Pfad)';
  // Dossier packages use ordinary single-volume ZIP32 without comments,
  // prepended data or Zip64. Bound directory count before the library
  // allocates metadata; library remains the actual ZIP parser.
@@ -54,7 +56,7 @@
   }
   const map=new Map();
   for(const e of entries){
-   need(typeof e.filename==='string'&&(!prefix||e.filename.startsWith(prefix)),'ZIP enthält Dateien außerhalb des Paketordners.');
+   need(typeof e.filename==='string'&&(!prefix||e.filename.startsWith(prefix)),'ZIP enthält einen Eintrag außerhalb des Paketordners: '+anzeigen(e.filename));
    const name=prefix?e.filename.slice(prefix.length):e.filename;
    need(name!==''||prefix&&e.directory,'ZIP-Paketordner ungültig');
    map.set(e,name);
@@ -67,8 +69,8 @@
   for(const e of entries){
    const name=paths.get(e),max=name===''?0:pfad(name),raw=e.rawFilename;
    need(max>=0&&raw instanceof Uint8Array&&raw.length===e.filename.length&&
-    raw.every((x,i)=>x<128&&x===e.filename.charCodeAt(i)),'ZIP-Dateipfad nicht unterstützt. Erlaubt: dossier.json, manifest.json, bilder/ und belege/; ein gemeinsamer Ordner ist zulässig.');
-   const f=name.toLowerCase();need(!names.has(f),'ZIP-Dateipfad mehrfach');names.add(f);
+    raw.every((x,i)=>x<128&&x===e.filename.charCodeAt(i)),'ZIP-Dateipfad nicht unterstützt: '+anzeigen(e.filename)+'. Erlaubt: dossier.json, manifest.json, bilder/ (JPG, JPEG, PNG, WebP) und belege/; ein gemeinsamer Ordner ist zulässig. Fremde Dateien und Archive entfernen.');
+   const f=name.toLowerCase();need(!names.has(f),'ZIP-Dateipfad mehrfach oder kollidierend: '+anzeigen(e.filename));names.add(f);
    const flags=e.rawBitFlag,method=e.compressionMethod,attrs=e.externalFileAttributes>>>0,type=(attrs>>>16)&0xf000;
    need(!e.encrypted&&!e.zip64&&!e.symlink&&!e.executable&&e.diskNumberStart===0&&
     Number.isInteger(flags)&&(flags&~0x080e)===0&&[0,8].includes(method)&&
@@ -77,7 +79,7 @@
     e.directory===(max===0),'ZIP-Eintragstyp oder Kompression nicht unterstützt');
    need(Number.isSafeInteger(e.uncompressedSize)&&Number.isSafeInteger(e.compressedSize)&&
     e.uncompressedSize>=0&&e.uncompressedSize<=max&&e.compressedSize>=0&&e.compressedSize<=MAX_ARCHIVE&&
-    (method!==0||e.compressedSize===e.uncompressedSize)&&Number.isInteger(e.crc32),'ZIP-Eintragsgröße ungültig');
+    (method!==0||e.compressedSize===e.uncompressedSize)&&Number.isInteger(e.crc32),'ZIP-Eintragsgröße ungültig: '+anzeigen(e.filename));
    if(max===0)need(method===0&&e.uncompressedSize===0&&e.compressedSize===0&&e.crc32===0&&!(flags&8),'ZIP-Ordner nicht leer');
    else{need(e.uncompressedSize>0&&e.compressedSize>0&&++files<=63,'ZIP-Datei leer oder zu viele Dateien');total+=e.uncompressedSize;}
    need(total<=P.MAX_TOTAL,'ZIP-Entpackbudget überschritten');

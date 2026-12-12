@@ -5945,7 +5945,7 @@ async function dossierAustauschVorschauV3(s,files,exportieren){
         'Ein neues eigenes Dossier mit neuen lokalen Kennungen. Bestehende Dossiers werden nicht überschrieben.'),
       h('p',null,'Notizen: '+v.notizen+' · Bilder: '+(v.hauptbilder+v.galeriebilder)+' · Belegdateien: '+(v.belegdateien??0)+' · Beziehungen: '+(v.beziehungen??0)),
       h('p',{class:'note'},'Dateiformat, Bilddaten und vorhandene Prüfsummen wurden automatisch geprüft. Die Prüfung bestätigt keine Herkunft oder inhaltliche Richtigkeit.'),
-      s.hinweise?.length?h('div',{id:'dossier-paket-normalisierung'},h('strong',null,'Automatisch bereinigte leere Verweise'),h('ul',null,s.hinweise.map(x=>h('li',null,x)))):null,
+      s.hinweise?.length?h('div',{id:'dossier-paket-normalisierung'},h('strong',null,'Automatische Importanpassungen'),h('ul',null,s.hinweise.map(x=>h('li',null,x)))):null,
       !Object.hasOwn(p.dossier,'bedrohung')?h('p',{class:'warn'},'Keine Bedrohungsbewertung übermittelt; beim Import gilt der technische Standardwert.'):null,
       (v.teilfaelle??0)>0?h('p',{class:'warn',id:'dossier-paket-teilfall'},'Fallauszug: '+v.teilfaelle+' Fall/Fälle sind ausdrücklich unvollständig. Historische Bewertung bezieht sich ggf. auf einen größeren Bestand.'):null,
       zuordnung,

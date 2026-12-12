@@ -6,7 +6,7 @@
  else root.DOSSIER_PAKET_STRUKTUR=factory(root.DOSSIER_PAKET_KARTE,root.DOSSIER_PAKET_BELEGE,root.DOSSIER_PAKET_REFERENZEN);
 })(typeof globalThis==='object'?globalThis:this,function(K,E,R){
  'use strict';
- const FORMAT='shadow-terminal-dossierpaket',MAX_JSON=1024*1024,MAX_TOTAL=64*1024*1024,MAX_IMAGE=337482,MAX_NOTES=1000;
+ const FORMAT='shadow-terminal-dossierpaket',MAX_JSON=1024*1024,MAX_TOTAL=64*1024*1024,MAX_IMAGE=337482,MAX_SOURCE_IMAGE=8*1024*1024,MAX_NOTES=1000;
  const own=(o,k)=>Object.hasOwn(o,k),obj=o=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&[Object.prototype,null].includes(Object.getPrototypeOf(o));
  const keys=(o,req,opt=[])=>obj(o)&&req.every(k=>own(o,k))&&Object.keys(o).every(k=>req.includes(k)||opt.includes(k));
  const need=(x,msg)=>{if(!x)throw Error(msg);};
@@ -72,13 +72,13 @@
  // Deliberately portable path subset, no filesystem access; an archive
  // adapter must separately validate raw ZIP headers/entry types and sizes.
  function bildPfad(p){
-  if(typeof p!=='string'||!/^bilder\/[A-Za-z0-9][A-Za-z0-9 _.-]{0,119}\.(?:jpg|jpeg)$/i.test(p)||!p.startsWith('bilder/'))return false;
+  if(typeof p!=='string'||!/^bilder\/[A-Za-z0-9][A-Za-z0-9 _.-]{0,119}\.(?:jpg|jpeg|png|webp)$/i.test(p)||!p.startsWith('bilder/'))return false;
   const n=p.slice(7),base=n.split('.')[0];
   return !n.includes('..')&&!/[ .]\./.test(n)&&!/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(base);
  }
  function dateiLimit(p){
   if(p==='dossier.json'||p==='manifest.json')return MAX_JSON;
-  if(bildPfad(p)&&!/[\r\n]/.test(p))return MAX_IMAGE;
+  if(bildPfad(p)&&!/[\r\n]/.test(p))return MAX_SOURCE_IMAGE;
   return E.dateiPfad(p)?E.MAX_DATEI:-1;
  }
  function inventar(entries){
@@ -284,10 +284,10 @@
    else{
     const x=inventar(auftrag.eintraege),m=x.m;total=x.total;manifest=m.has('manifest.json');
     need(m.get('dossier.json')===utf8Length(raw),'dossier.json fehlt oder Größe abweichend');
-    for(const f of refs)need(m.has(f),'Referenzierte Bilddatei fehlt');
+    for(const f of refs)need(m.has(f),'Referenzierte Bilddatei fehlt: '+f);
     const belege=new Set(beleg.referenzen.map(x=>x.pfad));
-    for(const x of beleg.referenzen)need(m.has(x.pfad)&&(!own(x,'groesse')||m.get(x.pfad)===x.groesse),'Belegdatei fehlt oder Größe abweichend');
-    for(const f of m.keys())need(f==='dossier.json'||f==='manifest.json'||refs.has(f)||belege.has(f),'Nicht referenzierte Datei im Paket');
+    for(const x of beleg.referenzen)need(m.has(x.pfad)&&(!own(x,'groesse')||m.get(x.pfad)===x.groesse),'Belegdatei fehlt oder Größe abweichend: '+x.pfad);
+    for(const f of m.keys())need(f==='dossier.json'||f==='manifest.json'||refs.has(f)||belege.has(f),'Nicht referenzierte Datei im Paket: '+f+'. Bitte aus dem ZIP entfernen oder korrekt in dossier.json referenzieren.');
    }
    return {ok:true,status:'struktur-geprueft',paket:copy(p),kartenteil:copy(teil),...(hinweise.length?{hinweise}:{}),
     inventar:{bytes:total,manifest,referenzen:[...refs].sort(),belegreferenzen:beleg.referenzen},
@@ -314,5 +314,5 @@
    return {ok:true,status:'manifest-struktur-geprueft',dateien};
   }catch(e){return fail(e.message||'Manifeststruktur ungültig');}
  }
- return Object.freeze({pruefen,kurzlageUmschreiben,manifestPruefen,dateiLimit,FORMAT,MAX_JSON,MAX_TOTAL,MAX_IMAGE});
+ return Object.freeze({pruefen,kurzlageUmschreiben,manifestPruefen,dateiLimit,FORMAT,MAX_JSON,MAX_TOTAL,MAX_IMAGE,MAX_SOURCE_IMAGE});
 });

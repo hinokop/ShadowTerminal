@@ -60,6 +60,28 @@ check(!B.jpegInfo(new Uint8Array(337483)).ok,'oversized');
    const manifest={format:'shadow-terminal-dossiermanifest',v:1,dateien:b.dateien};
    const full=entries.concat([{pfad:'manifest.json',bytes:enc(manifest)}]);
    const c=await B.pruefen(full,zip);
+   // Real native encoders, misnamed source bytes and explicit new suffixes.
+   // Preserve original hashes and identity while saving a validated JPEG.
+   for(const mime of ['image/png','image/webp']){
+    const blob=await new Promise(ok=>cv.toBlob(ok,mime,.9));
+    if(blob.type!==mime)throw Error('Missing fixture encoder '+mime);
+    const bytes=new Uint8Array(await blob.arrayBuffer()),format=mime.split('/')[1];
+    const sourceInfo=B.bildInfo(bytes);if(!sourceInfo.ok||sourceInfo.format!==format)throw Error(sourceInfo.grund||'Format detection');
+    for(const pfad of ['bilder/test.jpg','bilder/test.'+format]){
+     const meta=enc({...pack,bilder:[{art:'hauptbild',datei:pfad},{art:'galerie',datei:pfad}]});
+     const files=[{pfad:'dossier.json',bytes:meta},{pfad,bytes}];
+     const converted=await B.pruefen(files,zip);
+     if(!converted.ok||converted.bilder.length!==1||converted.bilder[0].quellformat!==format||converted.hinweise?.length!==1)throw Error(converted.grund||'Conversion missing');
+     const saved=Uint8Array.from(atob(converted.bilder[0].roh.slice(23)),x=>x.charCodeAt(0));
+     if(!B.jpegInfo(saved).ok||saved.length>P.MAX_IMAGE)throw Error('Stored JPEG invalid');
+     const dig=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+     if(converted.dateien.find(x=>x.pfad===pfad).sha256!==dig)throw Error('Original hash lost');
+     const verified=await B.pruefen([...files,{pfad:'manifest.json',bytes:enc({format:'shadow-terminal-dossiermanifest',v:1,dateien:converted.dateien})}],zip);
+     if(!verified.ok||!verified.manifestGeprueft||verified.identitaet!==converted.identitaet)throw Error('Manifest conversion contract');
+     const bad=await B.pruefen([files[0],{pfad,bytes:Uint8Array.from([...bytes,0])}],zip);
+     if(bad.ok||!bad.grund.includes(pfad))throw Error('Trailing image payload or missing path');
+    }
+   }
    const reformat=new TextEncoder().encode(JSON.stringify({dossier:pack.dossier,bilder:pack.bilder,v:pack.v,format:pack.format},null,2));
    const reordered=await B.pruefen([{pfad:'bilder/test.jpg',bytes:jpeg},{pfad:'dossier.json',bytes:reformat}],zip);
    const changed=await B.pruefen([{pfad:'dossier.json',bytes:enc({...pack,dossier:{...pack.dossier,name:'Andere Fassung'}})},entries[1]],zip);
