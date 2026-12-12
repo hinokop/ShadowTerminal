@@ -178,52 +178,133 @@
   function inLand(id,center){
     return GRENZEN[id]?.some(poly=>imRing(center,poly[0])&&!poly.slice(1).some(ring=>imRing(center,ring)))||false;
   }
-  function autoGebiet(id,center){
-    if(id==='sentinel2016')return true;
-    if(id==='brandenburg')return inLand(id,center)||inLand('berlin2024',center);
-    return inLand(id,center);
+  // Fixed source register. Structural verification, not a new rights
+  // or provider certification. Invalid entries are excluded, not repaired.
+  const genau=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+  const text=v=>typeof v==='string'&&v.trim().length>0;
+  // WHATWG URL encodes braces in paths, but not all URL implementations
+  // do so identically. Only decode the two literal template delimiters.
+  const kachelPfad=u=>u.pathname.replace(/%7B/gi,'{').replace(/%7D/gi,'}');
+  function quelleGueltig(q){
+    try{
+      const keys=['id','version','name','anbieter','art','lizenz','attribution','aufnahme','gsd','transport','url','format','tileSize','minzoom','maxzoom','gebiet','speichern','pruefung'];
+      if(q?.wmts!==undefined)keys.push('wmts');
+      if(!genau(q,keys)||!['id','version','name','anbieter','art','lizenz','attribution','aufnahme'].every(k=>text(q[k]))||
+        !/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(q.id)||!Number.isFinite(q.gsd)||q.gsd<=0||
+        !['wms','wmts','xyz'].includes(q.transport)||!['image/png','image/jpeg'].includes(q.format)||
+        q.tileSize!==256||!Number.isInteger(q.minzoom)||!Number.isInteger(q.maxzoom)||q.minzoom<0||q.maxzoom>22||q.minzoom>q.maxzoom)return false;
+      const g=q.gebiet,b=g?.bounds;
+      if(!genau(g,['bounds','polygonId','zusatz'])||!Array.isArray(b)||b.length!==4||!b.every(Number.isFinite)||
+        b[0]<-180||b[2]>180||b[1]<-90||b[3]>90||b[0]>=b[2]||b[1]>=b[3]||
+        (g.polygonId!==null&&!Object.hasOwn(GRENZEN,g.polygonId))||
+        !Array.isArray(g.zusatz)||g.zusatz.some(id=>!Object.hasOwn(GRENZEN,id))||
+        new Set(g.zusatz).size!==g.zusatz.length||g.zusatz.includes(g.polygonId)||(g.polygonId===null&&g.zusatz.length))return false;
+      const sp=q.speichern,p=q.pruefung;
+      if(!genau(sp,['erlaubt','ttlTage','jahresKey','grund'])||typeof sp.erlaubt!=='boolean'||typeof sp.jahresKey!=='boolean'||!text(sp.grund)||
+        !Number.isInteger(sp.ttlTage)||(sp.erlaubt?(sp.ttlTage<1||sp.ttlTage>30):(sp.ttlTage!==0||sp.jahresKey))||
+        !genau(p,['datum','blatt'])||!/^\d{4}-\d{2}-\d{2}$/.test(p.datum)||!Number.isFinite(Date.parse(p.datum))||new Date(p.datum).toISOString().slice(0,10)!==p.datum||
+        !/^docs\/[a-zA-Z0-9_/-]+\.md$/.test(p.blatt))return false;
+      const https=v=>{
+        if(!text(v)||!v.startsWith('https://')||/[\s\\]/.test(v))return null;
+        const u=new URL(v);
+        return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.hash?u:null;
+      };
+      const u=https(q.url);if(!u)return false;
+      const path=kachelPfad(u);
+      if(q.transport==='wms'){
+        const names=[...u.searchParams.keys()],required=['service','version','request','layers','styles','bbox','width','height','format'];
+        const crs=u.searchParams.get('version')==='1.3.0'?'crs':u.searchParams.get('version')==='1.1.1'?'srs':null;
+        if(!crs||names.some(k=>![...required,crs,'transparent'].includes(k))||new Set(names).size!==names.length||
+          required.some(k=>!u.searchParams.has(k))||u.searchParams.get('service')!=='WMS'||u.searchParams.get('request')!=='GetMap'||
+          !/^[a-zA-Z0-9_.:,-]+$/.test(u.searchParams.get('layers'))||!/^[a-zA-Z0-9_.:,-]*$/.test(u.searchParams.get('styles'))||
+          u.searchParams.get(crs)!=='EPSG:3857'||u.searchParams.get('bbox')!=='{bbox-epsg-3857}'||
+          u.searchParams.get('width')!==String(q.tileSize)||u.searchParams.get('height')!==String(q.tileSize)||u.searchParams.get('format')!==q.format||
+          (u.searchParams.has('transparent')&&!['true','false'].includes(u.searchParams.get('transparent')))||/[{}]/.test(path))return false;
+      }else{
+        const tokens=path.match(/\{[^}]+\}/g)||[];
+        if(u.search||tokens.length!==3||!['{z}','{x}','{y}'].every(k=>tokens.includes(k))||
+          /[{}]/.test(path.replace(/\{[zxy]\}/g,''))||!path.endsWith(q.format==='image/jpeg'?'.jpg':'.png')||sp.jahresKey)return false;
+      }
+      if(q.wmts!==undefined){
+        if(q.transport!=='wms'||!genau(q.wmts,['url','layer'])||!text(q.wmts.layer)||!/^[a-zA-Z0-9_.:+-]+$/.test(q.wmts.layer))return false;
+        const w=https(q.wmts.url);if(!w||w.search||/[{}]/.test(kachelPfad(w)))return false;
+      }
+      return true;
+    }catch(e){return false;}
   }
-  const BILDQUELLEN=Object.freeze({
-    berlin2024:Object.freeze({
+  function registerBauen(rows,warn=id=>console.warn('Rasterquelle ausgeschlossen:',id)){
+    const out=Object.create(null),freeze=v=>{if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v);}return v;};
+    for(const [id,q] of Object.entries(rows)){
+      if(q?.id!==id||!quelleGueltig(q)){warn(id);continue;}
+      out[id]=freeze(JSON.parse(JSON.stringify(q)));
+    }
+    return Object.freeze(out);
+  }
+  function autoGebiet(id,center){
+    const g=BILDQUELLEN[id]?.gebiet;
+    return !!g&&(g.polygonId===null||inLand(g.polygonId,center)||g.zusatz.some(p=>inLand(p,center)));
+  }
+  const BILDQUELLEN=registerBauen({
+    berlin2024:{
+      id:"berlin2024",version:'bestand-1',transport:"wms",format:"image/png",
       name:'Berlin TrueDOP 2024',anbieter:'Senatsverwaltung Berlin',art:'Orthophoto',
       aufnahme:'2024 (Datensatzjahr)',gsd:0.20,lizenz:'dl-de-zero-2.0',
       attribution:'Geoportal Berlin · TrueDOP 2024 · dl-de-zero-2.0',
-      bounds:Object.freeze([13.07,52.33,13.78,52.69]),minzoom:10,maxzoom:19,tileSize:256,
+      gebiet:{bounds:[13.07,52.33,13.78,52.69],polygonId:"berlin2024",zusatz:[]},minzoom:10,maxzoom:19,tileSize:256,
+      speichern:{erlaubt:true,ttlTage:30,jahresKey:false,grund:'Bisherige W3g-Freigabe unverändert'},
+      pruefung:{datum:'2026-12-12',blatt:'docs/geospatial-v2-entwicklungsplan.md'},
+      wmts:{"url":"https://gdi.berlin.de/services/wmts/truedop_2024","layer":"truedop_2024"},
       url:'https://gdi.berlin.de/services/wms/truedop_2024?service=WMS&version=1.3.0&request=GetMap&layers=truedop_2024&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/png&transparent=true'
-    }),
-    brandenburg:Object.freeze({
+    },
+    brandenburg:{
+      id:"brandenburg",version:'bestand-1',transport:"wms",format:"image/jpeg",
       name:'Brandenburg / Berlin DOP20',anbieter:'LGB',art:'Orthophoto',
       aufnahme:'Aufnahmezeit je Kachel unbekannt',gsd:0.20,lizenz:'dl-de/by-2-0',
       attribution:'© GeoBasis-DE/LGB, dl-de/by-2-0; © Geoportal Berlin, dl-de/by-2-0',
-      bounds:Object.freeze([11.2,51.35,14.8,53.6]),minzoom:10,maxzoom:19,tileSize:256,
+      gebiet:{bounds:[11.2,51.35,14.8,53.6],polygonId:"brandenburg",zusatz:["berlin2024"]},minzoom:10,maxzoom:19,tileSize:256,
+      speichern:{erlaubt:true,ttlTage:30,jahresKey:false,grund:'Bisherige W3g-Freigabe unverändert'},
+      pruefung:{datum:'2026-12-12',blatt:'docs/geospatial-v2-entwicklungsplan.md'},
+      wmts:{"url":"https://isk.geobasis-bb.de/mapproxy/dop20c_wmts/service","layer":"bebb_dop20c"},
       url:'https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms?service=WMS&version=1.3.0&request=GetMap&layers=bebb_dop20c&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/jpeg'
-    }),
-    rheinlandPfalz:Object.freeze({
+    },
+    rheinlandPfalz:{
+      id:"rheinlandPfalz",version:'bestand-1',transport:"wms",format:"image/png",
       name:'Rheinland-Pfalz DOP20',anbieter:'LVermGeo Rheinland-Pfalz',art:'Orthophoto',
       aufnahme:'Aufnahmezeit je Kachel unbekannt',gsd:0.20,lizenz:'dl-de/by-2-0',
       attribution:'©GeoBasis-DE / LVermGeoRP ('+new Date().getFullYear()+'), dl-de/by-2-0, <a href="https://www.lvermgeo.rlp.de">lvermgeo.rlp.de</a> [Daten bearbeitet]',
-      bounds:Object.freeze([6.037773,48.897996,8.617703,51.000893]),minzoom:10,maxzoom:19,tileSize:256,
+      gebiet:{bounds:[6.037773,48.897996,8.617703,51.000893],polygonId:"rheinlandPfalz",zusatz:[]},minzoom:10,maxzoom:19,tileSize:256,
+      speichern:{erlaubt:true,ttlTage:30,jahresKey:true,grund:'Bisherige W3g-Freigabe unverändert'},
+      pruefung:{datum:'2026-12-12',blatt:'docs/geospatial-v2-entwicklungsplan.md'},
       url:'https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?service=WMS&version=1.1.1&request=GetMap&layers=rp_dop20&styles=&srs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/png&transparent=true'
-    }),
-    nrw:Object.freeze({
+    },
+    nrw:{
+      id:"nrw",version:'bestand-1',transport:"wms",format:"image/png",
       name:'Nordrhein-Westfalen DOP10',anbieter:'Geobasis NRW',art:'Orthophoto',
       aufnahme:'Aktueller qualitätsgesicherter Bestand; Aufnahmezeit je Kachel unbekannt',gsd:0.10,lizenz:'dl-de-zero-2.0',
       attribution:'Geobasis NRW · DOP10 · <a href="https://www.govdata.de/dl-de/zero-2-0">dl-de-zero-2.0</a>',
-      bounds:Object.freeze([5.86,50.31,9.47,52.54]),minzoom:10,maxzoom:20,tileSize:256,
+      gebiet:{bounds:[5.86,50.31,9.47,52.54],polygonId:"nrw",zusatz:[]},minzoom:10,maxzoom:20,tileSize:256,
+      speichern:{erlaubt:true,ttlTage:30,jahresKey:false,grund:'Bisherige W3g-Freigabe unverändert'},
+      pruefung:{datum:'2026-12-12',blatt:'docs/geospatial-v2-entwicklungsplan.md'},
+      wmts:{"url":"https://www.wmts.nrw.de/geobasis/wmts_nw_dop","layer":"nw_dop_rgb"},
       url:'https://www.wms.nrw.de/geobasis/wms_nw_dop?service=WMS&version=1.3.0&request=GetMap&layers=nw_dop_rgb&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/png&transparent=true'
-    }),
-    sentinel2016:Object.freeze({
+    },
+    sentinel2016:{
+      id:"sentinel2016",version:'bestand-1',transport:"wmts",format:"image/jpeg",
       name:'Sentinel-2 Übersicht (EOX)',anbieter:'EOX IT Services GmbH',art:'Satellitenübersicht',
       aufnahme:'2016/2017 (historisches Mosaik)',gsd:10,lizenz:'CC BY 4.0',
       attribution:'<a href="https://cloudless.eox.at">EOxCloudless</a> by <a href="https://eox.at">EOX IT Services GmbH</a> (Contains modified Copernicus Sentinel data 2016 &amp; 2017) · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>',
-      bounds:Object.freeze([-180,-85.05112878,180,85.05112878]),minzoom:0,maxzoom:14,tileSize:256,
+      gebiet:{bounds:[-180,-85.05112878,180,85.05112878],polygonId:null,zusatz:[]},minzoom:0,maxzoom:14,tileSize:256,
+      speichern:{erlaubt:true,ttlTage:30,jahresKey:false,grund:'Bisherige W3g-Freigabe unverändert'},
+      pruefung:{datum:'2026-12-12',blatt:'docs/geospatial-v2-entwicklungsplan.md'},
       url:'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg'
-    })
+    }
   });
   const BILD_ID='shadow-v2-bild', BILD_LAYER='shadow-v2-bild-raster';
   function bildInfo(id){
     if(!Object.hasOwn(BILDQUELLEN,id))return null;
-    const {url,...info}=BILDQUELLEN[id];return {...info,bounds:info.bounds.slice()};
+    const q=BILDQUELLEN[id];
+    const {name,anbieter,art,aufnahme,gsd,lizenz,attribution,minzoom,maxzoom,tileSize}=q;
+    return {name,anbieter,art,aufnahme,gsd,lizenz,attribution,bounds:q.gebiet.bounds.slice(),minzoom,maxzoom,tileSize};
   }
   function bildBereich(id,center,zoom){
     const q=bildInfo(id);
@@ -243,8 +324,8 @@
   function bildStil(id,sourceId=BILD_ID){
     if(!Object.hasOwn(BILDQUELLEN,id))throw Error('Unbekannte Bildquelle');
     const q=BILDQUELLEN[id],s=leererStil();
-    s.sources[sourceId]={type:'raster',tiles:[q.url],tileSize:q.tileSize,bounds:q.bounds.slice(),
-      minzoom:q.minzoom,maxzoom:q.maxzoom,attribution:q.attribution+(id==='sentinel2016'?'':GRENZEN_ATTR)};
+    s.sources[sourceId]={type:'raster',tiles:[q.url],tileSize:q.tileSize,bounds:q.gebiet.bounds.slice(),
+      minzoom:q.minzoom,maxzoom:q.maxzoom,attribution:q.attribution+(q.gebiet.polygonId===null?'':GRENZEN_ATTR)};
     s.layers.push({id:BILD_LAYER,type:'raster',source:sourceId,paint:{'raster-fade-duration':0}});
     return s;
   }
@@ -294,13 +375,18 @@
   function bildKachelURL(id,url){
     if(!Object.hasOwn(BILDQUELLEN,id)||typeof url!=='string')return false;
     try{
-      const u=new URL(url),q=new URL(BILDQUELLEN[id].url);
+      const row=BILDQUELLEN[id],u=new URL(url),q=new URL(row.url);
       if(u.protocol!=='https:'||u.origin!==q.origin||u.username||u.password||u.hash)return false;
-      if(id==='sentinel2016'){
-        const m=u.pathname.match(/^\/wmts\/1\.0\.0\/s2cloudless_3857\/default\/g\/(\d+)\/(\d+)\/(\d+)\.jpg$/);
+      if(row.transport!=='wms'){
+        const tokens=[],escape=s=>Array.from(s,c=>/[a-zA-Z0-9_/-]/.test(c)?c:'\\'+c).join('');
+        const pattern=kachelPfad(q).split(/(\{[zxy]\})/).map(s=>{
+          if(/^\{[zxy]\}$/.test(s)){tokens.push(s[1]);return '(\\d+)';}
+          return escape(s);
+        }).join('');
+        const m=u.pathname.match(new RegExp('^'+pattern+'$'));
         if(!m||u.search)return false;
-        const [z,y,x]=m.slice(1).map(Number);
-        return z>=0&&z<=14&&x>=0&&y>=0&&x<2**z&&y<2**z;
+        const {z,x,y}=Object.fromEntries(tokens.map((k,i)=>[k,Number(m[i+1])]));
+        return z>=0&&z<=row.maxzoom&&x>=0&&y>=0&&x<2**z&&y<2**z;
       }
       if(u.pathname!==q.pathname||[...u.searchParams].length!==[...q.searchParams].length)return false;
       for(const [k,v] of q.searchParams){
@@ -315,11 +401,9 @@
   // Separate from HTTP caching; no CARTO or custom URLs. Exact
   // dataset/format/extent, normalized to the legacy millimetre BBOX.
   function bildSpeicherKey(id,url){
-    if(!bildKachelURL(id,url))return null;
-    // EOX 2016 only: CC BY 4.0, provider explicitly offers rendered tile
-    // downloads. No other imagery product or endpoint is admitted.
-    if(id==='sentinel2016')return new URL(url).href;
-    if(!['berlin2024','brandenburg','rheinlandPfalz','nrw'].includes(id))return null;
+    const q=BILDQUELLEN[id];
+    if(!q?.speichern.erlaubt||!bildKachelURL(id,url))return null;
+    if(q.transport!=='wms')return new URL(url).href;
     const u=new URL(url),bb=u.searchParams.get('bbox').split(',').map(Number);
     const span=bb[2]-bb[0],z=Math.round(Math.log2(2*WORLD/span)),n=2**z,g=2*WORLD/n;
     if(!Number.isInteger(z)||z<0||z>22)return null;
@@ -332,9 +416,12 @@
     const gAlt=40075016.6856/n,o=20037508.3428,x0=-o+x*gAlt,y1=o-y*gAlt;
     const bbox=[x0,y1-gAlt,x0+gAlt,y1].map(v=>v.toFixed(3)).join(',');
     const key=BILDQUELLEN[id].url.replace('{bbox-epsg-3857}',bbox);
-    return id==='rheinlandPfalz'?'v2-amtlich:'+new Date().getFullYear()+':'+key:key;
+    return q.speichern.jahresKey?'v2-amtlich:'+new Date().getFullYear()+':'+key:key;
   }
-  function bildSpeicherFormat(id){return ['brandenburg','sentinel2016'].includes(id)?'image/jpeg':'image/png';}
+  // Historical fallback only: actual URL/key gate excludes unknown IDs.
+  function bildSpeicherFormat(id){return BILDQUELLEN[id]?.format??'image/png';}
+  function bildSpeicherTTL(id){const s=BILDQUELLEN[id]?.speichern;return s?.erlaubt?s.ttlTage*86400000:0;}
+  function bildRegister(){return Object.values(BILDQUELLEN).map(q=>JSON.parse(JSON.stringify(q)));}
   async function bildDekodieren(data,format){
     // Size alone is not a validity test (e.g. highly compressed blank
     // tiles). Keep the upper bound and validate signature and decode.
@@ -356,14 +443,9 @@
   // datasets. The live capabilities must prove an XYZ-compatible grid.
   // Never follow arbitrary resource URLs from XML, guess a CRS or stretch
   // imagery from another projection. RLP stays WMS, EOX already WMTS.
-  const WMTS=Object.freeze({
-    berlin2024:{url:'https://gdi.berlin.de/services/wmts/truedop_2024',layer:'truedop_2024'},
-    brandenburg:{url:'https://isk.geobasis-bb.de/mapproxy/dop20c_wmts/service',layer:'bebb_dop20c'},
-    nrw:{url:'https://www.wmts.nrw.de/geobasis/wmts_nw_dop',layer:'nw_dop_rgb'}
-  });
   const WORLD=20037508.342789244, WMTS_NS='http://www.opengis.net/wmts/1.0',OWS_NS='http://www.opengis.net/ows/1.1';
   function wmtsMatrix(id,xml,Parser=globalThis.DOMParser){
-    if(!Object.hasOwn(WMTS,id)||typeof xml!=='string'||xml.length>2000000||/<!DOCTYPE|<!ENTITY/i.test(xml)||typeof Parser!=='function')return null;
+    if(!Boolean(BILDQUELLEN[id]?.wmts)||typeof xml!=='string'||xml.length>2000000||/<!DOCTYPE|<!ENTITY/i.test(xml)||typeof Parser!=='function')return null;
     const doc=new Parser().parseFromString(xml,'application/xml'),root=doc.documentElement;
     if(root?.namespaceURI!==WMTS_NS||root.localName!=='Capabilities'||root.getAttribute('version')!=='1.0.0')return null;
     const children=(e,n,ns=WMTS_NS)=>Array.from(e?.children||[]).filter(x=>x.localName===n&&x.namespaceURI===ns);
@@ -372,7 +454,7 @@
     const ident=e=>value(e,'Identifier',OWS_NS);
     const safe=v=>typeof v==='string'&&v.length>0&&v.length<=160&&/^[a-zA-Z0-9_.:+-]+$/.test(v);
     const contents=child(root,'Contents'),layers=children(contents,'Layer');
-    const exact=layers.filter(e=>ident(e)===WMTS[id].layer);
+    const exact=layers.filter(e=>ident(e)===BILDQUELLEN[id].wmts.layer);
     // Only the named dataset or a single unambiguous layer of its
     // dedicated official endpoint; never choose among unrelated layers.
     const layer=exact.length===1?exact[0]:exact.length===0&&layers.length===1?layers[0]:null;
@@ -380,7 +462,7 @@
     const styles=children(layer,'Style'),defaults=styles.filter(e=>['true','1'].includes(e.getAttribute('isDefault')));
     const style=defaults.length===1?ident(defaults[0]):defaults.length===0&&styles.length===1?ident(styles[0]):'';
     const formats=children(layer,'Format').map(e=>e.textContent.trim());
-    const prefer=id==='brandenburg'?'image/jpeg':'image/png',format=[prefer,'image/png','image/jpeg'].find(f=>formats.includes(f));
+    const prefer=bildSpeicherFormat(id),format=[prefer,'image/png','image/jpeg'].find(f=>formats.includes(f));
     if(!safe(style)||!format)return null;
     const sets=children(contents,'TileMatrixSet');
     const options=[];
@@ -415,7 +497,7 @@
     return {layer:ident(layer),style,format,...options[0]};
   }
   function wmtsKachel(id,url,plan){
-    if(!plan||!Object.hasOwn(WMTS,id)||!bildKachelURL(id,url))return null;
+    if(!plan||!Boolean(BILDQUELLEN[id]?.wmts)||!bildKachelURL(id,url))return null;
     const bb=new URL(url).searchParams.get('bbox').split(',').map(Number);
     const z=Math.round(Math.log2(2*WORLD/(bb[2]-bb[0]))),n=2**z,m=plan.matrix.get(z);
     if(!m)return null;
@@ -423,7 +505,7 @@
     if(!Number.isInteger(x)||!Number.isInteger(y)||x<m.range[0]||x>m.range[1]||y<m.range[2]||y>m.range[3])return null;
     const expected=[-WORLD+x*span,WORLD-(y+1)*span,-WORLD+(x+1)*span,WORLD-y*span];
     if(bb.some((v,i)=>Math.abs(v-expected[i])>Math.min(.01,span*1e-5)))return null;
-    const u=new URL(WMTS[id].url);
+    const u=new URL(BILDQUELLEN[id].wmts.url);
     for(const [k,v] of Object.entries({SERVICE:'WMTS',VERSION:'1.0.0',REQUEST:'GetTile',LAYER:plan.layer,STYLE:plan.style,FORMAT:plan.format,TILEMATRIXSET:plan.setId,TILEMATRIX:m.key,TILEROW:y,TILECOL:x}))u.searchParams.set(k,String(v));
     return u.href;
   }
@@ -441,7 +523,7 @@
       const valid=()=>!signal?.aborted&&allowed();
       const cancelled=()=>new DOMException('Raster request cancelled','AbortError');
       if(!valid())throw cancelled();
-      if(!Object.hasOwn(WMTS,id))return cache.load(url,signal,allowed);
+      if(!Boolean(BILDQUELLEN[id]?.wmts))return cache.load(url,signal,allowed);
       if(current?.id!==id){
         stop();
         const c={id,abort:new AbortController(),failed:false,stand:'WMTS-Prüfung'};current=c;
@@ -451,7 +533,7 @@
         c.plan=(cooldown.get(id)||0)>Date.now()?Promise.resolve(null):(async()=>{
           const timer=setTimeout(()=>c.abort.abort(),3500);
           try{
-            const u=new URL(WMTS[id].url);u.searchParams.set('SERVICE','WMTS');u.searchParams.set('REQUEST','GetCapabilities');u.searchParams.set('VERSION','1.0.0');
+            const u=new URL(BILDQUELLEN[id].wmts.url);u.searchParams.set('SERVICE','WMTS');u.searchParams.set('REQUEST','GetCapabilities');u.searchParams.set('VERSION','1.0.0');
             const r=await fetch(u.href,{signal:c.abort.signal,cache:'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
             if(!r.ok||Number(r.headers.get('content-length'))>2000000)return null;
             return wmtsMatrix(id,await r.text());
@@ -539,7 +621,7 @@
     }
     return Object.freeze({load,clear,drop});
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildStil, hybridStil, bildKachelURL, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

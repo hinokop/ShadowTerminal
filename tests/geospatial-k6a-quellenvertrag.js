@@ -28,3 +28,30 @@ function charakterisieren(Q){
 }
 assert.deepEqual(charakterisieren(Q),erwartet,'K6a public raster behavior differs from '+basis);
 console.log('K6a baseline: '+erwartet.sources.length+' sources, '+erwartet.matrix.length+' position/zoom combinations, exact URLs, storage keys, WMTS and exclusion behavior');
+
+const registry=Q.bildRegister();
+assert.equal(registry.length,erwartet.sources.length);
+const invalid=[];
+for(const q of registry){
+ assert.equal(Q.quelleGueltig(q),true);
+ assert.equal(Q.bildSpeicherTTL(q.id),30*86400000);
+ assert.equal(q.format,Q.bildSpeicherFormat(q.id));
+ assert.equal(q.url,Q.bildStil(q.id).sources[Q.BILD_ID].tiles[0]);
+ const variants=[
+  {...q,extra:'unknown'}, {...q,id:'__proto__',version:''}, {...q,gsd:0}, {...q,url:q.url.replace('https://','http://')},
+  {...q,url:q.url.replace('https://','https://user@')}, {...q,url:q.url+(q.url.includes('?')?'&':'?')+'key=PRIVATE'},
+  {...q,format:'image/gif'}, {...q,tileSize:512}, {...q,gebiet:{...q.gebiet,polygonId:'unknown'}},
+  {...q,speichern:{...q.speichern,ttlTage:31}}, {...q,pruefung:{...q.pruefung,datum:'2026-02-31'}}
+ ];
+ for(const bad of variants)assert.equal(Q.quelleGueltig(bad),false,q.id+' invalid entry');
+ const disabled={...q,speichern:{erlaubt:false,ttlTage:0,jahresKey:false,grund:'fixture'}};
+ assert.equal(Q.quelleGueltig(disabled),true);
+ invalid.push({...q,url:'http://example.invalid'});
+}
+assert.equal(Q.bildSpeicherTTL('unknown'),0);
+const dropped=[],one=Q.registerBauen({[registry[0].id]:registry[0],bad:invalid[1]},id=>dropped.push(id));
+assert.deepEqual(Object.keys(one),[registry[0].id]);assert.deepEqual(dropped,['bad']);
+assert.ok(Object.isFrozen(one[registry[0].id].gebiet.bounds));
+registry[0].gebiet.bounds[0]=0;
+assert.deepEqual(charakterisieren(Q),erwartet,'detached metadata cannot mutate live register');
+console.log('K6a register validation, detached metadata and unchanged storage policy');

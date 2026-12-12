@@ -38,7 +38,7 @@
     const plus=k=>{if(stat)stat[k]++;};
     if(key){
       let blob=null;
-      try{blob=await KCACHE.get(key);}catch(e){plus('lesefehler');}
+      try{blob=await KCACHE.get(key,Q.bildSpeicherTTL(id));}catch(e){plus('lesefehler');}
       if(!valid())throw abbruch();
       if(blob&&archiv()){
         let decoded=null;
