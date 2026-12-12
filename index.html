@@ -4357,7 +4357,9 @@ async function bildAktionV3(action,nochAktuell=()=>true){
         if(a.type==='DOSSIER_FOTO_HINZU'||a.type==='DOSSIER_FOTO_ENTFERNT')PROFIL.seq=pr.seq;
       }
       if(meta){
-        if(a.type==='DOSSIER_GEOEFFNET'){STATE.dossiers.auswahl=st.dossiers.auswahl;STATE.ui.modul=st.ui.modul;}
+        // Navigation must leave the map through the same pre-transition hook
+        // as the synchronous path, before the new module is published.
+        if(a.type==='DOSSIER_GEOEFFNET'){STATE.dossiers.auswahl=st.dossiers.auswahl;arbeitsmodulWechseln(st.ui.modul);}
         if(['DOSSIER_STATUS','DOSSIER_KURZLAGE'].includes(a.type))STATE.dossiers.entitaeten[a.id]=st.dossiers.entitaeten[a.id];
         if(edit){
           STATE.dossiers.entitaeten[a.id]=st.dossiers.entitaeten[a.id];
@@ -4418,7 +4420,7 @@ async function bildAktionV3(action,nochAktuell=()=>true){
       }
       if(zustand){
         if(a.type==='V3_AUTH_NACHFUEHRUNG')STATE.authNachweis=st.authNachweis;
-        if(a.type==='NAVIGATION')STATE.ui.modul=st.ui.modul;
+        if(a.type==='NAVIGATION')arbeitsmodulWechseln(st.ui.modul);
         if(a.type==='KANTE_BESTAETIGT')STATE.dossiers.kantenStand=st.dossiers.kantenStand;
         if(a.type==='V3_DOKFRISTEN')PROFIL.dokFristen=pr.dokFristen;
         if(a.type==='ARBEITSSTAND_GESPEICHERT')PROFIL.arbeitsstand=pr.arbeitsstand;
