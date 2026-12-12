@@ -18,15 +18,44 @@ for(const bad of [url.replace('&time=2026',''),url.replace('time=2026','time=202
 for(const bad of [{...row,zeit:'2025'},{...row,url:row.url.replace('&time=2026','')},{...row,url:row.url+'&time=2026'},{...row,speichern:{erlaubt:true,ttlTage:30,jahresKey:false,grund:'fixture'}},{...row,wmts:{url:'https://example.invalid/wmts',layer:'x'}}])
  assert.equal(Q.quelleGueltig(bad),false);
 
-run('K6b Hamburg',async({p,f,hit,status,ready,provider,providerDrain,bildAnfragen})=>{
+async function streamVertrag(){
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAABFUlEQVR42u3BMQEAAADCoPVP7WsIoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeAMBPAAB2ClDBAAAAABJRU5ErkJggg==','base64');
+ const headers={'content-type':'image/png','cache-control':'public, max-age=600'};
+ let calls=0,mode='ok',cancelled=0;
+ const cache=Q.bildCache({fetcher:async(u,opts)=>{
+   calls++;assert.equal(u,url);assert.equal(opts.cache,'no-store');assert.equal(opts.credentials,'omit');assert.equal(opts.referrerPolicy,'no-referrer');assert.equal(opts.redirect,'error');
+   if(mode==='xml')return new Response('<ServiceException/>',{headers:{'content-type':'text/xml'}});
+   if(mode==='gross-header')return new Response(png,{headers:{...headers,'content-length':String(2*1024*1024+1)}});
+   if(mode==='gross-stream'){
+     let index=0;
+     const body=new ReadableStream({pull(c){if(index++<3)c.enqueue(new Uint8Array(1024*1024));else c.close();},cancel(){cancelled++;}});
+     return new Response(body,{headers});
+   }
+   if(mode==='bad-dim'){const bad=Buffer.from(png);bad.writeUInt32BE(128,16);return new Response(bad,{headers});}
+   if(mode==='bad-signature')return new Response(new Uint8Array(24),{headers});
+   return new Response(png,{headers});
+ }});
+ const router=Q.wmtsRouter(),signal=new AbortController().signal;
+ const load=(u=url,allowed=()=>true)=>router.load(id,u,signal,allowed,cache);
+ for(let i=0;i<2;i++){const result=await load();assert.equal(result.cacheControl,'no-store');assert.deepEqual(Buffer.from(result.data),png);}
+ assert.equal(calls,2,'no RAM reuse even with public cache headers');
+ await assert.rejects(load(url.replace('time=2026','time=2025')));assert.equal(calls,2);
+ await assert.rejects(load(url,()=>false),{name:'AbortError'});assert.equal(calls,2);
+ for(const m of ['xml','gross-header','gross-stream','bad-dim','bad-signature']){mode=m;await assert.rejects(load(),m);}
+ assert.ok(cancelled<=1,'stream cleanup invoked at most once');
+ console.log('K6b native stream: no-store, exact URL, MIME, size, signature, dimensions');
+}
+async function main(){
+ await streamVertrag();
+ await run('K6b Hamburg',async({p,f,status,ready,provider,providerDrain,bildAnfragen})=>{
  const hh=()=>bildAnfragen.filter(a=>new URL(a.url).hostname==='geodienste.hamburg.de');
  await p.evaluate(point=>KARTE_V2_DEV.adapter().flyTo({center:point,zoom:17,duration:0}),point);
  await ready();await providerDrain();
  assert.equal(hh().length,0,'no requests while offline');
- const pin=await p.evaluate(point=>{
-   dispatch({type:'PIN_ANGELEGT',ll:[point[1],point[0]],name:'K6b fixture'});
+ const pin=await p.evaluate(({point,dossier})=>{
+   dispatch({type:'PIN_ANGELEGT',ll:[point[1],point[0]],name:'K6b fixture',dossier});
    return PROFIL.pins.at(-1).id;
- },point);
+ },{point,dossier:f.a});
  await p.waitForFunction(({point,pin})=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([point[1],point[0]]))?.id===pin;},{point,pin});
  await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');
  await p.check('#k-v2-bildspeicher');
@@ -40,6 +69,12 @@ run('K6b Hamburg',async({p,f,hit,status,ready,provider,providerDrain,bildAnfrage
  await marker();
  // Disable archive so that Sentinel fallback does not affect the HH proof.
  await p.uncheck('#k-v2-bildspeicher');
+ await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
+ provider.hamburgModus='rand';provider.hamburgRand=0;
+ await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await providerDrain();
+ assert.ok(provider.hamburgRand>=2,'transparent edge fixture plus at least one other tile');
+ await marker();
+ provider.hamburgModus='ok';
  for(const mode of ['xml','gross']){
    await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
    provider.hamburgModus=mode;
@@ -50,8 +85,10 @@ run('K6b Hamburg',async({p,f,hit,status,ready,provider,providerDrain,bildAnfrage
  }
  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
  const before=hh().length;
- await p.evaluate(()=>karteOnlineSetzen(false));
+ assert.equal(await p.evaluate(()=>karteOnlineFreigabeWaehlen(false)&&!karteOnlineFreigegeben()),true);
  await p.evaluate(point=>KARTE_V2_DEV.adapter().flyTo({center:point,zoom:18,duration:0}),point);
  await providerDrain();assert.equal(hh().length,before,'no HH requests after revoke');
  console.log('K6b Hamburg: exact TIME, PNG rendering, local marker, archive denied, XML/oversize fallback and offline');
-}).catch(e=>{console.error(e);process.exitCode=1;});
+ });
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});
