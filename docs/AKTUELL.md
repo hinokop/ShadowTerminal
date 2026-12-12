@@ -1,6 +1,6 @@
 # Shadow Terminal – aktueller Stand
 
-**Stand:** 12.12.2026 · UX/Dossieraustausch #150 integriert auf `ceca884fb305ae28109f8fbda1f03dd387f92a3d`; [PR-Gate 48922268880](https://github.com/hinokop/ShadowTerminal/actions/runs/48922268880) vollständig grün (94 Geospatial, 119 Rest, 10 Python); Windows-Paket 17.4 erfolgreich abgenommen und Eigentümerfreigabe erteilt. Post-Merge-Gate zum Zeitpunkt der Statusfortschreibung noch nicht registriert.
+**Stand:** 12.12.2026 · UX/Dossieraustausch #150 integriert auf `ceca884fb305ae28109f8fbda1f03dd387f92a3d`; [PR-Gate 48922268880](https://github.com/hinokop/ShadowTerminal/actions/runs/48922268880) vollständig grün (94 Geospatial, 119 Rest, 10 Python); Windows-Paket 17.4 erfolgreich abgenommen und Eigentümerfreigabe erteilt. [Post-Merge-Gate 48924426959](https://github.com/hinokop/ShadowTerminal/actions/runs/48924426959): zuerst APT-403, Wiederholung 93/94 Geospatial (unbestätigte Migrationswrite-/Reload-Probe); noch nicht vollständig bestätigt. Wetter-Gate 48924698614 auf e0b1ebb vollständig grün, erneutes Gate mit Testkorrektur auf #152 ausstehend.
 
 Diese Datei ist die zentrale Statusdatei. Sie trennt streng zwischen dem, was **in `main`** gilt, und dem, was nur in **offenen Pull Requests** vorliegt. Pflege: bei jedem Merge in `main` aktualisieren, Stand und `main`-Commit nachführen. Entwicklungsregeln stehen in [CLAUDE.md](../CLAUDE.md), nicht hier.
 

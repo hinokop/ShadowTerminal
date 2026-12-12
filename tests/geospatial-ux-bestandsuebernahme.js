@@ -204,10 +204,38 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
    await login(p);await p.waitForFunction(()=>document.getElementById('gate-form').hidden&&document.getElementById('gate-msg').textContent.includes('nicht sicher übernommen'));
    const fault=await raw(p);assert.ok(fault.marker);assert.equal(fault.zustand,before.zustand);assert.equal(fault.profil,after?seeds[1].nach:before.profil);
    assert.equal(await p.evaluate(()=>!APP_BEREIT&&document.body.classList.contains('locked')&&!Store.schreibenErlaubt()),true);
+   // The injected exception deliberately leaves the write outcome
+   // unconfirmed. Renderer-local readback above is NOT a durable commit.
+   // Observe the actual raw pair before any recovery code runs in the
+   // next document; never reseed, repair or choose that pair in this probe.
+   await p.addInitScript(({k,pk,ak,mk})=>{
+    window.__migrationRecoveryInput={zustand:localStorage.getItem(k),profil:localStorage.getItem(pk),auth:localStorage.getItem(ak),marker:localStorage.getItem(mk)};
+   },{k,pk,ak,mk});
    await p.reload();await p.locator('#gate-pw').waitFor({state:'visible'});
-   assert.deepEqual(await raw(p),{zustand:before.zustand,profil:after?seeds[1].nach:before.profil,auth:before.auth,marker:null});
-   await login(p);await idle(p);assert.equal(await p.evaluate(()=>PROFIL.v),after?3:1);
-   if(!after)assert.match(await p.evaluate(()=>AUTO_PROFIL_HINWEIS),/Speicherumstellung bleibt aus/);
+   const input=await p.evaluate(()=>window.__migrationRecoveryInput);
+   assert.ok(input,'preloader input captured');
+   assert.equal(input.marker,fault.marker,'exact interrupted migration marker survives');
+   assert.equal(input.zustand,before.zustand);assert.equal(input.auth,before.auth);
+   assert.ok(input.profil===before.profil||(after&&input.profil===seeds[1].nach),'only exact permitted primary at restart');
+   const neu=input.profil===seeds[1].nach;
+   assert.deepEqual(await raw(p),{...input,marker:null},'recovery must preserve the observed primary, not choose or rewrite it');
+   // Verify the exact immutable manifest, all staged image bytes and
+   // the completion decision against the independently observed pair.
+   const receipt=await p.evaluate(async marker=>{
+    const id=JSON.parse(marker).id,I=PROFIL_BILD_IDB,db=await I.oeffnen(indexedDB,undefined,{nurVorhanden:true});
+    try{
+     const staged=await I.lesen(db,id,marker);
+     const end=await new Promise((ok,no)=>{const tx=db.transaction('abschluesse','readonly'),q=tx.objectStore('abschluesse').get(id);tx.oncomplete=()=>ok(q.result);tx.onabort=()=>no(tx.error);});
+     return {manifest:staged.manifest,images:staged.datensaetze.map(d=>d.roh),end};
+    }finally{db.close();}
+   },fault.marker);
+   assert.deepEqual(receipt.manifest.vor,{zustand:before.zustand,profil:before.profil});
+   assert.equal(receipt.manifest.nach,seeds[1].nach);
+   assert.deepEqual(receipt.images,[seeds[1].bild]);
+   assert.deepEqual(receipt.end,{v:1,id:JSON.parse(fault.marker).id,journal:fault.marker,status:neu?'neu':'alt'});
+   console.log('UX migration interruption '+(after?'after':'before')+' write: observed restart primary '+(neu?'neu':'alt'));
+   await login(p);await idle(p);assert.equal(await p.evaluate(()=>PROFIL.v),neu?3:1);
+   if(!neu)assert.match(await p.evaluate(()=>AUTO_PROFIL_HINWEIS),/Speicherumstellung bleibt aus/);
   });
   console.log('UX3d-3/4: automatic v1/v2 adoption, original manifests and JPEGs, real JSON/ZIP exchange, exceptions, competing lease and interrupted recovery');
  }finally{await b.close();}
