@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require('playwright');
-const {mkdtemp,rm}=require('node:fs/promises'),{tmpdir}=require('node:os');
+const {mkdtemp,rm}=require('node:fs/promises'),{tmpdir}=require('node:os'),{randomUUID}=require('node:crypto');
 const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
 (async()=>{
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
@@ -38,18 +38,37 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
    },version);
   }finally{await c.close();}
  }
- // Match the launcher with a separate persistent browser profile for
- // every case. Populate the demonstrably empty, unauthenticated first
- // document once via evaluate, never through an init script.
+ // Match the launcher with a separate persistent browser profile.
+ // Seed only the explicitly authorized first navigation, in that same
+ // document before application code. All later navigations are read-only.
+ // A one-use URL fragment is consumed before any localStorage write;
+ // it is absent from the canonical URL used for every subsequent reload.
+ function fixturePrestart({entries,href,initialHref,k,pk,ak,mk}){
+  if(location.protocol!=='file:')return;
+  if(location.href===initialHref){
+   if(window.__uxSeedApplied||sessionStorage.getItem('shadow-ux-fixture-used')!==null||localStorage.length!==0)
+    throw Error('UX fixture: initial navigation must have virgin storage');
+   // Same-document fragment removal. Never navigate away or reload to seed.
+   history.replaceState(history.state,'',href);
+   if(location.href!==href)throw Error('UX fixture: seed URL was not consumed');
+   sessionStorage.setItem('shadow-ux-fixture-used','1');
+   for(const [key,value] of Object.entries(entries))localStorage.setItem(key,value);
+   for(const [key,value] of Object.entries(entries))
+    if(localStorage.getItem(key)!==value)throw Error('UX fixture: initial readback differs: '+key);
+   window.__uxSeedApplied=true;
+  }
+  window.__uxPrestart={zustand:localStorage.getItem(k),profil:localStorage.getItem(pk),auth:localStorage.getItem(ak),marker:localStorage.getItem(mk)};
+ }
  function sameRaw(actual,expected,label){
   assert.ok(actual&&expected,label+': missing snapshot');
   const summary=x=>Object.fromEntries(['zustand','profil','auth','marker'].map(k=>[k,x[k]===null?'null':typeof x[k]==='string'?x[k].length:'missing']));
   for(const key of ['zustand','profil','auth','marker'])
    assert.ok(actual[key]===expected[key],label+': '+key+' differs; actual '+JSON.stringify(summary(actual))+' expected '+JSON.stringify(summary(expected)));
  }
- async function prestart(p){
-  const capture=await p.evaluate(()=>({raw:window.__uxPrestart,seeded:window.__uxSeedApplied===true}));
-  assert.equal(capture.seeded,false,'legacy seed must not run in any subsequent document');
+ async function prestart(p,initial=false){
+  const capture=await p.evaluate(()=>({raw:window.__uxPrestart,seeded:window.__uxSeedApplied===true,href:location.href}));
+  assert.equal(capture.href,APP_PRODUCTION,'canonical URL without seed authorization');
+  assert.equal(capture.seeded,initial,initial?'legacy seed must run in the first document':'legacy seed must not run in any subsequent document');
   assert.ok(capture.raw,'read-only preloader snapshot missing');
   return capture.raw;
  }
@@ -62,32 +81,15 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
    const p=c.pages()[0]||await c.newPage(),errors=[];
    p.on('pageerror',e=>errors.push(e.stack||e.message));
    const entries={...seed.entries};if(edit)edit(entries);
-   // The existing first-start contract guarantees no writes or databases
-   // before credential submission. Never authenticate the empty origin.
-   await start(p);
-   assert.deepEqual(await p.evaluate(async()=>({keys:localStorage.length,dbs:(await indexedDB.databases()).length,
-    mode:K5_SCHREIBZUGRIFF.modus,first:ERSTSTART_OFFEN,write:Store.schreibenErlaubt(),ready:APP_BEREIT})),
-    {keys:0,dbs:0,mode:'exklusiv',first:true,write:false,ready:false});
-   const seeded=await p.evaluate(({entries,href})=>{
-    if(location.href!==href||window.__uxSeedApplied||localStorage.length!==0||
-      !document.body.classList.contains('locked')||!ERSTSTART_OFFEN||APP_BEREIT||Store.schreibenErlaubt())
-      throw Error('UX fixture expected an empty, write-disabled first-start gate');
-    for(const [key,value] of Object.entries(entries))localStorage.setItem(key,value);
-    window.__uxSeedApplied=true;
-    return Object.fromEntries(Object.keys(entries).map(key=>[key,localStorage.getItem(key)]));
-   },{entries,href:APP_PRODUCTION});
-   assert.deepEqual(seeded,entries,'one-time seed readback');
-   // Destroy the first document and its lease. The actual adoption
-   // begins in a normal navigation, without any seeding hook.
-   await p.goto('about:blank');
-   // This is the only init script: read-only, before application code.
-   await p.addInitScript(({k,pk,ak,mk})=>{
-    if(location.protocol==='file:')window.__uxPrestart={zustand:localStorage.getItem(k),profil:localStorage.getItem(pk),auth:localStorage.getItem(ak),marker:localStorage.getItem(mk)};
-   },{k,pk,ak,mk});
-   await start(p);
+   const initialHref=APP_PRODUCTION+'#shadow-ux-seed-'+randomUUID();
+   // Use the ordinary Playwright init hook already used by the suite,
+   // not CDP. Seed and capture have one explicit execution order.
+   await p.addInitScript(fixturePrestart,{entries,href:APP_PRODUCTION,initialHref,k,pk,ak,mk});
+   await start(p,initialHref);
    const expected={zustand:entries[k]??null,profil:entries[pk]??null,auth:entries[ak]??null,marker:entries[mk]??null};
-   sameRaw(await prestart(p),expected,'initial legacy seed before application');
+   sameRaw(await prestart(p,true),expected,'initial legacy seed before application');
    sameRaw(await raw(p),expected,'initial legacy seed after preloader');
+   assert.equal(await p.evaluate(async()=> (await indexedDB.databases()).length),0,'fresh fixture has no prior IDB');
    await fn(p,c,entries);
    assert.deepEqual(errors,[]);
   }finally{try{if(c)await c.close();}finally{await rm(profile,{recursive:true,force:true});}}
