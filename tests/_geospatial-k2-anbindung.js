@@ -52,7 +52,7 @@ async function run(name,scenario,{vergleich=false}={}){
  try{
   const p=await b.newPage({viewport:{width:1500,height:1100},reducedMotion:'reduce'});p.setDefaultTimeout(25000);
   await p.addInitScript(()=>{Element.prototype.requestFullscreen=function(){return Promise.resolve();};});
-  const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[],wmtsAnfragen=[];const provider={wmts:'aus',netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false,bildCache:'no-store'};p.on('pageerror',e=>errors.push(e.message));
+  const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[],wmtsAnfragen=[];const provider={wmts:'aus',netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false,hamburgModus:'ok',bildCache:'no-store'};p.on('pageerror',e=>errors.push(e.message));
   const Q=require('../karte-v2-quellen');
   const tile='https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/{z}/{x}/{y}.mvt';
   // Leere, aber gültige MVT-Layer (Name buildings, Version 2, Extent 4096).
@@ -90,8 +90,14 @@ async function run(name,scenario,{vergleich=false}={}){
       }
       return r.fulfill({status:400,headers});
     }
-    if(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','tiles.maps.eox.at'].includes(u.hostname)){
+    if(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','tiles.maps.eox.at','geodienste.hamburg.de'].includes(u.hostname)){
       bildAnfragen.push({url:u.href,referer:r.request().headers().referer||''});
+      if(u.hostname==='geodienste.hamburg.de'){
+        const headers={'access-control-allow-origin':'*','cache-control':'no-store'};
+        if(!Q.bildKachelURL('hamburg2026',u.href))return r.fulfill({status:400,headers});
+        if(provider.hamburgModus==='xml')return r.fulfill({body:'<ServiceExceptionReport><ServiceException>fixture</ServiceException></ServiceExceptionReport>',contentType:'text/xml',headers});
+        if(provider.hamburgModus==='gross')return r.fulfill({body:Buffer.alloc(2*1024*1024+1),contentType:'image/png',headers});
+      }
       if(provider.bildFehler||(provider.berlinFehler&&u.hostname==='gdi.berlin.de'))return r.fulfill({status:500,body:'fixture',headers:{'access-control-allow-origin':'*'}});
       return r.fulfill({body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAAQMAAABmvDolAAAABlBMVEU/fFsAAABwZYnaAAAAH0lEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAvg0hAAABYOSdlwAAAABJRU5ErkJggg==','base64'),contentType:'image/png',headers:{'access-control-allow-origin':'*','cache-control':provider.bildCache}});
     }
@@ -110,7 +116,7 @@ async function run(name,scenario,{vergleich=false}={}){
   };
   // Track actual outstanding provider requests, including aborted requests
   // from the preliminary raster-only hybrid style.
-  const providerHosts=new Set(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','www.wmts.nrw.de','tiles.maps.eox.at','basemaps.cartocdn.com','tiles.basemaps.cartocdn.com']);
+  const providerHosts=new Set(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','www.wmts.nrw.de','tiles.maps.eox.at','geodienste.hamburg.de','basemaps.cartocdn.com','tiles.basemaps.cartocdn.com']);
   const pendingProvider=new Set(),providerWaiters=new Set();
   p.on('request',req=>{if(providerHosts.has(new URL(req.url()).hostname))pendingProvider.add(req);});
   const providerDone=req=>{

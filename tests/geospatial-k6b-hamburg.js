@@ -1,0 +1,57 @@
+'use strict';
+const assert=require('node:assert/strict');
+const Q=require('../karte-v2-quellen');
+const {run}=require('./_geospatial-k2-anbindung');
+const id='hamburg2026',point=[10.001,53.546],row=Q.bildRegister().find(q=>q.id===id);
+assert.ok(row&&Q.quelleGueltig(row));
+assert.deepEqual(Q.bildKandidaten(point,17),[id,'sentinel2016']);
+assert.deepEqual(Q.bildKandidaten(point,17,[id]),['sentinel2016']);
+assert.deepEqual(Q.bildKandidaten(point,8),['sentinel2016']);
+for(const ll of [[10.0,53.7],[9.8,53.4],[13.405,52.52]])assert.ok(!Q.bildKandidaten(ll,17).includes(id),'outside Hamburg polygon '+ll);
+const url=row.url.replace('{bbox-epsg-3857}','1113228.879945,7084489.529583,1113534.628058,7084795.277696');
+assert.equal(Q.bildKachelURL(id,url),true);
+assert.equal(Q.bildSpeicherTTL(id),0);assert.equal(Q.bildSpeicherKey(id,url),null);
+for(const bad of [url.replace('&time=2026',''),url.replace('time=2026','time=2025'),url.replace('time=2026','time=2023'),url+'&time=2026',url+'&TIME=2026',url+'&key=PRIVATE']){
+ assert.equal(Q.bildKachelURL(id,bad),false,bad);
+ assert.equal(Q.bildSpeicherKey(id,bad),null);
+}
+for(const bad of [{...row,zeit:'2025'},{...row,url:row.url.replace('&time=2026','')},{...row,url:row.url+'&time=2026'},{...row,speichern:{erlaubt:true,ttlTage:30,jahresKey:false,grund:'fixture'}},{...row,wmts:{url:'https://example.invalid/wmts',layer:'x'}}])
+ assert.equal(Q.quelleGueltig(bad),false);
+
+run('K6b Hamburg',async({p,f,hit,status,ready,provider,providerDrain,bildAnfragen})=>{
+ const hh=()=>bildAnfragen.filter(a=>new URL(a.url).hostname==='geodienste.hamburg.de');
+ await p.evaluate(point=>KARTE_V2_DEV.adapter().flyTo({center:point,zoom:17,duration:0}),point);
+ await ready();await providerDrain();
+ assert.equal(hh().length,0,'no requests while offline');
+ const pin=await p.evaluate(point=>{
+   dispatch({type:'PIN_ANGELEGT',ll:[point[1],point[0]],name:'K6b fixture'});
+   return PROFIL.pins.at(-1).id;
+ },point);
+ await p.waitForFunction(({point,pin})=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([point[1],point[0]]))?.id===pin;},{point,pin});
+ await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');
+ await p.check('#k-v2-bildspeicher');
+ await p.click('#k-v2-bildspeicher-leeren');
+ await p.waitForFunction(()=>($('sys-msg')?.textContent||'').includes('Bildspeicher beider Karten geleert'));
+ await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await providerDrain();
+ assert.ok(hh().length>0,'positive HH network fixture');
+ assert.ok(hh().every(a=>Q.bildKachelURL(id,a.url)&&!a.referer));
+ assert.equal(await p.evaluate(()=>KCACHE.anzahl()),0,'HH archive forbidden even when opt-in');
+ const marker=()=>p.waitForFunction(({point,pin})=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([point[1],point[0]]))?.id===pin;},{point,pin});
+ await marker();
+ // Disable archive so that Sentinel fallback does not affect the HH proof.
+ await p.uncheck('#k-v2-bildspeicher');
+ for(const mode of ['xml','gross']){
+   await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
+   provider.hamburgModus=mode;
+   const before=hh().length;
+   await p.click('#k-v2-luftbild');await status('Sentinel-2 Übersicht (EOX)');await status('Bildkacheln geladen');await status('Automatischer Quellenrückfall');
+   assert.ok(hh().length>before,mode+' actually requested');await marker();
+   provider.hamburgModus='ok';
+ }
+ await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
+ const before=hh().length;
+ await p.evaluate(()=>karteOnlineSetzen(false));
+ await p.evaluate(point=>KARTE_V2_DEV.adapter().flyTo({center:point,zoom:18,duration:0}),point);
+ await providerDrain();assert.equal(hh().length,before,'no HH requests after revoke');
+ console.log('K6b Hamburg: exact TIME, PNG rendering, local marker, archive denied, XML/oversize fallback and offline');
+}).catch(e=>{console.error(e);process.exitCode=1;});

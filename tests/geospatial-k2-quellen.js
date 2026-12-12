@@ -133,7 +133,7 @@ bild.bounds[0]=0;bq.bounds[0]=0;
 assert.equal(Q.bildInfo('berlin2024').bounds[0],13.07);
 assert.equal(Q.bildStil('berlin2024').sources[Q.BILD_ID].bounds[0],13.07);
 const liste=Q.bildListe();
-assert.deepEqual(liste.map(q=>q.id),['berlin2024','brandenburg','rheinlandPfalz','nrw','sentinel2016']);
+assert.deepEqual(liste.map(q=>q.id),['berlin2024','brandenburg','rheinlandPfalz','nrw','hamburg2026','sentinel2016']);
 assert.ok(liste.every(q=>!Object.hasOwn(q,'url')));
 liste[0].bounds[0]=0;assert.equal(Q.bildInfo('berlin2024').bounds[0],13.07);
 assert.deepEqual(Q.bildKandidaten([13.405,52.52],14),['berlin2024','brandenburg','sentinel2016']);

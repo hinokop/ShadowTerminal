@@ -532,7 +532,7 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
     const ids=[];
     try{
       check(await KCACHE.anzahl()===0,'initial archive empty');
-      for(const row of Q.bildRegister()){
+      for(const row of Q.bildRegister().filter(q=>q.id!=='hamburg2026')){
         const id=row.id;ctx.bildQuelle=id;
         const url=row.url.replace('{bbox-epsg-3857}',bbox).replace('{z}',z).replace('{x}',x).replace('{y}',y);
         const key=Q.bildSpeicherKey(id,url);
