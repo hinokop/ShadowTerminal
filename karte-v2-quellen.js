@@ -415,6 +415,19 @@
       return raw.length===4&&raw.every(x=>x.trim()!=='')&&bb.every(x=>Number.isFinite(x)&&Math.abs(x)<=20037509)&&bb[0]<bb[2]&&bb[1]<bb[3];
     }catch(e){return false;}
   }
+  // Gate classification only: any request to the host of a registered
+  // raster provider is a raster request, whatever its path or parameters.
+  // It may only leave through the validated raster protocol, never through
+  // MapLibre's default fetch (fail-closed; bildKachelURL is the exact
+  // admission check inside the protocol).
+  function bildEndpunkt(url){
+    if(typeof url!=='string')return false;
+    try{
+      const u=new URL(url);
+      if(!['https:','http:'].includes(u.protocol))return false;
+      return Object.values(BILDQUELLEN).some(q=>u.hostname===new URL(q.url).hostname);
+    }catch(e){return false;}
+  }
   // W3g: user-enabled local copies of public official orthophotos.
   // Separate from HTTP caching; no CARTO or custom URLs. Exact
   // dataset/format/extent, normalized to the legacy millimetre BBOX.
@@ -531,11 +544,45 @@
   // result is sticky until the next selection; no speculative provider
   // queries, no new requests while parked/offline. A failed tile uses the
   // original WMS URL, not a different dataset or guessed coordinates.
+  // K6c: the derived tile matrix (never the response body) is shared by all
+  // map contexts of the document for a bounded time, so that a source
+  // change or remount does not wait for the same capabilities probe again.
+  // An aborted probe is not a result and is never retained. Explicit
+  // offline/"Ohne Basiskarte" (clear) discards every plan.
+  const WMTS_PLAN_MS=10*60*1000,WMTS_NEGATIV_MS=10*60*1000,wmtsPlaene=new Map();
+  function wmtsPlan(id){
+    const t=Date.now(),alt=wmtsPlaene.get(id);
+    if(alt&&alt.bis>t)return alt.plan;
+    const e={bis:Infinity,abort:new AbortController(),plan:null};
+    e.plan=(async()=>{
+      const timer=setTimeout(()=>e.abort.abort(),3500);
+      try{
+        const u=new URL(BILDQUELLEN[id].wmts.url);u.searchParams.set('SERVICE','WMTS');u.searchParams.set('REQUEST','GetCapabilities');u.searchParams.set('VERSION','1.0.0');
+        const r=await fetch(u.href,{signal:e.abort.signal,cache:'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
+        if(!r.ok||Number(r.headers.get('content-length'))>2000000)return null;
+        return wmtsMatrix(id,await r.text());
+      }catch(err){return null;}finally{clearTimeout(timer);}
+    })().then(plan=>{
+      if(wmtsPlaene.get(id)===e){
+        // A timeout is a negative result; an explicit abort is not.
+        if(e.verworfen)wmtsPlaene.delete(id);
+        else e.bis=Date.now()+(plan?WMTS_PLAN_MS:WMTS_NEGATIV_MS);
+      }
+      return plan;
+    });
+    wmtsPlaene.set(id,e);
+    return e.plan;
+  }
+  function wmtsPlaeneVerwerfen(){
+    for(const e of wmtsPlaene.values()){e.verworfen=true;e.abort.abort();}
+    wmtsPlaene.clear();
+  }
+  function wmtsNegativ(id,ms){wmtsPlaene.set(id,{bis:Date.now()+ms,abort:new AbortController(),plan:Promise.resolve(null)});}
   function wmtsRouter(){
     let current=null;
-    const cooldown=new Map();
+    // Aborts the selection's tile fetches; a shared probe completes on its own.
     function stop(){const old=current;current=null;old?.abort.abort();}
-    function clear(){stop();cooldown.clear();}
+    function clear(){stop();wmtsPlaeneVerwerfen();}
     const status=()=>current?.stand||'';
     async function load(id,url,signal,allowed,cache){
       const valid=()=>!signal?.aborted&&allowed();
@@ -549,22 +596,10 @@
       if(current?.id!==id){
         stop();
         const c={id,abort:new AbortController(),failed:false,stand:'WMTS-Prüfung'};current=c;
-        // A missing/incompatible endpoint should not add 3.5 seconds to
-        // every subsequent style switch. Retain only the negative decision,
-        // never the response body. Explicit offline revocation clears it.
-        c.plan=(cooldown.get(id)||0)>Date.now()?Promise.resolve(null):(async()=>{
-          const timer=setTimeout(()=>c.abort.abort(),3500);
-          try{
-            const u=new URL(BILDQUELLEN[id].wmts.url);u.searchParams.set('SERVICE','WMTS');u.searchParams.set('REQUEST','GetCapabilities');u.searchParams.set('VERSION','1.0.0');
-            const r=await fetch(u.href,{signal:c.abort.signal,cache:'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
-            if(!r.ok||Number(r.headers.get('content-length'))>2000000)return null;
-            return wmtsMatrix(id,await r.text());
-          }catch(e){return null;}finally{clearTimeout(timer);}
-        })();
+        c.plan=wmtsPlan(id);
       }
       const c=current,plan=await c.plan;
       if(!valid()||current!==c)throw cancelled();
-      if(!plan&&(cooldown.get(id)||0)<=Date.now())cooldown.set(id,Date.now()+120000);
       const target=!c.failed&&wmtsKachel(id,url,plan);
       if(!target)c.stand=plan&&!c.failed?'WMS (Kachelmatrix nicht passend)':'WMS (WMTS nicht verfügbar)';
       if(target){
@@ -578,7 +613,7 @@
           if(!c.failed)c.stand='WMTS';return result;
         }catch(e){
           if(!valid()||current!==c)throw cancelled();
-          c.failed=true;c.stand='WMS (WMTS-Kachelfehler)';cooldown.set(id,Date.now()+120000);
+          c.failed=true;c.stand='WMS (WMTS-Kachelfehler)';wmtsNegativ(id,120000);
         }finally{
           clearTimeout(timer);signal?.removeEventListener('abort',abort);c.abort.signal.removeEventListener('abort',abort);
         }
@@ -675,7 +710,7 @@
     }
     return Object.freeze({load,clear,drop});
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

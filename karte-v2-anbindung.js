@@ -31,7 +31,13 @@
   }
   async function rasterLaden(c,url,signal,cache,router){
     const Q=KARTE_V2_QUELLEN,id=c.bildQuelle,source=c.bildSourceId,stat=c.bildStat;
-    const valid=()=>!signal?.aborted&&c.bildSourceId===source&&rasterAktiv(c,url);
+    // A tile already in flight for the previous source of an automatic
+    // transition may complete: that source stays visible as the backdrop
+    // until the new one has loaded. New requests for it are rejected by
+    // the protocol (rasterAktiv admits only the current source).
+    const uebergang=()=>aktiv(c)&&c.phase==='bild'&&karteOnlineFreigegeben()&&c.uebergang?.sourceId===source&&
+      c.uebergang.quelle===id&&KARTE_V2_QUELLEN.bildKachelURL(id,url);
+    const valid=()=>!signal?.aborted&&(c.bildSourceId===source?rasterAktiv(c,url):uebergang());
     const key=VIEW.karte.bildspeicher===true?Q.bildSpeicherKey(id,url):null;
     const epoch=KCACHE.epoch,archiv=()=>valid()&&VIEW.karte.bildspeicher===true&&KCACHE.epoch===epoch;
     const abbruch=()=>new DOMException('Raster request cancelled','AbortError');
@@ -166,6 +172,7 @@
     // Orientation is session-only. No jumpTo, no moveend callback and no
     // additional provider requests on the departing map.
     c.abgangKamera={pitch:z.pitch??p.pitch,bearing:z.bearing??p.bearing};
+    return true;
   }
   function kameraSetzen(lat,lon,zoom,animiert=false,fertig,bezugId){
     const c=kontext,z=zielKamera(lat,lon,zoom),K=VIEW.karte;
@@ -278,6 +285,7 @@
     else sitzungSichern(c);
     if(!c)return;
     clearTimeout(c.parkTimer);c.parkTimer=null;
+    if(c.uebergang){clearTimeout(c.uebergang.timer);c.uebergang=null;}
     ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.stop();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
     /* Ein Fehler beim Aufräumen darf die bestehende Anwendung nicht blockieren. */
     try{c.formDrag?.dispose();c.formDrag=null;}catch(e){}
@@ -366,16 +374,79 @@
       try{remote=!['file:','data:','blob:'].includes(new URL(url,location.href).protocol);}catch(e){}
       if(remote){parkUngueltig(c);return {url:'data:application/octet-stream;base64,'};}
     }
-    if(rasterProtokoll&&typ==='Tile'&&rasterAktiv(c,url))return {url:RASTER_PROTO+c.rasterId+'/'+encodeURIComponent(url)};
+    // Fail-closed gate. Without online approval no remote request leaves
+    // the map at all. A request to a registered raster provider is always
+    // routed through the protocol, which admits only the current, active
+    // raster source and rejects everything else without network access
+    // (old styles during a mode change, hidden or departing sources).
+    const sperre={url:'data:application/octet-stream;base64,'};
+    let remote=false;
+    try{remote=['http:','https:'].includes(new URL(url,location.href).protocol);}catch(e){return sperre;}
+    if(remote&&!karteOnlineFreigegeben())return sperre;
+    if(KARTE_V2_QUELLEN.bildEndpunkt(url)){
+      if(rasterProtokoll&&typ==='Tile')return {url:RASTER_PROTO+c.rasterId+'/'+encodeURIComponent(url)};
+      return !rasterProtokoll&&typ==='Tile'&&rasterAktiv(c,url)?{url}:sperre;
+    }
     return KARTE_V2_QUELLEN.cartoRequest(url,c.key);
   }
+  // Ordinary user motion (drag, wheel, inertia) has no destination
+  // contract: end it at the current position instead of discarding the
+  // whole map. Explicit destination flights keep their Z7 contract.
+  // The shared VIEW camera follows every frame ('move'). A camera assigned
+  // explicitly before this call (object jump, navigation target) differs
+  // from it and must win over the position at which the motion is ended:
+  // restore it after the synchronous moveend of stop().
+  function bewegungBeenden(c){
+    if(!c.map.isMoving())return true;
+    if(c.zielflug)return false;
+    const K=VIEW.karte,ziel={lat:K.lat,lon:K.lon,zoom:K.zoom,init:K.init};
+    try{c.map.stop();}catch(e){return false;}
+    Object.assign(K,ziel);
+    return aktiv(c)&&!c.map.isMoving();
+  }
+  // Visible raster layers whose tiles are still loading. Hiding them makes
+  // MapLibre itself abort the in-flight tiles (state "unloaded", no error)
+  // and keep the loaded ones in its tile cache, so that a departure during
+  // a slow provider load can still be parked instead of torn down.
+  function rasterLaedt(c){
+    const Q=KARTE_V2_QUELLEN;
+    return c.map.getStyle().layers.filter(l=>l.type==='raster'&&String(l.source).startsWith(Q.BILD_ID+'-')&&
+      l.layout?.visibility!=='none'&&!c.map.isSourceLoaded(l.source)).map(l=>l.id);
+  }
+  // Only provider sources involve the network. Private GeoJSON layers are
+  // rebuilt from the authorized model on return (installNow + sync), so a
+  // local worker update triggered by the final moveend does not block.
+  function anbieterGeladen(c){
+    const privat=new Set(KARTE_V2_RENDERER.quellenIds);
+    return Object.keys(c.map.getStyle().sources).every(id=>privat.has(id)||c.map.isSourceLoaded(id));
+  }
+  function parkbereit(c){
+    if(anbieterGeladen(c))return true;
+    if(c.phase!=='bild')return false;
+    const ids=rasterLaedt(c);
+    if(!ids.length)return false;
+    try{
+      for(const id of ids)c.map.setLayoutProperty(id,'visibility','none');
+      // Synchronous frame: recompute source usage and abort hidden tiles
+      // now, while the map is still active and before it is parked.
+      c.map.redraw();
+      if(anbieterGeladen(c)){c.parkVersteckt=ids;return true;}
+    }catch(e){}
+    try{for(const id of ids)if(c.map.getLayer(id))c.map.setLayoutProperty(id,'visibility','visible');}catch(e){}
+    return false;
+  }
   function modulVerlassen(){
-    zielBeimVerlassen();
+    const zielUebernommen=zielBeimVerlassen()===true;
     const c=kontext;
-    if(!aktiv(c)||!c.a?.ready()||c.objektFehler||karteAuftragsansicht()||VIEW.karte.ansicht3d||
-       c.map.isMoving()||!c.map.loaded()||!c.map.areTilesLoaded())return;
+    if(!aktiv(c)||!c.a?.ready()||c.objektFehler||karteAuftragsansicht()||VIEW.karte.ansicht3d)return;
+    // A destination consumed by zielBeimVerlassen is already the new VIEW
+    // camera; stopping would publish the intermediate position instead.
+    if(zielUebernommen&&c.map.isMoving())return;
+    if(!bewegungBeenden(c))return;
     const frist=parkFrist(c);
     if(frist===null)return;
+    quelle.uebergangBeenden(c);
+    if(!parkbereit(c))return;
     sitzungSichern(c);
     try{
       c.parkKamera=c.a.camera();c.parkStatus=c.status.textContent;
@@ -414,7 +485,7 @@
     const quelleSicher=c&&(c.modus==='leer'||(karteOnlineFreigegeben()&&(!c.key||c.key===lokalKey())&&(!c.hyb?.key||c.hyb.key===lokalKey())));
     // In-flight camera animations have their own cancellation/target
     // contract (Z7). Retain only stationary contexts on a full render.
-    if(karteOffen&&sicher&&aktiv(c)&&c.a?.ready()&&!c.objektFehler&&!c.map.isMoving()&&quelleSicher){
+    if(karteOffen&&sicher&&aktiv(c)&&c.a?.ready()&&!c.objektFehler&&quelleSicher&&bewegungBeenden(c)){
       try{
         const w=c.el.offsetWidth,h=c.el.offsetHeight;
         if(!w||!h)throw Error('map dimensions');
@@ -463,6 +534,14 @@
       queueMicrotask(()=>startFehler(c,'initialisierung',e));return true;
     }
   }
+  // A programmatic or future revocation path must not leave an installed
+  // provider style behind. Deferred so that a caller which switches the
+  // basemap itself (UI "Ohne Basiskarte") is not followed by a second
+  // rebuild; the request gate above already blocks in the meantime.
+  function onlineWiderrufen(){
+    const c=kontext;
+    queueMicrotask(()=>{if(aktiv(c)&&c.a&&c.modus!=='leer'&&!karteOnlineFreigegeben())wechseln(c,c.modus);});
+  }
   function parkEinstellungenPruefen(){
     const c=kontext;
     if(c?.geparkt&&c.modus!=='leer'&&
@@ -505,6 +584,10 @@
       c.el.style.cssText=el.style.cssText;c.el.id='k-v2-map';c.el.hidden=false;c.el.inert=false;c.el.removeAttribute('aria-hidden');
       el.replaceWith(c.el);c.geparkt=false;c.status=status;c.status.textContent=c.parkStatus;
       c.parkKamera=null;c.parkStatus=null;c.parkKey=null;c.parkFrist=null;
+      // Layers hidden for the departure resume from MapLibre's tile cache;
+      // only tiles that were still missing are requested again.
+      const versteckt=c.parkVersteckt||[];c.parkVersteckt=null;
+      for(const id of versteckt)if(c.map.getLayer(id))c.map.setLayoutProperty(id,'visibility','visible');
       bildOptionen();layout(c);c.map.resize();
       const aktuell=c.map.getCenter().toArray();
       if(aktuell.some((v,i)=>Math.abs(v-ziel.center[i])>1e-9)||Math.abs(c.map.getZoom()-ziel.zoom)>1e-9||c.map.getPitch()!==ziel.pitch||c.map.getBearing()!==ziel.bearing)c.map.jumpTo(ziel);
@@ -559,6 +642,9 @@
       c.map=new maplibregl.Map({container:el,style:stil,
         ...zielKamera(K.lat,K.lon,K.zoom),pitch:alt?.kamera?.pitch||0,bearing:alt?.kamera?.bearing||0,
         minZoom:KARTE_V2_KAMERA.minZoom,maxZoom:KARTE_V2_KAMERA.maxZoom,attributionControl:true,renderWorldCopies:false,
+        // Decoded tiles of up to eight zoom levels per source (default five),
+        // bounded per source; GPU memory only, no HTTP or archive storage.
+        maxTileCacheZoomLevels:8,maxTileCacheSize:400,
         transformRequest:(url,typ)=>anfrage(c,url,typ)});
       startPhase='initialisierung';
       c.map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
@@ -592,6 +678,6 @@
   }
   /* Interne Renderer-Schnittstelle; Rückgabe der Adapterreferenz zur Prüfung
      tatsächlicher Treffer und des Lebenszyklus, kein zusätzlicher Datenbestand. */
-  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,renderAbbruch,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,sync,mitte,kameraSetzen,kameraZone,zielBeimVerlassen,ansichtUmschalten,
+  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,renderAbbruch,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,onlineWiderrufen,sync,mitte,kameraSetzen,kameraZone,zielBeimVerlassen,ansichtUmschalten,
     get aktiviert(){return v2Aktiv();},get solo(){return solo&&v2Aktiv();},get rueckfall(){return rueckfall;},get rueckfallGrund(){return rueckfallGrund;},adapter:()=>aktiv(kontext)?kontext.a:null});
 })(window);

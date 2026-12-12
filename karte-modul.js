@@ -53,7 +53,7 @@ function karteOnlineFreigabeWaehlen(wert){
   if(typeof wert!=='boolean'||karteRueckfallOffline())return false;
   VIEW.karte.onlineFreigabe=wert;
   if(!wert)wetterWiderrufen();
-  if(typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.parkEinstellungenPruefen();
+  if(typeof KARTE_V2_DEV!=='undefined'){KARTE_V2_DEV.parkEinstellungenPruefen();if(!wert)KARTE_V2_DEV.onlineWiderrufen();}
   return karteWahlSpeichern('online');
 }
 function karteOnlineHinweis(){

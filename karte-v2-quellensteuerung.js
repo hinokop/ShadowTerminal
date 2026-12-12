@@ -30,6 +30,76 @@
     hinweis(c,namen[c.modus]+' · einzelne Kacheln nicht verfügbar.');
     return true;
   }
+  /* K6c: automatic change of the regional raster source without a style
+     rebuild. The previous raster stays visible underneath as a backdrop
+     until the new source has loaded (or 10 s), then becomes a hidden,
+     dormant source: MapLibre keeps its decoded tiles in its own tile cache,
+     so returning to it (border back and forth, overview and back) needs
+     no network. At most one dormant source, at most STIL_RAM_MS old; only
+     sources that were confirmed and warning-free. No HTTP or archive
+     storage is involved, and hidden sources request nothing. */
+  const RUHEND_MAX=1,UEBERGANG_MS=10000;
+  function rasterLayerId(c){return c.bildLayerId||KARTE_V2_QUELLEN.BILD_LAYER;}
+  function rasterEntfernen(c,e){
+    try{if(c.map.getLayer(e.layerId))c.map.removeLayer(e.layerId);}catch(err){}
+    try{if(c.map.getSource(e.sourceId))c.map.removeSource(e.sourceId);}catch(err){}
+  }
+  function ruhendBereinigen(c,jetzt=Date.now()){
+    const rest=[];
+    for(const r of c.ruhend||[]){
+      if(r.zeit+STIL_RAM_MS>jetzt&&c.map.getSource(r.sourceId)&&c.map.getLayer(r.layerId))rest.push(r);
+      else rasterEntfernen(c,r);
+    }
+    c.ruhend=rest;
+  }
+  function uebergangBeenden(c){
+    const u=c.uebergang;if(!u)return;
+    c.uebergang=null;clearTimeout(u.timer);u.timer=null;
+    try{if(c.map.getLayer(u.layerId))c.map.setLayoutProperty(u.layerId,'visibility','none');else u.gesund=false;}
+    catch(e){u.gesund=false;}
+    if(!u.gesund){rasterEntfernen(c,u);return;}
+    u.zeit=Date.now();
+    c.ruhend=[u,...(c.ruhend||[]).filter(r=>r!==u)];
+    while(c.ruhend.length>RUHEND_MAX)rasterEntfernen(c,c.ruhend.pop());
+  }
+  // A full style replacement removes every provider source.
+  function rasterZuruecksetzen(c){
+    if(c.uebergang)clearTimeout(c.uebergang.timer);
+    c.uebergang=null;c.ruhend=[];c.bildLayerId=null;
+  }
+  function tauschMoeglich(c,id){
+    const h=c.hyb;
+    return !!(id&&c.bildQuelle&&id!==c.bildQuelle&&c.phase==='bild'&&c.a?.ready()&&!c.objektFehler&&c.bildSourceId&&
+      c.map.getSource(c.bildSourceId)&&c.map.getLayer(rasterLayerId(c))?.source===c.bildSourceId&&(!h||!h.laden));
+  }
+  function rasterTausch(c,id){
+    const Q=KARTE_V2_QUELLEN,map=c.map;
+    const alt={quelle:c.bildQuelle,sourceId:c.bildSourceId,layerId:rasterLayerId(c),timer:null,
+      gesund:!!(c.kachelGeladen&&!c.kachelWarnung&&!c.ressourcenWarnung&&!c.kachelFehler.size)};
+    uebergangBeenden(c);ruhendBereinigen(c);
+    const reihe=map.getStyle().layers.map(l=>l.id),darueber=reihe[reihe.indexOf(alt.layerId)+1];
+    if(!darueber)throw Error('raster order');
+    const r=c.ruhend.find(x=>x.quelle===id)||null;
+    ++c.generation;stop(c);c.wmtsRouter?.stop();kachelReset(c);
+    let neu;
+    if(r){
+      c.ruhend=c.ruhend.filter(x=>x!==r);
+      map.moveLayer(r.layerId,darueber);map.setLayoutProperty(r.layerId,'visibility','visible');
+      neu=r;
+    }else{
+      const sourceId=Q.BILD_ID+'-'+c.generation,layerId=Q.BILD_LAYER+'-'+c.generation,s=Q.bildStil(id,sourceId);
+      map.addSource(sourceId,s.sources[sourceId]);
+      map.addLayer({...s.layers.find(l=>l.source===sourceId),id:layerId},darueber);
+      if(!map.getSource(sourceId)||map.getLayer(layerId)?.source!==sourceId)throw Error('raster source unavailable');
+      neu={quelle:id,sourceId,layerId};
+    }
+    c.bildQuelle=id;c.bildSourceId=neu.sourceId;c.bildLayerId=neu.layerId;c.quellen=new Set([neu.sourceId]);
+    // A dormant source returns only if it was confirmed when it went dormant.
+    if(r)c.kachelGeladen=true;
+    alt.timer=setTimeout(()=>{if(c.uebergang===alt)uebergangBeenden(c);},UEBERGANG_MS);
+    c.uebergang=alt;
+    sync();bildStatus(c);
+  }
   function onlineHinweis(c){
     hinweis(c,namen[c.modus]+' bereit · '+(c.objektWarnung?'Fehler in lokalen Objektlayern.':'lokale Objektlayer aktiv.')+
       (c.kachelWarnung?' Einzelne Kacheln nicht verfügbar.':'')+
@@ -43,6 +113,7 @@
     if(!aktiv(c)||!c.a||c.objektFehler)return;
     const g=++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.clear();c.rasterCache?.clear();c.modus='leer';c.phase='lokal-laden';c.lokalGrund=grund;c.bildQuelle=null;c.bildSourceId=null;c.key='';c.stilCache=null;c.stilKandidat=null;kachelReset(c);
     knoepfe(c);gebaeudeKnoepfe(c);hinweis(c,'Lokaler Kartenstil wird wiederhergestellt.');
+    rasterZuruecksetzen(c);
     try{c.a.setStyle(KARTE_V2_QUELLEN.leererStil());}
     catch(e){lokalFehler(c,'style',e);return;}
     try{sync();}catch(e){lokalFehler(c,'update',e);return;}
@@ -123,15 +194,18 @@
       map.addSource(id,stil.sources[id]);if(!map.getSource(id))throw Error('Hybrid source unavailable');
     }
     for(const l of layer){map.addLayer(l,davor);if(!map.getLayer(l.id))throw Error('Hybrid layer unavailable');}
-    if(!map.getSource(c.bildSourceId)||!map.getLayer(KARTE_V2_QUELLEN.BILD_LAYER))throw Error('Raster source unavailable');
+    if(!map.getSource(c.bildSourceId)||map.getLayer(rasterLayerId(c))?.source!==c.bildSourceId)throw Error('Raster source unavailable');
   }
   function bildAktualisieren(c,erzwingen=false,behalten=false){
     if(!aktiv(c)||c.phase!=='bild')return;
     const Q=KARTE_V2_QUELLEN, id=bildKandidaten(c)[0]||null;
     if(!erzwingen&&id===c.bildQuelle){bildStatus(c);return;}
+    if(!erzwingen&&!behalten&&tauschMoeglich(c,id)){
+      try{rasterTausch(c,id);return;}catch(e){/* conservative full rebuild below */}
+    }
     const rasterBleibt=!!(behalten&&id&&id===c.bildQuelle&&c.bildSourceId&&c.a.ready()&&!c.objektFehler&&
       !c.kachelWarnung&&!c.ressourcenWarnung&&!c.objektWarnung&&c.quellen.has(c.bildSourceId)&&
-      c.map.getSource(c.bildSourceId)&&c.map.getLayer(Q.BILD_LAYER)?.source===c.bildSourceId);
+      c.map.getSource(c.bildSourceId)&&c.map.getLayer(rasterLayerId(c))?.source===c.bildSourceId);
     ++c.generation;stop(c);if(!rasterBleibt){c.wmtsRouter?.stop();kachelReset(c);}
     c.key=c.hyb?.stil&&c.hyb.key===lokalKey()?c.hyb.key:'';c.stilCache=null;c.stilKandidat=null;
     c.bildQuelle=id;if(!rasterBleibt)c.bildSourceId=id?Q.BILD_ID+'-'+c.generation:null;
@@ -155,6 +229,7 @@
       try{bildOverlayAnwenden(c,stil);sync();bildStatus(c);return;}
       catch(e){bildAktualisieren(c,true,false);return;}
     }
+    rasterZuruecksetzen(c);
     try{c.a.setStyle(stil);sync();bildStatus(c);}
     catch(e){if(h?.stil)hybridAusfall(c,'CARTO-Hybridstil nicht verfügbar');else if(id)bildAusfall(c,'Luftbild nicht verfügbar');else rueckfall(c,'Kartenstil nicht verfügbar');}
   }
@@ -265,7 +340,7 @@
         if(cacheTreffer)c.stilCache=c.stilKandidat; // bereits in dieser Sitzung online bewährt
       }
       c.quellen=new Set(Object.entries(stil.sources).filter(([,q])=>q.type==='vector').map(([id])=>id));
-      c.phase='kacheln';c.a.setStyle(stil);sync();
+      c.phase='kacheln';rasterZuruecksetzen(c);c.a.setStyle(stil);sync();
     }catch(e){if(aktiv(c)&&c.generation===g)rueckfall(c,'CARTO-Stil nicht verfügbar');}
   }
   // Fehler können nach dem letzten idle eintreffen. Erst nach Rückkehr
@@ -380,9 +455,12 @@
         else {c.ressourcenWarnung=true;hinweis(c,namen[c.modus]+' · Kartenressource nicht verfügbar.');}
       });
       c.map.on('style.load',()=>lokalBereit(c));
-      c.map.on('idle',()=>{lokalBereit(c);kachelAuswerten(c);});
+      c.map.on('idle',()=>{
+        if(aktiv(c)&&c.uebergang&&c.bildSourceId&&c.map.getSource(c.bildSourceId)&&c.map.isSourceLoaded(c.bildSourceId))uebergangBeenden(c);
+        lokalBereit(c);kachelAuswerten(c);
+      });
   }
-  return Object.freeze({lokalKey,stop,hybridStop,kachelReset,bildPosition,bildAktualisieren,bildManuell,wechseln,parkFrist,ereignisse});
+  return Object.freeze({lokalKey,stop,hybridStop,kachelReset,bildPosition,bildAktualisieren,bildManuell,wechseln,parkFrist,ereignisse,uebergangBeenden});
   }
   root.KARTE_V2_QUELLENSTEUERUNG=Object.freeze({erstellen});
 })(window);
