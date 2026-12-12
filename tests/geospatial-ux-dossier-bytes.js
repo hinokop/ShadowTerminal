@@ -90,7 +90,7 @@ check(!B.jpegInfo(new Uint8Array(337483)).ok,'oversized');
   const identity=canonical({format:'shadow-terminal-dossieridentitaet',v:1,paket:x.b.paket,dateien:x.b.dateien.filter(d=>d.pfad!=='dossier.json')});
   same(x.b.identitaet,createHash('sha256').update(identity,'utf8').digest('hex'),'canonical SHA-256 parity with Node');
   for(const [i,v] of x.bad.entries())check(!v.ok&&!Object.hasOwn(v,'paket')&&!Object.hasOwn(v,'bilder'),'fail closed '+i);
-  same(x.bad[0].grund,'Dateiprüfsumme stimmt nicht mit Manifest überein','hash mismatch before decode');
+  same(x.bad[0].grund,'Dateiprüfsumme stimmt nicht mit Manifest überein. Nach eigener Bearbeitung manifest.json entfernen oder korrekt neu erzeugen.','hash mismatch before decode and actionable repair guidance');
   same(x.snapshot.bilder,x.b.bilder,'caller mutation cannot change validated bytes');
   same(net,[],'no network');same(errors,[],'no page error');
   console.log('UX1c-1: '+n+' assertions passed (real file:// WebCrypto and JPEG decode, exact bytes, failure cases)');

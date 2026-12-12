@@ -38,7 +38,7 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
   }finally{await c.close();}
  }
  async function fixture(seed,fn,edit){
-  const c=await context(),p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
+  const c=await context(),p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.stack||e.message));
   const entries={...seed.entries};if(edit)edit(entries);
   await c.addInitScript(entries=>{
    if(localStorage.getItem('fieldterminal.v1')===null&&localStorage.getItem('fieldterminal.v1.profil')===null){
@@ -101,7 +101,10 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
     await p.click('#btn-dneu');await p.locator('#file-dossier-paket').setInputFiles({name:'beispiel.zip',mimeType:'application/zip',buffer:Buffer.from(zip.bytes)});
     await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
     assert.equal(await p.locator('[id^="dossier-paket-datei-"]').count(),0);
-    await p.check('#dlg-pflicht');await p.click('#dlg-ok');await idle(p);
+    assert.equal(await p.evaluate(()=>document.getElementById('dlg-body').oninput===null),true,'no validator from the previous new-dossier form');
+    assert.equal(await p.locator('#dlg-ok').isDisabled(),true);
+    await p.check('#dlg-pflicht');
+    assert.equal(await p.locator('#dlg-ok').isEnabled(),true);await p.click('#dlg-ok');await idle(p);
     const again=await p.evaluate(()=>({entry:PROFIL.dossierImporte.eintraege.at(-1),exact:bildSchreibRohGleich(bildSchreibPaar()),ids:PROFIL.eigene.map(e=>e.id),locked:PROFIL.gesperrt.slice()}));
     assert.notEqual(again.entry.dossier,old);assert.ok(!prior.includes(again.entry.dossier)&&again.ids.includes(again.entry.dossier));assert.ok(!again.locked.includes(again.entry.dossier));assert.equal(again.exact,true);
    }

@@ -6896,7 +6896,8 @@ function bestaetigen(titel, inhalt, okLabel, onOk, opt) {
     cb = h('input', { type: 'checkbox', id: 'dlg-pflicht', onchange: pruefen });
     body.appendChild(h('div', { class: 'row', style: 'padding:10px 0 0' }, cb, h('label', { for: 'dlg-pflicht' }, o.pflicht)));
   }
-  if (o.pruefer) body.oninput = pruefen;
+  // A reused dialog must never retain the previous form's validator.
+  body.oninput = o.pruefer ? pruefen : null;
   pruefen();
   ok.onclick = function () { const t = ta ? ta.value.trim() : undefined; dlg.close(); onOk(t); };
   $('dlg-cancel').onclick = function () { dlg.close(); };
