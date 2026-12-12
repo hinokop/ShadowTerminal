@@ -13,7 +13,7 @@ Alle Daten in den Beispielen sind ausdrücklich **fiktiv**. Die beiden Bilder si
 
 ## 2. Eigenes Paket erstellen (auch mit KI)
 
-**Für KI-Systeme:** [verbindliche KI-Formatvorlage](KI-FORMATVORLAGE.md) zusammen mit dem Rechercheauftrag übergeben. Im Fehlerdialog werden mehrere erkennbare Probleme gemeinsam aufgelistet; die strikte Prüfung bleibt bindend. Nur leere optionale Pin-/Sichtungs-/Zonenverweise werden als fehlende Felder behandelt und in der Vorschau angegeben.
+**Für KI-Systeme:** [verbindliche KI-Formatvorlage](KI-FORMATVORLAGE.md) zusammen mit dem Rechercheauftrag und der Anzahl vorhandener Aufnahmen übergeben (z. B. ein Profilbild und vier Aufnahmen). Die Vorlage erzeugt passende Galerieeinträge mit aufnahme.jpg, aufnahme_2.jpg usw.; tatsächliche JPEG-Dateien entsprechend benennen. Im Fehlerdialog werden mehrere erkennbare Probleme gemeinsam aufgelistet; die strikte Prüfung bleibt bindend. Nur leere optionale Pin-/Sichtungs-/Zonenverweise werden als fehlende Felder behandelt und in der Vorschau angegeben.
 
 `beispiel.json` ist direkt bearbeitbar. Nur UTF-8-JSON, keine Markdown-Codezäune im gespeicherten File. Pflichtfelder: format = shadow-terminal-dossierpaket, v = 1, dossier.typ (Person, Organisation, Ort), dossier.name, dossier.land (gültiger Ländercode des Szenarios). Alle weiteren Felder sind optional, sofern der jeweilige Referenzvertrag geschlossen bleibt. Nicht bekannte Informationen weglassen; keine erfundenen Quellen, Bewertungen, Zeitpunkte oder Koordinaten. Alle angegebenen Zeitpunkte als UTC ISO-8601 mit Sekunden, optional Millisekunden. Position numerisch als {"breite":52.52,"laenge":13.405}, WGS84, Breite ±85, Länge ±180; nicht automatisch aus Adressen ermitteln lassen.
 
