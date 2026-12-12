@@ -1,0 +1,238 @@
+'use strict';
+/* K6c: map availability under navigation, automatic source changes and
+   movement, plus the fail-closed request gate (PR #154 review).
+   Everything runs against the parameterless production entry with the
+   shared provider fixture; no production test interface is added. */
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const {run}=require('./_geospatial-k2-anbindung');
+const {APP_PRODUCTION}=require('./_pfad');
+const Q=require('../karte-v2-quellen');
+
+// Node level: the derived WMTS plan (never a response body) is shared by
+// map contexts for a bounded time, an explicit clear discards it, and an
+// aborted probe is never retained as a result.
+async function wmtsPlanVertrag(){
+ const id='brandenburg',vorlage=Q.bildStil(id).sources[Q.BILD_ID].tiles[0];
+ const url=vorlage.replace('{bbox-epsg-3857}','1490000,6890000,1490611.4962,6890611.4962');
+ assert.ok(Q.bildKachelURL(id,url),'fixture tile URL');
+ let caps=0,haengen=false;const offen=[];
+ const original=globalThis.fetch;
+ globalThis.fetch=async(u,o={})=>{
+  if(String(u).includes('GetCapabilities')){
+   caps++;
+   if(haengen)return new Promise((_,no)=>{offen.push(no);o.signal?.addEventListener('abort',()=>no(new DOMException('aborted','AbortError')),{once:true});});
+   return new Response('',{status:404});
+  }
+  throw Error('unexpected fetch '+u);
+ };
+ try{
+  const cache={load:async()=>({data:new ArrayBuffer(8)})},signal=new AbortController().signal;
+  const a=Q.wmtsRouter(),b=Q.wmtsRouter();
+  await a.load(id,url,signal,()=>true,cache);
+  assert.equal(caps,1,'first selection probes once');
+  a.stop();await a.load(id,url,signal,()=>true,cache);
+  await b.load(id,url,signal,()=>true,cache);
+  assert.equal(caps,1,'negative plan shared across selections and contexts');
+  a.clear();await b.load(id,url,signal,()=>true,cache);
+  // b keeps its current selection; a new selection must probe again.
+  b.stop();await b.load(id,url,signal,()=>true,cache);
+  assert.equal(caps,2,'explicit clear discards the shared plan');
+  a.clear();haengen=true;b.stop();
+  const laufend=b.load(id,url,signal,()=>true,cache);
+  await new Promise(r=>setTimeout(r,0));
+  assert.equal(caps,3,'probe in flight');
+  a.clear();await laufend;
+  haengen=false;const c=Q.wmtsRouter();await c.load(id,url,signal,()=>true,cache);
+  assert.equal(caps,4,'an aborted probe is not retained as a negative result');
+ }finally{globalThis.fetch=original;}
+ console.log('K6c WMTS plan: shared, bounded, cleared explicitly, aborts not retained');
+}
+
+// Production entry (format-3 profile, asynchronous dispatch): module
+// navigation must use the departure hook, also during user motion.
+async function formatDreiNavigation(){
+ const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+ try{
+  const p=await b.newPage({viewport:{width:1200,height:800}});p.setDefaultTimeout(30000);
+  const errors=[],bild=[];p.on('pageerror',e=>errors.push(e.message));
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAAQMAAABmvDolAAAABlBMVEU/fFsAAABwZYnaAAAAH0lEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAvg0hAAABYOSdlwAAAABJRU5ErkJggg==','base64');
+  await p.route(/^https?:/,r=>{
+   const u=new URL(r.request().url());
+   if(u.hostname==='www.wms.nrw.de'){bild.push(u.href);return r.fulfill({body:png,contentType:'image/png',headers:{'access-control-allow-origin':'*'}});}
+   return r.fulfill({status:404,headers:{'access-control-allow-origin':'*'}});
+  });
+  await p.addInitScript(()=>{
+   window.__k6c={maps:0,stile:0};let ml;
+   Object.defineProperty(window,'maplibregl',{configurable:true,get(){return ml;},set(v){ml=v;if(v?.Map&&!v.__k6c){const O=v.Map;
+    v.Map=class extends O{constructor(o){super(o);window.__k6c.maps++;window.__k6cMap=this;}setStyle(...a){window.__k6c.stile++;return super.setStyle(...a);}};v.__k6c=true;}}});
+  });
+  await p.goto(APP_PRODUCTION);
+  await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
+  await p.waitForFunction(()=>typeof APP_BEREIT!=='undefined'&&APP_BEREIT&&!document.body.classList.contains('locked'));
+  assert.equal(await p.evaluate(()=>PROFIL.v),3,'production entry creates a format-3 profile');
+  await p.evaluate(()=>{VIEW.karte.wetter=false;karteOnlineFreigabeWaehlen(true);
+   Object.assign(VIEW.karte,{reiter:'karte',lat:51.2277,lon:6.7735,zoom:17,ansicht3d:false,init:true});dispatch({type:'NAVIGATION',modul:'karte'});});
+  // The first format-3 write may still be waiting for the startup write
+  // lease; repeat the regular navigation until it is published.
+  await p.waitForFunction(()=>{
+   if(STATE.ui.modul!=='karte'){if(!window.__k6cNav)window.__k6cNav=Promise.resolve(dispatch({type:'NAVIGATION',modul:'karte'})).finally(()=>{window.__k6cNav=null;});return false;}
+   return KARTE_V2_DEV.adapter()?.ready();
+  },null,{polling:200});
+  await p.click('#k-v2-luftbild');
+  const ruhig=()=>p.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Bildkacheln geladen')&&!__k6cMap.isMoving()&&__k6cMap.loaded()&&__k6cMap.areTilesLoaded());
+  await ruhig();
+  // Fire-and-poll: the page sequence must not depend on a pending
+  // Playwright evaluation while the map element is moved in the DOM.
+  const seite=async src=>{
+   await p.evaluate(src=>{window.__k6cFertig=false;(0,eval)('('+src+')')().then(()=>{window.__k6cFertig=true;},e=>{window.__k6cFertig='E '+e;});},src.toString());
+   await p.waitForFunction(()=>window.__k6cFertig!==false);
+   assert.equal(await p.evaluate(()=>window.__k6cFertig),true);
+  };
+  const vor=await p.evaluate(()=>({...__k6c})),anfragen=bild.length;
+  await seite(async()=>{
+   const r=dispatch({type:'NAVIGATION',modul:'dossier'});
+   if(typeof r?.then!=='function')throw Error('format-3 dispatch expected');
+   await r;
+   if(STATE.ui.modul!=='dossier'||!document.getElementById('k-v2-geparkt'))throw Error('map not parked');
+   await dispatch({type:'NAVIGATION',modul:'karte'});
+  });
+  await ruhig();
+  assert.deepEqual(await p.evaluate(()=>({...__k6c})),vor,'no new map and no style rebuild after navigation');
+  assert.equal(bild.length,anfragen,'no provider request after navigation');
+  // During ordinary motion (inertia/drag/wheel have no destination).
+  await seite(async()=>{
+   const m=__k6cMap;m.panBy([m.getCanvas().clientWidth*0.5,0],{duration:1500,essential:true});
+   await new Promise(r=>setTimeout(r,300));
+   if(!m.isMoving())throw Error('motion fixture');
+   await dispatch({type:'NAVIGATION',modul:'dossier'});
+   if(!document.getElementById('k-v2-geparkt'))throw Error('moving map not parked');
+   await dispatch({type:'NAVIGATION',modul:'karte'});
+  });
+  await ruhig();
+  const nach=await p.evaluate(()=>({...__k6c}));
+  assert.deepEqual(nach,vor,'motion: no new map and no style rebuild');
+  assert.deepEqual(errors,[]);
+  console.log('K6c format-3 navigation: parked and resumed, also during motion');
+ }finally{await b.close();}
+}
+
+async function main(){
+ await wmtsPlanVertrag();
+ await formatDreiNavigation();
+ await run('K6c Kartenstabilität',async({p,status,providerDrain,bildAnfragen,anfragen,testKey})=>{
+  await testKey();
+  await p.evaluate(()=>{
+   const Original=maplibregl.Map;window.__k6c=[];
+   maplibregl.Map=class extends Original{
+    constructor(o){
+     super(o);window.__k6c.push(this);this.__k6cTransform=o.transformRequest;this.__k6cStile=0;
+     const setStyle=this.setStyle;this.setStyle=function(...a){this.__k6cStile++;return setStyle.apply(this,a);};
+    }
+   };
+   window.__k6cRestore=()=>{maplibregl.Map=Original;};
+   KARTE_V2_DEV.unmount(true,true);renderModule();
+  });
+  try{await p.waitForFunction(()=>window.__k6c.length===1&&KARTE_V2_DEV.adapter()?.ready());}
+  finally{await p.evaluate(()=>window.__k6cRestore());}
+  const karte=()=>p.evaluate(()=>{
+   const m=__k6c.at(-1),privat=KARTE_V2_RENDERER.quellenIds;
+   const raster=m.getStyle().layers.filter(l=>l.type==='raster'&&!privat.includes(l.source))
+     .map(l=>({id:l.id,source:l.source,sichtbar:l.layout?.visibility!=='none'}));
+   return {maps:__k6c.length,stile:m.__k6cStile,raster,status:$('k-v2-status').textContent};
+  });
+  const ruhig=async()=>{
+   await p.waitForFunction(()=>{const m=__k6c.at(-1);return !m.isMoving()&&m.areTilesLoaded()&&
+     m.getStyle().layers.filter(l=>l.type==='raster').filter(l=>l.layout?.visibility!=='none').length===1;});
+   await providerDrain();
+  };
+  const sprung=(lon,lat,zoom)=>p.evaluate(([lon,lat,zoom])=>__k6c.at(-1).jumpTo({center:[lon,lat],zoom}),[lon,lat,zoom]);
+  const sichtbar=k=>k.raster.filter(r=>r.sichtbar);
+
+  await sprung(13.40,52.52,16);
+  await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig();
+  const start=await karte();
+  assert.equal(sichtbar(start).length,1);
+  const berlin=sichtbar(start)[0];
+
+  // 1. Automatic regional change: no style rebuild; the previous raster
+  //    becomes a hidden dormant source after the new one has loaded.
+  await sprung(13.80,52.52,16);
+  await status('Brandenburg');await status('Bildkacheln geladen');await ruhig();
+  const bb=await karte();
+  assert.equal(bb.maps,1,'same map');
+  assert.equal(bb.stile,start.stile,'no setStyle on an automatic source change');
+  assert.equal(sichtbar(bb).length,1);
+  const brandenburg=sichtbar(bb)[0];
+  assert.notEqual(brandenburg.source,berlin.source);
+  assert.deepEqual(bb.raster.find(r=>r.source===berlin.source),{...berlin,sichtbar:false},'previous source dormant');
+
+  // 2. Returning reactivates the dormant source from MapLibre's tile cache.
+  let vor=bildAnfragen.length;
+  await sprung(13.40,52.52,16);
+  await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig();
+  const zurueck=await karte();
+  assert.equal(zurueck.stile,start.stile,'no setStyle on return');
+  assert.equal(sichtbar(zurueck)[0].source,berlin.source,'dormant source reused');
+  assert.equal(bildAnfragen.length-vor,0,'no provider request for a cached viewport');
+  assert.equal(zurueck.raster.find(r=>r.source===brandenburg.source)?.sichtbar,false);
+
+  // 3. Overview and back: still one map, one style, the detail source is
+  //    reused (at most one dormant source is kept).
+  await sprung(13.40,52.52,8.5);
+  await status('Sentinel-2');await status('Bildkacheln geladen');await ruhig();
+  const uebersicht=await karte();
+  assert.equal(uebersicht.stile,start.stile);
+  assert.equal(uebersicht.raster.length,2,'current plus one dormant source');
+  assert.ok(!uebersicht.raster.some(r=>r.source===brandenburg.source),'oldest dormant source released');
+  vor=bildAnfragen.length;
+  await sprung(13.40,52.52,16);
+  await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig();
+  assert.equal(sichtbar(await karte())[0].source,berlin.source);
+  assert.equal(bildAnfragen.length-vor,0,'detail tiles of the dormant source reused');
+
+  // 5. A full render during ordinary user motion ends the motion instead
+  //    of discarding the map.
+  await p.evaluate(()=>{
+   const m=__k6c.at(-1);
+   m.panBy([m.getCanvas().clientWidth*0.5,0],{duration:1500,essential:true});
+  });
+  await p.waitForFunction(()=>__k6c.at(-1).isMoving());
+  await p.evaluate(()=>renderModule());
+  await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready());
+  const gerendert=await karte();
+  assert.equal(gerendert.maps,1,'render during motion keeps the map');
+  assert.equal(gerendert.stile,start.stile);
+  assert.equal(await p.evaluate(()=>__k6c.at(-1).isMoving()),false);
+  await ruhig();
+
+  // 6. Fail-closed gate: raster URLs never bypass the protocol, even when
+  //    the raster style is not current (mode change in flight).
+  const berlinURL=Q.bildStil('berlin2024').sources[Q.BILD_ID].tiles[0].replace('{bbox-epsg-3857}','1490000,6890000,1490611.4962,6890611.4962');
+  await p.click('#k-v2-shadow');await status('Shadow bereit');await providerDrain();
+  const tor=await p.evaluate(u=>{
+   const t=__k6c.at(-1).__k6cTransform;
+   return {raster:t(u,'Tile').url,fremd:t(u,'Image').url,carto:t('https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/1/0/0.mvt','Tile').url};
+  },berlinURL);
+  assert.ok(tor.raster.startsWith('shadow-raster://'),'raster tile routed through the validated protocol');
+  assert.ok(tor.fremd.startsWith('data:'),'raster host outside the tile path is blocked');
+  assert.ok(tor.carto.startsWith('https://tiles.basemaps.cartocdn.com/')&&tor.carto.includes('key='),'vector tiles unchanged');
+
+  // 7. Programmatic revocation: no remote request leaves the map and the
+  //    provider style is replaced by the local one.
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await ruhig();
+  const vorWiderruf=[bildAnfragen.length,anfragen.length];
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
+  await status('Ohne Basiskarte');
+  const gesperrt=await p.evaluate(u=>{
+   const t=__k6c.at(-1).__k6cTransform;
+   return [t(u,'Tile').url,t('https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/1/0/0.mvt','Tile').url];
+  },berlinURL);
+  assert.ok(gesperrt.every(u=>u.startsWith('data:')),'no remote request without online approval');
+  await p.evaluate(()=>__k6c.at(-1).panBy([300,0],{duration:0}));
+  await providerDrain();
+  assert.deepEqual([bildAnfragen.length,anfragen.length],vorWiderruf,'no provider request after revocation');
+  assert.equal((await karte()).raster.length,0,'provider raster removed');
+ });
+}
+main().catch(e=>{console.error(e);process.exit(1);});
