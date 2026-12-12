@@ -122,6 +122,53 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
     await idle(p);
     assert.equal(await p.evaluate(()=>bildSchreibRohGleich(bildSchreibPaar())&&STATE.log.at(-1).aktion==='Alle Dossiers entsperrt'),true);
     assert.equal(await p.locator('#btn-dalle-entsperren').isDisabled(),true);
+    // Real UI, synthetic mixed package reproduces the Windows failure:
+    // a WebP stored under profil.jpg, three JPEG gallery files, no file
+    // evidence. Build actual ZIP through the pinned writer, not a mock.
+    const mixed=await p.evaluate(async()=>{
+      const c=document.createElement('canvas');c.width=80;c.height=64;
+      const ctx=c.getContext('2d');ctx.fillStyle='#426987';ctx.fillRect(0,0,80,64);ctx.fillStyle='#a5c1a8';ctx.fillRect(2,3,33,27);
+      const bytes=async mime=>{const b=await new Promise(ok=>c.toBlob(ok,mime,.9));if(b.type!==mime)throw Error('Fixture encoder');return new Uint8Array(await b.arrayBuffer());};
+      const webp=await bytes('image/webp'),jpeg=await bytes('image/jpeg');
+      const pack={format:'shadow-terminal-dossierpaket',v:1,dossier:{typ:'Person',name:'UX-KONVERTIERUNG-FIKTIV',land:'DE'},bilder:[{art:'hauptbild',datei:'bilder/profil.jpg'},...['aufnahme.jpg','aufnahme_2.jpg','aufnahme_3.jpg'].map(n=>({art:'galerie',datei:'bilder/'+n}))]};
+      const files=[{pfad:'dossier.json',bytes:new TextEncoder().encode(JSON.stringify(pack))},...pack.bilder.map((b,i)=>({pfad:b.datei,bytes:i?jpeg:webp}))];
+      const verified=await DOSSIER_PAKET_BYTES.pruefen(files,{modus:'zip',laender:Object.keys(SCENARIO.laender)});
+      if(!verified.ok)throw Error(verified.grund);
+      const pic=verified.bilder.find(x=>x.pfad==='bilder/profil.jpg'),converted=Uint8Array.from(atob(pic.roh.slice(23)),x=>x.charCodeAt(0));
+      if(converted.length===webp.length)throw Error('Fixture must reproduce different sizes');
+      const writer=new zip.ZipWriter(new zip.Uint8ArrayWriter(),{useWebWorkers:false});
+      for(const f of files)await writer.add(f.pfad,new zip.Uint8ArrayReader(f.bytes),{level:0,zip64:false,useWebWorkers:false,extendedTimestamp:false,dataDescriptor:false,bufferedWrite:true,msDosCompatible:true});
+      const archive=await writer.close();
+      return {archive:[...archive],roh:pic.roh,source:webp.length,converted:converted.length};
+    });
+    const beforeMixed=await raw(p);
+    const chooseMixed=async()=>{await p.click('#btn-dneu');await p.locator('#file-dossier-paket').setInputFiles({name:'mixed.zip',mimeType:'application/zip',buffer:Buffer.from(mixed.archive)});};
+    await chooseMixed();await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+    assert.match(await p.locator('#dossier-paket-normalisierung').innerText(),/WEBP/);
+    assert.equal(await p.locator('#dossier-paket-vorschau img').count(),4);
+    assert.equal(await p.locator('#dlg-ok').isDisabled(),true);
+    await p.click('#dlg-cancel');await idle(p);assert.deepEqual(await raw(p),beforeMixed);
+    await chooseMixed();await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+    await p.check('#dlg-pflicht');await p.click('#dlg-ok');await idle(p);
+    const mixedResult=await p.evaluate(async()=>{
+      const id=PROFIL.eigene.find(e=>e.name==='UX-KONVERTIERUNG-FIKTIV')?.id;
+      if(!id)return {ok:false,grund:$('sys-msg').textContent};
+      const db=await PROFIL_BILD_IDB.oeffnen(indexedDB,undefined,{nurVorhanden:true});
+      let roh;try{roh=(await PROFIL_BILD_IDB.bildLesen(db,PROFIL.bilder[id])).roh;}finally{db.close();}
+      let output=null;
+      const ex=await dossierExportLiveV3(id,{bestaetigen:(s,files)=>dossierVorschauDateienGueltigV3(s,files,true),ausgeben:b=>{output=b;return true;}});
+      if(!ex.ok||!output)return {ok:false,grund:ex.grund};
+      const checked=await DOSSIER_PAKET_ZIP.pruefen(new Uint8Array(await output.arrayBuffer()),Object.keys(SCENARIO.laender));
+      return {ok:checked.ok,roh,galerie:PROFIL.galerie[id].length,manifest:checked.manifestGeprueft,exact:bildSchreibRohGleich(bildSchreibPaar())};
+    });
+    assert.equal(mixedResult.ok,true,mixedResult.grund);assert.equal(mixedResult.roh,mixed.roh);
+    assert.equal(mixedResult.galerie,3);assert.equal(mixedResult.manifest,true);assert.equal(mixedResult.exact,true);
+    // A malformed ZIP gets an actual error dialog, not just status text.
+    const afterMixed=await raw(p);
+    await p.click('#btn-dneu');await p.locator('#file-dossier-paket').setInputFiles({name:'broken.zip',mimeType:'application/zip',buffer:Buffer.from([1,2,3])});
+    await p.locator('#dossier-paket-fehler').waitFor({state:'visible'});
+    assert.match(await p.locator('#dossier-paket-fehler').innerText(),/ZIP-Größe/);
+    await p.click('#dlg-ok');await idle(p);assert.deepEqual(await raw(p),afterMixed);
    }
    const migrated=await raw(p);await p.reload();await p.locator('#gate-pw').waitFor({state:'visible'});assert.deepEqual(await raw(p),migrated);
    await login(p);await idle(p);assert.equal(await p.evaluate(()=>PROFIL.v===3&&bildSchreibRohGleich(bildSchreibPaar())),true);

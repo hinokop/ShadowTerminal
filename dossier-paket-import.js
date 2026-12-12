@@ -146,6 +146,10 @@
    // source URLs and not references to mutable staging buffers.
    const review=geprueft.bilder.map(b=>({pfad:b.pfad,blob:new root.Blob([Uint8Array.from(root.atob(b.roh.slice(23)),c=>c.charCodeAt(0))],{type:'image/jpeg'})}))
     .concat(geprueft.belegdateien.map(b=>({pfad:b.pfad,blob:new root.Blob([b.bytes],{type:'application/octet-stream'})})));
+   // Original source inventory stays untouched for manifest and identity.
+   // Preview JPEGs can differ in size from PNG/WebP source bytes; bind
+   // their actual sizes separately to the exact internal image payload.
+   umfang.bildvorschau=geprueft.bilder.map((b,i)=>({pfad:b.pfad,groesse:review[i].blob.size,...(b.quellformat?{quellformat:b.quellformat}:{})}));
    need(await bestaetigen(copy(umfang),review)===true&&exakt()&&zielOk(),'Dossierimport nicht bestätigt');
    const erneut=await S.v3Laden(s,idb,{scenario:sc,freigabe:exakt});
    need(erneut.ok&&same(erneut.paar,alt)&&exakt(),'Ausgangsbestand geändert');

@@ -5916,13 +5916,37 @@ function dossierAustauschErgebnisV3(r,exportieren){
   }else meldung((exportieren?'Dossierpaket nicht ausgegeben: ':'Dossierpaket nicht übernommen: ')+(r?.grund||'Vorgang nicht bestätigt'));
   return r;
 }
+// Detached, exact path/type/size correspondence. No file may be omitted,
+// duplicated or relabelled; only verified converted import JPEGs have a
+// separate size from the source inventory.
+function dossierVorschauDateienGueltigV3(s,files,exportieren){
+  if(!Array.isArray(files)||!Array.isArray(s?.dateien)||!s?.paket)return false;
+  const source=s.dateien.filter(d=>d.pfad!=='dossier.json'),paths=new Map(source.map(d=>[d.pfad,d]));
+  const images=new Set((s.paket.bilder??[]).map(b=>b.datei));
+  if(paths.size!==source.length||files.length!==source.length||[...images].some(x=>!paths.has(x)))return false;
+  const meta=s.bildvorschau??[],converted=new Map();
+  if(!Array.isArray(meta)||(!exportieren&&meta.length!==images.size)||(exportieren&&meta.length))return false;
+  for(const d of meta){
+    if(!d||!images.has(d.pfad)||converted.has(d.pfad)||!Number.isSafeInteger(d.groesse)||d.groesse<1||d.groesse>DOSSIER_PAKET_STRUKTUR.MAX_IMAGE||
+      Object.keys(d).some(k=>!['pfad','groesse','quellformat'].includes(k)))return false;
+    if(Object.hasOwn(d,'quellformat')?!['png','webp'].includes(d.quellformat):d.groesse!==paths.get(d.pfad).groesse)return false;
+    converted.set(d.pfad,d);
+  }
+  const seen=new Set();
+  for(const f of files){
+    if(!f||!(f.blob instanceof Blob)||seen.has(f.pfad)||!paths.has(f.pfad))return false;
+    const image=images.has(f.pfad),size=converted.get(f.pfad)?.groesse??paths.get(f.pfad).groesse;
+    if(f.blob.type!==(image?'image/jpeg':'application/octet-stream')||f.blob.size!==size)return false;
+    seen.add(f.pfad);
+  }
+  return true;
+}
 async function dossierAustauschVorschauV3(s,files,exportieren){
   const p=s.paket,v=s.vorschau,urls=[],rev=BILD_UI_REVISION,ep=BILD_SCHREIB_EPOCHE;
   const reviewGate=()=>BILD_SCHREIB_AKTIV&&bildSchreibFreigabe()&&BILD_UI_REVISION===rev&&BILD_SCHREIB_EPOCHE===ep&&
     $('dlg').open&&!!$('dossier-paket-vorschau')?.isConnected;
   try{
-    if(!Array.isArray(files)||files.length!==s.dateien.filter(d=>d.pfad!=='dossier.json').length||
-      files.some(f=>!(f.blob instanceof Blob)||!s.dateien.some(d=>d.pfad===f.pfad&&d.groesse===f.blob.size)))return false;
+    if(!dossierVorschauDateienGueltigV3(s,files,exportieren))throw Error('Dateizuordnung der Vorschau nicht bestätigt. Keine Übernahme erfolgt.');
     const ziele=s.ziele??[];
     const zuordnung=ziele.length?h('div',null,h('strong',null,'Explizite lokale Beziehungsziele'),
       h('ul',null,ziele.map(([pid,id])=>h('li',null,pid+' → '+id+' · '+(entitaet(id)?.name||''))))):null;
@@ -5965,6 +5989,16 @@ async function dossierAustauschVorschauV3(s,files,exportieren){
         'Dossier mit den angezeigten Dateien und Zuordnungen übernehmen.'});
   }finally{for(const url of urls)URL.revokeObjectURL(url);}
 }
+async function dossierImportFehlerDialogV3(r){
+  const fehler=Array.isArray(r.fehler)?r.fehler:[];
+  const body=h('div',{id:'dossier-paket-fehler'},
+    h('p',null,'Das Paket wurde nicht übernommen.'),
+    fehler.length?h('ul',null,fehler.map(x=>h('li',null,h('strong',null,x.pfad+': '),x.hinweis))):null,
+    h('p',{class:'warn'},r.grund||'Paketprüfung fehlgeschlagen'),
+    fehler.length?h('p',{class:'note'},'Korrigieren Sie die genannten Angaben und versuchen Sie es erneut. Weitere Fehler können nach Korrektur sichtbar werden.'):null,
+    r.hinweise?.length?h('p',{class:'note'},'Automatische Anpassungen werden bei erfolgreicher Prüfung in der Vorschau angezeigt.'):null);
+  return profilAustauschDialogV3(fehler.length?'Dossierpaket korrigieren':'Dossierimport fehlgeschlagen',body,'Schließen',{});
+}
 async function dossierImportUiV3(file,auswahlKontext){
   if(PROFIL_AUSTAUSCH_UI_AKTIV)return dossierAustauschErgebnisV3({ok:false,grund:'Datenaustausch läuft bereits'},false);
   if(PROFIL.v!==3)return dossierAustauschErgebnisV3({ok:false,grund:'Einzeldossierpakete benötigen Profilformat 3. Bewusste Umstellung unter Profil → Wartung → Bildspeicher umstellen.'},false);
@@ -5988,13 +6022,7 @@ async function dossierImportUiV3(file,auswahlKontext){
         await DOSSIER_PAKET_BYTES.pruefen([{pfad:'dossier.json',bytes}],{modus:'json',laender});
       if(!aktuell())return fail('Dateiauswahl widerrufen');
       if(!v.ok){
-        if(v.fehler?.length){
-          const body=h('div',{id:'dossier-paket-fehler'},h('p',null,'Das Paket wurde nicht übernommen. Korrigieren Sie die folgenden Angaben in dossier.json und versuchen Sie es erneut.'),
-            h('ul',null,v.fehler.map(x=>h('li',null,h('strong',null,x.pfad+': '),x.hinweis))),
-            h('p',{class:'note'},'Erste verbindliche Prüfung: '+v.grund+'. Weitere Fehler können nach Korrektur sichtbar werden.'),
-            v.hinweise?.length?h('p',{class:'note'},'Leere optionale Verweise werden bei erneutem Import automatisch bereinigt.'):null);
-          await profilAustauschDialogV3('Dossierpaket korrigieren',body,'Schließen',{});
-        }
+        await dossierImportFehlerDialogV3(v);
         return fail(v.grund||'Paketprüfung fehlgeschlagen');
       }
       const ledger=PROFIL_ZUSTAND_VALIDIERUNG.dossierImportHistorie(JSON.parse(k.vor.profil),SCENARIO);
@@ -6019,7 +6047,18 @@ async function dossierImportUiV3(file,auswahlKontext){
       }
     }finally{BILD_SCHREIB_AKTIV=false;}
     if(!aktuell())return fail('Dateiauswahl widerrufen');
-    const r=await dossierImportLiveV3(file,modus,{ziele,bestaetigen:(s,files)=>dossierAustauschVorschauV3(s,files,false)});
+    let abgebrochen=false;
+    const r=await dossierImportLiveV3(file,modus,{ziele,bestaetigen:async(s,files)=>{
+      const ok=await dossierAustauschVorschauV3(s,files,false);abgebrochen=ok!==true;return ok;
+    }});
+    // A genuine user cancellation needs no second dialog. Other confirmed
+    // noncommit errors receive a visible message while the original
+    // authenticated context is still current. Uncertain commits retain
+    // the existing reload/write-lock handling, never invite retry.
+    if(!r?.ok&&!abgebrochen&&!r?.gespeichert&&!r?.sperren&&!BILD_SCHREIB_AKTIV&&aktuell()){
+      BILD_SCHREIB_AKTIV=true;
+      try{await dossierImportFehlerDialogV3(r);}finally{BILD_SCHREIB_AKTIV=false;}
+    }
     return dossierAustauschErgebnisV3(r,false);
   }catch(e){return fail('Dossierpaket nicht bestätigt');}
   finally{PROFIL_AUSTAUSCH_UI_AKTIV=false;if(BILD_TEXT_NACHLAUF&&bildSchreibFreigabe())autosaveNachlaufPlanenV3();}
