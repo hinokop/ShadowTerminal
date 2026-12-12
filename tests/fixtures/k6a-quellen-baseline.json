@@ -1,0 +1,2330 @@
+{
+  "basis": "78a58758531a46b4bbb8260d11395ca89de43018",
+  "sources": [
+    {
+      "id": "berlin2024",
+      "info": {
+        "name": "Berlin TrueDOP 2024",
+        "anbieter": "Senatsverwaltung Berlin",
+        "art": "Orthophoto",
+        "aufnahme": "2024 (Datensatzjahr)",
+        "gsd": 0.2,
+        "lizenz": "dl-de-zero-2.0",
+        "attribution": "Geoportal Berlin · TrueDOP 2024 · dl-de-zero-2.0",
+        "bounds": [
+          13.07,
+          52.33,
+          13.78,
+          52.69
+        ],
+        "minzoom": 10,
+        "maxzoom": 19,
+        "tileSize": 256
+      },
+      "style": {
+        "type": "raster",
+        "tiles": [
+          "https://gdi.berlin.de/services/wms/truedop_2024?service=WMS&version=1.3.0&request=GetMap&layers=truedop_2024&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/png&transparent=true"
+        ],
+        "tileSize": 256,
+        "bounds": [
+          13.07,
+          52.33,
+          13.78,
+          52.69
+        ],
+        "minzoom": 10,
+        "maxzoom": 19,
+        "attribution": "Geoportal Berlin · TrueDOP 2024 · dl-de-zero-2.0 · Landesgrenzen: © GeoBasis-DE / <a href=\"https://www.bkg.bund.de\">BKG</a> 2019, <a href=\"https://www.govdata.de/dl-de/by-2-0\">dl-de/by-2-0</a> (vereinfacht)"
+      },
+      "format": "image/png",
+      "url": "https://gdi.berlin.de/services/wms/truedop_2024?service=WMS&version=1.3.0&request=GetMap&layers=truedop_2024&styles=&crs=EPSG:3857&bbox=1492050.7921266407,6892785.462644054,1494496.7770317644,6895231.447549179&width=256&height=256&format=image/png&transparent=true",
+      "valid": false,
+      "storageKey": null,
+      "wmts": null,
+      "rejected": [
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ]
+      ],
+      "other": [
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "id": "brandenburg",
+      "info": {
+        "name": "Brandenburg / Berlin DOP20",
+        "anbieter": "LGB",
+        "art": "Orthophoto",
+        "aufnahme": "Aufnahmezeit je Kachel unbekannt",
+        "gsd": 0.2,
+        "lizenz": "dl-de/by-2-0",
+        "attribution": "© GeoBasis-DE/LGB, dl-de/by-2-0; © Geoportal Berlin, dl-de/by-2-0",
+        "bounds": [
+          11.2,
+          51.35,
+          14.8,
+          53.6
+        ],
+        "minzoom": 10,
+        "maxzoom": 19,
+        "tileSize": 256
+      },
+      "style": {
+        "type": "raster",
+        "tiles": [
+          "https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms?service=WMS&version=1.3.0&request=GetMap&layers=bebb_dop20c&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/jpeg"
+        ],
+        "tileSize": 256,
+        "bounds": [
+          11.2,
+          51.35,
+          14.8,
+          53.6
+        ],
+        "minzoom": 10,
+        "maxzoom": 19,
+        "attribution": "© GeoBasis-DE/LGB, dl-de/by-2-0; © Geoportal Berlin, dl-de/by-2-0 · Landesgrenzen: © GeoBasis-DE / <a href=\"https://www.bkg.bund.de\">BKG</a> 2019, <a href=\"https://www.govdata.de/dl-de/by-2-0\">dl-de/by-2-0</a> (vereinfacht)"
+      },
+      "format": "image/jpeg",
+      "url": "https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms?service=WMS&version=1.3.0&request=GetMap&layers=bebb_dop20c&styles=&crs=EPSG:3857&bbox=1492050.7921266407,6892785.462644054,1494496.7770317644,6895231.447549179&width=256&height=256&format=image/jpeg",
+      "valid": false,
+      "storageKey": null,
+      "wmts": null,
+      "rejected": [
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ]
+      ],
+      "other": [
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "id": "rheinlandPfalz",
+      "info": {
+        "name": "Rheinland-Pfalz DOP20",
+        "anbieter": "LVermGeo Rheinland-Pfalz",
+        "art": "Orthophoto",
+        "aufnahme": "Aufnahmezeit je Kachel unbekannt",
+        "gsd": 0.2,
+        "lizenz": "dl-de/by-2-0",
+        "attribution": "©GeoBasis-DE / LVermGeoRP (YEAR), dl-de/by-2-0, <a href=\"https://www.lvermgeo.rlp.de\">lvermgeo.rlp.de</a> [Daten bearbeitet]",
+        "bounds": [
+          6.037773,
+          48.897996,
+          8.617703,
+          51.000893
+        ],
+        "minzoom": 10,
+        "maxzoom": 19,
+        "tileSize": 256
+      },
+      "style": {
+        "type": "raster",
+        "tiles": [
+          "https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?service=WMS&version=1.1.1&request=GetMap&layers=rp_dop20&styles=&srs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/png&transparent=true"
+        ],
+        "tileSize": 256,
+        "bounds": [
+          6.037773,
+          48.897996,
+          8.617703,
+          51.000893
+        ],
+        "minzoom": 10,
+        "maxzoom": 19,
+        "attribution": "©GeoBasis-DE / LVermGeoRP (YEAR), dl-de/by-2-0, <a href=\"https://www.lvermgeo.rlp.de\">lvermgeo.rlp.de</a> [Daten bearbeitet] · Landesgrenzen: © GeoBasis-DE / <a href=\"https://www.bkg.bund.de\">BKG</a> 2019, <a href=\"https://www.govdata.de/dl-de/by-2-0\">dl-de/by-2-0</a> (vereinfacht)"
+      },
+      "format": "image/png",
+      "url": "https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?service=WMS&version=1.1.1&request=GetMap&layers=rp_dop20&styles=&srs=EPSG:3857&bbox=1492050.7921266407,6892785.462644054,1494496.7770317644,6895231.447549179&width=256&height=256&format=image/png&transparent=true",
+      "valid": false,
+      "storageKey": null,
+      "wmts": null,
+      "rejected": [
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ]
+      ],
+      "other": [
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "id": "nrw",
+      "info": {
+        "name": "Nordrhein-Westfalen DOP10",
+        "anbieter": "Geobasis NRW",
+        "art": "Orthophoto",
+        "aufnahme": "Aktueller qualitätsgesicherter Bestand; Aufnahmezeit je Kachel unbekannt",
+        "gsd": 0.1,
+        "lizenz": "dl-de-zero-2.0",
+        "attribution": "Geobasis NRW · DOP10 · <a href=\"https://www.govdata.de/dl-de/zero-2-0\">dl-de-zero-2.0</a>",
+        "bounds": [
+          5.86,
+          50.31,
+          9.47,
+          52.54
+        ],
+        "minzoom": 10,
+        "maxzoom": 20,
+        "tileSize": 256
+      },
+      "style": {
+        "type": "raster",
+        "tiles": [
+          "https://www.wms.nrw.de/geobasis/wms_nw_dop?service=WMS&version=1.3.0&request=GetMap&layers=nw_dop_rgb&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/png&transparent=true"
+        ],
+        "tileSize": 256,
+        "bounds": [
+          5.86,
+          50.31,
+          9.47,
+          52.54
+        ],
+        "minzoom": 10,
+        "maxzoom": 20,
+        "attribution": "Geobasis NRW · DOP10 · <a href=\"https://www.govdata.de/dl-de/zero-2-0\">dl-de-zero-2.0</a> · Landesgrenzen: © GeoBasis-DE / <a href=\"https://www.bkg.bund.de\">BKG</a> 2019, <a href=\"https://www.govdata.de/dl-de/by-2-0\">dl-de/by-2-0</a> (vereinfacht)"
+      },
+      "format": "image/png",
+      "url": "https://www.wms.nrw.de/geobasis/wms_nw_dop?service=WMS&version=1.3.0&request=GetMap&layers=nw_dop_rgb&styles=&crs=EPSG:3857&bbox=1492050.7921266407,6892785.462644054,1494496.7770317644,6895231.447549179&width=256&height=256&format=image/png&transparent=true",
+      "valid": false,
+      "storageKey": null,
+      "wmts": null,
+      "rejected": [
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ]
+      ],
+      "other": [
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "id": "sentinel2016",
+      "info": {
+        "name": "Sentinel-2 Übersicht (EOX)",
+        "anbieter": "EOX IT Services GmbH",
+        "art": "Satellitenübersicht",
+        "aufnahme": "2016/2017 (historisches Mosaik)",
+        "gsd": 10,
+        "lizenz": "CC BY 4.0",
+        "attribution": "<a href=\"https://cloudless.eox.at\">EOxCloudless</a> by <a href=\"https://eox.at\">EOX IT Services GmbH</a> (Contains modified Copernicus Sentinel data 2016 &amp; 2017) · <a href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY 4.0</a>",
+        "bounds": [
+          -180,
+          -85.05112878,
+          180,
+          85.05112878
+        ],
+        "minzoom": 0,
+        "maxzoom": 14,
+        "tileSize": 256
+      },
+      "style": {
+        "type": "raster",
+        "tiles": [
+          "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg"
+        ],
+        "tileSize": 256,
+        "bounds": [
+          -180,
+          -85.05112878,
+          180,
+          85.05112878
+        ],
+        "minzoom": 0,
+        "maxzoom": 14,
+        "attribution": "<a href=\"https://cloudless.eox.at\">EOxCloudless</a> by <a href=\"https://eox.at\">EOX IT Services GmbH</a> (Contains modified Copernicus Sentinel data 2016 &amp; 2017) · <a href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY 4.0</a>"
+      },
+      "format": "image/jpeg",
+      "url": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/14/5373/8802.jpg",
+      "valid": false,
+      "storageKey": null,
+      "wmts": null,
+      "rejected": [
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ],
+        [
+          false,
+          null
+        ]
+      ],
+      "other": [
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  ],
+  "matrix": [
+    {
+      "ort": "berlin",
+      "zoom": 0,
+      "bereiche": [
+        "uebersicht",
+        "uebersicht",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "berlin",
+      "zoom": 8,
+      "bereiche": [
+        "uebersicht",
+        "uebersicht",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "berlin",
+      "zoom": 9,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "berlin2024",
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "berlin",
+      "zoom": 10,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "berlin2024",
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "berlin",
+      "zoom": 14,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "berlin2024",
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "berlin",
+      "zoom": 19,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "berlin2024",
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "berlin",
+      "zoom": 20,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "berlin2024",
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "berlin",
+      "zoom": 22,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "berlin2024",
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "berlin2024",
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "potsdam",
+      "zoom": 0,
+      "bereiche": [
+        "ausserhalb",
+        "uebersicht",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "potsdam",
+      "zoom": 8,
+      "bereiche": [
+        "ausserhalb",
+        "uebersicht",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "potsdam",
+      "zoom": 9,
+      "bereiche": [
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "potsdam",
+      "zoom": 10,
+      "bereiche": [
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "potsdam",
+      "zoom": 14,
+      "bereiche": [
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "potsdam",
+      "zoom": 19,
+      "bereiche": [
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "potsdam",
+      "zoom": 20,
+      "bereiche": [
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "potsdam",
+      "zoom": 22,
+      "bereiche": [
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "mainz",
+      "zoom": 0,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "uebersicht",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "mainz",
+      "zoom": 8,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "uebersicht",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "mainz",
+      "zoom": 9,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "rheinlandPfalz",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz"
+        ]
+      ]
+    },
+    {
+      "ort": "mainz",
+      "zoom": 10,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "rheinlandPfalz",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz"
+        ]
+      ]
+    },
+    {
+      "ort": "mainz",
+      "zoom": 14,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "rheinlandPfalz",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz"
+        ]
+      ]
+    },
+    {
+      "ort": "mainz",
+      "zoom": 19,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "rheinlandPfalz",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz"
+        ]
+      ]
+    },
+    {
+      "ort": "mainz",
+      "zoom": 20,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "rheinlandPfalz",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz"
+        ]
+      ]
+    },
+    {
+      "ort": "mainz",
+      "zoom": 22,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "rheinlandPfalz",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz",
+          "sentinel2016"
+        ],
+        [
+          "rheinlandPfalz"
+        ]
+      ]
+    },
+    {
+      "ort": "duesseldorf",
+      "zoom": 0,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "uebersicht",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "duesseldorf",
+      "zoom": 8,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "uebersicht",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "duesseldorf",
+      "zoom": 9,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "nrw",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "nrw"
+        ]
+      ]
+    },
+    {
+      "ort": "duesseldorf",
+      "zoom": 10,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "nrw",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "nrw"
+        ]
+      ]
+    },
+    {
+      "ort": "duesseldorf",
+      "zoom": 14,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "nrw",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "nrw"
+        ]
+      ]
+    },
+    {
+      "ort": "duesseldorf",
+      "zoom": 19,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "nrw",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "nrw"
+        ]
+      ]
+    },
+    {
+      "ort": "duesseldorf",
+      "zoom": 20,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "nrw",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "nrw"
+        ]
+      ]
+    },
+    {
+      "ort": "duesseldorf",
+      "zoom": 22,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "nrw",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "nrw",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "nrw"
+        ]
+      ]
+    },
+    {
+      "ort": "brooktorkai",
+      "zoom": 0,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "brooktorkai",
+      "zoom": 8,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "brooktorkai",
+      "zoom": 9,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "brooktorkai",
+      "zoom": 10,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "brooktorkai",
+      "zoom": 14,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "brooktorkai",
+      "zoom": 19,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "brooktorkai",
+      "zoom": 20,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "brooktorkai",
+      "zoom": 22,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "atlantik",
+      "zoom": 0,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "atlantik",
+      "zoom": 8,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "atlantik",
+      "zoom": 9,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "atlantik",
+      "zoom": 10,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "atlantik",
+      "zoom": 14,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "atlantik",
+      "zoom": 19,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "atlantik",
+      "zoom": 20,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "atlantik",
+      "zoom": 22,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "berlinerRand",
+      "zoom": 0,
+      "bereiche": [
+        "uebersicht",
+        "uebersicht",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "berlinerRand",
+      "zoom": 8,
+      "bereiche": [
+        "uebersicht",
+        "uebersicht",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        []
+      ]
+    },
+    {
+      "ort": "berlinerRand",
+      "zoom": 9,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "berlinerRand",
+      "zoom": 10,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "berlinerRand",
+      "zoom": 14,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "berlinerRand",
+      "zoom": 19,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "berlinerRand",
+      "zoom": 20,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "berlinerRand",
+      "zoom": 22,
+      "bereiche": [
+        "kandidat",
+        "kandidat",
+        "ausserhalb",
+        "ausserhalb",
+        "kandidat"
+      ],
+      "kandidaten": [
+        "brandenburg",
+        "sentinel2016"
+      ],
+      "ohne": [
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg",
+          "sentinel2016"
+        ],
+        [
+          "brandenburg"
+        ]
+      ]
+    },
+    {
+      "ort": "ausserhalb",
+      "zoom": 0,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb"
+      ],
+      "kandidaten": [],
+      "ohne": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "ort": "ausserhalb",
+      "zoom": 8,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb"
+      ],
+      "kandidaten": [],
+      "ohne": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "ort": "ausserhalb",
+      "zoom": 9,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb"
+      ],
+      "kandidaten": [],
+      "ohne": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "ort": "ausserhalb",
+      "zoom": 10,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb"
+      ],
+      "kandidaten": [],
+      "ohne": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "ort": "ausserhalb",
+      "zoom": 14,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb"
+      ],
+      "kandidaten": [],
+      "ohne": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "ort": "ausserhalb",
+      "zoom": 19,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb"
+      ],
+      "kandidaten": [],
+      "ohne": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "ort": "ausserhalb",
+      "zoom": 20,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb"
+      ],
+      "kandidaten": [],
+      "ohne": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "ort": "ausserhalb",
+      "zoom": 22,
+      "bereiche": [
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb",
+        "ausserhalb"
+      ],
+      "kandidaten": [],
+      "ohne": [
+        [],
+        [],
+        [],
+        [],
+        []
+      ]
+    }
+  ],
+  "unknown": {
+    "info": null,
+    "range": "unbekannt",
+    "key": null,
+    "url": false,
+    "format": "image/png"
+  }
+}
