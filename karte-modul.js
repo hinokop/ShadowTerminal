@@ -357,11 +357,13 @@ const KCACHE = {
     }).finally(()=>{KCACHE.offen=null;});
     return KCACHE.offen;
   },
-  get: function (key) {
+  get: function (key, ttl = KCACHE.TTL) {
+    if(!Number.isFinite(ttl)||ttl<=0)return Promise.resolve(null);
+    ttl=Math.min(ttl,KCACHE.TTL);
     return KCACHE.oeffnen().then(function (db) {
       return new Promise(function (ok) {
         const q = db.transaction('k').objectStore('k').get(key);
-        q.onsuccess = function () { const v = q.result; ok(v && v.blob && Number.isFinite(v.t) && Date.now() - v.t >= 0 && Date.now() - v.t < KCACHE.TTL ? v.blob : null); };
+        q.onsuccess = function () { const v = q.result; ok(v && v.blob && Number.isFinite(v.t) && Date.now() - v.t >= 0 && Date.now() - v.t < ttl ? v.blob : null); };
         q.onerror = function () { ok(null); };
       });
     });
