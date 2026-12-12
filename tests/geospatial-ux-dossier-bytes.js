@@ -38,6 +38,16 @@ check(!B.jpegInfo(new Uint8Array(337483)).ok,'oversized');
    const pack={format:P.FORMAT,v:1,dossier:{typ:'Organisation',name:'Beispiel Ö',land:'DE',position:{breite:52.52,laenge:13.405}}};
    const json={modus:'json',laender:['DE']},zip={modus:'zip',laender:['DE']};
    const jr=enc(pack),a=await B.pruefen([{pfad:'dossier.json',bytes:jr}],json);
+   const pin={id:'p1',art:'pin',name:'Test',position:{breite:0,laenge:0}};
+   const normal=await B.pruefen([{pfad:'dossier.json',bytes:enc({...pack,kartenobjekte:[pin]})}],json);
+   const nullRaw=enc({...pack,kartenobjekte:[{...pin,sichtung:null}]});
+   const normalized=await B.pruefen([{pfad:'dossier.json',bytes:nullRaw}],json);
+   const rejected=await B.pruefen([{pfad:'dossier.json',bytes:enc({...pack,kartenobjekte:[{...pin,name:'x'.repeat(61)}]})}],json);
+   if(!normal.ok||!normalized.ok||normalized.identitaet!==normal.identitaet||normalized.dateien[0].sha256===normal.dateien[0].sha256||
+      normalized.hinweise?.length!==1||rejected.ok||!rejected.fehler?.some(x=>x.pfad==='kartenobjekte[0].name'))throw Error('Normalization/diagnosis byte contract');
+   const staleManifest=enc({format:'shadow-terminal-dossiermanifest',v:1,dateien:normal.dateien});
+   const invalidManifest=await B.pruefen([{pfad:'dossier.json',bytes:nullRaw},{pfad:'manifest.json',bytes:staleManifest}],zip);
+   if(invalidManifest.ok)throw Error('Normalization must not waive original manifest');
    const cv=document.createElement('canvas');cv.width=19;cv.height=13;
    const ctx=cv.getContext('2d');ctx.fillStyle='#6790a2';ctx.fillRect(0,0,19,13);
    ctx.fillStyle='#b87342';ctx.fillRect(1,1,6,6);

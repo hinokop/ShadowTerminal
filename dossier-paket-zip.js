@@ -137,7 +137,7 @@
     dateien.push({pfad:paths.get(e),bytes:out});
    }
    const result=await B.pruefen(dateien,{modus:'zip',laender});
-   need(result.ok,result.grund);
+   if(!result.ok)return result;
    return {...result,status:'zip-bytes-geprueft'};
   }catch(e){return fail(e.message||'ZIP-Paket ungültig');}
   finally{if(reader)try{await reader.close();}catch(e){/* detached reader */}}

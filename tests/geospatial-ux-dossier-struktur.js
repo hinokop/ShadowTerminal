@@ -45,3 +45,31 @@ for(const [i,change] of [x=>x.dateien.pop(),x=>x.dateien[0].groesse++,x=>x.datei
  ok(!P.manifestPruefen(s,e).ok,'bad manifest '+i);
 }
 console.log('UX1b: '+n+' assertions passed (strict JSON, attachment inventory, map graph, manifest structure)');
+
+/* UX4 follow-up: a single preflight reports independent generator errors.
+ * Synthetic data only. No user dossier copied into the repository. */
+const bad=clone(base);
+bad.kartenobjekte[0].name='x'.repeat(75);
+bad.kartenobjekte.push({id:'p2',art:'pin',name:'y'.repeat(85),position:{breite:52.52,laenge:13.405},sichtung:null});
+bad.sichtungen[0].t='2022-00-00T00:00:00Z';
+bad.bilder=[{art:'hauptbild',datei:'bilder/profil.jpg',text:'not allowed'}];
+const makeSource=(i)=>({id:'f'+i,titel:'Test',frage:'',zustand:'sammlung',erfasst:t,dossierbezug:true,pins:[],quellen:[{id:'q'+i,art:'Web',herkunft:'Example',erfasst:t,notiz:'',aktuelleFassung:'v1',fassungen:[{id:'v1',erfasst:t,datei:{pfad:'belege/test'+i+'.txt',dateiname:'test'+i+'.txt',typ:'text/plain'},beobachtungen:[]}]}]});
+bad.belege=[makeSource(1),makeSource(2)];
+const br=JSON.stringify(bad),bi={modus:'zip',laender:['DE'],eintraege:[{pfad:'dossier.json',groesse:bytes(br)}]};
+const rejected=P.pruefen(br,bi);
+ok(!rejected.ok&&!Object.hasOwn(rejected,'paket'),'diagnosis never admits partial data');
+for(const field of ['kartenobjekte[0].name','kartenobjekte[1].name','sichtungen[0].t','bilder[0].text','belege[0].quellen[0].art','belege[1].quellen[0].fassungen[0].id','bilder[0].datei','belege[0].quellen[0].fassungen[0].datei.pfad'])
+ ok(rejected.fehler.some(e=>e.pfad===field),'diagnostic '+field);
+ok(rejected.hinweise.length===1,'optional null reported');
+const clean=clone(base);clean.kartenobjekte.push({id:'p2',art:'pin',name:'Punkt',position:{breite:0,laenge:0},sichtung:null});
+clean.sichtungen.push({id:'s2',t,ort:'Ort',text:'Test',pin:null,zone:null});
+const good=P.pruefen(JSON.stringify(clean),json);
+ok(good.ok&&good.hinweise.length===3,'optional null accepted with notices');
+ok(!Object.hasOwn(good.paket.kartenobjekte[1],'sichtung')&&!Object.hasOwn(good.paket.sichtungen[1],'pin')&&!Object.hasOwn(good.paket.sichtungen[1],'zone'),'links normalized only');
+const broken=clone(base);broken.kartenobjekte[0].sichtung=null;
+ok(!P.pruefen(JSON.stringify(broken),json).ok,'null never repairs nonreciprocal reference');
+for(const mutate of [x=>x.sichtungen[0].t=null,x=>x.kartenobjekte[0].name=null,x=>x.kartenobjekte[0].t=null,x=>x.dossier.position=null,x=>x.kartenobjekte[0].unknown=null]){
+ const q=clone(base);mutate(q);ok(!P.pruefen(JSON.stringify(q),json).ok,'other null rejected');
+}
+ok(!P.pruefen('{"format":"x","format":"y"}',json).ok,'duplicate JSON remains rejected');
+console.log('UX4 diagnosis: '+n+' cumulative assertions passed');

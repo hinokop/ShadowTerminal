@@ -115,7 +115,7 @@
    const inventar=[...m].map(([pfad,b])=>({pfad,groesse:b.length}));
    const s=P.pruefen(utf8(m.get('dossier.json')),{modus:auftrag.modus,laender:auftrag.laender,
     ...(auftrag.modus==='zip'?{eintraege:inventar}:{})});
-   need(s.ok,s.grund);
+   if(!s.ok)return s;
    let manifest=null;
    if(m.has('manifest.json')){
     manifest=P.manifestPruefen(utf8(m.get('manifest.json')),inventar);need(manifest.ok,'Manifest stimmt nicht mit dem Paket überein. Nach eigener Bearbeitung manifest.json entfernen oder korrekt neu erzeugen.');
@@ -145,7 +145,7 @@
     dateien:hashes.filter(d=>d.pfad!=='dossier.json')
    })));
    return {ok:true,status:'bytes-geprueft',identitaet,paket:s.paket,kartenteil:s.kartenteil,
-    vorschau:s.vorschau,manifestGeprueft:!!manifest,dateien:hashes,bilder,belegdateien};
+    vorschau:s.vorschau,manifestGeprueft:!!manifest,dateien:hashes,bilder,belegdateien,...(s.hinweise?{hinweise:s.hinweise}:{})};
   }catch(e){return fail(e.message||'Dateibytes ungültig');}
  }
  return Object.freeze({pruefen,jpegInfo,MAX_DIM,MAX_PIXELS});

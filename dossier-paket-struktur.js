@@ -130,11 +130,108 @@
    if(b.dossierbezug!==false)m.set(b.id,b.id);
   return m;
  }
+ // Only these optional links use absence and null with identical
+ // meaning. No date, required field, content or unknown key is repaired.
+ function optionaleLinks(p){
+  const hinweise=[];
+  for(const [gruppe,felder] of [['kartenobjekte',['sichtung']],['sichtungen',['pin','zone']]]){
+   if(!Array.isArray(p?.[gruppe]))continue;
+   p[gruppe].forEach((x,i)=>{
+    if(!obj(x))return;
+    for(const k of felder)if(own(x,k)&&x[k]===null){
+     delete x[k];hinweise.push(gruppe+'['+i+'].'+k+': leerer optionaler Verweis entfernt.');
+    }
+   });
+  }
+  return hinweise;
+ }
+ // Supplemental, bounded diagnosis for a safely parsed v1 tree. It
+ // never admits a package or supplies data to the writer. Independent
+ // field checks deliberately avoid guessing missing cross-references.
+ function diagnose(p,auftrag,grund){
+  const fehler=[],MAX=80,ids=new Map();
+  const add=(pfad,hinweis)=>{if(fehler.length<MAX)fehler.push({pfad,hinweis});};
+  const arr=x=>Array.isArray(x)?x:[];
+  const val=(x)=>typeof x==='string'?JSON.stringify(x.slice(0,80))+(x.length>80?' …':''):x===null?'null':typeof x==='number'||typeof x==='boolean'?String(x):x===undefined?'fehlt':'kein Textwert';
+  const limit=(x,n,pfad,pflicht=false)=>{
+   if(!text(x,n,pflicht))add(pfad,typeof x==='string'&&x.length>n?x.length+' Zeichen; maximal '+n+'.':'Text '+(pflicht?'erforderlich, nicht leer; ':'')+'maximal '+n+' Zeichen.');
+  };
+  const datum=(x,pfad)=>{if(!utc(x))add(pfad,val(x)+' ist kein gültiger UTC-Zeitpunkt (YYYY-MM-DDTHH:mm:ssZ). Kein Datum erfinden.');};
+  const enumCheck=(x,werte,pfad)=>{if(!werte.includes(x))add(pfad,val(x)+' ist unzulässig. Erlaubt: '+werte.join(', ')+'.');};
+  const ident=(x,pfad,shared=false)=>{
+   if(typeof x!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(x)||['constructor','prototype'].includes(x)){add(pfad,'Paketkennung: 1–64 ASCII-Zeichen, beginnt mit Buchstaben.');return;}
+   if(ids.has(x)){if(!shared||ids.get(x).art!=='ziel')add(pfad,'Kennung '+x+' bereits verwendet bei '+ids.get(x).pfad+'.');}
+   else ids.set(x,{pfad,art:shared?'ziel':'normal'});
+  };
+  const record=(x,path,fn)=>{if(!obj(x)){add(path,'Objekt erwartet.');return;}fn(x,path);};
+  const checkDate=(x,fields,path)=>fields.forEach(k=>{if(own(x,k))datum(x[k],path+'.'+k);});
+  const xy=(x,path)=>{if(!obj(x)||!Number.isFinite(x.breite)||!Number.isFinite(x.laenge)||Math.abs(x.breite)>85||Math.abs(x.laenge)>180)add(path,'Numerische Breite −85 bis 85 und Länge −180 bis 180 erwartet.');};
+  const inv=Array.isArray(auftrag.eintraege)?new Map(auftrag.eintraege.filter(obj).map(x=>[x.pfad,x.groesse])):null;
+  const refs=new Set();
+  const file=(x,path,limitFn)=>{if(typeof x!=='string'||!limitFn(x)){add(path,'Ungültiger relativer Dateipfad.');return;}
+   refs.add(x);if(auftrag.modus==='json')add(path,'Lokale Datei erfordert ein ZIP-Paket.');else if(inv&&!inv.has(x))add(path,'Datei fehlt im ZIP: '+x+'.');};
+  if(!obj(p)||p.format!==FORMAT||p.v!==1)return [{pfad:'Paket',hinweis:grund}];
+  record(p.dossier,'dossier',(d,path)=>{
+   enumCheck(d.typ,['Person','Organisation','Ort'],path+'.typ');limit(d.name,200,path+'.name',true);
+   if(!auftrag.laender.includes(d.land))add(path+'.land','Ländercode im Szenario nicht vorhanden.');
+   if(own(d,'position'))xy(d.position,path+'.position');
+   for(const k of ['beschreibung','erkenntnis','kurzlage'])if(own(d,k))limit(d[k],k==='kurzlage'?24000:32000,path+'.'+k);
+   arr(d.notizen).forEach((n,i)=>record(n,path+'.notizen['+i+']',(n,q)=>{limit(n.text,32000,q+'.text',true);checkDate(n,['t'],q);}));
+   checkDate(d,['statusAm'],path);
+  });
+  const pins=new Map(),sichtungen=new Map(),zonen=new Set(arr(p.zonen).filter(obj).map(z=>z.id));
+  arr(p.kartenobjekte).forEach((x,i)=>record(x,'kartenobjekte['+i+']',(x,q)=>{
+   ident(x.id,q+'.id');pins.set(x.id,x);enumCheck(x.art,['pin'],q+'.art');limit(x.name,60,q+'.name',true);xy(x.position,q+'.position');
+   checkDate(x,['t','stand'],q);if(own(x,'notiz'))limit(x.notiz,1500,q+'.notiz');
+  }));
+  arr(p.sichtungen).forEach((x,i)=>record(x,'sichtungen['+i+']',(x,q)=>{
+   ident(x.id,q+'.id');sichtungen.set(x.id,x);datum(x.t,q+'.t');limit(x.ort,160,q+'.ort');limit(x.text,400,q+'.text');
+   if(own(x,'zone')&&!zonen.has(x.zone))add(q+'.zone','Zonenreferenz nicht auflösbar.');
+   if(own(x,'quelle'))limit(x.quelle,160,q+'.quelle',true);
+  }));
+  arr(p.kartenobjekte).forEach((x,i)=>{if(obj(x)&&own(x,'sichtung')&&sichtungen.get(x.sichtung)?.pin!==x.id)add('kartenobjekte['+i+'].sichtung','Gegenverweis der Sichtung fehlt oder stimmt nicht überein.');});
+  arr(p.sichtungen).forEach((x,i)=>{if(obj(x)&&own(x,'pin')&&pins.get(x.pin)?.sichtung!==x.id)add('sichtungen['+i+'].pin','Gegenverweis des Pins fehlt oder stimmt nicht überein.');});
+  const obs=new Set();
+  arr(p.belege).forEach((f,i)=>record(f,'belege['+i+']',(f,q)=>{
+   ident(f.id,q+'.id');limit(f.titel,120,q+'.titel',true);limit(f.frage,300,q+'.frage');datum(f.erfasst,q+'.erfasst');
+   enumCheck(f.zustand,['sammlung','laufend','on-hold','ruhend','abgeschlossen'],q+'.zustand');
+   arr(f.pins).forEach((id,j)=>{if(!pins.has(id))add(q+'.pins['+j+']','Pinreferenz nicht auflösbar.');});
+   arr(f.quellen).forEach((u,j)=>record(u,q+'.quellen['+j+']',(u,z)=>{
+    ident(u.id,z+'.id');enumCheck(u.art,['Text','Datei'],z+'.art');limit(u.herkunft,300,z+'.herkunft');limit(u.notiz,300,z+'.notiz');datum(u.erfasst,z+'.erfasst');
+    if(u.aktuelleFassung!==null&&!arr(u.fassungen).some(v=>v?.id===u.aktuelleFassung))add(z+'.aktuelleFassung','Fassungskennung nicht auflösbar.');
+    arr(u.fassungen).forEach((v,k)=>record(v,z+'.fassungen['+k+']',(v,w)=>{
+     ident(v.id,w+'.id');datum(v.erfasst,w+'.erfasst');
+     if(obj(v.datei)){if(u.art==='Text')add(w+'.datei','Textquelle darf keine Datei enthalten.');file(v.datei.pfad,w+'.datei.pfad',E.dateiPfad);}
+     else if(u.art==='Datei')add(w+'.datei','Dateibeschreibung erforderlich.');
+     if(u.art==='Text'&&(!Number.isSafeInteger(v.textgroesse)||v.textgroesse<0||v.textgroesse>E.MAX_DATEI))add(w+'.textgroesse','Ganzzahl von 0 bis '+E.MAX_DATEI+' erforderlich.');
+     arr(v.beobachtungen).forEach((b,l)=>record(b,w+'.beobachtungen['+l+']',(b,y)=>{ident(b.id,y+'.id');obs.add(b.id);datum(b.erfasst,y+'.erfasst');limit(b.zitat,2000,y+'.zitat');}));
+    }));
+   }));
+   arr(f.aussagen).forEach((x,j)=>record(x,q+'.aussagen['+j+']',(x,z)=>{ident(x.id,z+'.id');datum(x.erfasst,z+'.erfasst');}));
+  }));
+  arr(p.zonen).forEach((z,i)=>record(z,'zonen['+i+']',(z,q)=>{
+   ident(z.id,q+'.id');limit(z.name,60,q+'.name',true);checkDate(z,['t','stand'],q);
+   arr(z.unterlagen).forEach((id,j)=>{if(!obs.has(id))add(q+'.unterlagen['+j+']','Belegreferenz nicht auflösbar.');});
+  }));
+  arr(p.beziehungen).forEach((b,i)=>record(b,'beziehungen['+i+']',(b,q)=>{ident(b.id,q+'.id');if(obj(b.ziel))ident(b.ziel.id,q+'.ziel.id',true);checkDate(b,['t'],q);}));
+  arr(p.bilder).forEach((b,i)=>record(b,'bilder['+i+']',(b,q)=>{
+   enumCheck(b.art,['hauptbild','galerie'],q+'.art');file(b.datei,q+'.datei',bildPfad);
+   if(b.art==='hauptbild')for(const k of ['text','t'])if(own(b,k))add(q+'.'+k,'Nur bei Galeriebildern zulässig; Information ggf. in Dossiernotiz übernehmen.');
+   if(b.art==='galerie'){if(own(b,'text'))limit(b.text,200,q+'.text');checkDate(b,['t'],q);}
+  }));
+  // Inventory extras are only conclusive when all file-bearing fields
+  // are sufficiently well formed. The strict gate always checks them.
+  if(inv&&fehler.length===0)for(const path of inv.keys())if(!['dossier.json','manifest.json'].includes(path)&&!refs.has(path))add('ZIP','Nicht referenzierte Datei: '+path+'.');
+  if(fehler.length===MAX)fehler.push({pfad:'Weitere Prüfung',hinweis:'Anzeigelimit erreicht; nach Korrektur erneut prüfen.'});
+  return fehler.length?fehler:[{pfad:'Paket',hinweis:grund}];
+ }
  function pruefen(raw,auftrag){
+  let p=null,hinweise=[];
   try{
    need(keys(auftrag,['modus','laender'],['eintraege'])&&['json','zip'].includes(auftrag.modus)&&
     list(auftrag.laender,300)&&auftrag.laender.every(x=>typeof x==='string'&&/^[A-Z]{2}$/.test(x)),'Prüfauftrag ungültig');
-   const p=lesen(raw);
+   p=lesen(raw);
+   if(obj(p)&&p.format===FORMAT&&p.v===1)hinweise=optionaleLinks(p);
    need(keys(p,['format','v','dossier'],['bilder','kartenobjekte','sichtungen','beziehungen','belege','dateien','zonen'])&&p.format===FORMAT&&p.v===1,'Dossierformat oder Version ungültig');
    const d=p.dossier;
    need(keys(d,['typ','name','land'],['aliase','beschreibung','eckdaten','kurzlage','kurzlageFormat','erkenntnis','notizen','position','landHinweis','status','statusAm','bedrohung','herkunft'])&&
@@ -192,10 +289,14 @@
     for(const x of beleg.referenzen)need(m.has(x.pfad)&&(!own(x,'groesse')||m.get(x.pfad)===x.groesse),'Belegdatei fehlt oder Größe abweichend');
     for(const f of m.keys())need(f==='dossier.json'||f==='manifest.json'||refs.has(f)||belege.has(f),'Nicht referenzierte Datei im Paket');
    }
-   return {ok:true,status:'struktur-geprueft',paket:copy(p),kartenteil:copy(teil),
+   return {ok:true,status:'struktur-geprueft',paket:copy(p),kartenteil:copy(teil),...(hinweise.length?{hinweise}:{}),
     inventar:{bytes:total,manifest,referenzen:[...refs].sort(),belegreferenzen:beleg.referenzen},
     vorschau:{typ:d.typ,name:d.name,land:d.land,notizen:notes.length,hauptbilder:haupt,galeriebilder:galerie,...karte.vorschau,...beleg.vorschau,...referenzen.vorschau,...(kurzlageBelege?{kurzlageBelege}:{})}};
-  }catch(e){return fail(e.message||'Paketstruktur ungültig');}
+  }catch(e){
+   const grund=e.message||'Paketstruktur ungültig';
+   let fehler;try{if(p&&auftrag&&Array.isArray(auftrag.laender))fehler=diagnose(p,auftrag,grund);}catch(e){/* strict rejection remains */}
+   return {...fail(grund),...(fehler?{fehler}:{}),...(hinweise.length?{hinweise}:{} )};
+  }
  }
  // Manifest semantics for native export, independently of archive bytes.
  // A later adapter must compute all digests from verified raw bytes,

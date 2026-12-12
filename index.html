@@ -5908,6 +5908,7 @@ async function dossierAustauschVorschauV3(s,files,exportieren){
         'Ein neues eigenes Dossier mit neuen lokalen Kennungen. Bestehende Dossiers werden nicht überschrieben.'),
       h('p',null,'Notizen: '+v.notizen+' · Bilder: '+(v.hauptbilder+v.galeriebilder)+' · Belegdateien: '+(v.belegdateien??0)+' · Beziehungen: '+(v.beziehungen??0)),
       h('p',{class:'note'},'Dateiformat, Bilddaten und vorhandene Prüfsummen wurden automatisch geprüft. Die Prüfung bestätigt keine Herkunft oder inhaltliche Richtigkeit.'),
+      s.hinweise?.length?h('div',{id:'dossier-paket-normalisierung'},h('strong',null,'Automatisch bereinigte leere Verweise'),h('ul',null,s.hinweise.map(x=>h('li',null,x)))):null,
       !Object.hasOwn(p.dossier,'bedrohung')?h('p',{class:'warn'},'Keine Bedrohungsbewertung übermittelt; beim Import gilt der technische Standardwert.'):null,
       (v.teilfaelle??0)>0?h('p',{class:'warn',id:'dossier-paket-teilfall'},'Fallauszug: '+v.teilfaelle+' Fall/Fälle sind ausdrücklich unvollständig. Historische Bewertung bezieht sich ggf. auf einen größeren Bestand.'):null,
       zuordnung,
@@ -5948,7 +5949,17 @@ async function dossierImportUiV3(file,auswahlKontext){
       if(!aktuell()||bytes.length!==file.size)return fail('Dateiauswahl widerrufen');
       const laender=Object.keys(SCENARIO.laender),v=modus==='zip'?await DOSSIER_PAKET_ZIP.pruefen(bytes,laender):
         await DOSSIER_PAKET_BYTES.pruefen([{pfad:'dossier.json',bytes}],{modus:'json',laender});
-      if(!aktuell()||!v.ok)return fail(v.grund||'Dateiauswahl widerrufen');
+      if(!aktuell())return fail('Dateiauswahl widerrufen');
+      if(!v.ok){
+        if(v.fehler?.length){
+          const body=h('div',{id:'dossier-paket-fehler'},h('p',null,'Das Paket wurde nicht übernommen. Korrigieren Sie die folgenden Angaben in dossier.json und versuchen Sie es erneut.'),
+            h('ul',null,v.fehler.map(x=>h('li',null,h('strong',null,x.pfad+': '),x.hinweis))),
+            h('p',{class:'note'},'Erste verbindliche Prüfung: '+v.grund+'. Weitere Fehler können nach Korrektur sichtbar werden.'),
+            v.hinweise?.length?h('p',{class:'note'},'Leere optionale Verweise werden bei erneutem Import automatisch bereinigt.'):null);
+          await profilAustauschDialogV3('Dossierpaket korrigieren',body,'Schließen',{});
+        }
+        return fail(v.grund||'Paketprüfung fehlgeschlagen');
+      }
       const ledger=PROFIL_ZUSTAND_VALIDIERUNG.dossierImportHistorie(JSON.parse(k.vor.profil),SCENARIO);
       if(!ledger)return fail('Importhistorie nicht bestätigt');
       if(PROFIL_ZUSTAND_VALIDIERUNG.dossierImportAktiv(JSON.parse(k.vor.profil),v.identitaet))return dossierAustauschErgebnisV3({ok:true,status:'bereits-importiert'},false);

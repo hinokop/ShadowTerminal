@@ -141,7 +141,7 @@
     kanonisch(JSON.parse(ziel.zustand),JSON.parse(ziel.profil),plan.dossier,alt)===true;
    need(exakt()&&zielOk(),'Dossierkandidat oder DOM-Format nicht bestätigt');
    const umfang={art:'dossier-import',dossier:plan.dossier,vorschau:copy(plan.vorschau),paket:copy(paket),
-    dateien:copy(geprueft.dateien),manifestGeprueft:geprueft.manifestGeprueft,ziele:[...opt.ziele]};
+    dateien:copy(geprueft.dateien),manifestGeprueft:geprueft.manifestGeprueft,ziele:[...opt.ziele],...(geprueft.hinweise?{hinweise:copy(geprueft.hinweise)}:{})};
    // Immutable review copies of the verified payload, not arbitrary
    // source URLs and not references to mutable staging buffers.
    const review=geprueft.bilder.map(b=>({pfad:b.pfad,blob:new root.Blob([Uint8Array.from(root.atob(b.roh.slice(23)),c=>c.charCodeAt(0))],{type:'image/jpeg'})}))
