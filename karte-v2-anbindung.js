@@ -339,7 +339,7 @@
     // The existing document-lifetime rueckfall flag is the effective offline
     // restriction. Do not modify the user's persisted layer preference.
     VIEW.karte.ansicht3d=false;
-    if(WETTER.retry){clearTimeout(WETTER.retry);WETTER.retry=null;}
+    wetterWiderrufen();
     unmount();
     // The full render now assigns the shared panels and export control back
     // to SVG. The session flag prevents automatic retry loops.

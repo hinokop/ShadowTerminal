@@ -1,6 +1,6 @@
 # Shadow Terminal – aktueller Stand
 
-**Stand:** 10.12.2026 · K5, V4/S0–S4, V5, B1 und Review-Stabilisierung #149 integriert auf `d8d80a22cee570c41b68ca072f0c9c2450123267`. [PR-Gate 48660466591](https://github.com/hinokop/ShadowTerminal/actions/runs/48660466591) vollständig grün: 202/202 Regressionen (83 Geospatial, 119 Rest), 8 Python-Tests; [Post-Merge-Gate 48665276034](https://github.com/hinokop/ShadowTerminal/actions/runs/48665276034) vollständig grün (vier Pflichtjobs). Windows-Nachprüfung zusammen mit UX-Abnahme empfohlen.
+**Stand:** 12.12.2026 · UX/Dossieraustausch #150 integriert auf `ceca884fb305ae28109f8fbda1f03dd387f92a3d`; Windows-Paket 17.4 abgenommen; [Post-Merge-Gate 48924426959](https://github.com/hinokop/ShadowTerminal/actions/runs/48924426959) vollständig grün. Wetter #152: ursprüngliches Gate 48924698614 grün, Folgegates 48929399877, 48997844013 und 49000768169 je 94/95 Geospatial, Standard/Python grün. Jüngster Befund: synthetischer Seed nach zusätzlicher about:blank-Navigation bereits vor Loader vollständig fehlend. Fixture startet nun im selben Dokument mit einmalig verbrauchter Start-URL-Freigabe, ohne Zwischennavigation; spätere Reads bleiben strikt. Realer Browsernachweis ausstehend; Wettervertrag grün. K6a erst nach Integration.
 
 Diese Datei ist die zentrale Statusdatei. Sie trennt streng zwischen dem, was **in `main`** gilt, und dem, was nur in **offenen Pull Requests** vorliegt. Pflege: bei jedem Merge in `main` aktualisieren, Stand und `main`-Commit nachführen. Entwicklungsregeln stehen in [CLAUDE.md](../CLAUDE.md), nicht hier.
 
@@ -58,12 +58,12 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 2. Offene Pull Requests (nicht in `main`)
 
-#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). #148 (B1) gemergt. Stabilisierung eigener Arbeitszweig, UX1b separater Arbeitszweig ohne PR; beide nicht in main. #145 erweitert um K6-DE.
+#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). #148 (B1) gemergt. #149 und #150 gemergt. #145 erweitert um K6-DE. Wetterkorrektur separat in Vorbereitung vor K6.
 
 
 ## 3. Reihenfolge der nächsten Schritte
 
-**Aktuelle Priorität (10.12.2026):** Review-Stabilisierung #149 gemergt; UX1a/b auf Arbeitszweig `feature/ux-dossier-transfer` verlustfrei auf den neuen Integrationsstand nachgeführt, [UX-Vertrag](ux-dossieraustausch-konzept.md). UX1c-1 Bytevertrag vorbereitet; ZIP-Container folgt. Danach UX abschließen, K6 Hamburg/BE/NW, K6-DE und Intelligence gemäß #145; Wetterkorrektur vor K6. Keine Branchbereinigung.
+**Aktuelle Priorität (12.12.2026):** UX #150 abgeschlossen (Profilformat 3 bei Ersteinrichtung, qualifizierte automatische Altübernahme, Dossier-JSON/ZIP mit Vorschau und geprüften Bildern/Belegen, KI-Vorlage, Sammelsperre/-entsperrung, getrennte Wartung). Wetterkorrektur vor K6 auf separatem Branch. Danach K6a Quellenvertrag, K6b Hamburg/BE/NW, K6-DE und Intelligence gemäß #145. Keine Branchbereinigung.
 
 Phase 5 gilt mit dem Merge von #124 als abgeschlossen (Reihenfolge: zuerst #123, `67e1279`, dann #124); die verbleibenden optionalen Bereinigungen stehen als Backlog in [phase5-abschluss.md](phase5-abschluss.md), Phase 6 ist damit eröffnet (Punkt 5). Erledigt, jeweils in `main`: #111 (Phase 5c1b), die Dokumentationsstände #112 und #113, die dauerhafte CI #114, die Entfernung der phasengebundenen Workflows #115, die Tageszeit-Korrektur des Tests `terminal-link-kette` #117 Phase 5c2a #116 (verbliebene Missionsdaten im Dossier ausgeblendet, Entscheidung C) und Phase 5c2b (a) #118 (stillgelegter Tick-Block, Helfer und `widerspruchOffen()` entfernt).
 

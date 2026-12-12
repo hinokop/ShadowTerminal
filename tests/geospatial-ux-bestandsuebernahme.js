@@ -1,6 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require('playwright');
+const {mkdtemp,rm}=require('node:fs/promises'),{tmpdir}=require('node:os'),{randomUUID}=require('node:crypto');
 const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
 (async()=>{
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
@@ -37,15 +38,61 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
    },version);
   }finally{await c.close();}
  }
+ // Match the launcher with a separate persistent browser profile.
+ // Seed only the explicitly authorized first navigation, in that same
+ // document before application code. All later navigations are read-only.
+ // A one-use URL fragment is consumed before any localStorage write;
+ // it is absent from the canonical URL used for every subsequent reload.
+ function fixturePrestart({entries,href,initialHref,k,pk,ak,mk}){
+  if(location.protocol!=='file:')return;
+  if(location.href===initialHref){
+   if(window.__uxSeedApplied||sessionStorage.getItem('shadow-ux-fixture-used')!==null||localStorage.length!==0)
+    throw Error('UX fixture: initial navigation must have virgin storage');
+   // Same-document fragment removal. Never navigate away or reload to seed.
+   history.replaceState(history.state,'',href);
+   if(location.href!==href)throw Error('UX fixture: seed URL was not consumed');
+   sessionStorage.setItem('shadow-ux-fixture-used','1');
+   for(const [key,value] of Object.entries(entries))localStorage.setItem(key,value);
+   for(const [key,value] of Object.entries(entries))
+    if(localStorage.getItem(key)!==value)throw Error('UX fixture: initial readback differs: '+key);
+   window.__uxSeedApplied=true;
+  }
+  window.__uxPrestart={zustand:localStorage.getItem(k),profil:localStorage.getItem(pk),auth:localStorage.getItem(ak),marker:localStorage.getItem(mk)};
+ }
+ function sameRaw(actual,expected,label){
+  assert.ok(actual&&expected,label+': missing snapshot');
+  const summary=x=>Object.fromEntries(['zustand','profil','auth','marker'].map(k=>[k,x[k]===null?'null':typeof x[k]==='string'?x[k].length:'missing']));
+  for(const key of ['zustand','profil','auth','marker'])
+   assert.ok(actual[key]===expected[key],label+': '+key+' differs; actual '+JSON.stringify(summary(actual))+' expected '+JSON.stringify(summary(expected)));
+ }
+ async function prestart(p,initial=false){
+  const capture=await p.evaluate(()=>({raw:window.__uxPrestart,seeded:window.__uxSeedApplied===true,href:location.href}));
+  assert.equal(capture.href,APP_PRODUCTION,'canonical URL without seed authorization');
+  assert.equal(capture.seeded,initial,initial?'legacy seed must run in the first document':'legacy seed must not run in any subsequent document');
+  assert.ok(capture.raw,'read-only preloader snapshot missing');
+  return capture.raw;
+ }
  async function fixture(seed,fn,edit){
-  const c=await context(),p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.stack||e.message));
-  const entries={...seed.entries};if(edit)edit(entries);
-  await c.addInitScript(entries=>{
-   if(localStorage.getItem('fieldterminal.v1')===null&&localStorage.getItem('fieldterminal.v1.profil')===null){
-    for(const [key,value] of Object.entries(entries))localStorage.setItem(key,value);
-   }
-  },entries);
-  try{await start(p);await fn(p,c,entries);assert.deepEqual(errors,[]);}finally{await c.close();}
+  const profile=await mkdtemp(path.join(tmpdir(),'shadow-ux-adoption-'));
+  let c;
+  try{
+   c=await chromium.launchPersistentContext(profile,{headless:true,reducedMotion:'reduce',args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+   await c.route(/^https?:/,r=>r.abort());
+   const p=c.pages()[0]||await c.newPage(),errors=[];
+   p.on('pageerror',e=>errors.push(e.stack||e.message));
+   const entries={...seed.entries};if(edit)edit(entries);
+   const initialHref=APP_PRODUCTION+'#shadow-ux-seed-'+randomUUID();
+   // Use the ordinary Playwright init hook already used by the suite,
+   // not CDP. Seed and capture have one explicit execution order.
+   await p.addInitScript(fixturePrestart,{entries,href:APP_PRODUCTION,initialHref,k,pk,ak,mk});
+   await start(p,initialHref);
+   const expected={zustand:entries[k]??null,profil:entries[pk]??null,auth:entries[ak]??null,marker:entries[mk]??null};
+   sameRaw(await prestart(p,true),expected,'initial legacy seed before application');
+   sameRaw(await raw(p),expected,'initial legacy seed after preloader');
+   assert.equal(await p.evaluate(async()=> (await indexedDB.databases()).length),0,'fresh fixture has no prior IDB');
+   await fn(p,c,entries);
+   assert.deepEqual(errors,[]);
+  }finally{try{if(c)await c.close();}finally{await rm(profile,{recursive:true,force:true});}}
  }
  try{
   const seeds={1:await seed(1),2:await seed(2)};
@@ -170,7 +217,14 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
     assert.match(await p.locator('#dossier-paket-fehler').innerText(),/ZIP-Größe/);
     await p.click('#dlg-ok');await idle(p);assert.deepEqual(await raw(p),afterMixed);
    }
-   const migrated=await raw(p);await p.reload();await p.locator('#gate-pw').waitFor({state:'visible'});assert.deepEqual(await raw(p),migrated);
+   const migrated=await raw(p);
+   assert.equal(JSON.parse(migrated.profil).v,3,'confirmed migration before reload');
+   await p.reload();
+   sameRaw(await prestart(p),migrated,'confirmed v'+version+' adoption: browser storage before application');
+   await p.locator('#gate-pw').waitFor({state:'visible'});
+   sameRaw(await raw(p),migrated,'confirmed v'+version+' adoption: after preloader');
+   // A confirmed new profile may never fall back to the old pair.
+   // Preserve the exact comparison across reload, including auth and marker.
    await login(p);await idle(p);assert.equal(await p.evaluate(()=>PROFIL.v===3&&bildSchreibRohGleich(bildSchreibPaar())),true);
    assert.equal(await p.evaluate(async()=>{const db=await PROFIL_BILD_IDB.oeffnen(indexedDB,undefined,{nurVorhanden:true});try{return await new Promise((ok,no)=>{const t=db.transaction('migrationen','readonly'),q=t.objectStore('migrationen').count();t.oncomplete=()=>ok(q.result);t.onabort=()=>no(t.error);});}finally{db.close();}}),1);
   });
@@ -204,10 +258,36 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
    await login(p);await p.waitForFunction(()=>document.getElementById('gate-form').hidden&&document.getElementById('gate-msg').textContent.includes('nicht sicher übernommen'));
    const fault=await raw(p);assert.ok(fault.marker);assert.equal(fault.zustand,before.zustand);assert.equal(fault.profil,after?seeds[1].nach:before.profil);
    assert.equal(await p.evaluate(()=>!APP_BEREIT&&document.body.classList.contains('locked')&&!Store.schreibenErlaubt()),true);
-   await p.reload();await p.locator('#gate-pw').waitFor({state:'visible'});
-   assert.deepEqual(await raw(p),{zustand:before.zustand,profil:after?seeds[1].nach:before.profil,auth:before.auth,marker:null});
-   await login(p);await idle(p);assert.equal(await p.evaluate(()=>PROFIL.v),after?3:1);
-   if(!after)assert.match(await p.evaluate(()=>AUTO_PROFIL_HINWEIS),/Speicherumstellung bleibt aus/);
+   // The injected exception deliberately leaves the write outcome
+   // unconfirmed. Renderer-local readback above is NOT a durable commit.
+   // Observe the actual raw pair before any recovery code runs in the
+   // next document; never reseed, repair or choose that pair in this probe.
+   await p.reload();
+   const input=await prestart(p);
+   await p.locator('#gate-pw').waitFor({state:'visible'});
+   assert.ok(input,'preloader input captured');
+   assert.equal(input.marker,fault.marker,'exact interrupted migration marker survives');
+   assert.equal(input.zustand,before.zustand);assert.equal(input.auth,before.auth);
+   assert.ok(input.profil===before.profil||(after&&input.profil===seeds[1].nach),'only exact permitted primary at restart');
+   const neu=input.profil===seeds[1].nach;
+   assert.deepEqual(await raw(p),{...input,marker:null},'recovery must preserve the observed primary, not choose or rewrite it');
+   // Verify the exact immutable manifest, all staged image bytes and
+   // the completion decision against the independently observed pair.
+   const receipt=await p.evaluate(async marker=>{
+    const id=JSON.parse(marker).id,I=PROFIL_BILD_IDB,db=await I.oeffnen(indexedDB,undefined,{nurVorhanden:true});
+    try{
+     const staged=await I.lesen(db,id,marker);
+     const end=await new Promise((ok,no)=>{const tx=db.transaction('abschluesse','readonly'),q=tx.objectStore('abschluesse').get(id);tx.oncomplete=()=>ok(q.result);tx.onabort=()=>no(tx.error);});
+     return {manifest:staged.manifest,images:staged.datensaetze.map(d=>d.roh),end};
+    }finally{db.close();}
+   },fault.marker);
+   assert.deepEqual(receipt.manifest.vor,{zustand:before.zustand,profil:before.profil});
+   assert.equal(receipt.manifest.nach,seeds[1].nach);
+   assert.deepEqual(receipt.images,[seeds[1].bild]);
+   assert.deepEqual(receipt.end,{v:1,id:JSON.parse(fault.marker).id,journal:fault.marker,status:neu?'neu':'alt'});
+   console.log('UX migration interruption '+(after?'after':'before')+' write: observed restart primary '+(neu?'neu':'alt'));
+   await login(p);await idle(p);assert.equal(await p.evaluate(()=>PROFIL.v),neu?3:1);
+   if(!neu)assert.match(await p.evaluate(()=>AUTO_PROFIL_HINWEIS),/Speicherumstellung bleibt aus/);
   });
   console.log('UX3d-3/4: automatic v1/v2 adoption, original manifests and JPEGs, real JSON/ZIP exchange, exceptions, competing lease and interrupted recovery');
  }finally{await b.close();}

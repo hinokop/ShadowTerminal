@@ -52,6 +52,7 @@ function karteOnlineFreigegeben(){return VIEW.karte.onlineFreigabe===true&&!kart
 function karteOnlineFreigabeWaehlen(wert){
   if(typeof wert!=='boolean'||karteRueckfallOffline())return false;
   VIEW.karte.onlineFreigabe=wert;
+  if(!wert)wetterWiderrufen();
   if(typeof KARTE_V2_DEV!=='undefined')KARTE_V2_DEV.parkEinstellungenPruefen();
   return karteWahlSpeichern('online');
 }
@@ -91,7 +92,7 @@ function karteWahlSpeichern(art='wahl') {
     return true;
   }catch(e){return false;}
 }
-function karteWahlSichern(){return karteWahlSpeichern('wahl');}
+function karteWahlSichern(){if(!karteWetterOnline())wetterWiderrufen();return karteWahlSpeichern('wahl');}
 function karteRechercheFilterSichern(){return karteWahlSpeichern('filter');}
 function karteDateiSchluessel(){const k=window.KARTEN_SCHLUESSEL?.carto;return typeof k==='string'?k.trim():'';}
 function karteSchluesselWaehlen(wert){
@@ -1387,7 +1388,8 @@ function lichtText(lat, lon, t) {
 const WMO_TEXT = { 0: 'klar', 1: 'überwiegend klar', 2: 'teils bewölkt', 3: 'bedeckt', 45: 'Nebel', 48: 'Reifnebel', 51: 'leichter Nieselregen', 53: 'Nieselregen', 55: 'starker Nieselregen', 56: 'gefrierender Nieselregen', 57: 'gefrierender Nieselregen',
   61: 'leichter Regen', 63: 'Regen', 65: 'starker Regen', 66: 'gefrierender Regen', 67: 'gefrierender Regen', 71: 'leichter Schneefall', 73: 'Schneefall', 75: 'starker Schneefall', 77: 'Schneegriesel',
   80: 'leichte Regenschauer', 81: 'Regenschauer', 82: 'heftige Regenschauer', 85: 'Schneeschauer', 86: 'heftige Schneeschauer', 95: 'Gewitter', 96: 'Gewitter mit Hagel', 99: 'schweres Gewitter mit Hagel' };
-const WETTER = { cache: {}, laufend: false, zuletzt: 0 };
+const WETTER = { cache: Object.create(null), laufend: null, zuletzt: -Infinity, retry: null };
+const WETTER_TIMEOUT=10000, WETTER_PAUSE=8000, WETTER_TTL=15*60000;
 function windRichtung(grad) { return ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'][Math.round(((grad % 360) + 360) % 360 / 45) % 8]; }
 /* Weather is on by default for an authorized online map. The local-only
    basemap choice, an ungranted permission and technical fallback remain
@@ -1398,23 +1400,73 @@ function karteWetterOnline() {
   if(karteV2RechercheAktiv())return karteOnlineFreigegeben();
   return !!K.ebenen&&K.ebenen.kacheln!==false;
 }
+// The existing permission contract is unchanged. The asynchronous
+// operation additionally belongs to a visible authenticated map session.
+function wetterErlaubt(){
+  return VIEW.karte.wetter&&karteWetterOnline()&&STATE?.ui?.modul==='karte'&&
+    !document.body.classList.contains('locked')&&!Zugang.beendet();
+}
+function wetterWiderrufen(cacheLoeschen=true){
+  const job=WETTER.laufend;WETTER.laufend=null;
+  if(job){clearTimeout(job.timer);job.controller.abort();}
+  if(WETTER.retry!==null){clearTimeout(WETTER.retry);WETTER.retry=null;}
+  if(cacheLoeschen)WETTER.cache=Object.create(null);
+}
+function wetterAntwort(j){
+  const c=j?.current;
+  if(!c||typeof c!=='object'||Array.isArray(c))return null;
+  const zahl=(x,min=-Infinity,max=Infinity)=>Number.isFinite(x)&&x>=min&&x<=max;
+  if(!zahl(c.temperature_2m,-100,70)||!zahl(c.precipitation,0)||
+    !Number.isInteger(c.weather_code)||!Object.hasOwn(WMO_TEXT,c.weather_code)||
+    !zahl(c.wind_speed_10m,0)||!zahl(c.wind_direction_10m,0,360))return null;
+  for(const [name,max] of [['cloud_cover',100],['wind_gusts_10m',Infinity],['visibility',Infinity]])
+    if(c[name]!=null&&!zahl(c[name],0,max))return null;
+  if(typeof c.time!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z?$/.test(c.time))return null;
+  const time=c.time.replace(/Z$/,''),iso=time+(time.length===16?':00':'')+'.000Z',ms=Date.parse(iso);
+  if(!Number.isFinite(ms)||new Date(ms).toISOString()!==iso)return null;
+  return {temperature_2m:c.temperature_2m,precipitation:c.precipitation,weather_code:c.weather_code,
+    wind_speed_10m:c.wind_speed_10m,wind_direction_10m:c.wind_direction_10m,cloud_cover:c.cloud_cover??null,
+    wind_gusts_10m:c.wind_gusts_10m??null,visibility:c.visibility??null,time};
+}
 function wetterStand(lat, lon) {
-  if (!VIEW.karte.wetter || typeof fetch !== 'function') return null;
-  if (!karteWetterOnline()) return { offline: true };      /* Keine externe Abfrage, auch nicht beim Zentrieren */
-  const key = lat.toFixed(1) + ',' + lon.toFixed(1), c = WETTER.cache[key], jetzt = Date.now();
-  if (c && jetzt - c.t < 15 * 60000) return c;
-  if (!WETTER.laufend && jetzt - WETTER.zuletzt > 8000) {
-    WETTER.laufend = true; WETTER.zuletzt = jetzt;
-    fetch('https://api.open-meteo.com/v1/forecast?latitude=' + (+lat.toFixed(1)) + '&longitude=' + (+lon.toFixed(1)) + '&current=temperature_2m,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility&wind_speed_unit=kmh&timezone=UTC')
-      .then(function (r) { if (!r.ok) throw new Error('http'); return r.json(); })
-      .then(function (j) { WETTER.cache[key] = { t: Date.now(), c: j.current }; })
-      .catch(function () { WETTER.cache[key] = { t: Date.now(), fehler: true }; })
-      .then(function () { WETTER.laufend = false; karteStatusAkt(); });
+  if(!VIEW.karte.wetter||typeof fetch!=='function'){wetterWiderrufen();return null;}
+  if(!wetterErlaubt()){wetterWiderrufen();return {offline:true};}
+  if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return {fehler:true};
+  if(typeof AbortController!=='function')return {fehler:true};
+  const key=lat.toFixed(1)+','+lon.toFixed(1),jetzt=Date.now(),c=WETTER.cache[key];
+  if(c&&jetzt-c.t<WETTER_TTL)return c;
+  if(!WETTER.laufend&&jetzt-WETTER.zuletzt>=WETTER_PAUSE){
+    if(WETTER.retry!==null){clearTimeout(WETTER.retry);WETTER.retry=null;}
+    const job={controller:new AbortController(),frist:jetzt+WETTER_TIMEOUT,timer:null};
+    WETTER.laufend=job;WETTER.zuletzt=jetzt;
+    // One idempotent completion covers timeout, headers, body and errors.
+    // Invalidation precedes abort; an ignored abort cannot publish later.
+    const fertig=(data,abbruch=false)=>{
+      if(WETTER.laufend!==job)return;
+      if(!wetterErlaubt()){wetterWiderrufen();return;}
+      WETTER.laufend=null;clearTimeout(job.timer);
+      if(abbruch||Date.now()>=job.frist){data=null;job.controller.abort();}
+      WETTER.cache[key]=data?{t:Date.now(),c:data}:{t:Date.now(),fehler:true};
+      karteStatusAkt();
+    };
+    job.timer=setTimeout(()=>fertig(null,true),WETTER_TIMEOUT);
+    const gate=()=>WETTER.laufend===job&&wetterErlaubt()&&Date.now()<job.frist;
+    Promise.resolve().then(()=>{
+      if(!gate())return null;
+      return fetch('https://api.open-meteo.com/v1/forecast?latitude='+(+lat.toFixed(1))+'&longitude='+(+lon.toFixed(1))+'&current=temperature_2m,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility&wind_speed_unit=kmh&timezone=UTC',
+        {signal:job.controller.signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
+    }).then(r=>{
+      if(!gate())return null;
+      if(!r?.ok)throw Error('http');
+      return r.json();
+    }).then(j=>fertig(wetterAntwort(j))).catch(()=>fertig(null));
+  }else if(!WETTER.laufend&&WETTER.retry===null){
+    WETTER.retry=setTimeout(()=>{
+      WETTER.retry=null;if(wetterErlaubt())karteStatusAkt();else wetterWiderrufen();
+    },Math.max(1,WETTER_PAUSE-(jetzt-WETTER.zuletzt)));
   }
-  else if (!WETTER.retry) {                                /* gesperrt (laufende oder zu junge Abfrage): einmal nachfassen, damit der aktuelle Bezugspunkt nicht dauerhaft auf „wird abgerufen“ bleibt */
-    WETTER.retry = setTimeout(function () { WETTER.retry = null; karteStatusAkt(); }, Math.max(1000, 8200 - (jetzt - WETTER.zuletzt)));
-  }
-  return c || { laden: true };
+  // An expired observation is not presented as current during refresh.
+  return {laden:true};
 }
 function wetterText(w) {
   if (!w) return '–';
