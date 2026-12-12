@@ -68,7 +68,7 @@ def describe(raw):
     getmap = children(req, "GetMap")[0]
     formats = [c.text.strip() for c in children(getmap, "Format") if c.text]
     found = []
-    def visit(node, inherited_crs, inherited_dim):
+    def visit(node, inherited_crs, inherited_dim, parent_name=None):
         crs = inherited_crs | {v for c in children(node, "CRS") for v in (c.text or "").split()}
         dims = dict(inherited_dim)
         for c in children(node, "Dimension") + children(node, "Extent"):
@@ -78,14 +78,71 @@ def describe(raw):
         if value(node, "Name") == LAYER:
             found.append({"name": LAYER, "title": value(node, "Title"),
                           "crs": sorted(crs), "time": dims.get("time"),
+                          "parent_name": parent_name,
                           "children": [value(c, "Name") for c in children(node, "Layer")]})
         for child in children(node, "Layer"):
-            visit(child, crs, dims)
+            visit(child, crs, dims, value(node, "Name"))
     for node in children(capability, "Layer"):
         visit(node, set(), {})
     return {"version": root.get("version"), "service_title": value(service, "Title"),
             "fees": value(service, "Fees"), "access_constraints": value(service, "AccessConstraints"),
             "formats": formats, "matching_layers": found}
+
+def select_layer(contract):
+    matches = contract["matching_layers"]
+    leaves = [v for v in matches if not v["children"]]
+    groups = [v for v in matches if v["children"]]
+    # Accept only one leaf, either unambiguous or directly nested in the
+    # observed same-named one-child wrapper. No arbitrary layer selection.
+    if len(leaves) != 1:
+        return None
+    leaf = leaves[0]
+    if groups and not (len(groups) == 1 and len(matches) == 2
+                       and groups[0]["children"] == [LAYER]
+                       and groups[0]["time"] is None
+                       and leaf["parent_name"] == LAYER):
+        return None
+    if "EPSG:3857" not in leaf["crs"] or "image/png" not in contract["formats"]:
+        return None
+    return leaf
+
+def select_time(dim):
+    if not dim:
+        return None
+    attrs = dim.get("attributes", {})
+    if attrs.get("units") != "ISO8601" or attrs.get("nearestValue") != "0":
+        return None
+    tokens = [x.strip() for x in dim.get("values", "").split(",")]
+    # Explicit annual ISO8601 periods only: never infer a date from the
+    # default or interpolate a nonannual interval. Keep the requested
+    # year fixed even when the provider adds later years.
+    if "2026" in tokens:
+        return "2026"
+    for token in tokens:
+        m = re.fullmatch(r"(\d{4})/(\d{4})/P1Y", token)
+        if m and int(m[1]) <= 2026 <= int(m[2]):
+            return "2026"
+    exact = {x for x in tokens if re.fullmatch(r"2026-\d{2}-\d{2}", x)}
+    return next(iter(exact)) if len(exact) == 1 else None
+
+def self_test():
+    dim = {"values": "2001/2026/P1Y", "attributes": {"units": "ISO8601", "nearestValue": "0", "default": "2026"}}
+    leaf = {"name": LAYER, "parent_name": LAYER, "children": [], "time": dim, "crs": ["EPSG:3857"]}
+    group = {"name": LAYER, "children": [LAYER], "time": None}
+    contract = {"matching_layers": [group, leaf], "formats": ["image/png"]}
+    assert select_layer(contract) is leaf
+    assert select_layer({**contract, "matching_layers": [leaf]}) is leaf
+    assert select_layer({**contract, "matching_layers": [group, leaf, leaf]}) is None
+    assert select_layer({**contract, "matching_layers": [{**group, "children": [LAYER, "other"]}, leaf]}) is None
+    assert select_layer({**contract, "matching_layers": [group, {**leaf, "parent_name": "other"}]}) is None
+    assert select_time(dim) == "2026"
+    assert select_time({**dim, "values": "2001/2025/P1Y"}) is None
+    assert select_time({**dim, "values": "2001/2026/P2Y"}) is None
+    assert select_time({**dim, "values": "2026"}) == "2026"
+    assert select_time({**dim, "attributes": {**dim["attributes"], "nearestValue": "1"}}) is None
+    assert select_time({**dim, "values": "2026-03-01,2026-04-01"}) is None
+    assert select_time(None) is None
+    print("K6b: 12 offline layer/time selection assertions passed")
 
 def bbox(lon, lat, zoom):
     world = 20037508.342789244
@@ -111,16 +168,11 @@ def run(report):
     (OUT / "capabilities.xml").write_bytes(raw)
     contract = describe(raw)
     report["contract"] = contract
-    layers = contract["matching_layers"]
-    if len(layers) != 1 or "EPSG:3857" not in layers[0]["crs"] or "image/png" not in contract["formats"]:
+    leaf = select_layer(contract)
+    if leaf is None:
         report["status"] = "contract_unconfirmed"
         return
-    dim = layers[0]["time"]
-    tokens = [x.strip() for x in (dim or {}).get("values", "").split(",")]
-    # Use only an explicitly advertised year or a single exact date in 2026.
-    # No interpolation of intervals, defaults, guessed dates or alternate layers.
-    exact = [x for x in tokens if re.fullmatch(r"2026(?:-\d{2}-\d{2})?", x)]
-    chosen = "2026" if "2026" in exact else exact[0] if len(set(exact)) == 1 else None
+    chosen = select_time(leaf["time"])
     if not chosen:
         report["status"] = "time_unconfirmed"
         return
@@ -131,17 +183,29 @@ def run(report):
               "format": "image/png", "transparent": "true", "time": chosen}
     good, raw = request(params)
     report["tile"] = {**good, **image_meta(raw), "zoom": 17, "bbox": params["bbox"]}
-    if good["curl_exit"] != 0 or good["http"] != "200" or image_meta(raw).get("dimensions") != [256, 256]:
+    if (good["curl_exit"] != 0 or good["http"] != "200"
+            or good.get("content-type", "").split(";")[0].strip().lower() != "image/png"
+            or good.get("access-control-allow-origin") != "*"
+            or image_meta(raw).get("dimensions") != [256, 256]):
         report["status"] = "tile_unconfirmed"
         return
     # Deliberately invalid year: detect a provider silently ignoring TIME.
     bad, other = request({**params, "time": "2099"})
     report["invalid_time"] = {**bad, **image_meta(other),
                               "identical_to_valid": bool(other and other == raw)}
-    report["status"] = "evidence_collected"
+    # An invalid time must yield a bounded service error, not imagery.
+    # HTTP errors alone (e.g. throttling) are not a time-contract proof.
+    try:
+        err = ET.fromstring(other) if other and not re.search(br"<!\s*(?:DOCTYPE|ENTITY)", other, re.I) else None
+        errors = [e for e in err.iter() if local(e.tag) in {"ServiceException", "Exception"}] if err is not None else []
+        report["invalid_time"]["exception_codes"] = [e.get("code") or e.get("exceptionCode") for e in errors]
+    except ET.ParseError:
+        errors = []
+    report["status"] = "evidence_collected" if bad["curl_exit"] == 0 and errors and not report["invalid_time"]["identical_to_valid"] else "invalid_time_unconfirmed"
     # This status is not a license/visual/CORS/browser acceptance decision.
 
 def main():
+    self_test()
     OUT.mkdir(exist_ok=True)
     report = {"endpoint": BASE, "origin": "null", "max_requests": 3,
               "max_bytes_per_response": MAX}
