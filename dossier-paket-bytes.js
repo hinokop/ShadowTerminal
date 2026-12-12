@@ -118,7 +118,7 @@
    need(s.ok,s.grund);
    let manifest=null;
    if(m.has('manifest.json')){
-    manifest=P.manifestPruefen(utf8(m.get('manifest.json')),inventar);need(manifest.ok,manifest.grund);
+    manifest=P.manifestPruefen(utf8(m.get('manifest.json')),inventar);need(manifest.ok,'Manifest stimmt nicht mit dem Paket überein. Nach eigener Bearbeitung manifest.json entfernen oder korrekt neu erzeugen.');
    }
    const hashes=[];
    for(const pfad of [...m.keys()].filter(k=>k!=='manifest.json').sort()){
@@ -127,7 +127,7 @@
    }
    if(manifest){
     const expected=new Map(manifest.dateien.map(d=>[d.pfad,d.sha256]));
-    need(hashes.every(d=>expected.get(d.pfad)===d.sha256),'Dateiprüfsumme stimmt nicht mit Manifest überein');
+    need(hashes.every(d=>expected.get(d.pfad)===d.sha256),'Dateiprüfsumme stimmt nicht mit Manifest überein. Nach eigener Bearbeitung manifest.json entfernen oder korrekt neu erzeugen.');
    }
    const belegdateien=[];
    for(const ref of s.inventar.belegreferenzen){

@@ -6,7 +6,7 @@
  else root.DOSSIER_PAKET_ZIP=factory(root.DOSSIER_PAKET_STRUKTUR,root.DOSSIER_PAKET_BYTES,root.zip,root);
 })(typeof globalThis==='object'?globalThis:this,function(P,B,Z,root){
  'use strict';
- const MAX_ARCHIVE=64*1024*1024,MAX_ENTRIES=65;
+ const MAX_ARCHIVE=64*1024*1024,MAX_ENTRIES=66;
  const need=(x,msg)=>{if(!x)throw Error(msg);};
  const fail=grund=>({ok:false,grund});
  const u16=(b,i)=>b[i]+b[i+1]*256;
@@ -41,14 +41,34 @@
    seen.add(k);i+=n;
   }
  }
+ // Accept one ordinary enclosing folder (Windows "Compress to ZIP").
+ // Only normalize the *archive* prefix, never paths in dossier.json.
+ // Physical header checks below still use the original raw filename.
+ function paketPfade(entries){
+  const roots=entries.filter(e=>e.filename==='dossier.json'||/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,119}\/dossier\.json$/.test(e.filename));
+  need(roots.length===1,'ZIP benötigt genau eine dossier.json (direkt oder in einem gemeinsamen Ordner).');
+  const prefix=roots[0].filename.slice(0,-'dossier.json'.length);
+  if(prefix){
+   const name=prefix.slice(0,-1);
+   need(!name.includes('..')&&!/[ .]$/.test(name)&&! /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name),'ZIP-Paketordner ungültig');
+  }
+  const map=new Map();
+  for(const e of entries){
+   need(typeof e.filename==='string'&&(!prefix||e.filename.startsWith(prefix)),'ZIP enthält Dateien außerhalb des Paketordners.');
+   const name=prefix?e.filename.slice(prefix.length):e.filename;
+   need(name!==''||prefix&&e.directory,'ZIP-Paketordner ungültig');
+   map.set(e,name);
+  }
+  return map;
+ }
  function admission(entries,b,dir){
   need(entries.length===dir.n,'ZIP-Dateianzahl abweichend');
-  const names=new Set(),ranges=[];let total=0,files=0;
+  const paths=paketPfade(entries),names=new Set(),ranges=[];let total=0,files=0;
   for(const e of entries){
-   const max=pfad(e.filename),raw=e.rawFilename;
+   const name=paths.get(e),max=name===''?0:pfad(name),raw=e.rawFilename;
    need(max>=0&&raw instanceof Uint8Array&&raw.length===e.filename.length&&
-    raw.every((x,i)=>x<128&&x===e.filename.charCodeAt(i)),'ZIP-Dateipfad nicht unterstützt');
-   const f=e.filename.toLowerCase();need(!names.has(f),'ZIP-Dateipfad mehrfach');names.add(f);
+    raw.every((x,i)=>x<128&&x===e.filename.charCodeAt(i)),'ZIP-Dateipfad nicht unterstützt. Erlaubt: dossier.json, manifest.json, bilder/ und belege/; ein gemeinsamer Ordner ist zulässig.');
+   const f=name.toLowerCase();need(!names.has(f),'ZIP-Dateipfad mehrfach');names.add(f);
    const flags=e.rawBitFlag,method=e.compressionMethod,attrs=e.externalFileAttributes>>>0,type=(attrs>>>16)&0xf000;
    need(!e.encrypted&&!e.zip64&&!e.symlink&&!e.executable&&e.diskNumberStart===0&&
     Number.isInteger(flags)&&(flags&~0x080e)===0&&[0,8].includes(method)&&
@@ -87,6 +107,7 @@
   ranges.sort((a,b)=>a[0]-b[0]);let end=0;
   for(const [a,z] of ranges){need(a===end,'ZIP-Dateibereiche überlappen oder enthalten Lücken');end=z;}
   need(end===dir.off,'ZIP enthält nicht zugeordnete Daten');
+  return paths;
  }
  async function pruefen(bytes,laender){
   let reader=null;
@@ -100,7 +121,7 @@
     useWebWorkers:false,useCompressionStream:true});
    const entries=await reader.getEntries();
    need(!reader.warnings?.length,'ZIP-Verzeichnis mehrdeutig');
-   admission(entries,b,dir);
+   const paths=admission(entries,b,dir);
    const dateien=[];let total=0;
    for(const e of entries){
     if(e.directory)continue;
@@ -113,7 +134,7 @@
     }});
     await e.getData(sink,{strictness:'strict',checkCrc32:true,checkOverlappingEntry:true,useWebWorkers:false,useCompressionStream:true});
     need(pos===out.length&&!e.warnings?.length,'ZIP-Dateigröße oder Lokalkopf ungültig');
-    dateien.push({pfad:e.filename,bytes:out});
+    dateien.push({pfad:paths.get(e),bytes:out});
    }
    const result=await B.pruefen(dateien,{modus:'zip',laender});
    need(result.ok,result.grund);

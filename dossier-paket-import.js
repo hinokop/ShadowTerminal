@@ -101,7 +101,7 @@
    const laender=Object.keys(sc.laender),geprueft=modus==='zip'?await Z.pruefen(bytes,laender):await B.pruefen([{pfad:'dossier.json',bytes}],{modus:'json',laender});
    need(exakt()&&geprueft.ok,geprueft.grund||'Dossierimport widerrufen');
    const history=V.dossierImportHistorie(JSON.parse(alt.profil),sc);need(history,'Importhistorie ungültig');
-   if(history.eintraege.some(e=>e.identitaet===geprueft.identitaet))return {ok:true,status:'bereits-importiert'};
+   if(V.dossierImportAktiv(JSON.parse(alt.profil),geprueft.identitaet))return {ok:true,status:'bereits-importiert'};
    // Existing active image and file references must be readable before
    // the preview, and again after confirmation before any staging.
    const basis=await S.v3Laden(s,idb,{scenario:sc,freigabe:exakt});

@@ -236,9 +236,9 @@
     exact(pr.daten,Object.fromEntries(st.dossiers.eigene.filter(e=>own(st.dossiers.entitaeten,e.id)).map(e=>[e.id,st.dossiers.entitaeten[e.id]]))),
     'Ausgangsbestand oder Profilspiegel ungültig');
    const ledger=historie(pr,S);
-   // No dossier ID, title or status in duplicate result, even if locked
-   // or deleted. Identical receipt must never allocate or stage again.
-   if(ledger.eintraege.some(x=>x.identitaet===geprueft.identitaet))return {ok:true,status:'bereits-importiert'};
+   // Active duplicate stays neutral even if locked. Deleted receipts
+   // still reserve IDs but do not prevent an explicitly new import.
+   if(V.dossierImportAktiv(pr,geprueft.identitaet))return {ok:true,status:'bereits-importiert'};
    need(ledger.eintraege.length<10000,'Importhistorie voll');
    need(typeof option.register==='string'&&/^REG-[0-9A-F]{8}-[0-9A-F]{8}$/.test(option.register)&&
     obj(option.akteur)&&Object.keys(option.akteur).length===2&&text(option.akteur.cn,200)&&option.akteur.cn.trim()&&text(option.akteur.fp,200)&&option.akteur.fp.trim(),

@@ -167,7 +167,12 @@ check(V.dossierImportHerkunftEntfernen(redactActive,new Set([candidate.dossier])
 const restoreSource=JSON.parse(JSON.stringify(removed));restoreSource.dossierImporte.eintraege[0].herkunft=history.eintraege[0].herkunft;
 check(!V.dossierImportUebergang(removed,restoreSource,fullScenario),'retired provenance cannot be restored by forward write');
 const deleted=JSON.parse(candidate.nach.zustand);deleted.dossiers.eigene=deleted.dossiers.eigene.filter(e=>e.id!==candidate.dossier);delete deleted.dossiers.entitaeten[candidate.dossier];
-same(cand({zustand:JSON.stringify(deleted),profil:JSON.stringify(removed)}),{ok:true,status:'bereits-importiert'},'deleted duplicate neutral');
+check(!V.dossierImportAktiv(removed,history.eintraege[0].identitaet),'deleted receipt is no longer active');
+const wieder=JSON.parse(JSON.stringify(removed)),fresh={...ne,id:'P-8998'};wieder.eigene.push(fresh);wieder.daten[fresh.id]=nd;
+wieder.dossierImporte.eintraege.push({...history.eintraege[0],dossier:fresh.id});
+check(V.dossierImportHistorie(wieder,fullScenario)&&V.dossierImportUebergang(removed,wieder,fullScenario),'reimport same identity with fresh ID');
+check(V.dossierImportAktiv(wieder,history.eintraege[0].identitaet),'new active copy blocks repeats');
+const activeDouble=JSON.parse(JSON.stringify(wieder));activeDouble.eigene.push(ne);check(!V.dossierImportHistorie(activeDouble,fullScenario),'two active same identities rejected');
 for(const [label,change] of [
  ['history removed',p=>delete p.dossierImporte],
  ['receipt removed',p=>p.dossierImporte.eintraege=[]],

@@ -88,6 +88,23 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
      assert.equal(x.ok,true,x.grund);assert.equal(x.checked,true);assert.equal(x.mode,example.mode);assert.equal(x.dup,'bereits-importiert');assert.equal(x.exact,true);
     }
    }
+   if(version===1){
+    await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
+    const prior=await p.evaluate(()=>PROFIL.eigene.map(e=>e.id));
+    const zip=examples.find(x=>x.mode==='zip');
+    // Delete the example imported above and retain its receipt/ID.
+    const old=await p.evaluate(()=>PROFIL.dossierImporte.eintraege.at(-1).dossier);
+    const del=await p.evaluate(id=>dispatch({type:'DOSSIER_GELOESCHT',id}),old);assert.equal(del.ok,true,del.grund);await idle(p);
+    await p.click('#btn-dalle-sperren');await p.click('#dlg-ok');await idle(p);
+    assert.equal(await p.evaluate(()=>dossierRechercheBestand().every(dossierGesperrt)),true);
+    assert.equal(await p.locator('#file-dossier-paket').count(),0);
+    await p.click('#btn-dneu');await p.locator('#file-dossier-paket').setInputFiles({name:'beispiel.zip',mimeType:'application/zip',buffer:Buffer.from(zip.bytes)});
+    await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+    assert.equal(await p.locator('[id^="dossier-paket-datei-"]').count(),0);
+    await p.check('#dlg-pflicht');await p.click('#dlg-ok');await idle(p);
+    const again=await p.evaluate(()=>({entry:PROFIL.dossierImporte.eintraege.at(-1),exact:bildSchreibRohGleich(bildSchreibPaar()),ids:PROFIL.eigene.map(e=>e.id),locked:PROFIL.gesperrt.slice()}));
+    assert.notEqual(again.entry.dossier,old);assert.ok(!prior.includes(again.entry.dossier)&&again.ids.includes(again.entry.dossier));assert.ok(!again.locked.includes(again.entry.dossier));assert.equal(again.exact,true);
+   }
    const migrated=await raw(p);await p.reload();await p.locator('#gate-pw').waitFor({state:'visible'});assert.deepEqual(await raw(p),migrated);
    await login(p);await idle(p);assert.equal(await p.evaluate(()=>PROFIL.v===3&&bildSchreibRohGleich(bildSchreibPaar())),true);
    assert.equal(await p.evaluate(async()=>{const db=await PROFIL_BILD_IDB.oeffnen(indexedDB,undefined,{nurVorhanden:true});try{return await new Promise((ok,no)=>{const t=db.transaction('migrationen','readonly'),q=t.objectStore('migrationen').count();t.oncomplete=()=>ok(q.result);t.onabort=()=>no(t.error);});}finally{db.close();}}),1);

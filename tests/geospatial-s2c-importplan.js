@@ -428,7 +428,7 @@ const {APP_STANDARD}=require('./_pfad');
   const uxPacket={format:'shadow-terminal-dossierpaket',v:1,dossier:{typ:'Organisation',name:'UX3 GUI Fixture',land:'DE',kurzlage:'<script>window.__ux3Unsafe=true</script>'},
     beziehungen:[{id:'r1',ziel:{id:'z1',typ:'Person',name:'Quellperson',land:'DE'},typ:'Kontakt',richtung:'beidseitig',bezug:'von',bewertung:'A1',quelle:''}],
     belege:[{id:'f1',titel:'UX3 Fallauszug',frage:'',zustand:'sammlung',erfasst:'2026-12-11T00:00:00Z',dossierbezug:true,pins:[],quellen:[],ausschnitt:true}]};
-  const chooseUx=()=>p.locator('#file-dossier-paket').setInputFiles({name:'UX3.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(uxPacket))});
+  const chooseUx=async()=>{await p.click('#btn-dneu');await p.locator('#btn-dossier-paket-in').waitFor({state:'visible'});await p.locator('#file-dossier-paket').setInputFiles({name:'UX3.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(uxPacket))});};
   const baseUx=await snap();
   await chooseUx();await modal.waitFor({state:'visible'});
   assert.match(await p.locator('#dlg-title').innerText(),/Beziehungsziele/);

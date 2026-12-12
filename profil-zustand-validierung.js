@@ -178,11 +178,12 @@ function pinsGueltig(p){
   const l=own(pr,'dossierImporte')?pr.dossierImporte:{v:1,eintraege:[]};
   need(obj(l)&&Object.keys(l).length===2&&l.v===1&&Array.isArray(l.eintraege)&&l.eintraege.length<=10000,'Importhistorie ungültig');
   const hashes=new Set(),ids=new Set(),standards=new Set(S?S.entitaeten.concat(S.standard.dossiers).map(e=>e.id):[]);
+  const aktiv=new Set(Array.isArray(pr.eigene)?pr.eigene.map(e=>e?.id):[]);
   for(const x of l.eintraege){
    need(obj(x)&&Object.keys(x).every(k=>['identitaet','dossier','zeit','herkunft','bewertungUebermittelt'].includes(k))&&
     sha(x.identitaet)&&/^[POL]-\d{4}$/.test(x.dossier)&&Number(x.dossier.slice(2))>0&&Number(x.dossier.slice(2))<9000&&
     !standards.has(x.dossier)&&utc(x.zeit)&&typeof x.bewertungUebermittelt==='boolean'&&
-    !hashes.has(x.identitaet)&&!ids.has(x.dossier),'Importhistorie widersprüchlich');
+    (!aktiv.has(x.dossier)||!hashes.has(x.identitaet))&&!ids.has(x.dossier),'Importhistorie widersprüchlich');
    if(own(x,'herkunft')){
     const h=x.herkunft;
     need(obj(h)&&Object.keys(h).length>0&&Object.keys(h).every(k=>['quellkennung','register','aktualisiert','durch'].includes(k))&&
@@ -190,14 +191,18 @@ function pinsGueltig(p){
      (!own(h,'aktualisiert')||utc(h.aktualisiert))&&(!own(h,'durch')||obj(h.durch)&&Object.keys(h.durch).length===2&&
       text(h.durch.cn,200)&&h.durch.cn.trim()&&text(h.durch.fp,200)&&h.durch.fp.trim()),'Importherkunft ungültig');
    }
-   hashes.add(x.identitaet);ids.add(x.dossier);
+   if(aktiv.has(x.dossier))hashes.add(x.identitaet);ids.add(x.dossier);
   }
    return JSON.parse(JSON.stringify(l));
   }catch(e){return null;}
  }
- // Append-only receipt identities. On actual own-dossier deletion the
- // source provenance must be removed, while the duplicate/ID tombstone
- // survives. No other change, reordering or resurrection is admitted.
+ // Append-only receipts. Deleted dossier IDs remain reserved; content
+ // identities may be imported again only after all previous copies are
+ // deleted. Active duplicates and ID resurrection remain forbidden.
+ function dossierImportAktiv(pr,identitaet){
+  const l=dossierImportHistorie(pr);
+  return !!l&&Array.isArray(pr.eigene)&&l.eintraege.some(e=>e.identitaet===identitaet&&pr.eigene.some(d=>d.id===e.dossier));
+ }
  function dossierImportHerkunftEntfernen(pr,ids){
   try{
    if(!(ids instanceof Set)||!dossierImportHistorie(pr))return false;
@@ -221,7 +226,7 @@ function pinsGueltig(p){
    }
    if(b.eintraege.length===a.eintraege.length)return true;
    const e=b.eintraege.at(-1),old=vor.eigene,newRows=nach.eigene;
-   return Array.isArray(old)&&Array.isArray(newRows)&&!old.some(x=>x.id===e.dossier)&&
+   return Array.isArray(old)&&Array.isArray(newRows)&&!dossierImportAktiv(vor,e.identitaet)&&!old.some(x=>x.id===e.dossier)&&
     newRows.filter(x=>x.id===e.dossier).length===1&&obj(nach.daten)&&own(nach.daten,e.dossier);
   }catch(e){return false;}
  }
@@ -279,5 +284,5 @@ function pinsGueltig(p){
   const alt=new Set(vor);
   return querbezuege(st,p,S).every(x=>alt.has(x));
  }
- return Object.freeze({dossierImportHistorie,dossierImportHerkunftEntfernen,dossierImportUebergang,gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,rechercheGraphGueltig,pinsGueltig,v3BezuegeGueltig,querbezuege,querbezuegeNichtErweitert,DATEI_MAX,MODULE_IDS,STATUS});
+ return Object.freeze({dossierImportHistorie,dossierImportAktiv,dossierImportHerkunftEntfernen,dossierImportUebergang,gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,rechercheGraphGueltig,pinsGueltig,v3BezuegeGueltig,querbezuege,querbezuegeNichtErweitert,DATEI_MAX,MODULE_IDS,STATUS});
 });
