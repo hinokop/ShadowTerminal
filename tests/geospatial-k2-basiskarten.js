@@ -1,5 +1,5 @@
 'use strict';
-const assert=require('node:assert/strict');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {run,assertCamera,assertFlatNorth}=require('./_geospatial-k2-anbindung');
 run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfragen,bildAnfragen,wetterAnfragen,provider,providerDrain,wmtsAnfragen})=>{
   await click([52.51,13.41],kb);
@@ -478,6 +478,97 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   assert.equal(await p.evaluate(()=>KCACHE.anzahl()),0,'no disk writes without opt-in');
   await p.click('#k-v2-leer');await status('Ohne Basiskarte');await settled();
   await p.evaluate(()=>window.__w3gRestore?.());
+
+  // K6a: real browser IndexedDB + decoder, exact production rasterLaden.
+  // Synthetic copies of the fixed register differ only in archive policy.
+  // Never publish them to the live map or make provider requests.
+  await providerDrain();
+  const quellen=fs.readFileSync(path.join(__dirname,'..','karte-v2-quellen.js'),'utf8');
+  const anbindung=fs.readFileSync(path.join(__dirname,'..','karte-v2-anbindung.js'),'utf8');
+  const start=anbindung.indexOf('  async function rasterLaden('),end=anbindung.indexOf('  const v2Aktiv=',start);
+  assert.ok(start>=0&&end>start,'production raster loader anchor');
+  const policy=/speichern:\{erlaubt:true,ttlTage:30,jahresKey:(true|false),grund:'Bisherige W3g-Freigabe unverändert'\}/g;
+  assert.equal([...quellen.matchAll(policy)].length,5,'five qualified sources in test baseline');
+  const denied=quellen.replace(policy,"speichern:{erlaubt:false,ttlTage:0,jahresKey:false,grund:'K6a test only'}");
+  const short=quellen.replace(policy,"speichern:{erlaubt:true,ttlTage:1,jahresKey:$1,grund:'K6a test only'}");
+  const beforeK6a=archivCounts();
+  const contract=await p.evaluate(async({original,denied,short,loader})=>{
+    const check=(v,label)=>{if(!v)throw Error('K6a archive: '+label);};
+    const moduleFrom=code=>{const m={exports:{}};new Function('module',code)(m);return m.exports;};
+    const Q=moduleFrom(original),N=moduleFrom(denied),S=moduleFrom(short);
+    const day=86400000,view={karte:{bildspeicher:true}};
+    const w=20037508.342789244,z=14,n=2**z,g=2*w/n,x=8802,y=5373;
+    const bbox=[-w+x*g,w-(y+1)*g,-w+(x+1)*g,w-y*g].join(',');
+    let requests=0,online=true,release=null;
+    const ctx={bildQuelle:'',bildSourceId:'fixture',bildStat:null};
+    const create=q=>new Function('KARTE_V2_QUELLEN','VIEW','KCACHE','rasterAktiv',loader+'\nreturn rasterLaden;')(q,view,KCACHE,(c,url)=>online&&q.bildKachelURL(c.bildQuelle,url));
+    const yes=create(Q),no=create(N),shortLoad=create(S);
+    const data={};
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
+    const draw=canvas.getContext('2d');draw.fillStyle='#3875a0';draw.fillRect(0,0,256,256);
+    for(const format of ['image/png','image/jpeg']){
+      const blob=await new Promise(ok=>canvas.toBlob(ok,format,.9));check(blob&&blob.type===format,'fixture '+format);
+      data[format]=await blob.arrayBuffer();
+    }
+    const router={load:async(id,url,signal,valid)=>{
+      check(valid(),'router called without permission');requests++;
+      return {data:data[Q.bildSpeicherFormat(id)].slice(0)};
+    }};
+    const signal=new AbortController().signal;
+    const load=async(fn,url,r=router)=>{
+      const result=await fn(ctx,url,signal,null,r);
+      if(result.data instanceof ImageBitmap)result.data.close();
+      else check(result.data instanceof ArrayBuffer,'renderable response');
+      return result;
+    };
+    const age=async(key,ms)=>{
+      const db=await KCACHE.oeffnen();
+      await new Promise((ok,no)=>{
+        const tx=db.transaction('k','readwrite'),st=tx.objectStore('k'),req=st.get(key);
+        tx.oncomplete=ok;tx.onerror=tx.onabort=()=>no(tx.error);
+        req.onsuccess=()=>{if(!req.result){tx.abort();return;}st.put({...req.result,t:Date.now()-ms},key);};
+      });
+    };
+    const ids=[];
+    try{
+      check(await KCACHE.anzahl()===0,'initial archive empty');
+      for(const row of Q.bildRegister()){
+        const id=row.id;ctx.bildQuelle=id;
+        const url=row.url.replace('{bbox-epsg-3857}',bbox).replace('{z}',z).replace('{x}',x).replace('{y}',y);
+        const key=Q.bildSpeicherKey(id,url);
+        check(key&&N.bildKachelURL(id,url)&&N.bildSpeicherKey(id,url)===null&&N.bildSpeicherTTL(id)===0,id+' denied source still renderable');
+        check(S.bildSpeicherKey(id,url)===key&&S.bildSpeicherTTL(id)===day,id+' short TTL preserves key');
+        const prior=requests;
+        await load(no,url);check(requests===prior+1&&await KCACHE.anzahl()===0,id+' denied cold write');
+        await load(yes,url);check(requests===prior+2&&await KCACHE.anzahl()===1,id+' positive real archive write');
+        const stored=await KCACHE.get(key);check(stored?.type===row.format,id+' real decoded blob format');
+        await load(yes,url);check(requests===prior+2,id+' positive warm archive read');
+        await load(no,url);check(requests===prior+3&&await KCACHE.anzahl()===1,id+' denied source cannot use existing archive');
+        await age(key,2*day);
+        await load(yes,url);check(requests===prior+3,id+' old 30-day policy hit');
+        await load(shortLoad,url);check(requests===prior+4,id+' per-source one-day TTL expires');
+        await load(shortLoad,url);check(requests===prior+4,id+' renewed short-TTL archive hit');
+        online=false;
+        let cancelled=false;try{await load(yes,url);}catch(e){cancelled=e.name==='AbortError';}
+        check(cancelled&&requests===prior+4,id+' no router request after permission revocation');online=true;
+        check(await KCACHE.leeren()&&await KCACHE.anzahl()===0,id+' cleanup');
+        // In-flight response after permission loss must not persist.
+        const late={load:()=>new Promise(ok=>{release=ok;})};
+        const pending=load(yes,url,late).then(()=>false,e=>e.name==='AbortError');
+        // Await a deterministic signal from the actual asynchronous IDB lookup.
+        const limit=performance.now()+5000;
+        while(!release){if(performance.now()>limit)throw Error('K6a fixture: delayed router not entered');await new Promise(ok=>setTimeout(ok,0));}
+        online=false;release({data:data[row.format].slice(0)});release=null;
+        check(await pending&&await KCACHE.anzahl()===0,id+' revoked in-flight response cannot persist');
+        online=true;ids.push(id);
+      }
+      return {ids,requests};
+    }finally{if(release)release({data:data['image/png'].slice(0)});await KCACHE.leeren();}
+  },{original:quellen,denied,short,loader:anbindung.slice(start,end)});
+  assert.equal(contract.ids.length,5);assert.equal(contract.requests,20);
+  assert.equal(await p.evaluate(()=>KCACHE.anzahl()),0);
+  assert.deepEqual(archivCounts(),beforeK6a,'K6a contract never contacts a real provider or map fixture route');
+  console.log('K6a browser archive: '+contract.ids.join(', ')+' – PNG/JPEG, prohibited storage, TTL, revocation, actual IndexedDB');
   assert.ok(bildAnfragen.every(a=>!new URL(a.url).searchParams.has('key')&&!a.referer));
   assert.ok(anfragen.every(a=>a.key===fixtureKey&&!a.referer));
 },{vergleich:true}).catch(e=>{console.error(e);process.exitCode=1;});
