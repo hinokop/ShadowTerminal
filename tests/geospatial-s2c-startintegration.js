@@ -88,8 +88,10 @@ const {APP_STANDARD}=require('./_pfad');
     }finally{IDBObjectStore.prototype.get=get;IDBObjectStore.prototype.put=put;IDBObjectStore.prototype.add=add;}
     return {ms,counts,chars:dossierProfilText().length};
    });
+   // Both timed samples must use the ordinary agent profile, not Wartung.
+   assert.equal(await p.evaluate(()=>STATE.ui.modul==='profil'&&VIEW.profilReiter==='agent'),true);
    const legacyPerf=version===2?await sample():null;
-   await nav('dossier');
+   await nav('profil');await p.click('#reiter-wartung');
    const before=await raw();
    assert.equal(JSON.parse(before.profil).v,version);
    await migrationDialog();await p.click('#dlg-cancel');assert.deepEqual(await raw(),before);
@@ -104,6 +106,23 @@ const {APP_STANDARD}=require('./_pfad');
      try{profilMigrationUiV3();return !$('dlg').open;}finally{TERMINAL_ZUSTAND.offen=false;}
    });
    assert.equal(quiet,true);assert.deepEqual(await raw(),before);
+   // UX3d-1: order preparation is read-only and the exact authenticated
+   // snapshot is checked again on execution, independently of the dialog.
+   const stale=await p.evaluate(async()=>{
+     const a=profilMigrationAuftragV3();
+     if(!a.ok)return {prepared:false,grund:a.grund};
+     if(Object.hasOwn(VIEW.draft,'UX3d-probe'))throw Error('Fixture draft collision');
+     let rejected;
+     VIEW.draft['UX3d-probe']='unsaved fixture';
+     try{rejected=await a.ausfuehren();}finally{delete VIEW.draft['UX3d-probe'];}
+     const repeated=await a.ausfuehren();
+     TERMINAL_ZUSTAND.offen=true;
+     let busy;
+     try{busy=profilMigrationAuftragV3();}finally{TERMINAL_ZUSTAND.offen=false;}
+     return {prepared:true,rejected:!rejected.ok,repeated:!repeated.ok,busy:!busy.ok,active:V3_MIGRATION_AKTIV,dialog:$('dlg').open};
+   });
+   assert.deepEqual(stale,{prepared:true,rejected:true,repeated:true,busy:true,active:false,dialog:false});
+   assert.deepEqual(await raw(),before);
    await migrationDialog();await p.check('#dlg-pflicht');assert.equal(await p.locator('#dlg-ok').isEnabled(),true);
    await p.evaluate(()=>{
      const set=Storage.prototype.setItem;
@@ -162,7 +181,8 @@ const {APP_STANDARD}=require('./_pfad');
    });
    assert.deepEqual(edge,{ok:true,exact:true,stand:true,log:true});
    // The actual portable download, followed by old and new exports
-   // through the existing file picker and confirmation.
+   // through the maintenance file picker and confirmation.
+   await nav('profil');await p.click('#reiter-wartung');
    await p.click('#btn-profil-ex');await modal.waitFor({state:'visible'});
    const downloaded=p.waitForEvent('download');await p.click('#dlg-ok');
    const dl=await downloaded,stream=await dl.createReadStream(),parts=[];
@@ -183,10 +203,17 @@ const {APP_STANDARD}=require('./_pfad');
     return {stat:listed.eintrag?.bytes===null,ok:!x.fehler&&x.text.includes('ROUNDTRIP_CAPTION'),revoked:!!dep&&INTEL.gesperrt(dep)};
    });
    assert.deepEqual(terminal,{stat:true,ok:true,revoked:true});
-   await nav('profil');
+   // Profile import retires the writer. With Wartung now inside the
+   // profile module, NAVIGATION('profil') alone would be a no-op. Use
+   // actual different-module navigation before measuring the warm path.
+   // Akten has no dossier portrait rendering, so this is not an image
+   // cache warmup or a test-only initialization of the writer.
+   await nav('akten');
+   await nav('profil');await p.click('#reiter-agent');await idle();
+   assert.equal(await p.evaluate(()=>STATE.ui.modul==='profil'&&VIEW.profilReiter==='agent'&&!!BILD_SCHREIBER&&bildSchreibRohGleich(bildSchreibPaar())),true,'Confirmed warm writer and matching measurement view');
    if(version===2){
-    // Auth/previous confirmed actions initialize the image writer.
-    // Warm metadata operations may not read or write image payloads.
+    // All five measured metadata mutations, including the first, must
+    // have zero image reads and writes with the confirmed warm writer.
     const v3=await sample();
     assert.ok(v3.counts.every(x=>x.reads===0&&x.writes===0),JSON.stringify(v3.counts));
     assert.ok(v3.chars<legacyPerf.chars/2);

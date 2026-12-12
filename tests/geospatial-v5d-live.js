@@ -16,7 +16,7 @@ const {APP_STANDARD}=require('./_pfad');
    await p.click('#gate-go');await idle();
   };
   const nav=async()=>{
-   await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(r?.ok===false)throw Error(r.grund);});await idle();
+   await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'profil'});if(r?.ok===false)throw Error(r.grund);});await idle();await p.click('#reiter-wartung');
   };
   const pair=()=>p.evaluate(()=>bildSchreibPaar());
   const keys=()=>p.evaluate(async()=>{

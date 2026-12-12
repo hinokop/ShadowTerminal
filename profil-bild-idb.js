@@ -6,16 +6,17 @@
 })(typeof globalThis==='object'?globalThis:this,function(M,C){
  'use strict';
  const NAME='fieldterminal.bilder',STORES=['bilder','migrationen'],ALLE=[...STORES,'abschluesse'];
- function oeffnen(idb,name=NAME,{nurVorhanden=false}={}){
+ function oeffnen(idb,name=NAME,{nurVorhanden=false,nurNeu=false}={}){
   return new Promise((ok,no)=>{
    const q=idb.open(name,2);
-   let abgelehnt=false;
+   let abgelehnt=false,angelegt=false;
    q.onupgradeneeded=e=>{
     const db=q.result,t=q.transaction;
     try{
      // Recovery must not create an empty store or upgrade an unknown one.
-     if(nurVorhanden)throw 0;
+     if(nurVorhanden||(nurNeu&&e.oldVersion!==0))throw 0;
      if(e.oldVersion===0){
+      angelegt=true;
       db.createObjectStore('bilder',{keyPath:'ref.id'});
       db.createObjectStore('migrationen',{keyPath:'id'});
      }else if(e.oldVersion!==1||db.objectStoreNames.length!==2||
@@ -29,6 +30,7 @@
    q.onsuccess=()=>{
     const db=q.result;
     if(abgelehnt){db.close();return;}
+    if(nurNeu&&!angelegt){db.close();no(new Error('Bildspeicher bereits vorhanden'));return;}
     if(db.objectStoreNames.length!==3||!ALLE.every(s=>db.objectStoreNames.contains(s))){
      db.close();no(new Error('Bildspeicherschema ungültig'));return;
     }
@@ -38,6 +40,14 @@
     }catch(e){db.close();no(new Error('Bildspeicherschema ungültig'));return;}
     db.onversionchange=()=>db.close();ok(db);
    };
+  });
+ }
+ // Fresh setup may use only an empty, already schema-verified database.
+ function leerPruefen(db){
+  return new Promise((ok,no)=>{
+   const t=db.transaction(ALLE,'readonly'),qs=ALLE.map(n=>t.objectStore(n).count());
+   t.onabort=()=>no(t.error||Error('Bildspeicherinventur abgebrochen'));
+   t.oncomplete=()=>ok(qs.every(q=>q.result===0));
   });
  }
  // Verify in a separate read transaction AFTER the staging commit.
@@ -203,5 +213,5 @@
   }
   return refs;
  }
- return Object.freeze({oeffnen,lesen,staging,abschliessen,referenzenPruefen,bildLesen,bildQuelle,bilderStaging});
+ return Object.freeze({oeffnen,leerPruefen,lesen,staging,abschliessen,referenzenPruefen,bildLesen,bildQuelle,bilderStaging});
 });

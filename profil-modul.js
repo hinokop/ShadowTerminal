@@ -5130,6 +5130,7 @@ function arbeitsIdentitaetKarte(id) {
 function renderArbeitsprofil(m) {
   const kopf = [h('div', { class: 'mod-head' }, h('h1', { id: 'mod-title', tabindex: '-1' }, m.titel),
     h('span', { class: 'mono dim' }, 'Modul ' + m.key)), reiterLeiste()];
+  if (VIEW.profilReiter === 'wartung') return kopf.concat(profilPanel());
   if (VIEW.profilReiter === 'orte') return kopf.concat(ausgangPanel());
   if (VIEW.profilReiter === 'tarn') return kopf.concat(
     h('p', { class: 'note pad' }, 'Auf eine Anlagennummer klicken, um eine eigene Datei hinzuzufügen oder zu ersetzen. Die Dateien bleiben in diesem Browser.'),

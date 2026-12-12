@@ -13,7 +13,9 @@ const { spawn } = require('child_process'); const fs = require('fs'); const os =
 // Editor-, XMPP- und Lastfälle behalten ihre isolierten Gruppen. Keine globale Erhöhung der Parallelität.
 const GRUPPEN = [
   ['b1-start-adresse'],
+  ['geospatial-ux-ersteinrichtung'], ['geospatial-ux-erststart-live'], ['geospatial-ux-bestandsuebernahme'],
   ['ablage-eingang-parallel'],
+  ['geospatial-ux-dossier-karte','geospatial-ux-dossier-struktur','geospatial-ux-dossier-bytes','geospatial-ux-dossier-zip','geospatial-ux-dossier-reserve','geospatial-ux-dossier-projektion','geospatial-ux-dossier-belege','geospatial-ux-dossier-referenzen'],
   ['profil-bild-codec', 'profil-bild-migration', 'profil-bild-koordinator', 'profil-bild-aufloesung'], ['profil-bild-idb'], ['profil-bild-koordinator-browser'], ['profil-bild-aufloesung-browser'], ['geospatial-s2b-bild-schreiben'], ['geospatial-s2b-bild-aktion'], ['geospatial-s2b-bild-live', 'geospatial-s2b-dossier-live'], ['geospatial-s2b-zustand-live', 'geospatial-s2b-meta-live'], ['geospatial-s2b-verknuepfungen-live'], ['geospatial-s2b-entsperren-live'], ['geospatial-s2b-editor-live'], ['geospatial-s2b-karte-rest-live', 'geospatial-s2b-module-live'], ['geospatial-s2b-fallbriefing-live', 'geospatial-s2b-recherche-live'], ['geospatial-s2b-xmpp-live'], ['geospatial-s2b-arbeitsstand-live', 'geospatial-s2b-auth-outbox-live'], ['geospatial-s2b-lifecycle-live'], ['geospatial-s2b-identitaetanlagen-live'], ['geospatial-s2b-bild-ui', 'geospatial-s2b-bild-terminal'], ['geospatial-s2a-startschutz'], ['geospatial-s2a-wiederanlauf'], ['geospatial-s2a-referenzprofil'], ['geospatial-s2a-transaktionsvertrag'], ['geospatial-s2a-v3-wiederanlauf'], ['geospatial-s2c-exportplan'], ['geospatial-s2c-importplan'], ['geospatial-s2c-startintegration'], ['geospatial-s3-sicherungen'], ['geospatial-v5a-inventar'], ['geospatial-v5d-live'],
   ['geospatial-k5-geometrie', 'geospatial-k5-profilvertrag', 'geospatial-k5-entwurf', 'geospatial-k5-messung'], ['geospatial-k5-profilschutz'], ['geospatial-k5-editor'], ['geospatial-k5-svg-editor'], ['geospatial-k5-messwerkzeuge'], ['geospatial-k5-verweise'], ['geospatial-k5-verbraucher'], ['geospatial-k5-protokoll'], ['geospatial-k5-schreibgrenze'], ['geospatial-k5-zonenfit'], ['geospatial-k5-export-sitzung'], ['geospatial-k5-review-kapazitaet'],
   ['geospatial-k4-suche', 'geospatial-k1-klickvertrag', 'geospatial-k1-zonen', 'geospatial-k1-modell', 'geospatial-k1-lebenszyklus', 'zonen-vorschau', 'geospatial-k2-quellen'],
@@ -83,7 +85,17 @@ if(new Set(standard).size!==standard.length||new Set(teile).size!==teile.length|
 if(plan){
   const fehlt=standard.filter(n=>!fs.existsSync(path.join(__dirname,n+'.js')));
   if(fehlt.length){console.error('Pflichtskripte fehlen: '+fehlt.join(', '));process.exit(1);}
-  console.log(JSON.stringify({standard,geospatial:geoNamen,rest:restNamen},null,2));process.exit(0);
+  // Inventory the actual selected source scripts, not assumptions from
+  // their names. Keep the fixture split auditable in CI preflight.
+  const startpfade={produktion:[],legacyAlias:[],direkterIndex:[],ohnePfad:[]};
+  for(const n of standard){
+    const q=fs.readFileSync(path.join(__dirname,n+'.js'),'utf8');
+    if(/\bAPP_PRODUCTION\b|\bSVG_PRODUCTION\b/.test(q))startpfade.produktion.push(n);
+    if(/require\(['"]\.\/_pfad['"]\)/.test(q)&&/\b(?:APP|APP_STANDARD|SVG_APP|APP_LEGACY)\b/.test(q))startpfade.legacyAlias.push(n);
+    if(q.split(/\r?\n/).some(l=>/index\.html/.test(l)&&/file:\/\/|\.goto\(|pathToFileURL/.test(l)))startpfade.direkterIndex.push(n);
+    if(!/require\(['"]\.\/_pfad['"]\)/.test(q))startpfade.ohnePfad.push(n);
+  }
+  console.log(JSON.stringify({standard,geospatial:geoNamen,rest:restNamen,startpfade},null,2));process.exit(0);
 }
 const wahl = geo ? geoNamen : rest ? restNamen : argumente;
 if (!fs.existsSync(path.join(__dirname, '..', 'kartenschluessel.js'))) console.log('Hinweis: ../kartenschluessel.js fehlt (lokale Datei, nie einchecken). Ohne sie erscheint ein Startfehler, einige Tests (zum Beispiel zn, pn) scheitern dann.\n');

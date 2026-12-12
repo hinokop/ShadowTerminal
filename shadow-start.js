@@ -5,11 +5,12 @@
 (function(root){
   'use strict';
   let modus='wartet',freigeben=null,geteiltFertig=null,exklusivFertig=null;
-  const BASIS='fieldterminal.v1',NAME='shadow-terminal.'+BASIS;
+  const BASIS='fieldterminal.v1',NAME='shadow-terminal.'+BASIS,NEU=BASIS+'.ersteinrichtung-v3';
   root.K5_SCHREIBZUGRIFF=Object.freeze({
     speicherBasis:BASIS,
     get modus(){return modus;},
     get exklusiv(){return modus==='exklusiv';},
+    get automatischeUebernahme(){return bestandsUebernahmeAktiv();},
     get schreibbar(){return ['geteilt','exklusiv','altbrowser'].includes(modus);},
     exklusivWechseln,geteiltWechseln
   });
@@ -60,10 +61,17 @@
   // application initialization runs until the appropriate lock is held.
   // Read failures also require exclusivity, then the real loader reports
   // its established protected-session diagnostic.
+  // A genuinely empty origin must acquire the exclusive lease before
+  // a loader may display its first credential form. Existing origins
+  // keep their established storage and recovery contracts.
+  function bestandsUebernahmeAktiv(){return true;}
+  function ersteinrichtungMoeglich(){
+    try{return root.localStorage.length===0;}catch(e){return false;}
+  }
   function brauchtExklusiv(){
     try{
       const s=root.localStorage;
-      if(s.getItem(BASIS+'.bildmigration')!==null||s.getItem(BASIS+'.geometrie-transaktion')!==null)return true;
+      if(s.getItem(NEU)!==null||s.getItem(BASIS+'.bildmigration')!==null||s.getItem(BASIS+'.geometrie-transaktion')!==null||ersteinrichtungMoeglich())return true;
       const raw=s.getItem(BASIS+'.profil');
       if(raw===null)return false;
       try{return [2,3].includes(JSON.parse(raw)?.v);}catch(e){return false;}
@@ -85,8 +93,34 @@
     sperre('Bildmigration oder Profilformat 3 erkannt. Der erforderliche sichere Profilzugriff konnte nicht bestätigt werden. Profilordner sichern; keine Daten löschen.');
     return true;
   }
+  // A first-setup marker owns all three initial primaries. It must
+  // be handled before either legacy or v3 loaders and before any login.
+  function ersteinrichtungBlockiert(){
+    try{return root.localStorage.getItem(NEU)!==null;}catch(e){return true;}
+  }
+  function ersteinrichtungSperre(){
+    if(!ersteinrichtungBlockiert())return false;
+    sperre('Ersteinrichtung nicht bestätigt. Profilordner sichern, andere Fenster schließen und Anwendung neu starten; keine Daten löschen.');
+    return true;
+  }
   async function halten(m){
     modus=m;
+    let erstWiederanlauf=false;
+    if(ersteinrichtungBlockiert()){
+      if(m!=='exklusiv'){ersteinrichtungSperre();return;}
+      try{
+        const s=root.localStorage;
+        if(!root.PROFIL_BILD_START||!root.indexedDB)throw Error('Ersteinrichtungsprüfung fehlt');
+        const r=await root.PROFIL_BILD_START.neuWiederanlauf(s,root.indexedDB,{
+          scenario:typeof SCENARIO==='object'?SCENARIO:null,freigabe:()=>modus==='exklusiv'
+        });
+        if(!r.ok||r.status!=='neu'||ersteinrichtungBlockiert()||JSON.parse(s.getItem(BASIS+'.profil'))?.v!==3)
+          throw Error('Ersteinrichtungsabschluss nicht bestätigt');
+        erstWiederanlauf=true;
+      }catch(e){
+        sperre('Ersteinrichtung nicht bestätigt. Profilordner sichern und Anwendung neu starten; keine Daten löschen.');return;
+      }
+    }
     if(bildmigrationBlockiert()){
       // Recovery is the only allowed operation before the normal loader.
       // Keep the exclusive Web Lock continuously throughout all awaits.
@@ -120,7 +154,7 @@
           const hinweis=(r.ok&&r.dateien&&(r.dateien.ohneHash||r.dateien.fehlend)?' Historische Dateien ohne Prüfsumme oder nicht mitgelieferte Belegdateien sind vom vollständigen Inhaltsnachweis ausgenommen.':'')+
             (r.ok&&r.querbezuege?' Einzelne vorhandene modulübergreifende Bezüge sind nicht auflösbar; der Bestand wurde nicht verändert.':'');
           if(!r.ok){sperre('Bildmigration oder Profilformat 3 erkannt. Referenzbestand nicht bestätigt. '+startDiagnose(r)+' Profilordner sichern; keine Daten löschen.');return;}
-          const text=(wiederhergestellt?'Vorheriger Primärstand wiederhergestellt. ':'')+'Referenzbestand geprüft.'+hinweis;
+          const text=(erstWiederanlauf?'Ersteinrichtung abgeschlossen. ':'')+(wiederhergestellt?'Vorheriger Primärstand wiederhergestellt. ':'')+'Referenzbestand geprüft.'+hinweis;
           try{await laden({...r,hinweis:text,wiederhergestellt});}catch(e){delete root.K5_V3_START;sperre('Bildmigration oder Profilformat 3 erkannt. Startstand nicht kompatibel. Profilordner sichern; keine Daten löschen.');return;}
           await new Promise(frei=>{freigeben=frei;});freigeben=null;
           return;
@@ -128,7 +162,22 @@
       }catch(e){bildmigrationSperre();return;}
       if(bildmigrationSperre())return;
     }
-    try{await laden();}catch(e){sperre('Start fehlgeschlagen. Alle Anwendungsdateien prüfen und neu laden.');return;}
+    if(erstWiederanlauf){sperre('Ersteinrichtung nicht bestätigt. Profilordner sichern und Anwendung neu starten; keine Daten löschen.');return;}
+    if(ersteinrichtungSperre())return;
+    if(ersteinrichtungMoeglich()){
+      const ablehnen=()=>sperre('Neues Profil konnte nicht sicher eingerichtet werden. Lokalen Speicher und Browser prüfen, andere Fenster schließen und Anwendung neu starten. Keine Daten löschen.');
+      if(m!=='exklusiv'||!root.PROFIL_BILD_START||!root.indexedDB){ablehnen();return;}
+      try{
+        const s=root.localStorage;
+        const aktuell=()=>modus==='exklusiv'&&ersteinrichtungMoeglich()&&!ersteinrichtungBlockiert();
+        const leer=await root.PROFIL_BILD_START.neuLeer(s,root.indexedDB,{freigabe:aktuell});
+        if(!leer.ok||!aktuell()){ablehnen();return;}
+        root.K5_ERSTSTART=Object.freeze({aktuell});
+        try{await laden();}finally{delete root.K5_ERSTSTART;}
+      }catch(e){ablehnen();return;}
+    }else{
+      try{await laden();}catch(e){sperre('Start fehlgeschlagen. Alle Anwendungsdateien prüfen und neu laden.');return;}
+    }
     // Browser releases the lock on document destruction, not on logout.
     // Only the explicit upgrade may release an ordinary shared lease.
     await new Promise(frei=>{freigeben=frei;});
@@ -188,7 +237,12 @@
   }
   async function starten(){
     if(!root.navigator?.locks?.request){
-      modus='altbrowser';if(!bildmigrationSperre())await laden();return;
+      modus='altbrowser';
+      if(ersteinrichtungSperre()||bildmigrationSperre())return;
+      if(ersteinrichtungMoeglich()){
+        sperre('Neues Profil benötigt sicheren exklusiven Speicherzugriff. Browser aktualisieren und Anwendung neu starten.');return;
+      }
+      await laden();return;
     }
     const belegt=()=>sperre('Exklusiver Profilzugriff ist in einem anderen Fenster belegt oder erforderlich. Andere Fenster schließen und hier neu laden.');
     let exklusivNoetig=false;

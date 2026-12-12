@@ -6,7 +6,8 @@
    Klassisches Skript, wird nach dem Hauptskript geladen; vom Hauptskript nur zur Laufzeit referenziert.
    ===================================================================== */
 VIEW.recherche = Object.assign({ fall: '', paketFall: '', offen: false, datei: null, weitere: false, unterlagenOffen: new Set(), sprungziel: new Map() }, VIEW.recherche || {});
-PROFIL.recherche = PROFIL.recherche || { faelle: [], quellen: [], fassungen: [], beobachtungen: [], aussagen: [], seq: { fall: 0, quelle: 0, fassung: 0, beobachtung: 0, aussage: 0 } };
+function rechercheLeerbestand(){return { faelle: [], quellen: [], fassungen: [], beobachtungen: [], aussagen: [], seq: { fall: 0, quelle: 0, fassung: 0, beobachtung: 0, aussage: 0 } };}
+PROFIL.recherche = PROFIL.recherche || rechercheLeerbestand();
 ['faelle', 'quellen', 'fassungen', 'beobachtungen', 'aussagen'].forEach(function (k) { PROFIL.recherche[k] = PROFIL.recherche[k] || []; });
 PROFIL.recherche.seq = Object.assign({ fall: 0, quelle: 0, fassung: 0, beobachtung: 0, aussage: 0 }, PROFIL.recherche.seq || {});
 PROFIL_AKTIONEN.RECHERCHE_BELEG = 1; PROFIL_AKTIONEN.RECHERCHE_PAKET_IMPORT = 1;

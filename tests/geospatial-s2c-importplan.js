@@ -317,8 +317,31 @@ const {APP_STANDARD}=require('./_pfad');
    return {finalReserves,clearReserve,uidDenied,zoneReserve,siNumbers,dossierIdentity,edgeImport,pairRemap,pairIdentity,retiredPin,danglingReserved,sourceIdentity,crossRemap,orphanRejected,historicalKept,relativeEdges,liveExport,exportDenied,draftDenied,importDenied,liveRollback,liveCommit,writerRebuilt,missingMeta,graph,localKept,rejectedGraph,metaRepeat,noWrite,images:!!images,gallery,reservedImport,links,scope,denied,repeat,restored,defaultDenied,matched,noForeign,badBlob,noConfirm,rollback:allRollback&&quotaCount===3,retained,committed};
   });
   assert.deepEqual(result,{finalReserves:true,clearReserve:true,uidDenied:true,zoneReserve:true,siNumbers:true,dossierIdentity:true,edgeImport:true,pairRemap:true,pairIdentity:true,retiredPin:true,danglingReserved:true,sourceIdentity:true,crossRemap:true,orphanRejected:true,historicalKept:true,relativeEdges:true,liveExport:true,exportDenied:true,draftDenied:true,importDenied:true,liveRollback:true,liveCommit:true,writerRebuilt:true,missingMeta:true,graph:true,localKept:true,rejectedGraph:true,metaRepeat:true,noWrite:true,images:true,gallery:true,reservedImport:true,links:true,scope:true,denied:true,repeat:true,restored:true,defaultDenied:true,matched:true,noForeign:true,badBlob:true,noConfirm:true,rollback:true,retained:true,committed:true});
-  // Actual GUI: existing confirmed v3 fixture, no loader bypass added.
-  await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
+  // UX2a: candidate from actual confirmed app pair, real production
+  // mirror and DOM validators, but separate primary storage fixture.
+  const ux=await p.evaluate(async()=>{
+   const K=PROFIL_BILD_KOORDINATOR.schluessel,vor=bildSchreibPaar(),map=new Map([[K.zustand,vor.zustand],[K.profil,vor.profil]]);
+   for(const key of [K.zustand+'.auth',K.zustand+'.auth-ausstehend']){const v=localStorage.getItem(key);if(v!==null)map.set(key,v);}
+   const storage={getItem:x=>map.get(x)??null,setItem(x,y){map.set(x,y);},removeItem(x){map.delete(x);}};
+   const t='2026-12-11T00:00:00.000Z',b={id:'b1',erfasst:t,fundstelle:null,zitat:'Text'},
+    packet={format:'shadow-terminal-dossierpaket',v:1,dossier:{typ:'Organisation',name:'UX2 Fixture',land:'DE',kurzlageFormat:'html-belege',kurzlage:'<b>Lage</b> <span data-beleg="b1">[b1]</span>'},belege:[{id:'f1',titel:'Fall',frage:'Frage',frageFormat:'<b>Frage</b>',zustand:'sammlung',erfasst:t,dossierbezug:true,pins:[],eintraege:[{art:'lage',text:'<b>Text</b>',erfasst:t}],quellen:[{id:'q1',art:'Text',herkunft:'',notiz:'',erfasst:t,aktuelleFassung:'v1',fassungen:[{id:'v1',erfasst:t,textgroesse:4,beobachtungen:[b]}]}]}]};
+   const args={vor,datei:new Blob([JSON.stringify(packet)]),modus:'json',scenario:SCENARIO,option:{zeit:t,register:'REG-12345678-ABCDEF01',akteur:{cn:'Fixture',fp:'fp'},ziele:new Map()},freigabe:()=>true,validieren:profilStartZielV3,kanonisch:dossierImportDomKanonischV3};
+   let seen=false;
+   const result=await DOSSIER_PAKET_IMPORT.ausfuehren(storage,indexedDB,{...args,bestaetigen:x=>{seen=x.paket.dossier.name==='UX2 Fixture'&&map.get(K.profil)===vor.profil;return true;}});
+   if(!result.ok)throw Error(result.grund);
+   const st=JSON.parse(result.paar.zustand),pr=JSON.parse(result.paar.profil),id=result.umfang.dossier,html=st.dossiers.entitaeten[id].kurzlage;
+   const original=JSON.stringify(bildSchreibPaar())===JSON.stringify(vor)&&bildSchreibRohGleich(vor);
+   const committed=seen&&map.get(K.profil)===result.paar.profil&&map.get(K.zustand)===result.paar.zustand&&profilStartZielV3(st,pr)&&kurzlageKanon(html)===html&&html.includes('data-unterlage="'+pr.recherche.beobachtungen.at(-1).id+'"');
+   return {original,committed};
+  });
+  assert.deepEqual(ux,{original:true,committed:true});
+  // Actual GUI: maintenance is deliberately separate from dossier exchange.
+  const wartung=async()=>{
+    await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'profil'});if(!r.ok)throw Error(r.grund);renderModule();});
+    await p.click('#reiter-wartung');
+    assert.equal(await p.locator('#file-dossier-paket,#btn-dossier-paket-ex').count(),0);
+  };
+  await wartung();
   const snap=()=>p.evaluate(()=>bildSchreibPaar());
   const idle=()=>p.waitForFunction(()=>!BILD_SCHREIB_AKTIV&&!PROFIL_AUSTAUSCH_UI_AKTIV);
   const base=await snap(),modal=p.locator('#dlg');
@@ -343,6 +366,7 @@ const {APP_STANDARD}=require('./_pfad');
   await idle();assert.equal(await modal.isVisible(),false);assert.deepEqual(await snap(),base);
   await p.fill('#gate-pw','pw-test-123');await p.click('#gate-go');
   await p.waitForFunction(()=>!document.body.classList.contains('locked')&&!BILD_SCHREIB_AKTIV&&!AUTH_V3_AKTIV&&!AUTH_PENDING.length);
+  await wartung();
   const unlockedBase=await snap();
   await choose();await modal.waitFor({state:'visible'});
   await p.evaluate(()=>bildUiWiderrufen());
@@ -353,9 +377,124 @@ const {APP_STANDARD}=require('./_pfad');
   await modal.waitFor({state:'visible'});await p.click('#dlg-ok');await idle();
   const positive=await p.evaluate(()=>({exact:bildSchreibRohGleich(bildSchreibPaar()),message:$('sys-msg').textContent,log:STATE.log.at(-1).detail}));
   assert.equal(positive.exact,true);assert.match(positive.message,/Profil übernommen/);assert.match(positive.log,/GUI-Erfolg\.json/);
+  // UX2b: use the actual shared live boundary, not a fixture store.
+  const liveDossier=await p.evaluate(async()=>{
+    const packet={format:'shadow-terminal-dossierpaket',v:1,dossier:{typ:'Organisation',name:'UX2 Live Fixture',land:'DE',kurzlage:'Lokaler Import'}};
+    const blob=new Blob([JSON.stringify(packet)],{type:'application/json'}),vor=bildSchreibPaar();
+    const same=pair=>bildSchreibRohGleich(pair)&&JSON.stringify(bildSchreibPaar())===JSON.stringify(pair);
+    let shown=false,blocked=false;
+    const cancelled=await dossierImportLiveV3(blob,'json',{bestaetigen:async x=>{
+      shown=x.art==='dossier-import'&&x.paket.dossier.name===packet.dossier.name&&same(vor);
+      const r=await dispatch({type:'DOSSIER_NOTIZ',id:'P-0003',text:'Nicht während Import'});
+      blocked=r?.ok===false;return false;
+    }});
+    const cancel=shown&&blocked&&!cancelled.ok&&same(vor)&&!BILD_SCHREIB_AKTIV;
+    const revoked=await dossierImportLiveV3(blob,'json',{bestaetigen:()=>{bildUiWiderrufen();return true;}});
+    const revoke=!revoked.ok&&same(vor)&&!BILD_SCHREIB_AKTIV;
+    VIEW.draft['ux2-fixture']='offen';let called=false;
+    const draftResult=await dossierImportLiveV3(blob,'json',{bestaetigen:()=>{called=true;return true;}});
+    const draft=!draftResult.ok&&!called&&same(vor)&&VIEW.draft['ux2-fixture']==='offen';
+    delete VIEW.draft['ux2-fixture'];
+    const epoch=BILD_SCHREIB_EPOCHE,rev=BILD_UI_REVISION,logNr=STATE.seq.log,selection=STATE.dossiers.auswahl;
+    const result=await dossierImportLiveV3(blob,'json',{bestaetigen:()=>true});
+    if(!result.ok)throw Error(result.grund);
+    const id=result.umfang.dossier,d=STATE.dossiers.entitaeten[id],after=bildSchreibPaar();
+    const receipt=PROFIL.dossierImporte.eintraege.find(x=>x.dossier===id);
+    const commit=same(after)&&entitaet(id)?.name===packet.dossier.name&&d.kurzlage==='Lokaler Import'&&
+      d.durch.cn===SCENARIO.agent.codename&&/^REG-[A-F0-9]{8}-[A-F0-9]{8}$/.test(d.reg)&&!!receipt&&
+      STATE.seq.log===logNr+1&&STATE.log.at(-1).aktion==='Dossier importiert'&&STATE.log.at(-1).detail.includes(id)&&
+      STATE.dossiers.auswahl===selection&&BILD_SCHREIB_EPOCHE>epoch&&BILD_UI_REVISION>rev&&!BILD_SCHREIB_AKTIV;
+    const repeat=await dossierImportLiveV3(blob,'json',{bestaetigen:()=>{called=true;return true;}});
+    const duplicate=repeat.ok&&repeat.status==='bereits-importiert'&&!called&&same(after)&&STATE.seq.log===logNr+1;
+    const note=await dispatch({type:'DOSSIER_NOTIZ',id,text:'Nach Dossierimport'});
+    const next=note.ok&&bildSchreibRohGleich(bildSchreibPaar())&&STATE.dossiers.entitaeten[id].notizen.some(n=>n.text==='Nach Dossierimport');
+    const exportBase=bildSchreibPaar(),log=STATE.seq.log;let outputs=0,review=false,exported=null;
+    const out=(b,x)=>{outputs++;exported=b;return true;};
+    const cancelledEx=await dossierExportLiveV3(id,{bestaetigen:()=>false,ausgeben:out});
+    const revokedEx=await dossierExportLiveV3(id,{bestaetigen:()=>{bildUiWiderrufen();return true;},ausgeben:out});
+    const exportDenied=!cancelledEx.ok&&!revokedEx.ok&&outputs===0&&same(exportBase)&&!BILD_SCHREIB_AKTIV;
+    const ex=await dossierExportLiveV3(id,{bestaetigen:(x,files)=>{review=x.paket.dossier.name===packet.dossier.name&&files.length===0&&same(exportBase);return true;},ausgeben:out});
+    if(!ex.ok)throw Error(ex.grund);
+    const checked=await DOSSIER_PAKET_BYTES.pruefen([{pfad:'dossier.json',bytes:new Uint8Array(await exported.arrayBuffer())}],{modus:'json',laender:Object.keys(SCENARIO.laender)});
+    const exportOK=review&&outputs===1&&checked.ok&&checked.paket.dossier.notizen.some(n=>n.text==='Nach Dossierimport')&&same(exportBase)&&STATE.seq.log===log&&!BILD_SCHREIB_AKTIV;
+    const noBridge=await dossierStandardbildLesenV3('bilder/test.jpg',()=>true).then(()=>false,()=>true);
+    return {cancel,revoke,draft,commit,duplicate,next,exportDenied,exportOK,noBridge};
+  });
+  assert.deepEqual(liveDossier,{cancel:true,revoke:true,draft:true,commit:true,duplicate:true,next:true,exportDenied:true,exportOK:true,noBridge:true});
+  await p.evaluate(async()=>{const r=await dispatch({type:'NAVIGATION',modul:'dossier'});if(!r.ok)throw Error(r.grund);renderModule();});
+  assert.equal(await p.locator('#btn-profil-ex,#file-profil,#btn-profil-sicherungen,#btn-profil-nutzlast,#btn-profil-v3,#btn-profil-leer').count(),0);
+  // UX3a: ordinary dossier panel, real file input, explicit mapping,
+  // full text-only preview, checkbox, no output on cancel, real download.
+  const uxPacket={format:'shadow-terminal-dossierpaket',v:1,dossier:{typ:'Organisation',name:'UX3 GUI Fixture',land:'DE',kurzlage:'<script>window.__ux3Unsafe=true</script>'},
+    beziehungen:[{id:'r1',ziel:{id:'z1',typ:'Person',name:'Quellperson',land:'DE'},typ:'Kontakt',richtung:'beidseitig',bezug:'von',bewertung:'A1',quelle:''}],
+    belege:[{id:'f1',titel:'UX3 Fallauszug',frage:'',zustand:'sammlung',erfasst:'2026-12-11T00:00:00Z',dossierbezug:true,pins:[],quellen:[],ausschnitt:true}]};
+  const chooseUx=async()=>{await p.click('#btn-dneu');await p.locator('#btn-dossier-paket-in').waitFor({state:'visible'});await p.locator('#file-dossier-paket').setInputFiles({name:'UX3.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(uxPacket))});};
+  const baseUx=await snap();
+  await p.click('#btn-dneu');
+  await p.locator('#file-dossier-paket').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'shadow-terminal-dossierpaket',v:1,dossier:{typ:'Person',name:'Fehlerprobe',land:'DE'},kartenobjekte:[{id:'p1',art:'pin',name:'x'.repeat(75),position:{breite:0,laenge:0}},{id:'p2',art:'pin',name:'y'.repeat(80),position:{breite:0,laenge:0}}]}))});
+  await p.locator('#dossier-paket-fehler').waitFor({state:'visible'});
+  assert.match(await p.locator('#dossier-paket-fehler').innerText(),/kartenobjekte\[0\]\.name/);
+  assert.match(await p.locator('#dossier-paket-fehler').innerText(),/kartenobjekte\[1\]\.name/);
+  await p.click('#dlg-ok');await idle();assert.deepEqual(await snap(),baseUx);
+  await chooseUx();await modal.waitFor({state:'visible'});
+  assert.match(await p.locator('#dlg-title').innerText(),/Beziehungsziele/);
+  assert.equal(await p.locator('#dlg-ok').isDisabled(),true);
+  await p.selectOption('#dossier-paket-ziel-0','P-0003');
+  assert.equal(await p.locator('#dlg-ok').isEnabled(),true);
+  await p.click('#dlg-ok');
+  await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+  assert.match(await p.locator('#dossier-paket-inhalt').innerText(),/window\.__ux3Unsafe/);
+  assert.equal(await p.evaluate(()=>window.__ux3Unsafe),undefined);
+  assert.match(await p.locator('#dossier-paket-teilfall').innerText(),/unvollständig/);
+  assert.equal(await p.locator('#dlg-ok').isDisabled(),true);
+  await p.click('#dlg-cancel');await idle();assert.deepEqual(await snap(),baseUx);
+  await chooseUx();await modal.waitFor({state:'visible'});await p.selectOption('#dossier-paket-ziel-0','P-0003');await p.click('#dlg-ok');
+  await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+  await p.check('#dlg-pflicht');await p.click('#dlg-ok');await idle();
+  const uxState=await p.evaluate(()=>{
+    const e=PROFIL.eigene.find(e=>e.name==='UX3 GUI Fixture'),f=PROFIL.recherche.faelle.find(f=>f.titel==='UX3 Fallauszug');
+    return {id:e?.id,fall:f?.id,partial:f?.ausschnitt,edge:STATE.dossiers.eigeneKanten.some(k=>k.von===e?.id&&k.nach==='P-0003'),
+      exact:bildSchreibRohGleich(bildSchreibPaar()),unsafe:window.__ux3Unsafe};
+  });
+  assert.equal(uxState.partial,true);assert.equal(uxState.edge,true);assert.equal(uxState.exact,true);assert.equal(uxState.unsafe,undefined);
+  await p.evaluate(async id=>{await xOeffnen(id);},uxState.fall);
+  await p.locator('#x-fall-ausschnitt').waitFor({state:'visible'});
+  await p.evaluate(async id=>{const r=await dispatch({type:'DOSSIER_GEOEFFNET',id,navigieren:true});if(!r.ok)throw Error(r.grund);renderModule();},uxState.id);
+  const exportUx=await snap();
+  await p.click('#btn-dossier-paket-ex');await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+  assert.match(await p.locator('#dossier-paket-teilfall').innerText(),/unvollständig/);
+  await p.click('#dlg-cancel');await idle();assert.deepEqual(await snap(),exportUx);
+  await p.click('#btn-dossier-paket-ex');await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+  await p.check('#dlg-pflicht');const uxDownload=p.waitForEvent('download');await p.click('#dlg-ok');
+  const ud=await uxDownload,us=await ud.createReadStream(),up=[];for await(const chunk of us)up.push(chunk);
+  const exportedUx=JSON.parse(Buffer.concat(up).toString('utf8'));await idle();
+  assert.equal(exportedUx.dossier.name,'UX3 GUI Fixture');assert.equal(exportedUx.belege[0].ausschnitt,true);
+  assert.match(ud.suggestedFilename(),/^shadow-dossier-.*\.json$/);assert.deepEqual(await snap(),exportUx);
+  // UX3b-1: actual shared-case binding.
+  await p.evaluate(async ({fall})=>{
+    const r=await dispatch({type:'V3_FALL_BEZUG',modulDaten:{id:fall,art:'dossiers',ziel:'P-0003',loesen:false}});
+    if(!r.ok)throw Error(r.grund);
+  },uxState);
+  const sharedBase=await snap();
+  await p.click('#btn-dossier-paket-ex');
+  await p.locator('#dossier-gemeinsame-auswahl').waitFor({state:'visible'});
+  assert.equal(await p.locator('#dlg-ok').isDisabled(),true);
+  assert.equal(await p.locator('#dossier-falltext-0').isChecked(),false);
+  await p.click('#dlg-cancel');await idle();assert.deepEqual(await snap(),sharedBase);
+  await p.click('#btn-dossier-paket-ex');await p.locator('#dossier-gemeinsame-auswahl').waitFor({state:'visible'});
+  await p.check('#dossier-falltext-0');await p.click('#dlg-ok');
+  await p.locator('#dossier-paket-vorschau').waitFor({state:'visible'});
+  assert.match(await p.locator('#dossier-paket-teilumfang').innerText(),/1 Dossierbezüge/);
+  assert.equal(await p.locator('#dlg-ok').isDisabled(),true);
+  await p.check('#dlg-pflicht');const sharedDownload=p.waitForEvent('download');await p.click('#dlg-ok');
+  const sd=await sharedDownload,sds=await sd.createReadStream(),sharedParts=[];for await(const chunk of sds)sharedParts.push(chunk);
+  const sharedPacket=JSON.parse(Buffer.concat(sharedParts).toString('utf8'));await idle();
+  assert.equal(sharedPacket.belege[0].ausschnitt,true);
+  assert.equal(sharedPacket.belege[0].dossierbezug,true);
+  assert.deepEqual(await snap(),sharedBase);
   // A publication exception after a confirmed commit must be reported
   // as stored and locked, not as a retryable cancelled import.
-  await choose();await modal.waitFor({state:'visible'});
+  await wartung();await choose();await modal.waitFor({state:'visible'});
   await p.evaluate(()=>{window.__s2cApply=aenderungenAnwenden;aenderungenAnwenden=()=>{throw Error('fixture publication fault');};});
   await p.click('#dlg-ok');await idle();
   const postCommit=await p.evaluate(()=>{

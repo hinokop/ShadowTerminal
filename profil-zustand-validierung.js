@@ -167,8 +167,71 @@ function pinsGueltig(p){
     (p.seq?.pin===undefined||Number.isSafeInteger(p.seq.pin)&&p.seq.pin>=0&&p.seq.pin<Number.MAX_SAFE_INTEGER-l.length-1);
 }
 
+ const need=(x,msg)=>{if(!x)throw Error(msg);};
+ const sha=hashOk;
+ const text=(x,n)=>typeof x==='string'&&x.length<=n&&!x.includes('\0');
+ const utc=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(x)&&
+  Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===(x.length===20?x.slice(0,-1)+'.000Z':x);
+ function dossierImportHistorie(pr,S){
+  try{
+   if(!obj(pr))return null;
+  const l=own(pr,'dossierImporte')?pr.dossierImporte:{v:1,eintraege:[]};
+  need(obj(l)&&Object.keys(l).length===2&&l.v===1&&Array.isArray(l.eintraege)&&l.eintraege.length<=10000,'Importhistorie ungültig');
+  const hashes=new Set(),ids=new Set(),standards=new Set(S?S.entitaeten.concat(S.standard.dossiers).map(e=>e.id):[]);
+  const aktiv=new Set(Array.isArray(pr.eigene)?pr.eigene.map(e=>e?.id):[]);
+  for(const x of l.eintraege){
+   need(obj(x)&&Object.keys(x).every(k=>['identitaet','dossier','zeit','herkunft','bewertungUebermittelt'].includes(k))&&
+    sha(x.identitaet)&&/^[POL]-\d{4}$/.test(x.dossier)&&Number(x.dossier.slice(2))>0&&Number(x.dossier.slice(2))<9000&&
+    !standards.has(x.dossier)&&utc(x.zeit)&&typeof x.bewertungUebermittelt==='boolean'&&
+    (!aktiv.has(x.dossier)||!hashes.has(x.identitaet))&&!ids.has(x.dossier),'Importhistorie widersprüchlich');
+   if(own(x,'herkunft')){
+    const h=x.herkunft;
+    need(obj(h)&&Object.keys(h).length>0&&Object.keys(h).every(k=>['quellkennung','register','aktualisiert','durch'].includes(k))&&
+     (!own(h,'quellkennung')||text(h.quellkennung,64)&&h.quellkennung.trim())&&(!own(h,'register')||text(h.register,200)&&h.register.trim())&&
+     (!own(h,'aktualisiert')||utc(h.aktualisiert))&&(!own(h,'durch')||obj(h.durch)&&Object.keys(h.durch).length===2&&
+      text(h.durch.cn,200)&&h.durch.cn.trim()&&text(h.durch.fp,200)&&h.durch.fp.trim()),'Importherkunft ungültig');
+   }
+   if(aktiv.has(x.dossier))hashes.add(x.identitaet);ids.add(x.dossier);
+  }
+   return JSON.parse(JSON.stringify(l));
+  }catch(e){return null;}
+ }
+ // Append-only receipts. Deleted dossier IDs remain reserved; content
+ // identities may be imported again only after all previous copies are
+ // deleted. Active duplicates and ID resurrection remain forbidden.
+ function dossierImportAktiv(pr,identitaet){
+  const l=dossierImportHistorie(pr);
+  return !!l&&Array.isArray(pr.eigene)&&l.eintraege.some(e=>e.identitaet===identitaet&&pr.eigene.some(d=>d.id===e.dossier));
+ }
+ function dossierImportHerkunftEntfernen(pr,ids){
+  try{
+   if(!(ids instanceof Set)||!dossierImportHistorie(pr))return false;
+   if(own(pr,'dossierImporte'))for(const e of pr.dossierImporte.eintraege)
+    if(ids.has(e.dossier))delete e.herkunft;
+   return true;
+  }catch(e){return false;}
+ }
+ function dossierImportUebergang(vor,nach,S){
+  try{
+   const a=dossierImportHistorie(vor,S),b=dossierImportHistorie(nach,S);
+   if(!a||!b||b.eintraege.length<a.eintraege.length||b.eintraege.length>a.eintraege.length+1)return false;
+   if(own(vor,'dossierImporte')&&!own(nach,'dossierImporte'))return false;
+   if(a.eintraege.length&&(!Array.isArray(vor.eigene)||!Array.isArray(nach.eigene)))return false;
+   for(const [i,e] of a.eintraege.entries()){
+    const alt=vor.eigene.some(x=>x.id===e.dossier),neu=nach.eigene.some(x=>x.id===e.dossier);
+    if(!alt&&neu)return false;
+    const erwartet={...e};
+    if(alt&&!neu)delete erwartet.herkunft;
+    if(JSON.stringify(erwartet)!==JSON.stringify(b.eintraege[i]))return false;
+   }
+   if(b.eintraege.length===a.eintraege.length)return true;
+   const e=b.eintraege.at(-1),old=vor.eigene,newRows=nach.eigene;
+   return Array.isArray(old)&&Array.isArray(newRows)&&!dossierImportAktiv(vor,e.identitaet)&&!old.some(x=>x.id===e.dossier)&&
+    newRows.filter(x=>x.id===e.dossier).length===1&&obj(nach.daten)&&own(nach.daten,e.dossier);
+  }catch(e){return false;}
+ }
  function v3BezuegeGueltig(p){
-  try{return obj(p)&&pinsGueltig(p)&&(!own(p,'recherche')||rechercheGraphGueltig(p.recherche));}
+  try{return obj(p)&&pinsGueltig(p)&&(!own(p,'recherche')||rechercheGraphGueltig(p.recherche))&&!!dossierImportHistorie(p);}
   catch(e){return false;}
  }
  // Active cross-module relationships. Historical prose, export records,
@@ -221,5 +284,5 @@ function pinsGueltig(p){
   const alt=new Set(vor);
   return querbezuege(st,p,S).every(x=>alt.has(x));
  }
- return Object.freeze({gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,rechercheGraphGueltig,pinsGueltig,v3BezuegeGueltig,querbezuege,querbezuegeNichtErweitert,DATEI_MAX,MODULE_IDS,STATUS});
+ return Object.freeze({dossierImportHistorie,dossierImportAktiv,dossierImportHerkunftEntfernen,dossierImportUebergang,gueltig,authOutboxPruefen,authJournalGueltig,dateimetadatenGueltig,fehlendeDateiGueltig,identitaetAnlageRef,identitaetAnlagenGueltig,dateireferenzen,rechercheGraphGueltig,pinsGueltig,v3BezuegeGueltig,querbezuege,querbezuegeNichtErweitert,DATEI_MAX,MODULE_IDS,STATUS});
 });

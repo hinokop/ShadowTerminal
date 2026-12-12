@@ -376,6 +376,7 @@ const {APP_STANDARD}=require('./_pfad');
   assert.deepEqual(routed,{blocked:true,rollback:true,ok:true,version:2,rawVersion:2,zone:true,journal:null});
   const payload={v:2,eigene:[],eigeneKanten:[],seq:{zone:980},zonen:[{id:'ZO-980',name:'K5 Datei-Polygon',ll:[0,0],geometrie:{v:1,typ:'polygon',punkte:[[52.5,13.4],[52.5,13.41],[52.51,13.4]]},unterlagen:[]}]};
   const upload=async(page,obj,name)=>page.locator('#file-profil').setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(obj))});
+  await q.click('#nav-profil');await q.click('#reiter-wartung');
   await upload(q,payload,'v2-in-v2.json');
   await q.waitForFunction(()=>document.getElementById('sys-msg').textContent.includes('Profil geladen: v2-in-v2.json'));
   assert.ok(await q.evaluate(()=>PROFIL.zonen.some(z=>z.id==='ZO-980'&&z.geometrie?.typ==='polygon'&&!('r'in z))));
@@ -407,7 +408,7 @@ const {APP_STANDARD}=require('./_pfad');
     return {missing,pure:JSON.stringify(STATE)===before,raw:localStorage.getItem(STORAGE_KEY)===raw,factor:altS().faktor,positive:f.verhaeltnis>0};
   });
   assert.deepEqual(freshness,{missing:true,pure:true,raw:true,factor:1,positive:true});
-  await w.click('#nav-dossier');
+  await w.click('#nav-dossier');await w.click('#nav-profil');await w.click('#reiter-wartung');
   const freshBefore=await w.evaluate(()=>{
     const state=localStorage.getItem(STORAGE_KEY),profil=localStorage.getItem(PROFIL_KEY);
     const liveState=JSON.stringify(STATE),liveProfile=dossierProfilText();

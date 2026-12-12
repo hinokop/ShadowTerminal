@@ -1,6 +1,6 @@
 # Shadow Terminal – aktueller Stand
 
-**Stand:** 10.12.2026 · B1 #148 integriert auf `6526b9b4cc7279bbbc82e13add5826685855159c`. [Post-Merge-Gate 48633218801](https://github.com/hinokop/ShadowTerminal/actions/runs/48633218801) vollständig grün. Windows-Abnahme auf 22a92a1 erfolgreich laut Eigentümer, Nachprüfung K–M des finalen Stands empfohlen. Nach [Codex-Gesamtreview](https://github.com/hinokop/ShadowTerminal/blob/f7984216052c76aad1eb6bb160500d37dec3e253/docs/review-2026-12-10/README.md) Stabilisierung vor UX-Live-Integration beauftragt.
+**Stand:** 10.12.2026 · K5, V4/S0–S4, V5, B1 und Review-Stabilisierung #149 integriert auf `d8d80a22cee570c41b68ca072f0c9c2450123267`. [PR-Gate 48660466591](https://github.com/hinokop/ShadowTerminal/actions/runs/48660466591) vollständig grün: 202/202 Regressionen (83 Geospatial, 119 Rest), 8 Python-Tests; [Post-Merge-Gate 48665276034](https://github.com/hinokop/ShadowTerminal/actions/runs/48665276034) vollständig grün (vier Pflichtjobs). Windows-Nachprüfung zusammen mit UX-Abnahme empfohlen.
 
 Diese Datei ist die zentrale Statusdatei. Sie trennt streng zwischen dem, was **in `main`** gilt, und dem, was nur in **offenen Pull Requests** vorliegt. Pflege: bei jedem Merge in `main` aktualisieren, Stand und `main`-Commit nachführen. Entwicklungsregeln stehen in [CLAUDE.md](../CLAUDE.md), nicht hier.
 
@@ -63,7 +63,7 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 3. Reihenfolge der nächsten Schritte
 
-**Aktuelle Priorität (10.12.2026):** B1 integriert; jetzt [Review-Stabilisierung](review-stabilisierung-2026-12-10.md) vor UX-Fortsetzung. UX1b auf separatem Arbeitszweig `feature/ux-dossier-transfer` (`90e6b5299ca00d9652a16844c42fd0ab22b8886e`), nicht gemergt. Danach UX abschließen, K6 (Hamburg/BE/NW), [K6-DE Langzeitausbau](https://github.com/hinokop/ShadowTerminal/blob/52be242081dfca24257aba45f02136ea58f29bfa/docs/k6-deutschland-ausbau.md) und weitere Intelligence-Phasen gemäß Roadmap #145. Wetterkorrektur vor K6, Branchbereinigung zurückgestellt.
+**Aktuelle Priorität (10.12.2026):** Review-Stabilisierung #149 gemergt; UX1a/b auf Arbeitszweig `feature/ux-dossier-transfer` verlustfrei auf den neuen Integrationsstand nachgeführt, [UX-Vertrag](ux-dossieraustausch-konzept.md). UX1c-1 Bytevertrag vorbereitet; ZIP-Container folgt. Danach UX abschließen, K6 Hamburg/BE/NW, K6-DE und Intelligence gemäß #145; Wetterkorrektur vor K6. Keine Branchbereinigung.
 
 Phase 5 gilt mit dem Merge von #124 als abgeschlossen (Reihenfolge: zuerst #123, `67e1279`, dann #124); die verbleibenden optionalen Bereinigungen stehen als Backlog in [phase5-abschluss.md](phase5-abschluss.md), Phase 6 ist damit eröffnet (Punkt 5). Erledigt, jeweils in `main`: #111 (Phase 5c1b), die Dokumentationsstände #112 und #113, die dauerhafte CI #114, die Entfernung der phasengebundenen Workflows #115, die Tageszeit-Korrektur des Tests `terminal-link-kette` #117 Phase 5c2a #116 (verbliebene Missionsdaten im Dossier ausgeblendet, Entscheidung C) und Phase 5c2b (a) #118 (stillgelegter Tick-Block, Helfer und `widerspruchOffen()` entfernt).
 
@@ -111,4 +111,20 @@ Historische Dokumente werden nicht gelöscht; eine Umorganisation nach `docs/his
 
 B1 abgeschlossen; Post-Merge-Gate grün. Nachprüfung K–M auf aktuellem Stand empfohlen. Review-Stabilisierung vor UX.
 
-S-Review1/2 implementiert auf `fix/review-stabilisierung`: gemeinsames Eingangslock, persistierte Bezugsprüfung, gezielte Mehrfenster- und Produktionskartenregression. Syntax/isolierte JS-Probe bestanden, Browser-/Gesamtgate ausstehend; kein Merge.
+S-Review1/2 integriert, [Gesamtreview](https://github.com/hinokop/ShadowTerminal/pull/149#pullrequestreview-6289642420) und PR-Gate grün; Post-Merge-Gate grün bestätigt.
+
+UX1a/b: isolierte Karten-/JSON-/Dateiinventarverträge und zugehörige Tests unverändert aus 5a513f4 übernommen. 211 frühere isolierte Prüfassertionen; noch kein UX-Gesamtgate, keine Live-Integration. [Konzept](ux-dossieraustausch-konzept.md).
+
+UX1c-1: abgetrennter Byte-/SHA-256-/JPEG-Prüfvertrag, 13 isolierte Markerprüfungen grün, Browserprobe vorbereitet und nicht ausgeführt. ZIP noch offen; kein produktiver Import und kein neues Gesamtgate. Entscheidungen vom 11.12.2026 im UX-Konzept und Entwicklungsplan referenziert.
+
+UX1c-2: isolierter ZIP-/Byteadapter mit lokal vendortem zip.js, begrenztem Output und unverändertem Kartenvertrag. Pflichtprobe vorbereitet; erster gebündelter UX-Gesamtlauf ausstehend. Kein produktiver Import, keine Datenänderung.
+
+UX1c-Gate 48672699195: 205/206, alle 29 ZIP-Fälle grün. Einzige rote Probe: case-sensitive Erwartung der Manifest-Prüfsummenmeldung. Test auf exakte spezifische Meldung korrigiert, Produktcode unverändert; erneutes Gesamtgate ausstehend.
+
+UX1a–c: [CI 48675700235](https://github.com/hinokop/ShadowTerminal/actions/runs/48675700235) vollständig grün (206/206, 8 Python). UX1d-1: isolierter Reserve-/Kartenteilplan mit 36 bestandenen Prüfassertionen, kanonische Paketidentität im Byteadapter, erweiterte Browserproben vorbereitet. Noch keine persistente Deduplizierung, vollständige Projektion oder Live-Integration. Neues Gesamtgate ausstehend.
+
+UX1d-1: CI 48679532729 vollständig grün. UX1d-2: selektive Dossierprojektion und erweiterte Metadaten, 35 isolierte Assertions plus 70 bestehende Strukturassertionen bestanden. Vollständige Beleg-/Beziehungs-/Zonenprojektion, Importhistorie und Live-Adapter noch offen; sichere Abbruchgrenze für nicht unterstützte Bezüge. Neues Gesamtgate ausstehend.
+
+UX1d-2: CI 48683877096 vollständig grün. UX1d-3: geschlossener Beleggraph, Text-/Dateifassungen und begrenzte Binärdaten; isolierte Tests bestanden. Gemeinsame Fälle, erweiterte Briefings, Aussagen, Zonen und Beziehungen noch nicht exportierbar; kein stiller Teilgraph. Browser-/Gesamtgate ausstehend.
+
+UX1d-3: CI 48686775405 vollständig grün. UX1d-4: isolierter Zonen- und Beziehungsreferenzvertrag, K5-Geometrieparität und explizite Zielabbildung. Isolierte Tests bestanden, Gesamtgate ausstehend. Gemeinsame Fälle, erweiterte Briefings und historische Verweise sowie Gesamtplanung/Live-Integration offen.

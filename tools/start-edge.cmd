@@ -40,6 +40,17 @@ if not exist "%SHADOW_ROOT%profil-bild-koordinator.js" goto fehlt
 if not exist "%SHADOW_ROOT%profil-bild-start.js" goto fehlt
 if not exist "%SHADOW_ROOT%profil-bild-export.js" goto fehlt
 if not exist "%SHADOW_ROOT%profil-bild-import.js" goto fehlt
+if not exist "%SHADOW_ROOT%dossier-paket-karte.js" goto fehlt
+if not exist "%SHADOW_ROOT%dossier-paket-belege.js" goto fehlt
+if not exist "%SHADOW_ROOT%dossier-paket-referenzen.js" goto fehlt
+if not exist "%SHADOW_ROOT%dossier-paket-struktur.js" goto fehlt
+if not exist "%SHADOW_ROOT%dossier-paket-bytes.js" goto fehlt
+if not exist "%SHADOW_ROOT%vendor\zipjs\zip-core.min.js" goto fehlt
+if not exist "%SHADOW_ROOT%dossier-paket-zip.js" goto fehlt
+if not exist "%SHADOW_ROOT%dossier-paket-reserve.js" goto fehlt
+if not exist "%SHADOW_ROOT%dossier-paket-import.js" goto fehlt
+if not exist "%SHADOW_ROOT%dossier-paket-projektion.js" goto fehlt
+if not exist "%SHADOW_ROOT%dossier-paket-export.js" goto fehlt
 if not exist "%SHADOW_ROOT%profil-sicherungen.js" goto fehlt
 if not exist "%SHADOW_ROOT%profil-nutzlast-inventar.js" goto fehlt
 if not exist "%SHADOW_ROOT%karte-geometrie-entwurf.js" goto fehlt

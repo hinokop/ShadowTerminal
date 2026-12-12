@@ -56,12 +56,14 @@
    // Local retired-ID reserves belong to a full raw-profile backup, not
    // to the historical portable metadata contract. Explicitly excluded.
    for(const key of Object.keys(x.profil.seq||{}))if(key.startsWith(C.GALERIE_PREFIX))delete x.profil.seq[key];
+   const importhistorie=own(x.profil,'dossierImporte');
+   if(importhistorie)delete x.profil.dossierImporte;
    const q=P.vorbereiten(x.profil,{v2:true});
    const text=JSON.stringify(x.profil);
    if(!q.ok||JSON.stringify(q.profil)!==text||!aktuell())return fail('Exportziel nicht bestätigt');
    return {ok:true,status:'vorbereitet',text,umfang:{art:'legacy-profil-v2',vollsicherung:false,
      bildbindungen:r.bindungen,bilddatensaetze:r.referenzen.length,externeFassungen,
-     nichtEnthalten:['Zustand','Recherchedateien','Identitätsanlagen','Eingang','VFS','Dokument-IDB','Exportarchiv','Zugangsdaten','Sicherungen','Karten-/Dienstnebenbestände','Lokale Galeriereserven']}};
+     nichtEnthalten:['Zustand','Recherchedateien','Identitätsanlagen','Eingang','VFS','Dokument-IDB','Exportarchiv','Zugangsdaten','Sicherungen','Karten-/Dienstnebenbestände','Lokale Galeriereserven',...(importhistorie?['Lokale Dossierimporthistorie']:[])]}};
   }catch(e){return fail('Profilexport nicht vollständig bestätigt');}
   finally{if(db)db.close();}
  }

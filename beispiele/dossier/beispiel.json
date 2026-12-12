@@ -1,0 +1,27 @@
+{
+  "format": "shadow-terminal-dossierpaket",
+  "v": 1,
+  "dossier": {
+    "typ": "Organisation",
+    "name": "FIKTIV – Austauschbeispiel JSON",
+    "land": "DE",
+    "aliase": [
+      "Demo"
+    ],
+    "beschreibung": "Rein synthetische Testdaten; keine reale Organisation.",
+    "eckdaten": [
+      "Austauschformat v1"
+    ],
+    "kurzlage": "Test der lokalen Übernahme.\nKeine reale Beobachtung.",
+    "position": {
+      "breite": 52.52,
+      "laenge": 13.405
+    },
+    "notizen": [
+      {
+        "text": "Fiktive Testnotiz",
+        "t": "2026-12-11T12:00:00Z"
+      }
+    ]
+  }
+}

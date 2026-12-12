@@ -8,11 +8,16 @@ const {APP_STANDARD}=require('./_pfad');
   const c=await b.newContext({viewport:{width:1400,height:1000},reducedMotion:'reduce'});
   await c.addInitScript(()=>{
    if(sessionStorage.getItem('bild-no-lock')==='1')Object.defineProperty(navigator,'locks',{value:undefined});
-   if(sessionStorage.getItem('b1-pause-lock')==='1'&&navigator.locks){
+   // Select the fixture from the document URL, including on an actual reload.
+   if(new URLSearchParams(location.search).get('b1-presence')==='1'&&navigator.locks){
     const locks=navigator.locks,request=locks.request.bind(locks);
     let release;const barrier=new Promise(ok=>{release=ok;});
-    window.__b1ReleaseLock=release;
-    Object.defineProperty(locks,'request',{value:(...args)=>barrier.then(()=>request(...args))});
+    const probe=window.__b1LockProbe={requests:[],released:false};
+    window.__b1ReleaseLock=()=>{probe.released=true;release();};
+    Object.defineProperty(locks,'request',{value:(...args)=>{
+     probe.requests.push({name:args[0],mode:args[1]?.mode,ifAvailable:args[1]?.ifAvailable});
+     return barrier.then(()=>request(...args));
+    }});
    }
    const get=Storage.prototype.getItem;
    window.__raw=k=>get.call(localStorage,k);
@@ -29,11 +34,27 @@ const {APP_STANDARD}=require('./_pfad');
    signals.push({body:r.request().postDataJSON(),token:r.request().headers()['x-shadow-token']});
    return r.fulfill({json:{ok:true}});
   });
-  const presenceBeforeLoader=async navigate=>{
+  const presenceBeforeLoader=async (navigate,navType)=>{
    const before=signals.length;
-   const reply=p.waitForResponse(r=>r.url()===presenceUrl&&r.request().method()==='POST');
-   await navigate();await reply;
-   await p.waitForFunction(()=>typeof window.__b1ReleaseLock==='function'&&window.K5_SCHREIBZUGRIFF?.modus==='wartet');
+   const [reply]=await Promise.all([
+    p.waitForResponse(r=>r.url()===presenceUrl&&r.request().method()==='POST'),navigate()
+   ]);
+   assert.ok(reply.ok(),'presence fixture response');
+   // The synchronous startup script must have requested its first lock by load.
+   // Inspect the actual document rather than polling an opaque conjunction.
+   const observed=await p.evaluate(()=>({
+    fixture:new URLSearchParams(location.search).get('b1-presence'),
+    navigation:performance.getEntriesByType('navigation')[0]?.type??null,
+    probe:window.__b1LockProbe??null,release:typeof window.__b1ReleaseLock,
+    mode:window.K5_SCHREIBZUGRIFF?.modus??null,loader:typeof APP_BEREIT,
+    hidden:document.getElementById('gate-form')?.hidden??null,
+    startError:document.getElementById('startfehler')?.textContent??null,
+    reason:document.getElementById('gate-msg')?.textContent??null
+   }));
+   assert.deepEqual(observed,{fixture:'1',navigation:navType,
+    probe:{requests:[{name:'shadow-terminal.fieldterminal.v1',mode:'shared',ifAvailable:true}],released:false},
+    release:'function',mode:'wartet',loader:'undefined',hidden:true,startError:null,reason:''},
+    'presence before lease: '+JSON.stringify({observed,errors}));
    assert.deepEqual(signals.slice(before),[{body:{op:'signal',name:'anwesend'},token}]);
    assert.equal(await p.evaluate(()=>typeof APP_BEREIT),'undefined','presence must not wait for lease/recovery/module load');
    assert.equal(await p.locator('#gate-form').isVisible(),false);
@@ -59,13 +80,11 @@ const {APP_STANDARD}=require('./_pfad');
    // The first real blocked marker case also proves that the window
    // registers before the lease is released, both on entry and reload.
    if(marker==='{}'&&profile===base.profile){
-    await p.evaluate(()=>sessionStorage.setItem('b1-pause-lock','1'));
-    await presenceBeforeLoader(()=>p.goto(APP_STANDARD+'?b1-presence=1#db=38473.'+token));
+    await presenceBeforeLoader(()=>p.goto(APP_STANDARD+'?b1-presence=1#db=38473.'+token,{waitUntil:'load'}),'navigate');
     await p.waitForFunction(()=>window.K5_SCHREIBZUGRIFF?.modus==='gesperrt');
-    await presenceBeforeLoader(()=>p.reload());
+    await presenceBeforeLoader(()=>p.reload({waitUntil:'load'}),'reload');
     await p.waitForFunction(()=>window.K5_SCHREIBZUGRIFF?.modus==='gesperrt');
     assert.deepEqual(signals,[{body:{op:'signal',name:'anwesend'},token},{body:{op:'signal',name:'anwesend'},token}]);
-    await p.evaluate(()=>sessionStorage.removeItem('b1-pause-lock'));
    }else await p.goto(APP_STANDARD);
    await p.waitForFunction(()=>window.K5_SCHREIBZUGRIFF?.modus==='gesperrt');
    const actual=await p.evaluate(k=>({state:__raw(k),profile:__raw(k+'.profil'),marker:__raw(k+'.bildmigration'),k5:__raw(k+'.geometrie-transaktion'),loader:typeof APP_BEREIT,hidden:document.getElementById('gate-form').hidden,reason:document.getElementById('gate-msg').textContent}),k);

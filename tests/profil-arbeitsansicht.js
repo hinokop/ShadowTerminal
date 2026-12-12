@@ -14,7 +14,17 @@ const { chromium } = require('playwright');
       await p.waitForFunction(() => !document.body.classList.contains('locked'));
     }
     await p.goto(PF.APP); await login();
-    assert.deepEqual(await p.getByRole('tablist').getByRole('tab').allTextContents(), ['Profil', 'Identitäten (3)', 'Ausgangsorte']);
+    assert.deepEqual(await p.getByRole('tablist').getByRole('tab').allTextContents(), ['Profil', 'Identitäten (3)', 'Ausgangsorte', 'Wartung']);
+    const wartungsIds='#btn-profil-ex,#file-profil,#btn-profil-leer,#btn-profil-v3,#btn-profil-sicherungen,#btn-profil-nutzlast';
+    assert.equal(await p.locator(wartungsIds).count(),0);
+    await p.click('#reiter-wartung');
+    assert.equal(await p.locator('#btn-profil-ex').innerText(),'Gesamtes Profil exportieren');
+    assert.equal(await p.locator('label[for="file-profil"]').innerText(),'Gesamtes Profil importieren');
+    assert.equal(await p.locator('#btn-profil-v3').isVisible(),true);
+    assert.equal(await p.locator('#btn-profil-sicherungen').isVisible(),true);
+    assert.equal(await p.locator('#btn-profil-nutzlast').count(),0);
+    assert.equal(await p.locator('#file-dossier-paket,#btn-dossier-paket-ex').count(),0);
+    await p.click('#reiter-agent');assert.equal(await p.locator(wartungsIds).count(),0);
     assert.equal(await p.locator('#main').getByText('RAIZO', {exact:true}).count(), 1);
     assert.equal(await p.locator('#main').getByText(/Meldewesen|Freigabestufe|Ausrüstungsübersicht|Abdruck Legende|Abdruck Asset/).count(), 0);
     assert.equal(await p.locator('#h-melde, #h-checkin').count(), 0);
