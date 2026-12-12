@@ -6843,6 +6843,7 @@ const RENDER = {
 };
 
 function renderModule() {
+  if(STATE.ui.modul!=='karte'&&typeof wetterWiderrufen==='function')wetterWiderrufen(false);
   sicherungenWiderrufen();
   if(PROFIL.v===3)bildUiWiderrufen('main');
   if (STATE.ui.modul !== 'karte' && VIEW.karte) { if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen(); if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen(); if (VIEW.karte.pick && VIEW.karte.pick.startsWith('X:')) VIEW.karte.pick = null; VIEW.karte.messen = false; VIEW.karte.pinSetzen = false; VIEW.karte.zoneSetzen = false; VIEW.karte.zugriffSetzen = false; VIEW.karte.mehr = []; VIEW.karte.mehrModus = false; VIEW.karte.messPts = []; if (VIEW.karte.spiel) { clearInterval(VIEW.karte.spiel); VIEW.karte.spiel = null; } }
@@ -7456,6 +7457,7 @@ const Zugang = (function () {
     if(typeof karteArchivWiderrufen==='function')karteArchivWiderrufen();
     if(typeof karteEntwurfVerwerfen==='function')karteEntwurfVerwerfen();
     if(typeof karteMessungVerwerfen==='function')karteMessungVerwerfen();
+    if(typeof wetterWiderrufen==='function')wetterWiderrufen();
     if (typeof KARTE_V2_DEV !== 'undefined') KARTE_V2_DEV.unmount();
     Leiste.relais(0);
     wieder = true;
@@ -7508,6 +7510,7 @@ const Zugang = (function () {
   function beenden() {
     if (beendet || !APP_BEREIT) return;
     beendet = true;
+    if(typeof wetterWiderrufen==='function')wetterWiderrufen();
     AK_EINGANG.epoche++;
     sicherungenWiderrufen();
     if(PROFIL.v===3){bildSchreibWiderrufen();bildUiWiderrufen();}
