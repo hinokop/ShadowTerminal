@@ -1,6 +1,6 @@
 # Shadow Terminal – aktueller Stand
 
-**Stand:** 12.12.2026 · UX #150 und Wetter-Stabilisierung #152 integriert; `main` auf `78a58758531a46b4bbb8260d11395ca89de43018`. [UX-Post-Merge-Gate 48924426959](https://github.com/hinokop/ShadowTerminal/actions/runs/48924426959) grün, Windows 17.4 abgenommen. [Wetter-PR-Gate 49002488992](https://github.com/hinokop/ShadowTerminal/actions/runs/49002488992) 95/95 Geospatial, 119/119 Standard, 10/10 Python; [Post-Merge-Gate 49006160489](https://github.com/hinokop/ShadowTerminal/actions/runs/49006160489) vollständig grün. K6a #153: Charakterisierungsgate 49006907015 vollständig grün; Registerumbau-Gate 49008710326 vollständig grün (96/119/10); ergänzende echte IndexedDB-Speichervertragsprobe vor neuen Quellen im Reviewzweig.
+**Stand:** 12.12.2026 · UX #150, Wetter-Stabilisierung #152 und K6a #153 integriert; `main` auf `f3521e84075ac3cb04ae4e2ca0c5786454b99802`. Windows 17.4 abgenommen. [Post-Merge #150](https://github.com/hinokop/ShadowTerminal/actions/runs/48924426959) und [Post-Merge #152](https://github.com/hinokop/ShadowTerminal/actions/runs/49006160489) vollständig grün. [K6a-Abschlussgate 49011077482](https://github.com/hinokop/ShadowTerminal/actions/runs/49011077482) vollständig grün (96/119/10), Eigentümerfreigabe erteilt. [Post-Merge K6a 49013933634](https://github.com/hinokop/ShadowTerminal/actions/runs/49013933634) bei Arbeitsbeginn laufend. K6b Hamburg: Quellenblatt vorläufig, Dienst-/Livequalifizierung offen, keine neue aktive Quelle.
 
 Diese Datei ist die zentrale Statusdatei. Sie trennt streng zwischen dem, was **in `main`** gilt, und dem, was nur in **offenen Pull Requests** vorliegt. Pflege: bei jedem Merge in `main` aktualisieren, Stand und `main`-Commit nachführen. Entwicklungsregeln stehen in [CLAUDE.md](../CLAUDE.md), nicht hier.
 
@@ -58,12 +58,12 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 2. Offene Pull Requests (nicht in `main`)
 
-#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). #148 (B1) gemergt. #149 und #150 gemergt. #145 erweitert um K6-DE. #152 gemergt. K6a in Bearbeitung.
+#145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). #148 (B1) gemergt. #149 und #150 gemergt. #145 erweitert um K6-DE. #152 und #153 gemergt. K6b Quellenqualifizierung begonnen.
 
 
 ## 3. Reihenfolge der nächsten Schritte
 
-**Aktuelle Priorität (12.12.2026):** UX #150 abgeschlossen (Profilformat 3 bei Ersteinrichtung, qualifizierte automatische Altübernahme, Dossier-JSON/ZIP mit Vorschau und geprüften Bildern/Belegen, KI-Vorlage, Sammelsperre/-entsperrung, getrennte Wartung). Wetterkorrektur integriert. Jetzt K6a Quellenvertrag, K6b Hamburg/BE/NW, K6-DE und Intelligence gemäß #145. Keine Branchbereinigung.
+**Aktuelle Priorität (12.12.2026):** UX #150 abgeschlossen (Profilformat 3 bei Ersteinrichtung, qualifizierte automatische Altübernahme, Dossier-JSON/ZIP mit Vorschau und geprüften Bildern/Belegen, KI-Vorlage, Sammelsperre/-entsperrung, getrennte Wartung). Wetterkorrektur integriert. K6a Quellenvertrag integriert. Jetzt K6b Hamburg, anschließend BE/NW, K6-DE und Intelligence gemäß #145. Keine Branchbereinigung.
 
 Phase 5 gilt mit dem Merge von #124 als abgeschlossen (Reihenfolge: zuerst #123, `67e1279`, dann #124); die verbleibenden optionalen Bereinigungen stehen als Backlog in [phase5-abschluss.md](phase5-abschluss.md), Phase 6 ist damit eröffnet (Punkt 5). Erledigt, jeweils in `main`: #111 (Phase 5c1b), die Dokumentationsstände #112 und #113, die dauerhafte CI #114, die Entfernung der phasengebundenen Workflows #115, die Tageszeit-Korrektur des Tests `terminal-link-kette` #117 Phase 5c2a #116 (verbliebene Missionsdaten im Dossier ausgeblendet, Entscheidung C) und Phase 5c2b (a) #118 (stillgelegter Tick-Block, Helfer und `widerspruchOffen()` entfernt).
 
