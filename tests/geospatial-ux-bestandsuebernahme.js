@@ -38,16 +38,9 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
    },version);
   }finally{await c.close();}
  }
- // Match the actual launcher: a separate persistent browser profile
- // for every adoption/recovery case. The legacy data is injected only
- // for the first document via a removable Chromium DevTools script.
- // Neither reload nor a second tab may ever recreate the original seed.
- function seedOnce(entries,href){
-  if(location.href!==href)return;
-  if(window.__uxSeedApplied||localStorage.length!==0)throw Error('UX fixture expected a virgin storage origin');
-  for(const [key,value] of Object.entries(entries))localStorage.setItem(key,value);
-  window.__uxSeedApplied=true;
- }
+ // Match the launcher with a separate persistent browser profile for
+ // every case. Populate the demonstrably empty, unauthenticated first
+ // document once via evaluate, never through an init script.
  function sameRaw(actual,expected,label){
   assert.ok(actual&&expected,label+': missing snapshot');
   const summary=x=>Object.fromEntries(['zustand','profil','auth','marker'].map(k=>[k,x[k]===null?'null':typeof x[k]==='string'?x[k].length:'missing']));
@@ -56,7 +49,7 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
  }
  async function prestart(p){
   const capture=await p.evaluate(()=>({raw:window.__uxPrestart,seeded:window.__uxSeedApplied===true}));
-  assert.equal(capture.seeded,false,'legacy seed must be physically removed before any reload');
+  assert.equal(capture.seeded,false,'legacy seed must not run in any subsequent document');
   assert.ok(capture.raw,'read-only preloader snapshot missing');
   return capture.raw;
  }
@@ -69,22 +62,32 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
    const p=c.pages()[0]||await c.newPage(),errors=[];
    p.on('pageerror',e=>errors.push(e.stack||e.message));
    const entries={...seed.entries};if(edit)edit(entries);
-   const cdp=await c.newCDPSession(p);
-   const {identifier}=await cdp.send('Page.addScriptToEvaluateOnNewDocument',{
-    source:'('+seedOnce.toString()+')('+JSON.stringify(entries)+','+JSON.stringify(APP_PRODUCTION)+');'
-   });
-   try{
-    await start(p);
-    assert.equal(await p.evaluate(()=>window.__uxSeedApplied),true,'initial seed applied');
-   }finally{
-    await cdp.send('Page.removeScriptToEvaluateOnNewDocument',{identifier});
-    await cdp.detach();
-   }
-   // This is the ONLY remaining init script. It records actual storage
-   // before app code; it has no storage write or repair path.
+   // The existing first-start contract guarantees no writes or databases
+   // before credential submission. Never authenticate the empty origin.
+   await start(p);
+   assert.deepEqual(await p.evaluate(async()=>({keys:localStorage.length,dbs:(await indexedDB.databases()).length,
+    mode:K5_SCHREIBZUGRIFF.modus,first:ERSTSTART_OFFEN,write:Store.schreibenErlaubt(),ready:APP_BEREIT})),
+    {keys:0,dbs:0,mode:'exklusiv',first:true,write:false,ready:false});
+   const seeded=await p.evaluate(({entries,href})=>{
+    if(location.href!==href||window.__uxSeedApplied||localStorage.length!==0||
+      !document.body.classList.contains('locked')||!ERSTSTART_OFFEN||APP_BEREIT||Store.schreibenErlaubt())
+      throw Error('UX fixture expected an empty, write-disabled first-start gate');
+    for(const [key,value] of Object.entries(entries))localStorage.setItem(key,value);
+    window.__uxSeedApplied=true;
+    return Object.fromEntries(Object.keys(entries).map(key=>[key,localStorage.getItem(key)]));
+   },{entries,href:APP_PRODUCTION});
+   assert.deepEqual(seeded,entries,'one-time seed readback');
+   // Destroy the first document and its lease. The actual adoption
+   // begins in a normal navigation, without any seeding hook.
+   await p.goto('about:blank');
+   // This is the only init script: read-only, before application code.
    await p.addInitScript(({k,pk,ak,mk})=>{
     if(location.protocol==='file:')window.__uxPrestart={zustand:localStorage.getItem(k),profil:localStorage.getItem(pk),auth:localStorage.getItem(ak),marker:localStorage.getItem(mk)};
    },{k,pk,ak,mk});
+   await start(p);
+   const expected={zustand:entries[k]??null,profil:entries[pk]??null,auth:entries[ak]??null,marker:entries[mk]??null};
+   sameRaw(await prestart(p),expected,'initial legacy seed before application');
+   sameRaw(await raw(p),expected,'initial legacy seed after preloader');
    await fn(p,c,entries);
    assert.deepEqual(errors,[]);
   }finally{try{if(c)await c.close();}finally{await rm(profile,{recursive:true,force:true});}}
