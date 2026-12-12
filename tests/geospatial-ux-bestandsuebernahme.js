@@ -1,6 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require('playwright');
+const {mkdtemp,rm}=require('node:fs/promises'),{tmpdir}=require('node:os');
 const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
 (async()=>{
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
@@ -37,15 +38,56 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
    },version);
   }finally{await c.close();}
  }
+ // Match the actual launcher: a separate persistent browser profile
+ // for every adoption/recovery case. The legacy data is injected only
+ // for the first document via a removable Chromium DevTools script.
+ // Neither reload nor a second tab may ever recreate the original seed.
+ function seedOnce(entries,href){
+  if(location.href!==href)return;
+  if(window.__uxSeedApplied||localStorage.length!==0)throw Error('UX fixture expected a virgin storage origin');
+  for(const [key,value] of Object.entries(entries))localStorage.setItem(key,value);
+  window.__uxSeedApplied=true;
+ }
+ function sameRaw(actual,expected,label){
+  assert.ok(actual&&expected,label+': missing snapshot');
+  const summary=x=>Object.fromEntries(['zustand','profil','auth','marker'].map(k=>[k,x[k]===null?'null':typeof x[k]==='string'?x[k].length:'missing']));
+  for(const key of ['zustand','profil','auth','marker'])
+   assert.ok(actual[key]===expected[key],label+': '+key+' differs; actual '+JSON.stringify(summary(actual))+' expected '+JSON.stringify(summary(expected)));
+ }
+ async function prestart(p){
+  const capture=await p.evaluate(()=>({raw:window.__uxPrestart,seeded:window.__uxSeedApplied===true}));
+  assert.equal(capture.seeded,false,'legacy seed must be physically removed before any reload');
+  assert.ok(capture.raw,'read-only preloader snapshot missing');
+  return capture.raw;
+ }
  async function fixture(seed,fn,edit){
-  const c=await context(),p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.stack||e.message));
-  const entries={...seed.entries};if(edit)edit(entries);
-  await c.addInitScript(entries=>{
-   if(localStorage.getItem('fieldterminal.v1')===null&&localStorage.getItem('fieldterminal.v1.profil')===null){
-    for(const [key,value] of Object.entries(entries))localStorage.setItem(key,value);
+  const profile=await mkdtemp(path.join(tmpdir(),'shadow-ux-adoption-'));
+  let c;
+  try{
+   c=await chromium.launchPersistentContext(profile,{headless:true,reducedMotion:'reduce',args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+   await c.route(/^https?:/,r=>r.abort());
+   const p=c.pages()[0]||await c.newPage(),errors=[];
+   p.on('pageerror',e=>errors.push(e.stack||e.message));
+   const entries={...seed.entries};if(edit)edit(entries);
+   const cdp=await c.newCDPSession(p);
+   const {identifier}=await cdp.send('Page.addScriptToEvaluateOnNewDocument',{
+    source:'('+seedOnce.toString()+')('+JSON.stringify(entries)+','+JSON.stringify(APP_PRODUCTION)+');'
+   });
+   try{
+    await start(p);
+    assert.equal(await p.evaluate(()=>window.__uxSeedApplied),true,'initial seed applied');
+   }finally{
+    await cdp.send('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+    await cdp.detach();
    }
-  },entries);
-  try{await start(p);await fn(p,c,entries);assert.deepEqual(errors,[]);}finally{await c.close();}
+   // This is the ONLY remaining init script. It records actual storage
+   // before app code; it has no storage write or repair path.
+   await p.addInitScript(({k,pk,ak,mk})=>{
+    if(location.protocol==='file:')window.__uxPrestart={zustand:localStorage.getItem(k),profil:localStorage.getItem(pk),auth:localStorage.getItem(ak),marker:localStorage.getItem(mk)};
+   },{k,pk,ak,mk});
+   await fn(p,c,entries);
+   assert.deepEqual(errors,[]);
+  }finally{try{if(c)await c.close();}finally{await rm(profile,{recursive:true,force:true});}}
  }
  try{
   const seeds={1:await seed(1),2:await seed(2)};
@@ -170,7 +212,14 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
     assert.match(await p.locator('#dossier-paket-fehler').innerText(),/ZIP-Größe/);
     await p.click('#dlg-ok');await idle(p);assert.deepEqual(await raw(p),afterMixed);
    }
-   const migrated=await raw(p);await p.reload();await p.locator('#gate-pw').waitFor({state:'visible'});assert.deepEqual(await raw(p),migrated);
+   const migrated=await raw(p);
+   assert.equal(JSON.parse(migrated.profil).v,3,'confirmed migration before reload');
+   await p.reload();
+   sameRaw(await prestart(p),migrated,'confirmed v'+version+' adoption: browser storage before application');
+   await p.locator('#gate-pw').waitFor({state:'visible'});
+   sameRaw(await raw(p),migrated,'confirmed v'+version+' adoption: after preloader');
+   // A confirmed new profile may never fall back to the old pair.
+   // Preserve the exact comparison across reload, including auth and marker.
    await login(p);await idle(p);assert.equal(await p.evaluate(()=>PROFIL.v===3&&bildSchreibRohGleich(bildSchreibPaar())),true);
    assert.equal(await p.evaluate(async()=>{const db=await PROFIL_BILD_IDB.oeffnen(indexedDB,undefined,{nurVorhanden:true});try{return await new Promise((ok,no)=>{const t=db.transaction('migrationen','readonly'),q=t.objectStore('migrationen').count();t.oncomplete=()=>ok(q.result);t.onabort=()=>no(t.error);});}finally{db.close();}}),1);
   });
@@ -208,11 +257,9 @@ const {APP_LEGACY,APP_PRODUCTION}=require('./_pfad');
    // unconfirmed. Renderer-local readback above is NOT a durable commit.
    // Observe the actual raw pair before any recovery code runs in the
    // next document; never reseed, repair or choose that pair in this probe.
-   await p.addInitScript(({k,pk,ak,mk})=>{
-    window.__migrationRecoveryInput={zustand:localStorage.getItem(k),profil:localStorage.getItem(pk),auth:localStorage.getItem(ak),marker:localStorage.getItem(mk)};
-   },{k,pk,ak,mk});
-   await p.reload();await p.locator('#gate-pw').waitFor({state:'visible'});
-   const input=await p.evaluate(()=>window.__migrationRecoveryInput);
+   await p.reload();
+   const input=await prestart(p);
+   await p.locator('#gate-pw').waitFor({state:'visible'});
    assert.ok(input,'preloader input captured');
    assert.equal(input.marker,fault.marker,'exact interrupted migration marker survives');
    assert.equal(input.zustand,before.zustand);assert.equal(input.auth,before.auth);
