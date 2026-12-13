@@ -21,9 +21,17 @@ for(const bad of [{...row,zeit:'2025'},{...row,url:row.url.replace('&time=2026',
 async function streamVertrag(){
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAABFUlEQVR42u3BMQEAAADCoPVP7WsIoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeAMBPAAB2ClDBAAAAABJRU5ErkJggg==','base64');
  const headers={'content-type':'image/png','cache-control':'public, max-age=600'};
- let calls=0,mode='ok',cancelled=0;
+ let calls=0,mode='ok',cancelled=0,httpCancelled=0,lateCancelled=0,allowedNow=true;
  const cache=Q.bildCache({fetcher:async(u,opts)=>{
    calls++;assert.equal(u,url);assert.equal(opts.cache,'no-store');assert.equal(opts.credentials,'omit');assert.equal(opts.referrerPolicy,'no-referrer');assert.equal(opts.redirect,'error');
+   if(mode==='http500'||mode==='late'){
+     // The body intentionally never closes on its own. Rejection must
+     // cancel it, not just throw after receiving headers.
+     const late=mode==='late';
+     const body=new ReadableStream({start(c){c.enqueue(new Uint8Array([1,2,3]));},cancel(){if(late)lateCancelled++;else httpCancelled++;}});
+     if(late)allowedNow=false;
+     return new Response(body,{status:late?200:500,headers});
+   }
    if(mode==='xml')return new Response('<ServiceException/>',{headers:{'content-type':'text/xml'}});
    if(mode==='gross-header')return new Response(png,{headers:{...headers,'content-length':String(2*1024*1024+1)}});
    if(mode==='gross-stream'){
@@ -43,6 +51,14 @@ async function streamVertrag(){
  await assert.rejects(load(url,()=>false),{name:'AbortError'});assert.equal(calls,2);
  for(const m of ['xml','gross-header','gross-stream','bad-dim','bad-signature']){mode=m;cache.clear();await assert.rejects(load(),m);}
  assert.ok(cancelled<=1,'stream cleanup invoked at most once');
+ mode='http500';
+ await assert.rejects(load(),/Raster response unavailable/);
+ assert.equal(httpCancelled,1,'non-OK response body explicitly cancelled');
+ mode='late';allowedNow=true;
+ await assert.rejects(load(url,()=>allowedNow),{name:'AbortError'});
+ assert.equal(lateCancelled,1,'late response body explicitly cancelled');
+ mode='ok';allowedNow=true;
+ assert.deepEqual(Buffer.from((await load()).data),png,'valid request still works after rejected response bodies');
  console.log('K6b native stream: no-store, exact URL, MIME, size, signature, dimensions');
 }
 async function main(){

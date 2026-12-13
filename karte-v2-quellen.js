@@ -564,6 +564,12 @@
   // change or remount does not wait for the same capabilities probe again.
   // An aborted probe is not a result and is never retained. Explicit
   // offline/"Ohne Basiskarte" (clear) discards every plan.
+  // fetch() can resolve at response headers, while the body still holds
+  // a connection/stream. On rejection paths explicitly release it;
+  // never read an untrusted error body into memory or cache it.
+  async function antwortVerwerfen(r){
+    try{if(r.body&&!r.body.locked)await r.body.cancel();}catch(e){/* already aborted/closed */}
+  }
   const WMTS_PLAN_MS=10*60*1000,WMTS_NEGATIV_MS=10*60*1000,wmtsPlaene=new Map();
   function wmtsPlan(id){
     const t=Date.now(),alt=wmtsPlaene.get(id);
@@ -574,7 +580,7 @@
       try{
         const u=new URL(BILDQUELLEN[id].wmts.url);u.searchParams.set('SERVICE','WMTS');u.searchParams.set('REQUEST','GetCapabilities');u.searchParams.set('VERSION','1.0.0');
         const r=await fetch(u.href,{signal:e.abort.signal,cache:'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
-        if(!r.ok||Number(r.headers.get('content-length'))>2000000)return null;
+        if(!r.ok||Number(r.headers.get('content-length'))>2000000||e.abort.signal.aborted){await antwortVerwerfen(r);return null;}
         return wmtsMatrix(id,await r.text());
       }catch(err){return null;}finally{clearTimeout(timer);}
     })().then(plan=>{
@@ -719,7 +725,8 @@
         return hit.http>start+1000?{data:hit.data.slice(0),cacheControl:'max-age='+Math.floor((hit.http-start)/1000),expires:new Date(hit.http).toUTCString()}:{data:hit.data.slice(0)};
       }
       const r=await fetcher(url,{signal,cache:zeitgebunden?'no-store':'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
-      if(!r.ok)throw Error('Raster response unavailable');
+      if(!r.ok){await antwortVerwerfen(r);throw Error('Raster response unavailable');}
+      if(g!==epoch||!gueltig()){await antwortVerwerfen(r);throw abbruch();}
       const data=zeitgebunden?await zeitPNG(r,()=>g===epoch&&gueltig()):await r.arrayBuffer();
       if(striktesBild===true){
         const a=new Uint8Array(data),mime=r.headers.get('content-type')||'';

@@ -119,7 +119,8 @@ async function run(name,scenario,{vergleich=false}={}){
   // Track actual outstanding provider requests, including aborted requests
   // from the preliminary raster-only hybrid style.
   const providerHosts=new Set(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','www.wmts.nrw.de','tiles.maps.eox.at','geodienste.hamburg.de','basemaps.cartocdn.com','tiles.basemaps.cartocdn.com']);
-  const pendingProvider=new Set(),providerWaiters=new Set(),routeState=new WeakMap(),requestStart=new WeakMap();
+  const pendingProvider=new Set(),providerWaiters=new Set(),routeState=new WeakMap(),requestStart=new WeakMap(),responseStatus=new WeakMap();
+  p.on('response',res=>responseStatus.set(res.request(),res.status()));
   p.on('request',req=>{if(providerHosts.has(new URL(req.url()).hostname)){
     pendingProvider.add(req);requestStart.set(req,Date.now());
   }});
@@ -138,7 +139,8 @@ async function run(name,scenario,{vergleich=false}={}){
         // host, transport phase and age, never complete URLs or query values.
         const details=[...pendingProvider].map(req=>({
           host:new URL(req.url()).hostname,resource:req.resourceType(),
-          route:routeState.get(req)||'not-entered',ageMs:Date.now()-(requestStart.get(req)||Date.now())
+          route:routeState.get(req)||'not-entered',http:responseStatus.get(req)??null,
+          responseEnd:req.timing().responseEnd,ageMs:Date.now()-(requestStart.get(req)||Date.now())
         }));
         reject(Error('Provider requests still pending: '+pendingProvider.size+' phase='+phase+' '+JSON.stringify(details)));
       },25000);

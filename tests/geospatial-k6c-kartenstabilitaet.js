@@ -16,13 +16,13 @@ async function wmtsPlanVertrag(){
  const id='brandenburg',vorlage=Q.bildStil(id).sources[Q.BILD_ID].tiles[0];
  const url=vorlage.replace('{bbox-epsg-3857}','1490000,6890000,1490611.4962,6890611.4962');
  assert.ok(Q.bildKachelURL(id,url),'fixture tile URL');
- let caps=0,haengen=false;const offen=[];
+ let caps=0,haengen=false,bodyAbbrueche=0;const offen=[];
  const original=globalThis.fetch;
  globalThis.fetch=async(u,o={})=>{
   if(String(u).includes('GetCapabilities')){
    caps++;
    if(haengen)return new Promise((_,no)=>{offen.push(no);o.signal?.addEventListener('abort',()=>no(new DOMException('aborted','AbortError')),{once:true});});
-   return new Response('',{status:404});
+   return new Response(new ReadableStream({start(c){c.enqueue(new Uint8Array([1]));},cancel(){bodyAbbrueche++;}}),{status:404});
   }
   throw Error('unexpected fetch '+u);
  };
@@ -46,6 +46,7 @@ async function wmtsPlanVertrag(){
   b.stop();await assert.rejects(laufend,{name:'AbortError'});
   haengen=false;const c=Q.wmtsRouter();await c.load(id,url,signal,()=>true,cache);
   assert.equal(caps,4,'an aborted probe is not retained as a negative result');
+  assert.equal(bodyAbbrueche,3,'each rejected HTTP capabilities body explicitly cancelled');
   c.clear();
  }finally{globalThis.fetch=original;}
  console.log('K6c WMTS plan: shared, bounded, cleared explicitly, aborts not retained');
