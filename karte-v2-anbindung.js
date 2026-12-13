@@ -10,6 +10,27 @@
   function rasterAktiv(c,url){
     return aktiv(c)&&c.phase==='bild'&&karteOnlineFreigegeben()&&KARTE_V2_QUELLEN.bildKachelURL(c.bildQuelle,url);
   }
+  function grundAktiv(c,g,url){
+    const Q=KARTE_V2_QUELLEN;
+    return !!(g&&aktiv(c)&&c.phase==='bild'&&c.bildWahl==='auto'&&c.bildQuelle==='hamburg2026'&&
+      c.grund===g&&karteOnlineFreigegeben()&&c.map?.getSource(g.sourceId)&&
+      c.map.getLayer(g.layerId)?.source===g.sourceId&&
+      Q.grundBildURL(url+Q.GRUND_MARKER)===url);
+  }
+  async function grundLaden(c,g,url,signal){
+    const Q=KARTE_V2_QUELLEN,valid=()=>!signal?.aborted&&grundAktiv(c,g,url);
+    const abbruch=()=>new DOMException('Ground raster request cancelled','AbortError');
+    if(!valid())throw abbruch();
+    // Independent small HTTP-fresh RAM budget; no additional persistent
+    // storage in the pilot. The live renderer can keep its own textures.
+    const cache=g.cache||(g.cache=Q.bildCache({maxBytes:8*1024*1024,maxTiles:32}));
+    const result=await cache.load(url,signal,valid,'grund-jpeg');
+    if(!valid())throw abbruch();
+    const decoded=await Q.bildDekodieren(result.data,'image/jpeg');
+    if(!decoded){cache.vergessen(url);throw Error('Grundbild nicht dekodierbar');}
+    if(!valid()){decoded.bild.close();throw abbruch();}
+    return {...result,data:decoded.bild};
+  }
   function rasterProtokollStart(){
     if(rasterProtokoll||typeof maplibregl.addProtocol!=='function')return;
     maplibregl.addProtocol('shadow-raster',(params,ac)=>{
@@ -17,7 +38,17 @@
       let url;
       try{
         const prefix=RASTER_PROTO+c?.rasterId+'/';
-        if(params.url.startsWith(prefix))url=decodeURIComponent(params.url.slice(prefix.length));
+        if(params.url.startsWith(prefix)){
+          const rest=params.url.slice(prefix.length),g=c?.grund;
+          if(rest.startsWith('grund/')){
+            const mark='grund/'+g?.token+'/';
+            if(!g||!rest.startsWith(mark))throw Error('obsolete ground request');
+            const raw=decodeURIComponent(rest.slice(mark.length));
+            if(!grundAktiv(c,g,raw))throw Error('ground request not authorized');
+            return grundLaden(c,g,raw,ac.signal);
+          }
+          url=decodeURIComponent(rest);
+        }
       }catch(e){}
       if(!rasterAktiv(c,url))return Promise.reject(new DOMException('Raster request cancelled','AbortError'));
       const cache=c.rasterCache||(c.rasterCache=KARTE_V2_QUELLEN.bildCache({fetcher:(...args)=>{
@@ -381,6 +412,12 @@
     try{remote=['http:','https:'].includes(new URL(url,location.href).protocol);}catch(e){return sperre;}
     if(remote&&!karteOnlineFreigegeben())return sperre;
     if(KARTE_V2_QUELLEN.bildEndpunkt(url)){
+      const raw=KARTE_V2_QUELLEN.grundBildURL(url);
+      if(raw){
+        const g=c.grund;
+        return rasterProtokoll&&typ==='Tile'&&grundAktiv(c,g,raw)?
+          {url:RASTER_PROTO+c.rasterId+'/grund/'+g.token+'/'+encodeURIComponent(raw)}:sperre;
+      }
       if(rasterProtokoll&&typ==='Tile')return {url:RASTER_PROTO+c.rasterId+'/'+encodeURIComponent(url)};
       return sperre; // no direct-provider fallback when protocol is unavailable
     }
@@ -407,7 +444,7 @@
   // a slow provider load can still be parked instead of torn down.
   function rasterLaedt(c){
     const Q=KARTE_V2_QUELLEN;
-    return c.map.getStyle().layers.filter(l=>l.type==='raster'&&String(l.source).startsWith(Q.BILD_ID+'-')&&
+    return c.map.getStyle().layers.filter(l=>l.type==='raster'&&(String(l.source).startsWith(Q.BILD_ID+'-')||l.source===c.grund?.sourceId)&&
       l.layout?.visibility!=='none'&&!c.map.isSourceLoaded(l.source)).map(l=>l.id);
   }
   // Only provider sources involve the network. Private GeoJSON layers are
@@ -548,7 +585,7 @@
   // rebuild; the request gate above already blocks in the meantime.
   function onlineWiderrufen(){
     const c=kontext;
-    c?.wmtsRouter?.clear();c?.rasterCache?.clear();
+    c?.wmtsRouter?.clear();c?.rasterCache?.clear();c?.grund?.cache?.clear();
     queueMicrotask(()=>{if(aktiv(c)&&c.a&&c.modus!=='leer'&&!karteOnlineFreigegeben())wechseln(c,c.modus);});
   }
   function parkEinstellungenPruefen(){

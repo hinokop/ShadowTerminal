@@ -318,6 +318,7 @@
     }
   });
   const BILD_ID='shadow-v2-bild', BILD_LAYER='shadow-v2-bild-raster';
+  const GRUND_ID='shadow-v2-grundbild',GRUND_MAXZOOM=12,GRUND_MARKER='?shadow-grund=1';
   function bildInfo(id){
     if(!Object.hasOwn(BILDQUELLEN,id))return null;
     const q=BILDQUELLEN[id];
@@ -360,6 +361,20 @@
       minzoom:q.minzoom,maxzoom:q.maxzoom,attribution:q.attribution+(q.gebiet.polygonId===null?'':GRENZEN_ATTR)};
     s.layers.push({id:BILD_LAYER,type:'raster',source:sourceId,paint:{'raster-fade-duration':0}});
     return s;
+  }
+  // K6e pilot: the already qualified EOX dataset supplies a coarse
+  // underlay, with a separate local routing marker and a lower zoom cap.
+  // The marker is never a parameter of an external HTTP request.
+  function grundBildStil(sourceId,layerId){
+    const s=bildStil('sentinel2016',sourceId),source=s.sources[sourceId];
+    source.maxzoom=GRUND_MAXZOOM;source.tiles=source.tiles.map(url=>url+GRUND_MARKER);
+    return {source,layer:{...s.layers.find(l=>l.source===sourceId),id:layerId}};
+  }
+  function grundBildURL(url){
+    if(typeof url!=='string'||!url.endsWith(GRUND_MARKER))return null;
+    const raw=url.slice(0,-GRUND_MARKER.length);
+    if(!bildKachelURL('sentinel2016',raw))return null;
+    return Number(new URL(raw).pathname.split('/').at(-3))<=GRUND_MAXZOOM?raw:null;
   }
   /* K2e-1: reiner Hybridstil. Raster bleibt sichtbar; ausschließlich
      Straßenlinien und Textbeschriftungen aus dem geladenen Vektorstil.
@@ -684,14 +699,15 @@
     const abbruch=()=>new DOMException('Raster request cancelled','AbortError');
     // Time-bound PNG source: bound the decoded HTTP body before assembly.
     // Neither persistent archive nor additional RAM reuse is qualified.
-    async function zeitPNG(r,gueltig){
+    async function begrenztesRaster(r,gueltig,format){
       const max=2*1024*1024,reader=r.body?.getReader();
       if(!reader)throw Error('Zeitgebundene Rasterantwort ohne Stream');
       const teile=[];let n=0,fertig=false;
       try{
         const len=r.headers.get('content-length');
-        if(!/^image\/png(?:\s*;|$)/i.test(r.headers.get('content-type')||'')||
-          (len!==null&&len!==undefined&&(!/^\d+$/.test(len)||Number(len)>max)))throw Error('Zeitgebundene Rasterantwort unzulässig');
+        const mime=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+        if(mime!==format||
+          (len!==null&&len!==undefined&&(!/^\d+$/.test(len)||Number(len)>max)))throw Error('Begrenzte Rasterantwort unzulässig');
         while(true){
           if(!gueltig())throw abbruch();
           const {done,value}=await reader.read();
@@ -702,10 +718,13 @@
         }
         const data=new Uint8Array(n);let off=0;
         for(const teil of teile){data.set(teil,off);off+=teil.byteLength;}
-        if(n<24||![137,80,78,71,13,10,26,10].every((v,i)=>data[i]===v)||
-          new DataView(data.buffer).getUint32(8)!==13||String.fromCharCode(...data.slice(12,16))!=='IHDR'||
-          new DataView(data.buffer).getUint32(16)!==256||new DataView(data.buffer).getUint32(20)!==256)
-          throw Error('Zeitgebundenes Raster kein gültiger PNG-Kopf');
+        if(format==='image/png'){
+          if(n<24||![137,80,78,71,13,10,26,10].every((v,i)=>data[i]===v)||
+            new DataView(data.buffer).getUint32(8)!==13||String.fromCharCode(...data.slice(12,16))!=='IHDR'||
+            new DataView(data.buffer).getUint32(16)!==256||new DataView(data.buffer).getUint32(20)!==256)
+            throw Error('Zeitgebundenes Raster kein gültiger PNG-Kopf');
+        }else if(n<8||data[0]!==255||data[1]!==216||data[n-2]!==255||data[n-1]!==217)
+          throw Error('Grundbild kein gültiges JPEG');
         return data.buffer;
       }finally{
         if(!fertig)try{await reader.cancel();}catch(e){}
@@ -727,7 +746,8 @@
       const r=await fetcher(url,{signal,cache:zeitgebunden?'no-store':'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
       if(!r.ok){await antwortVerwerfen(r);throw Error('Raster response unavailable');}
       if(g!==epoch||!gueltig()){await antwortVerwerfen(r);throw abbruch();}
-      const data=zeitgebunden?await zeitPNG(r,()=>g===epoch&&gueltig()):await r.arrayBuffer();
+      const data=zeitgebunden||striktesBild==='grund-jpeg'?
+        await begrenztesRaster(r,()=>g===epoch&&gueltig(),zeitgebunden?'image/png':'image/jpeg'):await r.arrayBuffer();
       if(striktesBild===true){
         const a=new Uint8Array(data),mime=r.headers.get('content-type')||'';
         const png=/^image\/png(?:\s*;|$)/i.test(mime)&&a.length>=24&&[137,80,78,71,13,10,26,10].every((v,i)=>a[i]===v)&&new DataView(data).getUint32(16)===256&&new DataView(data).getUint32(20)===256;
@@ -764,7 +784,7 @@
       return {gesamt:ideal.length,geladen,voll:ideal.length>0&&geladen===ideal.length};
     }catch(e){return {gesamt:0,geladen:0,voll:false};}
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildKandidatenStabil, bildKachelAbdeckung, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildKandidatenStabil, bildKachelAbdeckung, grundBildStil, grundBildURL, GRUND_ID, GRUND_MAXZOOM, GRUND_MARKER, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

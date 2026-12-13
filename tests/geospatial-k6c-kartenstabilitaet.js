@@ -275,7 +275,7 @@ async function main(){
   await sprung(10.001,53.546,8.5);
   await p.click('#k-v2-luftbild');await status('Sentinel-2');await status('Bildkacheln geladen');await ruhig("Hamburg overview");
   const vorherQuelle=sichtbar(await karte())[0];
-  provider.hamburgModus='einzel';provider.hamburgRand=0;
+  provider.hamburgGrund=true;provider.hamburgModus='einzel';provider.hamburgRand=0;
   await sprung(10.001,53.546,10);
   await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await status('Teil-/Ladefehler');
   // Assert the transition during its bounded lifetime, not after a
@@ -288,7 +288,7 @@ async function main(){
   console.log('K6c partial replacement: settled error, previous raster still visible');
   provider.hamburgModus='ok';
   await p.click('#k-v2-leer');await status('Ohne Basiskarte');await lokalBereit();await providerDrain('partial replacement teardown');
-  console.log('K6c partial replacement teardown: drained and local map ready');
+  console.log('K6c partial replacement teardown: drained and local map ready');provider.hamburgGrund=false;
   await sprung(13.40,52.52,16);await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin after partial case");
 
   // 6. Fail-closed gate: raster URLs never bypass the protocol, even when

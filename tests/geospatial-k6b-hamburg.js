@@ -65,6 +65,8 @@ async function main(){
  await streamVertrag();
  await run('K6b Hamburg',async({p,f,status,ready,provider,providerDrain,bildAnfragen})=>{
  const hh=()=>bildAnfragen.filter(a=>new URL(a.url).hostname==='geodienste.hamburg.de');
+ const eox=()=>bildAnfragen.filter(a=>new URL(a.url).hostname==='tiles.maps.eox.at');
+ provider.hamburgGrund=true;
  await p.evaluate(point=>KARTE_V2_DEV.adapter().flyTo({center:point,zoom:17,duration:0}),point);
  await ready();await providerDrain();
  assert.equal(hh().length,0,'no requests while offline');
@@ -74,6 +76,10 @@ async function main(){
  },{point,dossier:f.a});
  await p.waitForFunction(({point,pin})=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([point[1],point[0]]))?.id===pin;},{point,pin});
  await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');
+ await status('Grundabdeckung: Sentinel-2 2016/2017, grobe historische Übersicht (Kacheln geladen)');
+ await providerDrain('Hamburg ground initial');
+ assert.ok(eox().length>0,'actual coarse EOX requests');
+ assert.ok(eox().every(a=>Q.bildKachelURL('sentinel2016',a.url)&&Number(new URL(a.url).pathname.split('/').at(-3))<=12&&!a.referer),'bounded exact ground requests, local marker not transmitted');
  await p.check('#k-v2-bildspeicher');
  await p.click('#k-v2-bildspeicher-leeren');
  await p.waitForFunction(()=>($('sys-msg')?.textContent||'').includes('Bildspeicher beider Karten geleert'));
@@ -90,6 +96,40 @@ async function main(){
  await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await providerDrain();
  assert.ok(provider.hamburgRand>=2,'transparent edge fixture plus at least one other tile');
  await marker();
+ // Full alpha fixture: a real rendered screenshot must show the blue
+ // underlay, not the dark background. This is pixel evidence, not just
+ // a source loaded event or a layer count.
+ await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain('before transparent coverage');
+ provider.hamburgModus='transparent';
+ await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');
+ await status('Grundabdeckung: Sentinel-2 2016/2017, grobe historische Übersicht (Kacheln geladen)');
+ await providerDrain('transparent coverage');
+ const blau=async()=>{
+   const shot=await p.locator('#k-v2-map canvas.maplibregl-canvas').screenshot();
+   return p.evaluate(async b64=>{
+     const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(b64),c=>c.charCodeAt(0))],{type:'image/png'}));
+     const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
+     const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+     const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+     let hits=0,all=0;
+     for(let i=0;i<pixels.length;i+=64){all++;if(Math.abs(pixels[i]-32)<12&&Math.abs(pixels[i+1]-110)<12&&Math.abs(pixels[i+2]-180)<12)hits++;}
+     return hits/all;
+   },shot.toString('base64'));
+ };
+ await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready());
+ assert.ok(await blau()>.5,'transparent detail pixels reveal the actual blue EOX underlay');
+ await marker();
+ const vorManuell=eox().length;
+ await p.selectOption('#k-v2-bildwahl','hamburg2026');await status('Bildkacheln geladen');await providerDrain('manual Hamburg');
+ assert.ok(!(await p.locator('#k-v2-status').textContent()).includes('Grundabdeckung:'),'manual source remains exclusive');
+ assert.equal(eox().length,vorManuell,'manual Hamburg never requests underlay');
+ await p.selectOption('#k-v2-bildwahl','auto');await status('Grundabdeckung: Sentinel-2');
+ await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain('before ground failure');
+ provider.hamburgModus='ok';provider.grundFehler=true;
+ await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');
+ await status('Grundabdeckung: Sentinel-2 2016/2017, grobe historische Übersicht (Teil-/Ladefehler)');
+ await providerDrain('ground failure');await marker();
+ provider.grundFehler=false;
  provider.hamburgModus='ok';
  for(const mode of ['xml','gross']){
    await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
@@ -100,10 +140,11 @@ async function main(){
    provider.hamburgModus='ok';
  }
  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
- const before=hh().length;
+ const before=hh().length,vorGrund=eox().length;
  assert.equal(await p.evaluate(()=>karteOnlineFreigabeWaehlen(false)&&!karteOnlineFreigegeben()),true);
  await p.evaluate(point=>KARTE_V2_DEV.adapter().flyTo({center:point,zoom:18,duration:0}),point);
  await providerDrain();assert.equal(hh().length,before,'no HH requests after revoke');
+ assert.equal(eox().length,vorGrund,'no ground requests after revoke');
  console.log('K6b Hamburg: exact TIME, PNG rendering, local marker, archive denied, XML/oversize fallback and offline');
  });
 }

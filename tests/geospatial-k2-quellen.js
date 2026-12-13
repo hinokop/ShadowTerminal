@@ -391,3 +391,18 @@ assert.equal(Q.bildEndpunkt('https://tiles.basemaps.cartocdn.com/fixture'),false
  source.hasTile=()=>false;assert.deepEqual(Q.bildKachelAbdeckung(m,'r'),{gesamt:0,geladen:0,voll:false});
  assert.deepEqual(Q.bildKachelAbdeckung({},'r'),{gesamt:0,geladen:0,voll:false});
 }
+
+// K6e: coarse underlay uses the same fixed EOX dataset and attribution,
+// with a local-only marker. It cannot broaden the external URL contract.
+{
+ const g=Q.grundBildStil('test-ground','test-ground-layer');
+ assert.equal(g.source.maxzoom,12);assert.equal(g.source.tileSize,256);
+ assert.equal(g.layer.source,'test-ground');assert.equal(g.layer.id,'test-ground-layer');
+ assert.equal(g.source.attribution,Q.bildStil('sentinel2016').sources[Q.BILD_ID].attribution);
+ const tagged=g.source.tiles[0].replace('{z}','12').replace('{x}','2200').replace('{y}','1300');
+ const raw=tagged.replace(Q.GRUND_MARKER,'');
+ assert.equal(Q.grundBildURL(tagged),raw);assert.equal(Q.bildKachelURL('sentinel2016',raw),true);
+ assert.equal(Q.bildKachelURL('sentinel2016',tagged),false,'local marker cannot be a provider parameter');
+ for(const bad of [raw,tagged.replace('/12/','/13/'),tagged.replace('https://','http://'),tagged+'&key=private',tagged.replace('tiles.maps.eox.at','example.invalid'),tagged.replace('?shadow-grund=1','?key=private?shadow-grund=1')])
+  assert.equal(Q.grundBildURL(bad),null,bad);
+}

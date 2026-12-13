@@ -75,11 +75,47 @@
     u.timer=setTimeout(()=>{if(c.ruhend?.includes(u)){c.ruhend=c.ruhend.filter(r=>r!==u);rasterEntfernen(c,u);}},STIL_RAM_MS);
     while(c.ruhend.length>RUHEND_MAX)rasterEntfernen(c,c.ruhend.pop());
   }
+  // K6e: start with Hamburg, without changing manual source selection,
+  // the existing primary raster contract or any source registration.
+  function grundGewuenscht(c){
+    return c.phase==='bild'&&c.bildWahl==='auto'&&c.bildQuelle==='hamburg2026'&&
+      !c.bildAusgefallen.includes('sentinel2016');
+  }
+  function grundNeu(c){
+    const Q=KARTE_V2_QUELLEN,sourceId=Q.GRUND_ID+'-'+c.generation,layerId=sourceId+'-raster';
+    const spec=Q.grundBildStil(sourceId,layerId);
+    return {sourceId,layerId,token:c.generation,spec,geladen:false,warnung:false,cache:null};
+  }
+  function grundEntfernen(c){
+    const g=c.grund;c.grund=null;if(!g)return;
+    g.cache?.clear();
+    try{if(c.map.getLayer(g.layerId))c.map.removeLayer(g.layerId);}catch(e){}
+    try{if(c.map.getSource(g.sourceId))c.map.removeSource(g.sourceId);}catch(e){}
+  }
+  function grundStil(c,stil){
+    if(!grundGewuenscht(c))return;
+    const g=grundNeu(c);c.grund=g;
+    stil.sources[g.sourceId]=g.spec.source;
+    const first=stil.layers.findIndex(l=>l.type==='raster');
+    if(first<0)throw Error('ground layer order');
+    stil.layers.splice(first,0,g.spec.layer);
+  }
+  function grundAbgleichen(c){
+    if(!grundGewuenscht(c)){grundEntfernen(c);return;}
+    if(c.grund)return;
+    const g=grundNeu(c),first=c.map.getStyle().layers.find(l=>l.type==='raster')?.id;
+    if(!first)throw Error('ground layer order');
+    c.grund=g;
+    c.map.addSource(g.sourceId,g.spec.source);
+    c.map.addLayer(g.spec.layer,first);
+    if(c.map.getLayer(g.layerId)?.source!==g.sourceId)throw Error('ground source unavailable');
+  }
   // A full style replacement removes every provider source.
   function rasterZuruecksetzen(c){
     if(c.uebergang)clearTimeout(c.uebergang.timer);
     for(const r of c.ruhend||[])clearTimeout(r.timer);
     c.uebergang=null;c.ruhend=[];c.bildLayerId=null;
+    c.grund?.cache?.clear();c.grund=null;
   }
   function tauschMoeglich(c,id){
     const h=c.hyb;
@@ -117,6 +153,7 @@
       uebergangBeenden(c);if(aktiv(c))bildStatus(c);
     },UEBERGANG_MS);
     c.uebergang=alt;
+    grundAbgleichen(c);
     sync();bildStatus(c);
   }
   function onlineHinweis(c){
@@ -191,6 +228,7 @@
     hinweis(c,(c.modus==='hybrid'?'Hybrid · ':'')+info.name+' · '+info.aufnahme+' · nominal '+aufloesung+' · '+(c.wmtsRouter?.status()?c.wmtsRouter.status()+' · ':'')+(c.bildArchivTreffer?'Lokaler Bildspeicher · ':'')+stand+
       (VIEW.karte.bildspeicher===true&&c.bildStat?' Bildspeicher: '+c.bildStat.lokal+' lokal, '+c.bildStat.fehlt+' fehlt, '+c.bildStat.fetch+' Bildabrufe, '+c.bildStat.gespeichert+' gespeichert, '+(c.bildStat.ungueltig+c.bildStat.keinKey+c.bildStat.lesefehler+c.bildStat.schreibfehler)+' Speicherabweichungen.':'')+
       (info.art==='Satellitenübersicht'?' Historische Übersicht, keine Gebäudedetailauflösung.':'')+
+      (c.grund?' Grundabdeckung: Sentinel-2 2016/2017, grobe historische Übersicht ('+(c.grund.warnung?'Teil-/Ladefehler':c.grund.geladen?'Kacheln geladen':'wird geladen')+').':'')+
       (c.uebergang?' Übergang · bisherige Quelle: '+Q.bildInfo(c.uebergang.quelle).name+'.':'')+
        (c.bildAusgefallen.length?' Automatischer Quellenrückfall.':'')+
       (c.kachelWarnung||c.ressourcenWarnung?' Teil-/Ladefehler.':'')+
@@ -260,7 +298,7 @@
       catch(e){bildAktualisieren(c,true,false);return;}
     }
     rasterZuruecksetzen(c);
-    try{c.a.setStyle(stil);sync();bildStatus(c);}
+    try{grundStil(c,stil);c.a.setStyle(stil);sync();bildStatus(c);}
     catch(e){if(h?.stil)hybridAusfall(c,'CARTO-Hybridstil nicht verfügbar');else if(id)bildAusfall(c,'Luftbild nicht verfügbar');else rueckfall(c,'Kartenstil nicht verfügbar');}
   }
   function bildWechseln(c,wieder=false){
@@ -439,7 +477,7 @@
   // The existing ten-minute style cache lifetime also bounds live reuse.
   function parkFrist(c,jetzt=Date.now()){
     if(c.modus==='leer'&&c.phase==='lokal')return Infinity;
-    if(!karteOnlineFreigegeben()||c.uebergang||c.abort||c.timer!==null||c.fehlerTimer!==null||
+    if(!karteOnlineFreigegeben()||c.uebergang||(c.grund&&(!c.grund.geladen||c.grund.warnung))||c.abort||c.timer!==null||c.fehlerTimer!==null||
        c.kachelWarnung||c.ressourcenWarnung||c.objektWarnung||c.kachelFehler.size)return null;
     if(c.phase==='online'&&['shadow','voyager'].includes(c.modus)){
       const cache=c.stilCache;
@@ -461,6 +499,7 @@
         if((c.quellen.has(e.sourceId)||(c.hyb?.vektorId&&e.sourceId===c.hyb.vektorId))&&
            (c.kachelWarnung||c.ressourcenWarnung||c.hyb?.fehler?.size))fehlerAuswertungPlanen(c);
         if(e.tile?.state!=='loaded')return;
+        if(e.sourceId===c.grund?.sourceId&&c.grund){c.grund.geladen=true;bildStatus(c);return;}
         if(c.hyb?.vektorId&&e.sourceId===c.hyb.vektorId){c.hyb.geladen=true;c.hyb.erfolg=true;clearTimeout(c.hyb.tileTimer);c.hyb.tileTimer=null;bildStatus(c);return;}
         if(!c.quellen.has(e.sourceId))return;
         c.kachelGeladen=true;c.kachelErfolg=true;
@@ -468,6 +507,10 @@
       });
       c.map.on('error',e=>{
         if(!aktiv(c)||!['kacheln','online','bild'].includes(c.phase))return;
+        if(e?.sourceId?.startsWith(KARTE_V2_QUELLEN.GRUND_ID+'-')){
+          if(c.grund&&e.sourceId===c.grund.sourceId){c.grund.warnung=true;bildStatus(c);}
+          return; // underlay failure must not discard the primary source
+        }
         if(hybridFehler(c,e)){if(e.sourceId===c.hyb?.vektorId)fehlerAuswertungPlanen(c);return;}
         if(e?.sourceId?.startsWith('shadow-v2-hybrid-'))return;
         if(kachelFehlerEintragen(c,e)){if(c.phase==='bild')bildStatus(c);fehlerAuswertungPlanen(c);return;}
