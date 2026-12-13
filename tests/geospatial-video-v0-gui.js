@@ -10,12 +10,13 @@ async function main(){
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  try{
   const c=await b.newContext({viewport:{width:1200,height:800}});
-  const p=await c.newPage(),videoRequests=[],errors=[];
+  const p=await c.newPage(),videoRequests=[],errors=[];let mediaFailure=false;
   p.setDefaultTimeout(30000);p.on('pageerror',e=>errors.push(e.message));
   await c.route(/^https?:/,r=>{
     const u=new URL(r.request().url());
     if(u.href===mediaUrl){
       videoRequests.push(u.href);
+      if(mediaFailure)return r.abort('failed');
       return r.fulfill({status:200,body:clip,contentType:'video/webm',headers:{'cache-control':'no-store'}});
     }
     if(u.hostname==='www.usgs.gov')videoRequests.push(u.href);
@@ -50,19 +51,40 @@ async function main(){
   await open();assert.equal(await panel.count(),1);
   assert.equal(await p.evaluate(()=>__videoAdapter===KARTE_V2_DEV.adapter()),true);
   // Native playback must decode a real media fixture, not merely mount DOM.
-  await panel.locator('video').evaluate(v=>v.play());
+  await panel.getByRole('button',{name:'Abspielen / erneut versuchen'}).click();
   await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.videoHeight===32&&v.currentTime>0;});
   assert.ok(videoRequests.length>0&&videoRequests.every(u=>u===mediaUrl));
   await p.evaluate(()=>{window.__closedVideo=$('k-v2-video-host').querySelector('video');});
   await panel.getByRole('button',{name:'Schließen'}).click();assert.equal(await panel.count(),0);
   assert.equal(await p.locator('#k-v2-video-status').textContent(),'Bereit');
   assert.ok(await p.evaluate(()=>__closedVideo.paused&&!__closedVideo.hasAttribute('src')&&!__closedVideo.isConnected));
-  await open();await summary.click();await p.waitForFunction(()=>!$('k-v2-video-host').querySelector('section'));
+  // Negative case: real browser request failure, terminal status must survive pause.
+  mediaFailure=true;await open();
+  await panel.getByRole('button',{name:'Abspielen / erneut versuchen'}).click();
+  await p.waitForFunction(()=>/\(E[1-4]\)|Wiedergabestart fehlgeschlagen/.test($('k-v2-video-host').querySelector('output')?.textContent||''));
+  const failure=await panel.locator('output').textContent();
+  await panel.locator('video').evaluate(v=>{v.pause();v.dispatchEvent(new Event('pause'));});
+  assert.equal(await panel.locator('output').textContent(),failure,'failure cannot be masked by pause');
+  mediaFailure=false;
+  await panel.getByRole('button',{name:'Abspielen / erneut versuchen'}).click();
+  await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
+  await summary.click();await p.waitForFunction(()=>!$('k-v2-video-host').querySelector('section'));
   await summary.click();await open();
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
   await p.waitForFunction(()=>!$('k-v2-video').open&&!$('k-v2-video-host').querySelector('section'));
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(true));
   assert.equal(await panel.count(),0,'no automatic reopen');
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
+  await summary.click();
+  await details.getByText('Quellenhinweise',{exact:true}).click();
+  const beforeLocal=videoRequests.length;
+  await p.click('#k-v2-video-test');
+  assert.equal(await panel.locator('a').count(),0);
+  await panel.getByRole('button',{name:'Abspielen / erneut versuchen'}).click();
+  await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
+  assert.equal(videoRequests.length,beforeLocal,'local diagnostic requires no provider request');
+  await summary.click();await p.waitForFunction(()=>!$('k-v2-video-host').querySelector('section'));
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(true));
   await summary.click();await open();
   await p.evaluate(()=>renderModule());await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&!!$('k-v2-video'));
   assert.equal(await panel.count(),0,'no player across full render');
