@@ -34,6 +34,9 @@
           status.textContent=state?'Externe Quelle ausgewählt.':'Quelle nicht geöffnet.';
         }},'Quelle auswählen')),
         status,host));
+    host.addEventListener('click',e=>{
+      if(e.target?.tagName==='BUTTON'&&!controller?.state())status.textContent='Quelle nicht geöffnet.';
+    });
     details.addEventListener('toggle',()=>{
       if(!details.open){
         controller?.close();controller=null;

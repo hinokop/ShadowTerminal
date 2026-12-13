@@ -42,6 +42,7 @@ async function main(){
   assert.equal(await p.evaluate(()=>__videoAdapter===KARTE_V2_DEV.adapter()),true);
   assert.deepEqual(videoRequests,[]);
   await panel.getByRole('button',{name:'Schließen'}).click();assert.equal(await panel.count(),0);
+  assert.equal(await p.locator('#k-v2-video-status').textContent(),'Quelle nicht geöffnet.');
   await open();await summary.click();await p.waitForFunction(()=>!$('k-v2-video-host').querySelector('section'));
   await summary.click();await open();
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
