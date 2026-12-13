@@ -2,6 +2,10 @@
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const {APP_PRODUCTION}=require('./_pfad');
+// 32x32 blue synthetic VP8 WebM, 1s, generated offline; no real media in CI.
+const clip=Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJdEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggJH7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIA20eryR9qUacgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4JCwgSC6gSCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIA20eryR9qUZnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QJ7ngQCjvYEAAIDQAgCdASogACAAAEcIhYWIhYSIAgICdaoD+AIIIQg9AP7/TRL//FhX8WFfxYV/8WFf/PzO7cX85gCjlYEAyACxAQAFEKwAGAAYWC/0AAhwAKOVgQGQALEBAAUQrAAYABhYL/QACHAAo5WBAlgAsQEABRCsABgAGFgv9AAIcACjlYEDIACxAQAFEKwAGAAYWC/0AAhwABxTu2uRu4+zgQC3iveBAfGCAaPwgQM=','base64');
+const mediaUrl='https://usgs-ocapsv2-public-input-media.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/video/B1cam20261123M-converted.mp4';
+const sourceUrl='https://www.usgs.gov/media/videos/november-23-2026-video-kilauea-summit-eruption-episode-57-b1cam';
 async function main(){
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  try{
@@ -10,7 +14,11 @@ async function main(){
   p.setDefaultTimeout(30000);p.on('pageerror',e=>errors.push(e.message));
   await c.route(/^https?:/,r=>{
     const u=new URL(r.request().url());
-    if(u.hostname==='www.hamburg.de')videoRequests.push(u.href);
+    if(u.href===mediaUrl){
+      videoRequests.push(u.href);
+      return r.fulfill({status:200,body:clip,contentType:'video/webm',headers:{'cache-control':'no-store'}});
+    }
+    if(u.hostname==='www.usgs.gov')videoRequests.push(u.href);
     return r.fulfill({status:404,headers:{'access-control-allow-origin':'*'}});
   });
   await p.goto(APP_PRODUCTION);
@@ -27,7 +35,7 @@ async function main(){
     },modul,{polling:200});
   };
   await nav('karte');await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&!!$('k-v2-video'));
-  const details=p.locator('#k-v2-video'),panel=p.locator('#k-v2-video-host section'),summary=details.locator('summary');
+  const details=p.locator('#k-v2-video'),panel=p.locator('#k-v2-video-host section'),summary=details.locator(':scope > summary');
   const open=()=>p.click('#k-v2-video-open');
   assert.equal(await details.evaluate(el=>el.open),false);
   assert.equal(await panel.count(),0);assert.deepEqual(videoRequests,[]);
@@ -36,13 +44,19 @@ async function main(){
   await p.evaluate(()=>{karteOnlineFreigabeWaehlen(true);window.__videoAdapter=KARTE_V2_DEV.adapter();});
   await open();assert.equal(await panel.count(),1);
   assert.equal(await panel.locator('iframe').count(),0);
-  assert.equal(await panel.locator('a').getAttribute('href'),'https://www.hamburg.de/tourismus/hamburg-erkunden/webcam/michel-339164');
+  assert.equal(await panel.locator('a').getAttribute('href'),sourceUrl);
+  assert.equal(await panel.locator('video').count(),1);
   assert.equal(await panel.locator('a').getAttribute('rel'),'noopener noreferrer');
   await open();assert.equal(await panel.count(),1);
   assert.equal(await p.evaluate(()=>__videoAdapter===KARTE_V2_DEV.adapter()),true);
-  assert.deepEqual(videoRequests,[]);
+  // Native playback must decode a real media fixture, not merely mount DOM.
+  await panel.locator('video').evaluate(v=>v.play());
+  await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.videoHeight===32&&v.currentTime>0;});
+  assert.ok(videoRequests.length>0&&videoRequests.every(u=>u===mediaUrl));
+  await p.evaluate(()=>{window.__closedVideo=$('k-v2-video-host').querySelector('video');});
   await panel.getByRole('button',{name:'Schließen'}).click();assert.equal(await panel.count(),0);
-  assert.equal(await p.locator('#k-v2-video-status').textContent(),'Quelle nicht geöffnet.');
+  assert.equal(await p.locator('#k-v2-video-status').textContent(),'Bereit');
+  assert.ok(await p.evaluate(()=>__closedVideo.paused&&!__closedVideo.hasAttribute('src')&&!__closedVideo.isConnected));
   await open();await summary.click();await p.waitForFunction(()=>!$('k-v2-video-host').querySelector('section'));
   await summary.click();await open();
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
@@ -56,8 +70,8 @@ async function main(){
   await nav('dossier');await p.waitForFunction(()=>!$('k-v2-video'));
   await nav('karte');await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&!!$('k-v2-video'));
   assert.equal(await details.evaluate(el=>el.open),false);assert.equal(await panel.count(),0);
-  assert.deepEqual(videoRequests,[]);assert.deepEqual(errors,[]);
-  console.log('V0b GUI: production start, explicit selection, no network, singleton, close, revoke, render, navigation');
+  assert.ok(videoRequests.every(u=>u===mediaUrl));assert.deepEqual(errors,[]);
+  console.log('V0c GUI: production start, actual decoded media fixture, explicit selection, singleton, close, revoke, render, navigation');
  }finally{await b.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

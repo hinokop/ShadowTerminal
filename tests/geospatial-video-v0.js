@@ -9,6 +9,10 @@ for(const url of ['http://video-v0.invalid/embed/a','https://evil.invalid/embed/
 }
 assert.throws(()=>create({...cfg,sources:[a,a]}));
 assert.throws(()=>create({...cfg,sources:[{...a,mode:'external'}]}));
+const recorded={id:'CAM-R',name:'Recorded nature clip',mode:'recorded',sourceUrl:origin+'/source/r',mediaUrl:origin+'/clip.webm'};
+assert.doesNotThrow(()=>create({...cfg,sources:[recorded]}));
+for(const bad of [{...recorded,mediaUrl:undefined},{...recorded,mediaUrl:'file:///tmp/x'},{...recorded,mediaUrl:'https://evil.invalid/x'},{...recorded,embedUrl:origin+'/embed/a'},{...recorded,mode:'external'}])
+  assert.throws(()=>create({...cfg,sources:[bad]}));
 async function run(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'video-v0-'));
   let browser;

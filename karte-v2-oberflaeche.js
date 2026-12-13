@@ -3,10 +3,10 @@
 (function(root){
   'use strict';
   function erstellen({dev,namen,aktiv,getKontext,getVoll,setVoll,wechseln,bildManuell,bildPosition}){
-  // V0b: one manually opened public panorama source, no startup requests.
-  // Source page only; no permission for embedding has been established.
-  const videoQuelle=Object.freeze({id:'CAM-HH01',name:'Hamburg · Hafenpanorama',mode:'external',
-    sourceUrl:'https://www.hamburg.de/tourismus/hamburg-erkunden/webcam/michel-339164'});
+  // V0c: recorded public-domain nature video, not a live feed.
+  const videoQuelle=Object.freeze({id:'CAM-USGS01',name:'Kīlauea · Vulkanpanorama',mode:'recorded',
+    sourceUrl:'https://www.usgs.gov/media/videos/november-23-2026-video-kilauea-summit-eruption-episode-57-b1cam',
+    mediaUrl:'https://usgs-ocapsv2-public-input-media.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/video/B1cam20261123M-converted.mp4'});
   let videoController=null,videoDetails=null;
   function videoSchliessen(){
     videoController?.close();videoController=null;
@@ -15,33 +15,33 @@
   }
   function videoAnsicht(){
     const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
-    const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Quelle nicht geöffnet.');
+    const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Bereit');
     let controller=null;
-    const details=h('details',{id:'k-v2-video',style:'border:1px solid var(--border);padding:6px 10px;'},
-      h('summary',{style:'cursor:pointer;'},'Videoquellen'),
-      h('div',{style:'display:grid;gap:6px;margin-top:8px;'},
-        h('strong',null,videoQuelle.name),
-        h('small',null,'CAM-HH01 · hamburg.de / St. Michaelis · Panoramavideo laut Anbieter · Verfügbarkeit nicht geprüft'),
-        h('p',{class:'note',style:'margin:0;'},'Externe Originalseite; keine Einbettungsfreigabe bestätigt. Beim Öffnen gelten die Bedingungen des Anbieters. Onlinefreigabe der Karte erforderlich.'),
-        h('div',null,h('button',{id:'k-v2-video-open',type:'button',onclick:()=>{
+    const details=h('details',{id:'k-v2-video',style:'max-width:680px;border:1px solid var(--border);padding:8px 10px;background:var(--panel);'},
+      h('summary',{style:'cursor:pointer;'},'Video'),
+      h('div',{style:'display:grid;gap:8px;margin-top:8px;'},
+        h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
+          h('strong',null,videoQuelle.name),h('small',null,'AUFZEICHNUNG · 23.11.2026')),
+        h('small',null,'USGS / Hawaiian Volcano Observatory · Gemeinfrei'),
+        h('button',{id:'k-v2-video-open',type:'button',style:'justify-self:start;',onclick:()=>{
           const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&karteOnlineFreigegeben();
           if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
-          if(!controller){
-            controller=root.VIDEO_V0.create({host,sources:[videoQuelle],origins:['https://www.hamburg.de'],permitted:erlaubt});
-          }
+          if(!controller)controller=root.VIDEO_V0.create({host,sources:[videoQuelle],
+            origins:['https://www.usgs.gov','https://usgs-ocapsv2-public-input-media.s3.us-west-2.amazonaws.com'],permitted:erlaubt});
           videoController=controller;videoDetails=details;
           const state=controller.open(videoQuelle.id);
-          status.textContent=state?'Externe Quelle ausgewählt.':'Quelle nicht geöffnet.';
-        }},'Quelle auswählen')),
-        status,host));
+          status.textContent=state?'Player geöffnet':'Bereit';
+        }},'Player öffnen'),
+        status,host,
+        h('details',null,h('summary',null,'Quellenhinweise'),h('p',{class:'note'},'Archiviertes Naturvideo, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'))));
     host.addEventListener('click',e=>{
-      if(e.target?.tagName==='BUTTON'&&!controller?.state())status.textContent='Quelle nicht geöffnet.';
+      if(e.target?.tagName==='BUTTON'&&!controller?.state())status.textContent='Bereit';
     });
     details.addEventListener('toggle',()=>{
       if(!details.open){
         controller?.close();controller=null;
         if(videoDetails===details){videoController=null;videoDetails=null;}
-        status.textContent='Quelle nicht geöffnet.';
+        status.textContent='Bereit';
       }
     });
     return details;
