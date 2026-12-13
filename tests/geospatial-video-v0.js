@@ -13,6 +13,7 @@ const recorded={id:'CAM-R',name:'Recorded nature clip',mode:'recorded',sourceUrl
 assert.doesNotThrow(()=>create({...cfg,sources:[recorded]}));
 const diagnostic={id:'CAM-TEST',name:'Offline diagnostic',mode:'diagnostic'};
 assert.doesNotThrow(()=>create({...cfg,sources:[diagnostic],origins:[]}));
+assert.doesNotThrow(()=>create({...cfg,sources:[{...diagnostic,mode:'diagnostic-mp4'}],origins:[]}));
 for(const bad of [{...diagnostic,mediaUrl:'data:video/webm;base64,AAAA'},{...diagnostic,sourceUrl:origin+'/source/r'},{...diagnostic,embedUrl:origin+'/embed/a'}])
   assert.throws(()=>create({...cfg,sources:[bad]}));
 for(const bad of [{...recorded,mediaUrl:undefined},{...recorded,mediaUrl:'file:///tmp/x'},{...recorded,mediaUrl:'https://evil.invalid/x'},{...recorded,embedUrl:origin+'/embed/a'},{...recorded,mode:'external'}])

@@ -4,6 +4,9 @@
   // Fixed offline diagnostic clip; no arbitrary data/file URLs admitted.
   // Generated VP8 WebM, 32x32, 1 second, no provider content.
   const TEST_CLIP='data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJdEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggJH7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIA20eryR9qUacgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4JCwgSC6gSCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIA20eryR9qUZnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QJ7ngQCjvYEAAIDQAgCdASogACAAAEcIhYWIhYSIAgICdaoD+AIIIQg9AP7/TRL//FhX8WFfxYV/8WFf/PzO7cX85gCjlYEAyACxAQAFEKwAGAAYWC/0AAhwAKOVgQGQALEBAAUQrAAYABhYL/QACHAAo5WBAlgAsQEABRCsABgAGFgv9AAIcACjlYEDIACxAQAFEKwAGAAYWC/0AAhwABxTu2uRu4+zgQC3iveBAfGCAaPwgQM=';
+  // Fixed H.264/MP4 diagnostic: green 32x32, 2 seconds, faststart.
+  const MP4_TEST='data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAANKbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAnV0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAACAAAAAgAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAAAAHtbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAUABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABmG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAVhzdGJsAAAAuHN0c2QAAAAAAAAAAQAAAKhhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAACAAIABIAAAASAAAAAAAAAABFUxhdmM2MS4xOS4xMDEgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALmF2Y0MBQsAK/+EAFmdCwArZCWwEQAAAAwBAAAADAoPEiZIBAAVoy4PLIAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAAucAAAAAAAAABhzdHRzAAAAAAAAAAEAAAAKAAAIAAAAABRzdHNzAAAAAAAAAAEAAAABAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAAKAAAAAQAAADxzdHN6AAAAAAAAAAAAAAAKAAACjgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACQAAABRzdGNvAAAAAAAAAAEAAAN6AAAAYXVkdGEAAABZbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAsaWxzdAAAACSpdG9vAAAAHGRhdGEAAAABAAAAAExhdmY2MS43LjEwMwAAAAhmcmVlAAAC721kYXQAAAJwBgX//2zcRem95tlIt5Ys2CDZI+7veDI2NCAtIGNvcmUgMTY0IHIzMTA4IDMxZTE5ZjkgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDIzIC0gaHR0cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MCByZWY9MyBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgxOjB4MTExIG1lPWhleCBzdWJtZT03IHBzeT0xIHBzeV9yZD0xLjAwOjAuMDAgbWl4ZWRfcmVmPTEgbWVfcmFuZ2U9MTYgY2hyb21hX21lPTEgdHJlbGxpcz0xIDh4OGRjdD0wIGNxbT0wIGRlYWR6b25lPTIxLDExIGZhc3RfcHNraXA9MSBjaHJvbWFfcXBfb2Zmc2V0PS0yIHRocmVhZHM9MSBsb29rYWhlYWRfdGhyZWFkcz0xIHNsaWNlZF90aHJlYWRzPTAgbnI9MCBkZWNpbWF0ZT0xIGludGVybGFjZWQ9MCBibHVyYXlfY29tcGF0PTAgY29uc3RyYWluZWRfaW50cmE9MCBiZnJhbWVzPTAgd2VpZ2h0cD0wIGtleWludD0yNTAga2V5aW50X21pbj01IHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9NDAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAAFmWIhAR8RigACknHAAEimOAAJZMnXXgAAAAGQZo4CPlgAAAABkGaVAI+WAAAAAZBmmAR8sAAAAAGQZqAEfLAAAAABkGaoBHywAAAAAZBmsAR8sAAAAAGQZrgEfLAAAAABkGbABDywAAAAAVBmyA/yw==';
+  const diagnostic=mode=>mode==='diagnostic'||mode==='diagnostic-mp4';
   function create({host, sources, origins, permitted}){
     if(!host || !host.ownerDocument || !Array.isArray(sources) ||
        !Array.isArray(origins) || typeof permitted !== 'function') throw new TypeError('Video contract');
@@ -18,13 +21,13 @@
     for(const s of sources){
       if(!s || typeof s.id!=='string' || !/^CAM-[A-Z0-9]{1,24}$/.test(s.id) || catalog.has(s.id) ||
          typeof s.name!=='string' || !s.name.trim() || s.name.length>160 ||
-         !['embed','external','recorded','diagnostic'].includes(s.mode)) throw new TypeError('Video source');
-      if(s.mode==='diagnostic'&&s.sourceUrl!==undefined)throw new TypeError('Diagnostic source URL');
-      const sourceUrl=s.mode==='diagnostic'?null:exactUrl(s.sourceUrl);
+         !['embed','external','recorded','diagnostic','diagnostic-mp4'].includes(s.mode)) throw new TypeError('Video source');
+      if(diagnostic(s.mode)&&s.sourceUrl!==undefined)throw new TypeError('Diagnostic source URL');
+      const sourceUrl=diagnostic(s.mode)?null:exactUrl(s.sourceUrl);
       if((s.mode!=='embed' && s.embedUrl!==undefined)||(s.mode!=='recorded' && s.mediaUrl!==undefined)) throw new TypeError('Unexpected media URL');
       catalog.set(s.id,Object.freeze({id:s.id,name:s.name,mode:s.mode,sourceUrl,
         embedUrl:s.mode==='embed'?exactUrl(s.embedUrl):null,
-        mediaUrl:s.mode==='recorded'?exactUrl(s.mediaUrl):s.mode==='diagnostic'?TEST_CLIP:null}));
+        mediaUrl:s.mode==='recorded'?exactUrl(s.mediaUrl):s.mode==='diagnostic'?TEST_CLIP:s.mode==='diagnostic-mp4'?MP4_TEST:null}));
     }
     let panel=null, frame=null, media=null, active=null, stopMediaTimer=null;
     function allowed(){try{return host.isConnected===true && permitted()===true;}catch(e){return false;}}
@@ -55,14 +58,14 @@
           link.href=s.sourceUrl;link.target='_blank';link.rel='noopener noreferrer';
           link.addEventListener('click',e=>{if(!allowed()){e.preventDefault();close();}});panel.append(link);
         }
-        if(s.mode==='recorded'||s.mode==='diagnostic'){
+        if(s.mode==='recorded'||diagnostic(s.mode)){
           const player=doc.createElement('video');
           media=player;
           player.controls=true;player.preload='none';player.playsInline=true;
           player.setAttribute('aria-label',s.name);
           player.style.cssText='width:100%;aspect-ratio:16/9;background:#080c10;object-fit:contain;display:block;';
           const status=doc.createElement('output'),start=doc.createElement('button');
-          const label=s.mode==='diagnostic'?'Lokaler Test':'Aufzeichnung';
+          const label=diagnostic(s.mode)?(s.mode==='diagnostic-mp4'?'MP4-Test':'WebM-Test'):'Aufzeichnung';
           status.setAttribute('role','status');status.textContent=label+' · bereit zum Abspielen';
           start.type='button';start.textContent='Abspielen / erneut versuchen';
           let timer=null,failed=false,attempt=0,progress=0;
@@ -76,6 +79,7 @@
           };
           const fail=text=>{if(!current())return;failed=true;clear();publish(text);};
           const arm=()=>{
+            if(!current())return;
             clear();const n=attempt;
             timer=setTimeout(()=>{
               timer=null;
@@ -92,7 +96,7 @@
             progress=player.currentTime;publish('verbindet');arm();
           });
           player.addEventListener('loadedmetadata',()=>{if(!failed)publish('Metadaten geladen');});
-          player.addEventListener('playing',()=>{if(!failed){publish('Wiedergabe');arm();}});
+          player.addEventListener('playing',()=>{if(current()&&!failed){publish('Wiedergabe');arm();}});
           for(const event of ['waiting','stalled'])player.addEventListener(event,()=>{
             if(current()&&!failed&&!player.paused){publish('wartet auf Mediendaten');if(timer===null)arm();}
           });

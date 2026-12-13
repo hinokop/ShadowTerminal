@@ -16,12 +16,12 @@
   function videoAnsicht(){
     const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
     const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Bereit');
-    let controller=null,local=false;
+    let controller=null,local=null;
     function playerOeffnen(test){
-      const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&(test||karteOnlineFreigegeben());
+      const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&(!!test||karteOnlineFreigegeben());
       if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
       if(controller&&local!==test){controller.close();controller=null;}
-      if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:'Lokaler Player-Test',mode:'diagnostic'}]:[videoQuelle],
+      if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[videoQuelle],
         origins:['https://www.usgs.gov','https://usgs-ocapsv2-public-input-media.s3.us-west-2.amazonaws.com'],permitted:erlaubt});
       local=test;videoController=controller;videoDetails=details;
       status.textContent=controller.open(test?'CAM-TEST':videoQuelle.id)?(test?'Lokaler Test geöffnet':'Player geöffnet'):'Bereit';
@@ -32,10 +32,11 @@
         h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
           h('strong',null,videoQuelle.name),h('small',null,'AUFZEICHNUNG · 23.11.2026')),
         h('small',null,'USGS / Hawaiian Volcano Observatory · Gemeinfrei'),
-        h('button',{id:'k-v2-video-open',type:'button',style:'justify-self:start;',onclick:()=>playerOeffnen(false)},'Player öffnen'),
+        h('button',{id:'k-v2-video-open',type:'button',style:'justify-self:start;',onclick:()=>playerOeffnen(null)},'Player öffnen'),
         status,host,
         h('details',null,h('summary',null,'Quellenhinweise'),h('p',{class:'note'},'Archiviertes Naturvideo, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
-          h('button',{id:'k-v2-video-test',type:'button',onclick:()=>playerOeffnen(true)},'Lokaler Player-Test (ohne Netzwerk)'))));
+          h('button',{id:'k-v2-video-test',type:'button',onclick:()=>playerOeffnen('diagnostic')},'Lokaler WebM-Test (blau)'),
+          h('button',{id:'k-v2-video-test-mp4',type:'button',onclick:()=>playerOeffnen('diagnostic-mp4')},'Lokaler MP4-Test (grün)'))));
     host.addEventListener('click',e=>{
       if(e.target?.tagName==='BUTTON'&&!controller?.state())status.textContent='Bereit';
     });

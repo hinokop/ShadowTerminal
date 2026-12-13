@@ -83,6 +83,18 @@ async function main(){
   await panel.getByRole('button',{name:'Abspielen / erneut versuchen'}).click();
   await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
   assert.equal(videoRequests.length,beforeLocal,'local diagnostic requires no provider request');
+  // MP4 is a separate codec/container probe. Some CI Chromium builds do
+  // not provide H.264; only assert decoding when support is advertised.
+  const mp4Supported=await p.evaluate(()=>document.createElement('video').canPlayType('video/mp4; codecs="avc1.42C00A"')!=='');
+  await p.click('#k-v2-video-test-mp4');
+  assert.equal(await panel.locator('video').count(),1);
+  assert.match(await panel.locator('video').getAttribute('src'),/^data:video\/mp4;base64,/);
+  if(mp4Supported){
+    await panel.getByRole('button',{name:'Abspielen / erneut versuchen'}).click();
+    await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
+  }
+  console.log('V0d MP4 diagnostic: '+(mp4Supported?'decoded':'codec not advertised in CI'));
+  assert.equal(videoRequests.length,beforeLocal,'MP4 diagnostic also offline');
   await summary.click();await p.waitForFunction(()=>!$('k-v2-video-host').querySelector('section'));
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(true));
   await summary.click();await open();
