@@ -10,6 +10,35 @@
   function rasterAktiv(c,url){
     return aktiv(c)&&c.phase==='bild'&&karteOnlineFreigegeben()&&KARTE_V2_QUELLEN.bildKachelURL(c.bildQuelle,url);
   }
+  function grundAktiv(c,g,url){
+    const Q=KARTE_V2_QUELLEN;
+    return !!(g&&aktiv(c)&&c.phase==='bild'&&c.bildWahl==='auto'&&Q.grundBildQuelle(c.bildQuelle)&&
+      c.grund===g&&!g.abort.signal.aborted&&karteOnlineFreigegeben()&&
+      c.map?.getSource(g.sourceId)&&c.map.getLayer(g.layerId)?.source===g.sourceId&&
+      typeof url==='string'&&Q.grundBildURL(url+Q.GRUND_MARKER)===url);
+  }
+  async function grundLaden(c,g,url,signal){
+    const Q=KARTE_V2_QUELLEN,ac=new AbortController(),valid=()=>!ac.signal.aborted&&!signal?.aborted&&grundAktiv(c,g,url);
+    const abbruch=()=>new DOMException('Ground raster request cancelled','AbortError');
+    if(!valid())throw abbruch();
+    // Independent small HTTP-fresh RAM budget; no additional persistent
+    // storage. The live renderer can keep its own textures. Reuse HTTP-
+    // fresh bytes across authorized style changes within the same map.
+    const cache=c.grundCache||(c.grundCache=Q.bildCache({maxBytes:8*1024*1024,maxTiles:32}));
+    const cancel=()=>ac.abort();
+    signal?.addEventListener('abort',cancel,{once:true});g.abort.signal.addEventListener('abort',cancel,{once:true});
+    try{
+      if(!valid())throw abbruch();
+      const result=await cache.load(url,ac.signal,valid,'grund-jpeg');
+      if(!valid())throw abbruch();
+      const decoded=await Q.bildDekodieren(result.data,'image/jpeg');
+      if(!decoded){cache.vergessen(url);throw Error('Grundbild nicht dekodierbar');}
+      if(!valid()){decoded.bild.close();throw abbruch();}
+      return {...result,data:decoded.bild};
+    }finally{
+      signal?.removeEventListener('abort',cancel);g.abort.signal.removeEventListener('abort',cancel);
+    }
+  }
   function rasterProtokollStart(){
     if(rasterProtokoll||typeof maplibregl.addProtocol!=='function')return;
     maplibregl.addProtocol('shadow-raster',(params,ac)=>{
@@ -17,7 +46,17 @@
       let url;
       try{
         const prefix=RASTER_PROTO+c?.rasterId+'/';
-        if(params.url.startsWith(prefix))url=decodeURIComponent(params.url.slice(prefix.length));
+        if(params.url.startsWith(prefix)){
+          const rest=params.url.slice(prefix.length),g=c?.grund;
+          if(rest.startsWith('grund/')){
+            const mark='grund/'+g?.token+'/';
+            if(!g||!rest.startsWith(mark))throw Error('obsolete ground request');
+            const raw=decodeURIComponent(rest.slice(mark.length));
+            if(!grundAktiv(c,g,raw))throw Error('ground request not authorized');
+            return grundLaden(c,g,raw,ac.signal);
+          }
+          url=decodeURIComponent(rest);
+        }
       }catch(e){}
       if(!rasterAktiv(c,url))return Promise.reject(new DOMException('Raster request cancelled','AbortError'));
       const cache=c.rasterCache||(c.rasterCache=KARTE_V2_QUELLEN.bildCache({fetcher:(...args)=>{
@@ -31,7 +70,13 @@
   }
   async function rasterLaden(c,url,signal,cache,router){
     const Q=KARTE_V2_QUELLEN,id=c.bildQuelle,source=c.bildSourceId,stat=c.bildStat;
-    const valid=()=>!signal?.aborted&&c.bildSourceId===source&&rasterAktiv(c,url);
+    // A tile already in flight for the previous source of an automatic
+    // transition may complete: that source stays visible as the backdrop
+    // until the new one has loaded. New requests for it are rejected by
+    // the protocol (rasterAktiv admits only the current source).
+    const uebergang=()=>aktiv(c)&&c.phase==='bild'&&karteOnlineFreigegeben()&&c.uebergang?.sourceId===source&&
+      c.uebergang.quelle===id&&KARTE_V2_QUELLEN.bildKachelURL(id,url);
+    const valid=()=>!signal?.aborted&&(c.bildSourceId===source?rasterAktiv(c,url):uebergang());
     const key=VIEW.karte.bildspeicher===true?Q.bildSpeicherKey(id,url):null;
     const epoch=KCACHE.epoch,archiv=()=>valid()&&VIEW.karte.bildspeicher===true&&KCACHE.epoch===epoch;
     const abbruch=()=>new DOMException('Raster request cancelled','AbortError');
@@ -63,16 +108,13 @@
     if(key&&archiv()){
       const decoded=await Q.bildDekodieren(result.data,Q.bildSpeicherFormat(id));
       if(decoded){
-        try{
-          if(archiv()){
-            const gespeichert=await KCACHE.put(key,decoded.blob,archiv,epoch);
-            if(archiv())plus(gespeichert?'gespeichert':'schreibfehler');
-          }
-          if(!valid())throw abbruch();
-          // The validated image is already decoded and can be uploaded
-          // directly. Preserve HTTP response metadata on the network path.
-          return {...result,data:decoded.bild};
-        }catch(e){decoded.bild.close();throw e;}
+        // Archive write off the critical path (default-on archive): the tile
+        // is shown immediately; the guarded write follows in the background.
+        if(archiv())KCACHE.put(key,decoded.blob,archiv,epoch).then(ok=>{if(archiv())plus(ok?'gespeichert':'schreibfehler');});
+        if(!valid()){decoded.bild.close();throw abbruch();}
+        // The validated image is already decoded and can be uploaded
+        // directly. Preserve HTTP response metadata on the network path.
+        return {...result,data:decoded.bild};
       }
       if(archiv())plus('ungueltig');
     }
@@ -166,6 +208,7 @@
     // Orientation is session-only. No jumpTo, no moveend callback and no
     // additional provider requests on the departing map.
     c.abgangKamera={pitch:z.pitch??p.pitch,bearing:z.bearing??p.bearing};
+    return true;
   }
   function kameraSetzen(lat,lon,zoom,animiert=false,fertig,bezugId){
     const c=kontext,z=zielKamera(lat,lon,zoom),K=VIEW.karte;
@@ -277,8 +320,10 @@
     if(!erhalten||document.body.classList.contains('locked'))sitzung=null;
     else sitzungSichern(c);
     if(!c)return;
+    KCACHE.hhAbbrechen();
     clearTimeout(c.parkTimer);c.parkTimer=null;
-    ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.stop();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
+    quelle.rasterZuruecksetzen(c);
+    ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.clear();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.grundCache?.clear();c.grundCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
     /* Ein Fehler beim Aufräumen darf die bestehende Anwendung nicht blockieren. */
     try{c.formDrag?.dispose();c.formDrag=null;}catch(e){}
     try{if(c.a)c.a.unmount();}catch(e){}
@@ -366,16 +411,96 @@
       try{remote=!['file:','data:','blob:'].includes(new URL(url,location.href).protocol);}catch(e){}
       if(remote){parkUngueltig(c);return {url:'data:application/octet-stream;base64,'};}
     }
-    if(rasterProtokoll&&typ==='Tile'&&rasterAktiv(c,url))return {url:RASTER_PROTO+c.rasterId+'/'+encodeURIComponent(url)};
+    // Fail-closed gate. Without online approval no remote request leaves
+    // the map at all. A request to a registered raster provider is always
+    // routed through the protocol, which admits only the current, active
+    // raster source and rejects everything else without network access
+    // (old styles during a mode change, hidden or departing sources).
+    const sperre={url:'data:application/octet-stream;base64,'};
+    let remote=false;
+    try{remote=['http:','https:'].includes(new URL(url,location.href).protocol);}catch(e){return sperre;}
+    if(remote&&!karteOnlineFreigegeben())return sperre;
+    if(KARTE_V2_QUELLEN.bildEndpunkt(url)){
+      const raw=KARTE_V2_QUELLEN.grundBildURL(url);
+      if(raw){
+        const g=c.grund;
+        return rasterProtokoll&&typ==='Tile'&&grundAktiv(c,g,raw)?
+          {url:RASTER_PROTO+c.rasterId+'/grund/'+g.token+'/'+encodeURIComponent(raw)}:sperre;
+      }
+      if(rasterProtokoll&&typ==='Tile')return {url:RASTER_PROTO+c.rasterId+'/'+encodeURIComponent(url)};
+      return sperre; // no direct-provider fallback when protocol is unavailable
+    }
     return KARTE_V2_QUELLEN.cartoRequest(url,c.key);
   }
+  // Ordinary user motion (drag, wheel, inertia) has no destination
+  // contract: end it at the current position instead of discarding the
+  // whole map. Explicit destination flights keep their Z7 contract.
+  // The shared VIEW camera follows every frame ('move'). A camera assigned
+  // explicitly before this call (object jump, navigation target) differs
+  // from it and must win over the position at which the motion is ended:
+  // restore it after the synchronous moveend of stop().
+  function bewegungBeenden(c){
+    if(!c.map.isMoving())return true;
+    if(c.zielflug)return false;
+    const K=VIEW.karte,ziel={lat:K.lat,lon:K.lon,zoom:K.zoom,init:K.init};
+    try{c.map.stop();}catch(e){return false;}
+    Object.assign(K,ziel);
+    return aktiv(c)&&!c.map.isMoving();
+  }
+  // Visible raster layers whose tiles are still loading. Hiding them makes
+  // MapLibre itself abort the in-flight tiles (state "unloaded", no error)
+  // and keep the loaded ones in its tile cache, so that a departure during
+  // a slow provider load can still be parked instead of torn down.
+  function rasterLaedt(c){
+    const Q=KARTE_V2_QUELLEN;
+    return c.map.getStyle().layers.filter(l=>l.type==='raster'&&(String(l.source).startsWith(Q.BILD_ID+'-')||l.source===c.grund?.sourceId)&&
+      l.layout?.visibility!=='none'&&!c.map.isSourceLoaded(l.source)).map(l=>l.id);
+  }
+  // Only provider sources involve the network. Private GeoJSON layers are
+  // rebuilt from the authorized model on return (installNow + sync), so a
+  // local worker update triggered by the final moveend does not block.
+  function anbieterGeladen(c){
+    const privat=new Set(KARTE_V2_RENDERER.quellenIds);
+    return Object.keys(c.map.getStyle().sources).every(id=>privat.has(id)||c.map.isSourceLoaded(id));
+  }
+  function parkbereit(c){
+    // Process pending layout and source updates now, while the map is still
+    // active: a container resize not yet observed (e.g. leaving fullscreen
+    // in the same turn) would otherwise request tiles on the parked map and
+    // invalidate the park. map.loaded() covered this implicitly before.
+    try{
+      const cv=c.map.getCanvas(),box=c.map.getContainer();
+      if(cv.clientWidth!==box.clientWidth||cv.clientHeight!==box.clientHeight)c.map.resize();
+      c.map.redraw();
+    }catch(e){return false;}
+    if(!aktiv(c)||c.map.isMoving())return false;
+    if(anbieterGeladen(c))return true;
+    if(c.phase!=='bild')return false;
+    const ids=rasterLaedt(c);
+    if(!ids.length)return false;
+    try{
+      for(const id of ids)c.map.setLayoutProperty(id,'visibility','none');
+      // Synchronous frame: recompute source usage and abort hidden tiles
+      // now, while the map is still active and before it is parked.
+      c.map.redraw();
+      if(anbieterGeladen(c)){c.parkVersteckt=ids;return true;}
+    }catch(e){}
+    try{for(const id of ids)if(c.map.getLayer(id))c.map.setLayoutProperty(id,'visibility','visible');}catch(e){}
+    return false;
+  }
   function modulVerlassen(){
-    zielBeimVerlassen();
+    const zielUebernommen=zielBeimVerlassen()===true;
     const c=kontext;
-    if(!aktiv(c)||!c.a?.ready()||c.objektFehler||karteAuftragsansicht()||VIEW.karte.ansicht3d||
-       c.map.isMoving()||!c.map.loaded()||!c.map.areTilesLoaded())return;
+    if(!aktiv(c)||!c.a?.ready()||c.objektFehler||karteAuftragsansicht()||VIEW.karte.ansicht3d)return;
+    // A destination consumed by zielBeimVerlassen is already the new VIEW
+    // camera; stopping would publish the intermediate position instead.
+    if(zielUebernommen&&c.map.isMoving())return;
+    if(!bewegungBeenden(c))return;
     const frist=parkFrist(c);
     if(frist===null)return;
+    quelle.uebergangBeenden(c);
+    if(!parkbereit(c))return;
+    c.wmtsRouter?.stop(); // abort any pending capabilities probe before parking
     sitzungSichern(c);
     try{
       c.parkKamera=c.a.camera();c.parkStatus=c.status.textContent;
@@ -414,7 +539,7 @@
     const quelleSicher=c&&(c.modus==='leer'||(karteOnlineFreigegeben()&&(!c.key||c.key===lokalKey())&&(!c.hyb?.key||c.hyb.key===lokalKey())));
     // In-flight camera animations have their own cancellation/target
     // contract (Z7). Retain only stationary contexts on a full render.
-    if(karteOffen&&sicher&&aktiv(c)&&c.a?.ready()&&!c.objektFehler&&!c.map.isMoving()&&quelleSicher){
+    if(karteOffen&&sicher&&aktiv(c)&&c.a?.ready()&&!c.objektFehler&&quelleSicher&&bewegungBeenden(c)){
       try{
         const w=c.el.offsetWidth,h=c.el.offsetHeight;
         if(!w||!h)throw Error('map dimensions');
@@ -463,6 +588,16 @@
       queueMicrotask(()=>startFehler(c,'initialisierung',e));return true;
     }
   }
+  // A programmatic or future revocation path must not leave an installed
+  // provider style behind. Deferred so that a caller which switches the
+  // basemap itself (UI "Ohne Basiskarte") is not followed by a second
+  // rebuild; the request gate above already blocks in the meantime.
+  function onlineWiderrufen(){
+    KCACHE.hhAbbrechen();
+    const c=kontext;
+    c?.wmtsRouter?.clear();c?.rasterCache?.clear();c?.grund?.abort.abort();c?.grundCache?.clear();
+    queueMicrotask(()=>{if(aktiv(c)&&c.a&&c.modus!=='leer'&&!karteOnlineFreigegeben())wechseln(c,c.modus);});
+  }
   function parkEinstellungenPruefen(){
     const c=kontext;
     if(c?.geparkt&&c.modus!=='leer'&&
@@ -505,6 +640,10 @@
       c.el.style.cssText=el.style.cssText;c.el.id='k-v2-map';c.el.hidden=false;c.el.inert=false;c.el.removeAttribute('aria-hidden');
       el.replaceWith(c.el);c.geparkt=false;c.status=status;c.status.textContent=c.parkStatus;
       c.parkKamera=null;c.parkStatus=null;c.parkKey=null;c.parkFrist=null;
+      // Layers hidden for the departure resume from MapLibre's tile cache;
+      // only tiles that were still missing are requested again.
+      const versteckt=c.parkVersteckt||[];c.parkVersteckt=null;
+      for(const id of versteckt)if(c.map.getLayer(id))c.map.setLayoutProperty(id,'visibility','visible');
       bildOptionen();layout(c);c.map.resize();
       const aktuell=c.map.getCenter().toArray();
       if(aktuell.some((v,i)=>Math.abs(v-ziel.center[i])>1e-9)||Math.abs(c.map.getZoom()-ziel.zoom)>1e-9||c.map.getPitch()!==ziel.pitch||c.map.getBearing()!==ziel.bearing)c.map.jumpTo(ziel);
@@ -559,6 +698,9 @@
       c.map=new maplibregl.Map({container:el,style:stil,
         ...zielKamera(K.lat,K.lon,K.zoom),pitch:alt?.kamera?.pitch||0,bearing:alt?.kamera?.bearing||0,
         minZoom:KARTE_V2_KAMERA.minZoom,maxZoom:KARTE_V2_KAMERA.maxZoom,attributionControl:true,renderWorldCopies:false,
+        // Decoded tiles of up to eight zoom levels per source (default five),
+        // bounded per source; GPU memory only, no HTTP or archive storage.
+        maxTileCacheZoomLevels:8,maxTileCacheSize:400,
         transformRequest:(url,typ)=>anfrage(c,url,typ)});
       startPhase='initialisierung';
       c.map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
@@ -592,6 +734,6 @@
   }
   /* Interne Renderer-Schnittstelle; Rückgabe der Adapterreferenz zur Prüfung
      tatsächlicher Treffer und des Lebenszyklus, kein zusätzlicher Datenbestand. */
-  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,renderAbbruch,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,sync,mitte,kameraSetzen,kameraZone,zielBeimVerlassen,ansichtUmschalten,
+  root.KARTE_V2_DEV=Object.freeze({ansicht:()=>v2Aktiv()?ansicht():null,mount,unmount,vorRender,renderAbbruch,modulVerlassen,parkVerwerfen,parkEinstellungenPruefen,onlineWiderrufen,sync,mitte,kameraSetzen,kameraZone,zielBeimVerlassen,ansichtUmschalten,
     get aktiviert(){return v2Aktiv();},get solo(){return solo&&v2Aktiv();},get rueckfall(){return rueckfall;},get rueckfallGrund(){return rueckfallGrund;},adapter:()=>aktiv(kontext)?kontext.a:null});
 })(window);

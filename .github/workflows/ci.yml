@@ -11,6 +11,8 @@ on:
   push:
     branches:
       - main
+      # Explicit integration gate for the stacked K6b stabilization PR.
+      - fix/k6b-karte-stabilitaet
   workflow_dispatch:
 
 permissions:

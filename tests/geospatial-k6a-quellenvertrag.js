@@ -35,7 +35,7 @@ assert.deepEqual(registry.filter(q=>q.id!=='hamburg2026').map(q=>q.id),erwartet.
 const invalid=[];
 for(const q of registry){
  assert.equal(Q.quelleGueltig(q),true);
- assert.equal(Q.bildSpeicherTTL(q.id),q.id==='hamburg2026'?0:30*86400000);
+ assert.equal(Q.bildSpeicherTTL(q.id),30*86400000);
  assert.equal(q.format,Q.bildSpeicherFormat(q.id));
  assert.equal(q.url,Q.bildStil(q.id).sources[Q.BILD_ID].tiles[0]);
  const variants=[

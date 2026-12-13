@@ -99,7 +99,14 @@ run("Werkzeuge und Wetter",async({p,f,kb,click,ready,status,stilAbrufe,hybridBer
       window.__werkSources=Object.entries(m.getStyle().sources).filter(([,s])=>s.type==='raster'||s.type==='vector').map(([id])=>[id,m.getSource(id)]);
       return window.__werkzeugAdapter.camera();
     });
-    assert.ok(await p.evaluate(()=>window.__werkStyleBaseline>=1&&window.__werkSources.length===2),'positive control: real hybrid style and both sources');
+    assert.ok(await p.evaluate(()=>{
+      const m=window.__werkMap,Q=KARTE_V2_QUELLEN,ids=window.__werkSources.map(([id])=>id);
+      const ground=ids.filter(id=>id.startsWith(Q.GRUND_ID+'-'));
+      const detail=ids.filter(id=>id.startsWith(Q.BILD_ID+'-'));
+      const vector=ids.filter(id=>m.getSource(id)?.type==='vector');
+      return window.__werkStyleBaseline>=1&&ids.length===3&&ground.length===1&&detail.length===1&&vector.length===1&&
+        Q.bildKachelAbdeckung(m,ground[0]).geladen>0;
+    }),'positive control: real hybrid style, ground texture, detail and vector sources');
     assert.equal(await p.evaluate(()=>window.__werkMap.getRenderWorldCopies()),false,'no repeating worlds');
     for(const art of ['pin','zone','messen']){
       const b=p.locator('#k-v2-werkzeug-'+art);
