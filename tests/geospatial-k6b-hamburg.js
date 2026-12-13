@@ -67,6 +67,33 @@ async function main(){
  const hh=()=>bildAnfragen.filter(a=>new URL(a.url).hostname==='geodienste.hamburg.de');
  const eox=()=>bildAnfragen.filter(a=>new URL(a.url).hostname==='tiles.maps.eox.at');
  provider.hamburgGrund=true;
+ await p.evaluate(()=>{
+   const orig=maplibregl.Map.prototype.setStyle;
+   window.__hhGroundErrors=[];
+   maplibregl.Map.prototype.setStyle=function(...args){
+     if(window.__hhGroundMap!==this){
+       window.__hhGroundMap=this;
+       this.on('error',e=>{if(e.sourceId?.startsWith('shadow-v2-grundbild-'))
+         __hhGroundErrors.push({source:e.sourceId,error:String(e.error?.message||'').slice(0,160)});});
+     }
+     return orig.apply(this,args);
+   };
+   window.__hhGroundRestore=()=>{maplibregl.Map.prototype.setStyle=orig;};
+ });
+ const grundBereit=async()=>{
+   try{await status('Grundabdeckung: Sentinel-2 2016/2017, grobe historische Übersicht (Kacheln geladen)');}
+   catch(e){
+     const state=await p.evaluate(()=>{
+       const m=window.__hhGroundMap,Q=KARTE_V2_QUELLEN;
+       return {status:$('k-v2-status')?.textContent,errors:__hhGroundErrors.slice(-8),
+         sources:Object.entries(m?.getStyle()?.sources||{}).filter(([id])=>id.startsWith(Q.GRUND_ID+'-')).map(([id,q])=>({
+           id,maxzoom:q.maxzoom,loaded:m.isSourceLoaded(id),coverage:Q.bildKachelAbdeckung(m,id)
+         }))};
+     });
+     throw Error('Ground not ready: EOX='+eox().length+', HH='+hh().length+' '+JSON.stringify(state),{cause:e});
+   }
+ };
+ try{
  await p.evaluate(point=>KARTE_V2_DEV.adapter().flyTo({center:point,zoom:17,duration:0}),point);
  await ready();await providerDrain();
  assert.equal(hh().length,0,'no requests while offline');
@@ -76,7 +103,7 @@ async function main(){
  },{point,dossier:f.a});
  await p.waitForFunction(({point,pin})=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([point[1],point[0]]))?.id===pin;},{point,pin});
  await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');
- await status('Grundabdeckung: Sentinel-2 2016/2017, grobe historische Übersicht (Kacheln geladen)');
+ await grundBereit();
  await providerDrain('Hamburg ground initial');
  assert.ok(eox().length>0,'actual coarse EOX requests');
  assert.ok(eox().every(a=>Q.bildKachelURL('sentinel2016',a.url)&&Number(new URL(a.url).pathname.split('/').at(-3))<=12&&!a.referer),'bounded exact ground requests, local marker not transmitted');
@@ -102,7 +129,7 @@ async function main(){
  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain('before transparent coverage');
  provider.hamburgModus='transparent';
  await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');
- await status('Grundabdeckung: Sentinel-2 2016/2017, grobe historische Übersicht (Kacheln geladen)');
+ await grundBereit();
  await providerDrain('transparent coverage');
  const blau=async()=>{
    const shot=await p.locator('#k-v2-map canvas.maplibregl-canvas').screenshot();
@@ -146,6 +173,7 @@ async function main(){
  await providerDrain();assert.equal(hh().length,before,'no HH requests after revoke');
  assert.equal(eox().length,vorGrund,'no ground requests after revoke');
  console.log('K6b Hamburg: exact TIME, PNG rendering, local marker, archive denied, XML/oversize fallback and offline');
+ }finally{await p.evaluate(()=>window.__hhGroundRestore?.()).catch(()=>{});}
  });
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

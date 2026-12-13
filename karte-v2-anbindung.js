@@ -13,23 +13,30 @@
   function grundAktiv(c,g,url){
     const Q=KARTE_V2_QUELLEN;
     return !!(g&&aktiv(c)&&c.phase==='bild'&&c.bildWahl==='auto'&&c.bildQuelle==='hamburg2026'&&
-      c.grund===g&&karteOnlineFreigegeben()&&c.map?.getSource(g.sourceId)&&
-      c.map.getLayer(g.layerId)?.source===g.sourceId&&
-      Q.grundBildURL(url+Q.GRUND_MARKER)===url);
+      c.grund===g&&!g.abort.signal.aborted&&karteOnlineFreigegeben()&&
+      c.map?.getSource(g.sourceId)&&c.map.getLayer(g.layerId)?.source===g.sourceId&&
+      typeof url==='string'&&Q.grundBildURL(url+Q.GRUND_MARKER)===url);
   }
   async function grundLaden(c,g,url,signal){
-    const Q=KARTE_V2_QUELLEN,valid=()=>!signal?.aborted&&grundAktiv(c,g,url);
+    const Q=KARTE_V2_QUELLEN,ac=new AbortController(),valid=()=>!ac.signal.aborted&&!signal?.aborted&&grundAktiv(c,g,url);
     const abbruch=()=>new DOMException('Ground raster request cancelled','AbortError');
     if(!valid())throw abbruch();
     // Independent small HTTP-fresh RAM budget; no additional persistent
     // storage in the pilot. The live renderer can keep its own textures.
     const cache=g.cache||(g.cache=Q.bildCache({maxBytes:8*1024*1024,maxTiles:32}));
-    const result=await cache.load(url,signal,valid,'grund-jpeg');
-    if(!valid())throw abbruch();
-    const decoded=await Q.bildDekodieren(result.data,'image/jpeg');
-    if(!decoded){cache.vergessen(url);throw Error('Grundbild nicht dekodierbar');}
-    if(!valid()){decoded.bild.close();throw abbruch();}
-    return {...result,data:decoded.bild};
+    const cancel=()=>ac.abort();
+    signal?.addEventListener('abort',cancel,{once:true});g.abort.signal.addEventListener('abort',cancel,{once:true});
+    try{
+      if(!valid())throw abbruch();
+      const result=await cache.load(url,ac.signal,valid,'grund-jpeg');
+      if(!valid())throw abbruch();
+      const decoded=await Q.bildDekodieren(result.data,'image/jpeg');
+      if(!decoded){cache.vergessen(url);throw Error('Grundbild nicht dekodierbar');}
+      if(!valid()){decoded.bild.close();throw abbruch();}
+      return {...result,data:decoded.bild};
+    }finally{
+      signal?.removeEventListener('abort',cancel);g.abort.signal.removeEventListener('abort',cancel);
+    }
   }
   function rasterProtokollStart(){
     if(rasterProtokoll||typeof maplibregl.addProtocol!=='function')return;
@@ -585,7 +592,7 @@
   // rebuild; the request gate above already blocks in the meantime.
   function onlineWiderrufen(){
     const c=kontext;
-    c?.wmtsRouter?.clear();c?.rasterCache?.clear();c?.grund?.cache?.clear();
+    c?.wmtsRouter?.clear();c?.rasterCache?.clear();c?.grund?.abort.abort();c?.grund?.cache?.clear();
     queueMicrotask(()=>{if(aktiv(c)&&c.a&&c.modus!=='leer'&&!karteOnlineFreigegeben())wechseln(c,c.modus);});
   }
   function parkEinstellungenPruefen(){

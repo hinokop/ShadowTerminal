@@ -172,8 +172,13 @@ async function main(){
    return {maps:__k6c.length,stile:m.__k6cStile,raster,status:$('k-v2-status').textContent};
   });
   const ruhig=async phase=>{
-   await p.waitForFunction(()=>{const m=__k6cAktuell();return !!m&&KARTE_V2_DEV.adapter()?.ready()&&!m.isMoving()&&m.areTilesLoaded()&&
-     m.getStyle().layers.filter(l=>l.type==='raster').filter(l=>l.layout?.visibility!=='none').length===1;});
+   try{
+    // A real partial replacement may retain the prior source for the
+    // full 25 s product deadline. Allow a small polling margin, not an
+    // indefinite wait; the one-primary-source invariant stays strict.
+    await p.waitForFunction(()=>{const m=__k6cAktuell();return !!m&&KARTE_V2_DEV.adapter()?.ready()&&!m.isMoving()&&m.areTilesLoaded()&&
+      m.getStyle().layers.filter(l=>l.type==='raster'&&!String(l.source).startsWith(KARTE_V2_QUELLEN.GRUND_ID+'-')).filter(l=>l.layout?.visibility!=='none').length===1;},null,{timeout:30000});
+   }catch(e){throw Error('K6c settle failed '+phase+' '+JSON.stringify(await karte()),{cause:e});}
    await providerDrain(phase);
    const k=await karte();console.log('K6c settled: '+phase+' (maps='+k.maps+', styles='+k.stile+')');
   };

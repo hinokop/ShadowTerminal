@@ -84,38 +84,32 @@
   function grundNeu(c){
     const Q=KARTE_V2_QUELLEN,sourceId=Q.GRUND_ID+'-'+c.generation,layerId=sourceId+'-raster';
     const spec=Q.grundBildStil(sourceId,layerId);
-    return {sourceId,layerId,token:c.generation,spec,geladen:false,warnung:false,cache:null};
+    return {sourceId,layerId,token:c.generation,spec,geladen:false,warnung:false,cache:null,abort:new AbortController()};
   }
   function grundEntfernen(c){
     const g=c.grund;c.grund=null;if(!g)return;
-    g.cache?.clear();
+    g.abort.abort();g.cache?.clear();
     try{if(c.map.getLayer(g.layerId))c.map.removeLayer(g.layerId);}catch(e){}
     try{if(c.map.getSource(g.sourceId))c.map.removeSource(g.sourceId);}catch(e){}
   }
-  function grundStil(c,stil){
-    if(!grundGewuenscht(c))return;
-    const g=grundNeu(c);c.grund=g;
-    stil.sources[g.sourceId]=g.spec.source;
-    const first=stil.layers.findIndex(l=>l.type==='raster');
-    if(first<0)throw Error('ground layer order');
-    stil.layers.splice(first,0,g.spec.layer);
-  }
   function grundAbgleichen(c){
-    if(!grundGewuenscht(c)){grundEntfernen(c);return;}
+    if(!grundGewuenscht(c)){grundEntfernen(c);c.grundFehler=false;return;}
     if(c.grund)return;
     const g=grundNeu(c),first=c.map.getStyle().layers.find(l=>l.type==='raster')?.id;
     if(!first)throw Error('ground layer order');
-    c.grund=g;
-    c.map.addSource(g.sourceId,g.spec.source);
-    c.map.addLayer(g.spec.layer,first);
-    if(c.map.getLayer(g.layerId)?.source!==g.sourceId)throw Error('ground source unavailable');
+    c.grund=g;c.grundFehler=false;
+    try{
+      c.map.addSource(g.sourceId,g.spec.source);
+      c.map.addLayer(g.spec.layer,first);
+      if(c.map.getLayer(g.layerId)?.source!==g.sourceId)throw Error('ground source unavailable');
+    }catch(e){grundEntfernen(c);c.grundFehler=true;}
   }
   // A full style replacement removes every provider source.
   function rasterZuruecksetzen(c){
     if(c.uebergang)clearTimeout(c.uebergang.timer);
     for(const r of c.ruhend||[])clearTimeout(r.timer);
     c.uebergang=null;c.ruhend=[];c.bildLayerId=null;
-    c.grund?.cache?.clear();c.grund=null;
+    c.grund?.abort.abort();c.grund?.cache?.clear();c.grund=null;c.grundFehler=false;
   }
   function tauschMoeglich(c,id){
     const h=c.hyb;
@@ -228,7 +222,7 @@
     hinweis(c,(c.modus==='hybrid'?'Hybrid · ':'')+info.name+' · '+info.aufnahme+' · nominal '+aufloesung+' · '+(c.wmtsRouter?.status()?c.wmtsRouter.status()+' · ':'')+(c.bildArchivTreffer?'Lokaler Bildspeicher · ':'')+stand+
       (VIEW.karte.bildspeicher===true&&c.bildStat?' Bildspeicher: '+c.bildStat.lokal+' lokal, '+c.bildStat.fehlt+' fehlt, '+c.bildStat.fetch+' Bildabrufe, '+c.bildStat.gespeichert+' gespeichert, '+(c.bildStat.ungueltig+c.bildStat.keinKey+c.bildStat.lesefehler+c.bildStat.schreibfehler)+' Speicherabweichungen.':'')+
       (info.art==='Satellitenübersicht'?' Historische Übersicht, keine Gebäudedetailauflösung.':'')+
-      (c.grund?' Grundabdeckung: Sentinel-2 2016/2017, grobe historische Übersicht ('+(c.grund.warnung?'Teil-/Ladefehler':c.grund.geladen?'Kacheln geladen':'wird geladen')+').':'')+
+      (c.grund?' Grundabdeckung: Sentinel-2 2016/2017, grobe historische Übersicht ('+(c.grund.warnung?'Teil-/Ladefehler':c.grund.geladen?'Kacheln geladen':'wird geladen')+').':c.grundFehler?' Grundabdeckung nicht verfügbar.':'')+
       (c.uebergang?' Übergang · bisherige Quelle: '+Q.bildInfo(c.uebergang.quelle).name+'.':'')+
        (c.bildAusgefallen.length?' Automatischer Quellenrückfall.':'')+
       (c.kachelWarnung||c.ressourcenWarnung?' Teil-/Ladefehler.':'')+
@@ -294,11 +288,11 @@
     }
     stil=stil||(id?Q.bildStil(id,c.bildSourceId):Q.leererStil());
     if(rasterBleibt){
-      try{bildOverlayAnwenden(c,stil);sync();bildStatus(c);return;}
+      try{bildOverlayAnwenden(c,stil);grundAbgleichen(c);sync();bildStatus(c);return;}
       catch(e){bildAktualisieren(c,true,false);return;}
     }
     rasterZuruecksetzen(c);
-    try{grundStil(c,stil);c.a.setStyle(stil);sync();bildStatus(c);}
+    try{c.a.setStyle(stil);sync();bildStatus(c);}
     catch(e){if(h?.stil)hybridAusfall(c,'CARTO-Hybridstil nicht verfügbar');else if(id)bildAusfall(c,'Luftbild nicht verfügbar');else rueckfall(c,'Kartenstil nicht verfügbar');}
   }
   function bildWechseln(c,wieder=false){
@@ -527,8 +521,18 @@
         if(c.phase==='kacheln')rueckfall(c,'CARTO-Ressource nicht verfügbar');
         else {c.ressourcenWarnung=true;hinweis(c,namen[c.modus]+' · Kartenressource nicht verfügbar.');}
       });
-      c.map.on('style.load',()=>lokalBereit(c));
+      c.map.on('style.load',()=>{
+        lokalBereit(c);
+        if(aktiv(c)&&c.phase==='bild'){
+          try{grundAbgleichen(c);}catch(e){grundEntfernen(c);c.grundFehler=true;}
+          bildStatus(c);
+        }
+      });
       c.map.on('idle',()=>{
+        if(aktiv(c)&&c.grund&&c.phase==='bild'){
+          const g=c.grund,abdeckung=KARTE_V2_QUELLEN.bildKachelAbdeckung(c.map,g.sourceId);
+          if(abdeckung.geladen>0&&!g.geladen){g.geladen=true;bildStatus(c);}
+        }
         if(aktiv(c)&&c.uebergang&&c.bildSourceId){
           const abdeckung=KARTE_V2_QUELLEN.bildKachelAbdeckung(c.map,c.bildSourceId);
           if(abdeckung.geladen>0){c.kachelGeladen=true;bildStatus(c);}
