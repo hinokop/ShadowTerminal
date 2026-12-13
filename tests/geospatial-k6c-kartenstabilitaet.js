@@ -82,6 +82,10 @@ async function formatDreiNavigation(){
   await p.click('#k-v2-luftbild');
   const ruhig=()=>p.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Bildkacheln geladen')&&!__k6cMap.isMoving()&&__k6cMap.loaded()&&__k6cMap.areTilesLoaded());
   await ruhig();
+  // K6d: archive on by default for a fresh profile; written off the
+  // critical path, so wait for the background writes.
+  assert.equal(await p.evaluate(()=>VIEW.karte.bildspeicher),true,'archive on by default');
+  await p.waitForFunction(()=>KCACHE.anzahl().then(n=>{window.__k6cArchiv=n;return n>0;})&&window.__k6cArchiv>0,null,{polling:200});
   // Fire-and-poll: the page sequence must not depend on a pending
   // Playwright evaluation while the map element is moved in the DOM.
   const seite=async src=>{
@@ -112,6 +116,13 @@ async function formatDreiNavigation(){
   await ruhig();
   const nach=await p.evaluate(()=>({...__k6c}));
   assert.deepEqual(nach,vor,'motion: no new map and no style rebuild');
+  // A complete remount is served from the archive, not the provider.
+  const vorRemount=bild.length;
+  await p.evaluate(()=>{KARTE_V2_DEV.unmount(true,true);renderModule();});
+  await p.waitForFunction(()=>__k6c.maps===2&&KARTE_V2_DEV.adapter()?.ready());
+  await ruhig();
+  assert.equal(bild.length,vorRemount,'remount served from the local archive');
+  assert.match(await p.evaluate(()=>$('k-v2-status').textContent),/Lokaler Bildspeicher/);
   assert.deepEqual(errors,[]);
   console.log('K6c format-3 navigation: parked and resumed, also during motion');
  }finally{await b.close();}
@@ -122,6 +133,8 @@ async function main(){
  await formatDreiNavigation();
  await run('K6c Kartenstabilität',async({p,status,providerDrain,bildAnfragen,anfragen,testKey})=>{
   await testKey();
+  // Tile-cache reuse must not be explained by the (default-on) archive.
+  await p.evaluate(()=>{VIEW.karte.bildspeicher=false;});
   await p.evaluate(()=>{
    const Original=maplibregl.Map;window.__k6c=[];
    maplibregl.Map=class extends Original{
@@ -190,6 +203,24 @@ async function main(){
   await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig();
   assert.equal(sichtbar(await karte())[0].source,berlin.source);
   assert.equal(bildAnfragen.length-vor,0,'detail tiles of the dormant source reused');
+
+  // K6d: border hysteresis. Wechselstelle Berlin -> Brandenburg at 52.52 N;
+  // probe ring radius = 15 % of the shorter viewport side.
+  const grenze=await p.evaluate(()=>{const Q=KARTE_V2_QUELLEN;let last=null;for(let lon=13.6;lon<13.9;lon+=0.0002){const k=Q.bildKandidaten([lon,52.52],16)[0];if(last&&k!==last)return lon;last=k;}return null;});
+  assert.ok(Number.isFinite(grenze),'border fixture');
+  await sprung(grenze-0.02,52.52,16);await ruhig();
+  const r=await p.evaluate(()=>{const m=__k6c.at(-1),c=m.getCanvas(),rad=0.15*Math.min(c.clientWidth,c.clientHeight);
+    return Math.abs(m.unproject([c.clientWidth/2+rad,c.clientHeight/2]).lng-m.getCenter().lng);});
+  const quelle=async()=>(await karte()).status.split(' · ')[0];
+  await sprung(grenze+r/3,52.52,16);await ruhig();
+  assert.match(await quelle(),/Berlin/,'just across the border: current source kept');
+  await sprung(grenze+3*r,52.52,16);await status('Brandenburg');await ruhig();
+  assert.match(await quelle(),/Brandenburg/,'beyond the margin: switch');
+  await sprung(grenze-r/3,52.52,16);await ruhig();
+  assert.match(await quelle(),/Brandenburg/,'just back inside Berlin: current source kept');
+  await sprung(grenze-3*r,52.52,16);await status('Berlin TrueDOP');await ruhig();
+  assert.match(await quelle(),/Berlin/,'deep inside the preferred region: switch back');
+  assert.equal((await karte()).stile,start.stile,'hysteresis without style rebuild');
 
   // 5. A full render during ordinary user motion ends the motion instead
   //    of discarding the map.

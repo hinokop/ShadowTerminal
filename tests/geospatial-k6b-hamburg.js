@@ -37,11 +37,14 @@ async function streamVertrag(){
  }});
  const router=Q.wmtsRouter(),signal=new AbortController().signal;
  const load=(u=url,allowed=()=>true)=>router.load(id,u,signal,allowed,cache);
- for(let i=0;i<2;i++){const result=await load();assert.equal(result.cacheControl,'no-store');assert.deepEqual(Buffer.from(result.data),png);}
- assert.equal(calls,2,'no RAM reuse even with public cache headers');
- await assert.rejects(load(url.replace('time=2026','time=2025')));assert.equal(calls,2);
- await assert.rejects(load(url,()=>false),{name:'AbortError'});assert.equal(calls,2);
- for(const m of ['xml','gross-header','gross-stream','bad-dim','bad-signature']){mode=m;await assert.rejects(load(),m);}
+ const erst=await load();assert.equal(erst.cacheControl,'no-store');assert.deepEqual(Buffer.from(erst.data),png);
+ // K6d (decision Shadow 13.12.2026): the exact fixed-year URL is reused in
+ // session RAM; no HTTP freshness is reported, the archive stays excluded.
+ const zweit=await load();assert.equal(zweit.cacheControl,undefined);assert.deepEqual(Buffer.from(zweit.data),png);
+ assert.equal(calls,1,'session RAM reuse of the exact fixed-year URL');
+ await assert.rejects(load(url.replace('time=2026','time=2025')));assert.equal(calls,1);
+ await assert.rejects(load(url,()=>false),{name:'AbortError'});assert.equal(calls,1);
+ for(const m of ['xml','gross-header','gross-stream','bad-dim','bad-signature']){mode=m;cache.clear();await assert.rejects(load(),m);}
  assert.ok(cancelled<=1,'stream cleanup invoked at most once');
  console.log('K6b native stream: no-store, exact URL, MIME, size, signature, dimensions');
 }

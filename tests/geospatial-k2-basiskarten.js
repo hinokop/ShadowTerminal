@@ -6,6 +6,11 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   const status=text=>p.waitForFunction(text=>$('k-v2-status')?.textContent.includes(text),text);
   const stilAbrufe=()=>anfragen.filter(x=>x.art==='stil').length;
   const fixtureKey='K2C_FIXTURE+/k';
+  // K6d: the local image archive is on by default. The network and RAM
+  // contracts below are exercised with an explicitly stored opt-out (the
+  // production writer); W3g switches it back on through the UI.
+  assert.equal(await p.evaluate(()=>VIEW.karte.bildspeicher),true,'archive on by default');
+  assert.equal(await p.evaluate(()=>{VIEW.karte.bildspeicher=false;return karteWahlSpeichern('bildspeicher')&&JSON.parse(localStorage.getItem(STORAGE_KEY+'.kartenwahl')).bildspeicher===false;}),true);
   // Frisches Browserprofil: die echte Datei-Quelle wird schon beim Appstart aufgelöst.
   const dateiKey=await p.evaluate(()=>window.KARTEN_SCHLUESSEL?.carto?.trim()||'');
   if(process.env.CI)assert.ok(dateiKey,'CI-Datei-Fixture fehlt');
@@ -154,7 +159,12 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   assert.equal(await p.locator('#k-v2-bildwahl').inputValue(),'berlin2024');
   const vorTotalAusfall=bildAnfragen.length;
   provider.bildFehler=true;
-  await p.selectOption('#k-v2-bildwahl','auto');
+  // K6d: tiles of this extent are now held in session RAM and would keep
+  // the source alive despite the provider failure (intended). Request a
+  // new zoom level in the same JS turn as the automatic selection, so the
+  // candidates are actually asked; the camera is restored afterwards.
+  await p.evaluate(cam=>{KARTE_V2_DEV.adapter().flyTo({...cam,zoom:cam.zoom+1,duration:0});
+    const s=$('k-v2-bildwahl');s.value='auto';s.dispatchEvent(new Event('change',{bubbles:true}));},cam);
   await status('Keine geeignete Bildquelle verfügbar');
   const ausfallHosts=new Set(bildAnfragen.slice(vorTotalAusfall).map(a=>new URL(a.url).hostname));
   for(const host of ['gdi.berlin.de','isk.geobasis-bb.de','tiles.maps.eox.at'])
@@ -162,6 +172,7 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   assert.equal(await p.locator('#k-v2-luftbild').getAttribute('aria-pressed'),'true');
   await p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
   await p.click('#k-v2-leer');await status('Ohne Basiskarte');
+  await p.evaluate(cam=>KARTE_V2_DEV.adapter().flyTo({...cam,duration:0}),cam);
   provider.bildFehler=false;
   for(const a of bildAnfragen){
     const u=new URL(a.url);
@@ -207,10 +218,14 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   await p.evaluate(cam=>KARTE_V2_DEV.adapter().flyTo({...cam,duration:0}),cam);
   await status('Berlin TrueDOP 2024');await hybridBereit();
   // Manueller Bildausfall: Vektoroverlay bleibt, keine automatische Ersatzquelle.
+  // K6d: request a not yet cached zoom level in the same JS turn (see below).
   provider.bildFehler=true;
-  await p.selectOption('#k-v2-bildwahl','berlin2024');await status('Keine geeignete Bildquelle verfügbar');await status('Vektorkacheln geladen');
+  await p.evaluate(cam=>{KARTE_V2_DEV.adapter().flyTo({...cam,zoom:cam.zoom+1,duration:0});
+    const s=$('k-v2-bildwahl');s.value='berlin2024';s.dispatchEvent(new Event('change',{bubbles:true}));},cam);
+  await status('Keine geeignete Bildquelle verfügbar');await status('Vektorkacheln geladen');
   assert.equal(await p.locator('#k-v2-hybrid').getAttribute('aria-pressed'),'true');await hybridTreffer();
   provider.bildFehler=false;await p.selectOption('#k-v2-bildwahl','auto');await hybridBereit();
+  await p.evaluate(cam=>KARTE_V2_DEV.adapter().flyTo({...cam,duration:0}),cam);await hybridBereit();
   // Vektor-Stil- und Kachelausfälle: Raster und Objektlayer bleiben, kein Moduswechsel.
   for(const [fehler,grund] of [['stilfehler','CARTO-Stil nicht verfügbar'],['kachelfehler','CARTO-Vektorkacheln nicht verfügbar']]){
     provider.netz=fehler;
@@ -235,11 +250,15 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
     assert.equal(stilAbrufe(),vor,'kein automatischer CARTO-Neuversuch nach Fehler');
   }
   provider.netz='ok';await p.click('#k-v2-hybrid');await hybridBereit();
+  // K6d: session RAM would keep every candidate alive; "Ohne Basiskarte"
+  // clears it, so the following Hybrid selection meets the provider failure.
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');
   provider.bildFehler=true;await p.click('#k-v2-hybrid');await status('Keine geeignete Bildquelle verfügbar');await status('Vektorkacheln geladen');await hybridTreffer();
   provider.bildFehler=false;await p.click('#k-v2-leer');await status('Ohne Basiskarte');
   // W3e: actual map/source identity plus provider counts, not a mock
-  // renderer or CSS-only visibility test. Keep no-store for live overlay
-  // transitions, so zero repeat requests cannot be explained by RAM reuse.
+  // renderer or CSS-only visibility test. Since K6d the RAM also reuses
+  // no-store bytes; the identical source/adapter/style counters (checkLive)
+  // are the decisive evidence for the live overlay transitions.
   await p.evaluate(()=>{
     const proto=maplibregl.Map.prototype,orig=proto.setStyle;
     window.__w3eStyleCalls=0;
@@ -273,11 +292,11 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
     assert.equal(await checkLive(),true,'adding overlay keeps real raster and local adapter');
     assert.equal(bildAnfragen.length,beforeOverlay,'no raster requests on overlay installation');
 
-    // Explicit same-mode reload establishes a fresh HTTP-cacheable fixture.
+    // "Ohne Basiskarte" clears the RAM, so the next selection is cold.
     // Playwright routing disables the ordinary browser HTTP cache; zero
     // repeated provider requests therefore demonstrate application RAM reuse.
     provider.bildCache='public, max-age=600';
-    await p.click('#k-v2-luftbild');await bildBereit();
+    await p.click('#k-v2-leer');await status('Ohne Basiskarte');await settled();
     const kalt=bildAnfragen.length;
     await p.click('#k-v2-luftbild');await bildBereit();
     assert.ok(bildAnfragen.length>kalt,'positive cold raster request control');
@@ -299,7 +318,7 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
     await p.click('#k-v2-voyager');await status('Voyager bereit');await settled();
     const noStore=bildAnfragen.length;
     await p.click('#k-v2-luftbild');await bildBereit();
-    assert.ok(bildAnfragen.length>noStore,'no-store images are not served from RAM');
+    assert.equal(bildAnfragen.length,noStore,'K6d: no-store images reused from session RAM');
     await p.click('#k-v2-leer');await status('Ohne Basiskarte');await settled();
   }finally{await p.evaluate(()=>window.__w3eRestore?.());}
   // W3f: negotiate the actual raster tile matrix through real browser
