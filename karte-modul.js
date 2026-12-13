@@ -342,6 +342,63 @@ function kachelURL(z, x, y) {
    erlaubt der Dienst den Abruf nicht, lädt die Kachel wie bisher direkt. */
 const KCACHE = {
   db: null, offen: null, kaputt: false, TTL: 30 * 86400000, MAX: 4000, puts: 0, epoch: 0,
+  // Hard budget for the newly authorized Hamburg application library.
+  // Existing public-source/SVG storage paths are unchanged.
+  HH_PREFIX:'v2-amtlich-fest:hamburg2026:',HH_MAX:512,HH_BYTES:128*1024*1024,
+  hhOffen:0,hhBytes:0,hhEpoch:0,hhTx:new Set(),
+  hhAbbrechen:function(){
+    KCACHE.hhEpoch++;
+    for(const tx of KCACHE.hhTx)try{tx.abort();}catch(e){}
+  },
+  hhAuswahl:function(rows,size){
+    const sort=rows.slice().sort((a,b)=>a.t-b.t||a.key.localeCompare(b.key));
+    let bytes=size+sort.reduce((n,r)=>n+r.size,0),count=sort.length+1,i=0;
+    while(count>KCACHE.HH_MAX||bytes>KCACHE.HH_BYTES){
+      const row=sort[i++];if(!row)throw Error('HH archive budget');
+      count--;bytes-=row.size;
+    }
+    return sort.slice(0,i).map(r=>r.key);
+  },
+  hhPut:function(key,blob,guard,epoch){
+    const Q=typeof KARTE_V2_QUELLEN==='undefined'?null:KARTE_V2_QUELLEN,prefix=Q?.HH_ARCHIV_PREFIX;
+    if(!prefix||!key.startsWith(prefix)||Q.bildSpeicherKey('hamburg2026',key.slice(prefix.length))!==key||
+      !(blob instanceof Blob)||blob.type!=='image/png'||blob.size<24||blob.size>2*1024*1024||
+      KCACHE.hhOffen>=32||KCACHE.hhBytes+blob.size>16*1024*1024)return Promise.resolve(false);
+    const h=KCACHE.hhEpoch,valid=()=>h===KCACHE.hhEpoch&&epoch===KCACHE.epoch&&guard();
+    if(!valid())return Promise.resolve(false);
+    KCACHE.hhOffen++;KCACHE.hhBytes+=blob.size;
+    return KCACHE.oeffnen().then(db=>{
+      if(!valid())return false;
+      return new Promise((ok,no)=>{
+        // One serialized readwrite transaction counts, evicts and inserts.
+        // Never evict another dataset to satisfy the HH-specific budget.
+        const tx=db.transaction('k','readwrite'),st=tx.objectStore('k'),rows=[];
+        KCACHE.hhTx.add(tx);
+        let geschrieben=false;
+        tx.oncomplete=()=>{KCACHE.hhTx.delete(tx);if(geschrieben&&++KCACHE.puts%40===0)KCACHE.aufraeumen();ok(geschrieben);};
+        tx.onabort=()=>{KCACHE.hhTx.delete(tx);ok(false);};
+        tx.onerror=()=>{}; // default IndexedDB error action aborts transaction
+        const now=Date.now(),range=IDBKeyRange.bound(KCACHE.HH_PREFIX,KCACHE.HH_PREFIX+'\uffff');
+        const req=st.openCursor(range);
+        req.onsuccess=()=>{
+          try{
+            if(!valid()){tx.abort();return;}
+            const cur=req.result;
+            if(cur){
+              const v=cur.value;
+              if(!v||!(v.blob instanceof Blob)||!Number.isFinite(v.t)||now-v.t<0||now-v.t>=KCACHE.TTL||
+                v.blob.size<24||v.blob.size>2*1024*1024||v.blob.type!=='image/png')cur.delete();
+              else if(cur.key!==key)rows.push({key:cur.key,t:v.t,size:v.blob.size});
+              cur.continue();return;
+            }
+            for(const k of KCACHE.hhAuswahl(rows,blob.size))st.delete(k);
+            if(!valid()){tx.abort();return;}
+            st.put({blob,t:now},key);geschrieben=true;
+          }catch(e){try{tx.abort();}catch(err){no(e);}}
+        };
+      });
+    }).catch(()=>false).finally(()=>{KCACHE.hhOffen--;KCACHE.hhBytes-=blob.size;});
+  },
   oeffnen: function () {
     if(KCACHE.kaputt)return Promise.reject(Error('aus'));
     if(KCACHE.db)return Promise.resolve(KCACHE.db);
@@ -371,6 +428,7 @@ const KCACHE = {
     });
   },
   put: function (key, blob, guard = () => true, epoch = KCACHE.epoch) {
+    if(typeof key==='string'&&key.startsWith(KCACHE.HH_PREFIX))return KCACHE.hhPut(key,blob,guard,epoch);
     return KCACHE.oeffnen().then(function (db) {
       if(epoch!==KCACHE.epoch||!guard())return false;
       return new Promise(function(ok,nein){
@@ -395,7 +453,7 @@ const KCACHE = {
     }).catch(function () {});
   },
   anzahl: function () { return KCACHE.oeffnen().then(function (db) { return new Promise(function (ok) { const c = db.transaction('k').objectStore('k').count(); c.onsuccess = function () { ok(c.result); }; c.onerror = function () { ok(0); }; }); }).catch(function () { return 0; }); },
-  leeren: function () { KCACHE.epoch++; return KCACHE.oeffnen().then(function (db) { return new Promise(function (ok) {
+  leeren: function () { KCACHE.epoch++; KCACHE.hhAbbrechen(); return KCACHE.oeffnen().then(function (db) { return new Promise(function (ok) {
     const tx=db.transaction('k','readwrite');tx.oncomplete=()=>ok(true);tx.onerror=tx.onabort=()=>ok(false);tx.objectStore('k').clear();
   }); }).catch(function () {return false;}); },
   laden: function (el, url) {

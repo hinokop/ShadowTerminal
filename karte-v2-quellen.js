@@ -186,6 +186,14 @@
   // WHATWG URL encodes braces in paths, but not all URL implementations
   // do so identically. Only decode the two literal template delimiters.
   const kachelPfad=u=>u.pathname.replace(/%7B/gi,'{').replace(/%7D/gi,'}');
+  // Application data library, not HTTP-cache permission. This exact
+  // open annual slice is the only time-bound archive qualification.
+  const HH_ARCHIV_PREFIX='v2-amtlich-fest:hamburg2026:2026-1:2026:';
+  const HH_2026_URL='https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt?service=WMS&version=1.3.0&request=GetMap&layers=dop_zeitreihe_unbelaubt&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/png&transparent=true&time=2026';
+  function hhArchivQualifiziert(q){
+    return q.id==='hamburg2026'&&q.version==='2026-1'&&q.zeit==='2026'&&q.url===HH_2026_URL&&
+      q.lizenz==='dl-de/by-2-0'&&q.speichern.erlaubt===true&&!q.speichern.jahresKey;
+  }
   function quelleGueltig(q){
     try{
       const keys=['id','version','name','anbieter','art','lizenz','attribution','aufnahme','gsd','transport','url','format','tileSize','minzoom','maxzoom','gebiet','speichern','pruefung'];
@@ -207,9 +215,11 @@
         !Number.isInteger(sp.ttlTage)||(sp.erlaubt?(sp.ttlTage<1||sp.ttlTage>30):(sp.ttlTage!==0||sp.jahresKey))||
         !genau(p,['datum','blatt'])||!/^\d{4}-\d{2}-\d{2}$/.test(p.datum)||!Number.isFinite(Date.parse(p.datum))||new Date(p.datum).toISOString().slice(0,10)!==p.datum||
         !/^docs\/[a-zA-Z0-9_/-]+\.md$/.test(p.blatt))return false;
-      // A time-bound rendering source has a fixed annual slice and is
-      // deliberately excluded from persistent archive/WMTS routing.
-      if(q.zeit!==undefined&&(q.transport!=='wms'||q.format!=='image/png'||q.wmts!==undefined||sp.erlaubt||!/^20\d{2}$/.test(q.zeit)||typeof q.zeit!=='string'))return false;
+      // Time-bound sources still cannot use WMTS or generic archive
+      // permission. Only the exact qualified HH 2026 dataset may opt in.
+      if(q.zeit!==undefined&&(q.transport!=='wms'||q.format!=='image/png'||q.wmts!==undefined||
+        (sp.erlaubt&&!hhArchivQualifiziert(q))||!/^20\d{2}$/.test(q.zeit)||typeof q.zeit!=='string'))return false;
+      if(q.id==='hamburg2026'&&sp.erlaubt&&!hhArchivQualifiziert(q))return false;
       if(q.gsdHinweis!==undefined&&!text(q.gsdHinweis))return false;
       const https=v=>{
         if(!text(v)||!v.startsWith('https://')||/[\s\\]/.test(v))return null;
@@ -302,9 +312,9 @@
       aufnahme:'2026 (angeforderter Katalogjahrgang, unbelaubt)',gsd:0.30,gsdHinweis:'20–30 cm (Zeitreihe; Jahrgangswert offen)',lizenz:'dl-de/by-2-0',
       attribution:'Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV) · <a href="https://suche.transparenz.hamburg.de/dataset/luftbilder-hamburg-dop-zeitreihe-unbelaubt7">DOP 2026</a> · <a href="https://www.govdata.de/dl-de/by-2-0">dl-de/by-2-0</a> (Darstellung bearbeitet)',
       gebiet:{bounds:[8.1045,53.3951,10.3260,54.0277],polygonId:'hamburg2026',zusatz:[]},minzoom:10,maxzoom:19,tileSize:256,
-      speichern:{erlaubt:false,ttlTage:0,jahresKey:false,grund:'no-store / gemischte Zeitreihenlizenz'},
-      pruefung:{datum:'2026-12-12',blatt:'docs/quellen/HH-dop.md'},
-      url:'https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt?service=WMS&version=1.3.0&request=GetMap&layers=dop_zeitreihe_unbelaubt&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/png&transparent=true&time=2026'
+      speichern:{erlaubt:true,ttlTage:30,jahresKey:false,grund:'HH 2026 dl-de/by-2-0; lokale Anwendungsbibliothek, kein HTTP-Cache'},
+      pruefung:{datum:'2026-12-13',blatt:'docs/quellen/HH-dop.md'},
+      url:HH_2026_URL
     },
     sentinel2016:{
       id:"sentinel2016",version:'bestand-1',transport:"wmts",format:"image/jpeg",
@@ -478,6 +488,10 @@
     const gAlt=40075016.6856/n,o=20037508.3428,x0=-o+x*gAlt,y1=o-y*gAlt;
     const bbox=[x0,y1-gAlt,x0+gAlt,y1].map(v=>v.toFixed(3)).join(',');
     const key=BILDQUELLEN[id].url.replace('{bbox-epsg-3857}',bbox);
+    if(q.zeit!==undefined){
+      if(!hhArchivQualifiziert(q)||z<q.minzoom||z>q.maxzoom)return null;
+      return HH_ARCHIV_PREFIX+key;
+    }
     return q.speichern.jahresKey?'v2-amtlich:'+new Date().getFullYear()+':'+key:key;
   }
   // Historical fallback only: actual URL/key gate excludes unknown IDs.
@@ -785,7 +799,7 @@
       return {gesamt:ideal.length,geladen,voll:ideal.length>0&&geladen===ideal.length};
     }catch(e){return {gesamt:0,geladen:0,voll:false};}
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildKandidatenStabil, bildKachelAbdeckung, grundBildQuelle, grundBildStil, grundBildURL, GRUND_ID, GRUND_MAXZOOM, GRUND_MARKER, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildKandidatenStabil, bildKachelAbdeckung, grundBildQuelle, grundBildStil, grundBildURL, GRUND_ID, GRUND_MAXZOOM, GRUND_MARKER, quelleGueltig, bildRegister, bildSpeicherTTL, HH_ARCHIV_PREFIX, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

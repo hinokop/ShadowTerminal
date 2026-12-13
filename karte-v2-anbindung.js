@@ -320,6 +320,7 @@
     if(!erhalten||document.body.classList.contains('locked'))sitzung=null;
     else sitzungSichern(c);
     if(!c)return;
+    KCACHE.hhAbbrechen();
     clearTimeout(c.parkTimer);c.parkTimer=null;
     quelle.rasterZuruecksetzen(c);
     ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.clear();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.grundCache?.clear();c.grundCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
@@ -592,6 +593,7 @@
   // basemap itself (UI "Ohne Basiskarte") is not followed by a second
   // rebuild; the request gate above already blocks in the meantime.
   function onlineWiderrufen(){
+    KCACHE.hhAbbrechen();
     const c=kontext;
     c?.wmtsRouter?.clear();c?.rasterCache?.clear();c?.grund?.abort.abort();c?.grundCache?.clear();
     queueMicrotask(()=>{if(aktiv(c)&&c.a&&c.modus!=='leer'&&!karteOnlineFreigegeben())wechseln(c,c.modus);});

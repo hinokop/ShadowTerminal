@@ -10,12 +10,16 @@ assert.deepEqual(Q.bildKandidaten(point,8),['sentinel2016']);
 for(const ll of [[10.0,53.7],[9.8,53.4],[13.405,52.52]])assert.ok(!Q.bildKandidaten(ll,17).includes(id),'outside Hamburg polygon '+ll);
 const url=row.url.replace('{bbox-epsg-3857}','1113228.879945,7084489.529583,1113534.628058,7084795.277696');
 assert.equal(Q.bildKachelURL(id,url),true);
-assert.equal(Q.bildSpeicherTTL(id),0);assert.equal(Q.bildSpeicherKey(id,url),null);
+assert.equal(Q.bildSpeicherTTL(id),30*86400000);
+const hhKey=Q.bildSpeicherKey(id,url);
+assert.ok(hhKey?.startsWith(Q.HH_ARCHIV_PREFIX)&&hhKey.endsWith('&time=2026'));
+assert.equal(Q.bildSpeicherKey(id,hhKey.slice(Q.HH_ARCHIV_PREFIX.length)),hhKey,'canonical fixed-year key round trip');
+assert.equal(Q.bildSpeicherKey(id,url.replace('1113228.879945','1113229.879945')),null,'unaligned BBOX not archived');
 for(const bad of [url.replace('&time=2026',''),url.replace('time=2026','time=2025'),url.replace('time=2026','time=2023'),url+'&time=2026',url+'&TIME=2026',url+'&key=PRIVATE']){
  assert.equal(Q.bildKachelURL(id,bad),false,bad);
  assert.equal(Q.bildSpeicherKey(id,bad),null);
 }
-for(const bad of [{...row,zeit:'2025'},{...row,url:row.url.replace('&time=2026','')},{...row,url:row.url+'&time=2026'},{...row,speichern:{erlaubt:true,ttlTage:30,jahresKey:false,grund:'fixture'}},{...row,wmts:{url:'https://example.invalid/wmts',layer:'x'}}])
+for(const bad of [{...row,zeit:'2025'},{...row,url:row.url.replace('&time=2026','')},{...row,url:row.url+'&time=2026'},{...row,version:'2027-1'},{...row,lizenz:'unknown'},{...row,id:'other2026'},{...row,zeit:'2023',url:row.url.replace('time=2026','time=2023')},{...row,url:row.url.replace('geodienste.hamburg.de','other.invalid')},{...row,speichern:{...row.speichern,jahresKey:true}},{...row,wmts:{url:'https://example.invalid/wmts',layer:'x'}}])
  assert.equal(Q.quelleGueltig(bad),false);
 
 async function streamVertrag(){
@@ -63,10 +67,10 @@ async function streamVertrag(){
 }
 async function main(){
  await streamVertrag();
- await run('K6b Hamburg',async({p,f,status,ready,provider,providerDrain,bildAnfragen,hamburgFixture})=>{
+ await run('K6b Hamburg',async({p,f,status,ready,provider,providerDrain,bildAnfragen,hamburgFixture,testKey})=>{
  const hh=()=>bildAnfragen.filter(a=>new URL(a.url).hostname==='geodienste.hamburg.de');
  const eox=()=>bildAnfragen.filter(a=>new URL(a.url).hostname==='tiles.maps.eox.at');
- await hamburgFixture();
+ await hamburgFixture();await testKey();
  await p.evaluate(()=>{
    const orig=maplibregl.Map.prototype.setStyle;
    window.__hhGroundErrors=[];
@@ -113,11 +117,100 @@ async function main(){
  await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await providerDrain();
  assert.ok(hh().length>0,'positive HH network fixture');
  assert.ok(hh().every(a=>Q.bildKachelURL(id,a.url)&&!a.referer));
- assert.equal(await p.evaluate(()=>KCACHE.anzahl()),0,'HH archive forbidden even when opt-in');
+ // Actual visible ideal detail tiles must all be persisted before
+ // testing warm style switches; request drain alone is not write completion.
+ const hhArchivBereit=()=>p.waitForFunction(async()=>{
+   const m=window.__hhGroundMap,Q=KARTE_V2_QUELLEN;
+   const sid=Object.keys(m?.getStyle()?.sources||{}).find(id=>id.startsWith(Q.BILD_ID+'-'));
+   if(!sid||!Q.bildKachelAbdeckung(m,sid).voll||!m.areTilesLoaded()||KCACHE.hhOffen)return false;
+   const s=m.getSource(sid),tiles=m.transform.coveringTiles({tileSize:s.tileSize,minzoom:s.minzoom,
+     maxzoom:s.maxzoom,roundZoom:s.roundZoom,reparseOverscaled:s.reparseOverscaled,terrain:m.terrain})
+     .filter(coord=>!s.hasTile||s.hasTile(coord));
+   const keys=tiles.map(coord=>Q.bildSpeicherKey('hamburg2026',coord.canonical.url(s.tiles,1,s.scheme)));
+   return keys.length>0&&keys.every(Boolean)&&(await Promise.all(keys.map(k=>KCACHE.get(k)))).every(Boolean);
+ });
+ await hhArchivBereit();
+ const archivKeys=()=>p.evaluate(async()=>{
+   const db=await KCACHE.oeffnen();
+   return new Promise((ok,no)=>{const r=db.transaction('k').objectStore('k').getAllKeys();r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
+ });
+ const gespeichert=await archivKeys();
+ assert.ok(gespeichert.length>0&&gespeichert.every(k=>k.startsWith(Q.HH_ARCHIV_PREFIX)&&k.endsWith('&time=2026')),
+   'only fixed-year HH data persisted; no underlay archive');
+ const warm=hh().length;
+ for(const [mode,label] of [['shadow','Shadow bereit'],['voyager','Voyager bereit']]){
+   await p.click('#k-v2-'+mode);await status(label);await providerDrain('HH '+mode);
+   await p.click('#k-v2-hybrid');await status('Hamburg DOP 2026');await status('Lokaler Bildspeicher');
+   await status('Vektorkacheln geladen');await grundBereit();await hhArchivBereit();await providerDrain('HH warm '+mode);
+   assert.equal(hh().length,warm,'zero HH requests after '+mode);
+   await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await hhArchivBereit();await providerDrain('HH overlay removal');
+   assert.equal(hh().length,warm,'direct hybrid to raster preserves HH tiles');
+ }
+ await p.evaluate(()=>{KARTE_V2_DEV.unmount(true,true);KCACHE.db?.close();KCACHE.db=null;renderModule();});
+ await status('Hamburg DOP 2026');await status('Lokaler Bildspeicher');await grundBereit();await hhArchivBereit();await providerDrain('HH remount');
+ assert.equal(hh().length,warm,'complete renderer remount and IndexedDB reopen use local HH images');
+ assert.deepEqual((await archivKeys()).sort(),gespeichert.sort(),'no extra persistent source or changed keys');
+ // Test the production eviction algorithm without allocating 128 MiB.
+ await p.evaluate(()=>{
+   const row=(i,size)=>({key:String(i).padStart(4,'0'),t:i,size});
+   const byCount=Array.from({length:KCACHE.HH_MAX},(_,i)=>row(i,24));
+   if(JSON.stringify(KCACHE.hhAuswahl(byCount,24))!=='["0000"]')throw Error('HH count budget');
+   const byBytes=[row(0,64*1024*1024),row(1,64*1024*1024)];
+   if(JSON.stringify(KCACHE.hhAuswahl(byBytes,24))!=='["0000"]')throw Error('HH byte budget');
+ });
+ console.log('K6b HH archive: zero detail requests after vector modes and DB reopen; fixed-year keys and budgets verified');
  const marker=()=>p.waitForFunction(({point,pin})=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([point[1],point[0]]))?.id===pin;},{point,pin});
  await marker();
- // Disable archive so that Sentinel fallback does not affect the HH proof.
+ // Opt-out must not serve existing HH data or create new entries.
+ // Keep the existing fixture failure/alpha scenarios independent of the archive.
  await p.uncheck('#k-v2-bildspeicher');
+ await p.click('#k-v2-shadow');await status('Shadow bereit');await providerDrain('HH opt-out shadow');
+ const optOutBefore=hh().length;
+ await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await providerDrain('HH opt-out');
+ assert.ok(hh().length>optOutBefore,'opt-out bypasses HH application archive');
+ assert.deepEqual((await archivKeys()).sort(),gespeichert.sort(),'opt-out does not create archive keys');
+ assert.ok(!(await p.locator('#k-v2-status').textContent()).includes('Lokaler Bildspeicher'),'no archive status when off');
+ // Isolated transaction regression, using a previously decoded archive
+ // blob and synthetic grid keys only. No provider or profile data.
+ await p.evaluate(async original=>{
+   const Q=KARTE_V2_QUELLEN,blob=await KCACHE.get(original);
+   if(!blob)throw Error('HH transaction fixture blob missing');
+   if(!await KCACHE.leeren())throw Error('HH transaction fixture clear');
+   const db=await KCACHE.oeffnen(),world=20037508.342789244,g=2*world/2**17;
+   const template=Q.bildStil('hamburg2026').sources[Q.BILD_ID].tiles[0];
+   const keys=Array.from({length:KCACHE.HH_MAX+3},(_,i)=>{
+     const x=69160+i%24,y=42350+Math.floor(i/24);
+     const bbox=[-world+x*g,world-(y+1)*g,-world+(x+1)*g,world-y*g].join(',');
+     return Q.bildSpeicherKey('hamburg2026',template.replace('{bbox-epsg-3857}',bbox));
+   });
+   if(!keys.every(Boolean)||new Set(keys).size!==keys.length)throw Error('HH transaction fixture grid');
+   const n=KCACHE.HH_MAX,now=Date.now(),foreign='fixture-unrelated-dataset';
+   await new Promise((ok,no)=>{
+     const tx=db.transaction('k','readwrite'),st=tx.objectStore('k');
+     tx.oncomplete=ok;tx.onabort=tx.onerror=()=>no(tx.error);
+     for(let i=0;i<n;i++)st.put({blob,t:now-100000+i},keys[i]);
+     st.put({blob,t:now-KCACHE.TTL-1000},keys[n]);
+     st.put({blob,t:now},foreign);
+   });
+   if(!await KCACHE.put(keys[n+1],blob))throw Error('HH actual bounded write');
+   const after=await new Promise((ok,no)=>{
+     const req=db.transaction('k').objectStore('k').getAllKeys();
+     req.onsuccess=()=>ok(req.result);req.onerror=()=>no(req.error);
+   });
+   if(after.filter(k=>k.startsWith(Q.HH_ARCHIV_PREFIX)).length!==n||
+      after.includes(keys[0])||after.includes(keys[n])||!after.includes(keys[n+1])||!after.includes(foreign))
+     throw Error('HH atomic count, expiry, oldest-first or other dataset retention');
+   // Abort an actual readwrite transaction before its first cursor event.
+   const pending=KCACHE.put(keys[n+2],blob);
+   await Promise.resolve();
+   if(KCACHE.hhTx.size!==1)throw Error('HH active transaction fixture');
+   KCACHE.hhAbbrechen();
+   if(await pending||await KCACHE.get(keys[n+2])||KCACHE.hhOffen||KCACHE.hhTx.size)
+     throw Error('HH aborted transaction must not publish tile');
+ },gespeichert[0]);
+ await p.click('#k-v2-bildspeicher-leeren');
+ await p.waitForFunction(async()=>await KCACHE.anzahl()===0);
+ await marker();
  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain();
  provider.hamburgModus='rand';provider.hamburgRand=0;
  await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await providerDrain();
@@ -172,7 +265,7 @@ async function main(){
  await p.evaluate(point=>KARTE_V2_DEV.adapter().flyTo({center:point,zoom:18,duration:0}),point);
  await providerDrain();assert.equal(hh().length,before,'no HH requests after revoke');
  assert.equal(eox().length,vorGrund,'no ground requests after revoke');
- console.log('K6b Hamburg: exact TIME, PNG rendering, local marker, archive denied, XML/oversize fallback and offline');
+ console.log('K6b Hamburg: exact TIME, PNG rendering, local marker, fixed-year archive, XML/oversize fallback and offline');
  }finally{await p.evaluate(()=>window.__hhGroundRestore?.()).catch(()=>{});}
  });
 }

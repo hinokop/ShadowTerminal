@@ -67,9 +67,9 @@
     c.uebergang=null;clearTimeout(u.timer);u.timer=null;
     try{if(c.map.getLayer(u.layerId))c.map.setLayoutProperty(u.layerId,'visibility','none');else u.gesund=false;}
     catch(e){u.gesund=false;}
-    // Only the already archive-qualified sources may become additional
-    // dormant sources. The Hamburg no-store pilot has no such permission.
-    if(!u.gesund||KARTE_V2_QUELLEN.bildSpeicherTTL(u.quelle)<=0){rasterEntfernen(c,u);return;}
+    // HH 2026 is now an application-library exception, not an HTTP
+    // cache exception. Keep its extra dormant renderer policy unchanged.
+    if(!u.gesund||u.quelle==='hamburg2026'||KARTE_V2_QUELLEN.bildSpeicherTTL(u.quelle)<=0){rasterEntfernen(c,u);return;}
     u.zeit=Date.now();
     c.ruhend=[u,...(c.ruhend||[]).filter(r=>r!==u)];
     u.timer=setTimeout(()=>{if(c.ruhend?.includes(u)){c.ruhend=c.ruhend.filter(r=>r!==u);rasterEntfernen(c,u);}},STIL_RAM_MS);
