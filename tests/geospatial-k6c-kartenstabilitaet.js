@@ -134,7 +134,7 @@ async function formatDreiNavigation(){
 async function main(){
  await wmtsPlanVertrag();
  await formatDreiNavigation();
- await run('K6c Kartenstabilität',async({p,status,providerDrain,bildAnfragen,anfragen,testKey,provider})=>{
+ await run('K6c Kartenstabilität',async({p,status,providerDrain,bildAnfragen,anfragen,testKey,provider,hamburgFixture})=>{
   await testKey();
   // Tile-cache reuse must not be explained by the (default-on) archive.
   await p.evaluate(()=>{VIEW.karte.bildspeicher=false;});
@@ -280,7 +280,7 @@ async function main(){
   await sprung(10.001,53.546,8.5);
   await p.click('#k-v2-luftbild');await status('Sentinel-2');await status('Bildkacheln geladen');await ruhig("Hamburg overview");
   const vorherQuelle=sichtbar(await karte())[0];
-  provider.hamburgGrund=true;provider.hamburgModus='einzel';provider.hamburgRand=0;
+  await hamburgFixture();provider.hamburgModus='einzel';provider.hamburgRand=0;
   await sprung(10.001,53.546,10);
   await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await status('Teil-/Ladefehler');
   // Assert the transition during its bounded lifetime, not after a

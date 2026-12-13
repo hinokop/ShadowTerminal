@@ -54,6 +54,41 @@ async function run(name,scenario,{vergleich=false}={}){
   await p.addInitScript(()=>{Element.prototype.requestFullscreen=function(){return Promise.resolve();};});
   const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[],wmtsAnfragen=[];const provider={wmts:'aus',netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false,hamburgModus:'ok',hamburgRand:0,hamburgGrund:false,grundFehler:false,bildCache:'no-store'};p.on('pageerror',e=>errors.push(e.message));
   const Q=require('../karte-v2-quellen');
+  // Generate fixtures in the actual browser, then validate the exact
+  // bytes with the production decoder before enabling any HH scenario.
+  // No hand-copied base64 image payloads or real provider data.
+  let hamburgBilder=null;
+  const hamburgFixture=async()=>{
+    assert.equal(hamburgBilder,null,'initialize synthetic imagery once');
+    const data=await p.evaluate(async()=>{
+      const Q=KARTE_V2_QUELLEN,canvas=document.createElement('canvas');
+      canvas.width=canvas.height=256;
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      const result={};
+      for(const [name,type] of [['grund','image/jpeg'],['transparent','image/png']]){
+        ctx.clearRect(0,0,256,256);
+        if(name==='grund'){ctx.fillStyle='rgb(32,110,180)';ctx.fillRect(0,0,256,256);}
+        const blob=await new Promise((ok,no)=>canvas.toBlob(b=>b?ok(b):no(Error('fixture encoder failed')),type,.9));
+        if(blob.type!==type)throw Error('fixture encoder returned wrong MIME: '+blob.type);
+        const raw=await blob.arrayBuffer(),decoded=await Q.bildDekodieren(raw,type);
+        if(!decoded)throw Error('production decoder rejected generated '+name+' fixture');
+        try{
+          if(decoded.bild.width!==256||decoded.bild.height!==256)throw Error('fixture dimensions');
+          ctx.clearRect(0,0,256,256);ctx.drawImage(decoded.bild,0,0);
+          const pixel=Array.from(ctx.getImageData(128,128,1,1).data);
+          if(name==='grund'&&(![32,110,180].every((v,i)=>Math.abs(v-pixel[i])<12)||pixel[3]!==255))
+            throw Error('fixture JPEG color '+pixel.join(','));
+          if(name==='transparent'&&pixel[3]!==0)throw Error('fixture alpha not zero');
+          result[name]=Array.from(new Uint8Array(raw));
+        }finally{decoded.bild.close();}
+      }
+      return result;
+    });
+    hamburgBilder={grund:Buffer.from(data.grund),transparent:Buffer.from(data.transparent)};
+    assert.ok(hamburgBilder.grund.length>8&&hamburgBilder.transparent.length>24);
+    provider.hamburgGrund=true;
+    console.log('HH fixtures: production-decoded 256x256 JPEG/PNG, blue and transparent pixels verified');
+  };
   const tile='https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/{z}/{x}/{y}.mvt';
   // Leere, aber gültige MVT-Layer (Name buildings, Version 2, Extent 4096).
   const layer=Buffer.concat([Buffer.from([10,9]),Buffer.from('buildings'),Buffer.from([120,2,40,128,32])]);
@@ -98,7 +133,10 @@ async function run(name,scenario,{vergleich=false}={}){
         if(provider.hamburgModus==='xml')return r.fulfill({body:'<ServiceExceptionReport><ServiceException>fixture</ServiceException></ServiceExceptionReport>',contentType:'text/xml',headers});
         if(provider.hamburgModus==='gross')return r.fulfill({body:Buffer.alloc(2*1024*1024+1),contentType:'image/png',headers});
         if(provider.hamburgModus==='einzel'&&provider.hamburgRand++===0)return r.fulfill({status:500,body:'fixture',headers});
-        if(provider.hamburgModus==='transparent'||(provider.hamburgModus==='rand'&&provider.hamburgRand++===0))return r.fulfill({body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAABFUlEQVR42u3BMQEAAADCoPVP7WsIoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeAMBPAAB2ClDBAAAAABJRU5ErkJggg==','base64'),contentType:'image/png',headers});
+        if(provider.hamburgModus==='transparent'||(provider.hamburgModus==='rand'&&provider.hamburgRand++===0)){
+          assert.ok(hamburgBilder,'initialize decoded HH fixture before serving transparent tiles');
+          return r.fulfill({body:hamburgBilder.transparent,contentType:'image/png',headers});
+        }
       }
       if(provider.bildFehler||(provider.berlinFehler&&u.hostname==='gdi.berlin.de'))return r.fulfill({status:500,body:'fixture',headers:{'access-control-allow-origin':'*'}});
       if(u.hostname==='tiles.maps.eox.at'&&provider.hamburgGrund){
@@ -106,7 +144,8 @@ async function run(name,scenario,{vergleich=false}={}){
         if(provider.grundFehler)return r.fulfill({status:500,headers});
         // Synthetic blue 256x256 JPEG, deliberately distinguishable from
         // the green detail fixture in the screenshot coverage assertion.
-        return r.fulfill({body:Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAEAAQADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCeAVaXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf/2Q==','base64'),contentType:'image/jpeg',headers});
+        assert.ok(hamburgBilder,'initialize decoded HH fixture before serving ground tiles');
+        return r.fulfill({body:hamburgBilder.grund,contentType:'image/jpeg',headers});
       }
       return r.fulfill({body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAAQMAAABmvDolAAAABlBMVEU/fFsAAABwZYnaAAAAH0lEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAvg0hAAABYOSdlwAAAABJRU5ErkJggg==','base64'),contentType:'image/png',headers:{'access-control-allow-origin':'*','cache-control':provider.bildCache}});
     }
@@ -254,7 +293,7 @@ async function run(name,scenario,{vergleich=false}={}){
     assert.equal(await p.evaluate(id=>zielZugang(id)?.gesperrt,f.pin),true,'locked linked pin fixture');
     await p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
   };
-  await scenario({p,f,ka,kb,key,hit,click,ready,status,stilAbrufe,hybridBereit,providerDrain,anfragen,bildAnfragen,wetterAnfragen,wmtsAnfragen,provider,testKey,sperren});
+  await scenario({p,f,ka,kb,key,hit,click,ready,status,stilAbrufe,hybridBereit,providerDrain,anfragen,bildAnfragen,wetterAnfragen,wmtsAnfragen,provider,testKey,sperren,hamburgFixture});
   await p.close();
   assert.deepEqual(errors,[]);
  }finally{await b.close();}

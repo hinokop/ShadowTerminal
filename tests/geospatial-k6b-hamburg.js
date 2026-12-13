@@ -63,10 +63,10 @@ async function streamVertrag(){
 }
 async function main(){
  await streamVertrag();
- await run('K6b Hamburg',async({p,f,status,ready,provider,providerDrain,bildAnfragen})=>{
+ await run('K6b Hamburg',async({p,f,status,ready,provider,providerDrain,bildAnfragen,hamburgFixture})=>{
  const hh=()=>bildAnfragen.filter(a=>new URL(a.url).hostname==='geodienste.hamburg.de');
  const eox=()=>bildAnfragen.filter(a=>new URL(a.url).hostname==='tiles.maps.eox.at');
- provider.hamburgGrund=true;
+ await hamburgFixture();
  await p.evaluate(()=>{
    const orig=maplibregl.Map.prototype.setStyle;
    window.__hhGroundErrors=[];
