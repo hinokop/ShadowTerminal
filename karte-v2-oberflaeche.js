@@ -3,6 +3,46 @@
 (function(root){
   'use strict';
   function erstellen({dev,namen,aktiv,getKontext,getVoll,setVoll,wechseln,bildManuell,bildPosition}){
+  // V0b: one manually opened public panorama source, no startup requests.
+  // Source page only; no permission for embedding has been established.
+  const videoQuelle=Object.freeze({id:'CAM-HH01',name:'Hamburg · Hafenpanorama',mode:'external',
+    sourceUrl:'https://www.hamburg.de/tourismus/hamburg-erkunden/webcam/michel-339164'});
+  let videoController=null,videoDetails=null;
+  function videoSchliessen(){
+    videoController?.close();videoController=null;
+    if(videoDetails)videoDetails.open=false;
+    videoDetails=null;
+  }
+  function videoAnsicht(){
+    const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
+    const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Quelle nicht geöffnet.');
+    let controller=null;
+    const details=h('details',{id:'k-v2-video',style:'border:1px solid var(--border);padding:6px 10px;'},
+      h('summary',{style:'cursor:pointer;'},'Videoquellen'),
+      h('div',{style:'display:grid;gap:6px;margin-top:8px;'},
+        h('strong',null,videoQuelle.name),
+        h('small',null,'CAM-HH01 · hamburg.de / St. Michaelis · Panoramavideo laut Anbieter · Verfügbarkeit nicht geprüft'),
+        h('p',{class:'note',style:'margin:0;'},'Externe Originalseite; keine Einbettungsfreigabe bestätigt. Beim Öffnen gelten die Bedingungen des Anbieters. Onlinefreigabe der Karte erforderlich.'),
+        h('div',null,h('button',{id:'k-v2-video-open',type:'button',onclick:()=>{
+          const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&karteOnlineFreigegeben();
+          if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
+          if(!controller){
+            controller=root.VIDEO_V0.create({host,sources:[videoQuelle],origins:['https://www.hamburg.de'],permitted:erlaubt});
+          }
+          videoController=controller;videoDetails=details;
+          const state=controller.open(videoQuelle.id);
+          status.textContent=state?'Externe Quelle ausgewählt.':'Quelle nicht geöffnet.';
+        }},'Quelle auswählen')),
+        status,host));
+    details.addEventListener('toggle',()=>{
+      if(!details.open){
+        controller?.close();controller=null;
+        if(videoDetails===details){videoController=null;videoDetails=null;}
+        status.textContent='Quelle nicht geöffnet.';
+      }
+    });
+    return details;
+  }
   function knoepfe(c){
     if(!aktiv(c))return;
     for(const n of Object.keys(namen)){
@@ -280,6 +320,7 @@
           h('div',{class:'k-status',id:'k-status','aria-label':'Lage'}),
           h('div',{class:'k-popup',id:'k-auswahl',hidden:true,'aria-live':'polite',role:'region','aria-label':'Objektinspektor'}))),
       h('div',{id:'k-v2-gruppe',class:'pad',hidden:true,role:'region','aria-label':'Objekte im Sammelmarker',style:'border-top:1px solid var(--border);'}),
+      root.KARTE_V2_DEV?.solo&&root.VIDEO_V0? h('div',{class:'pad'},videoAnsicht()):null,
       h('div',{class:'pad',style:'display:flex;flex-direction:column;gap:4px;border-bottom:1px solid var(--border);'},
         h('div',{id:'k-v2-kamera',style:'font-size:11px;font-variant-numeric:tabular-nums;'},'Kamera wird geladen.'),
         h('p',{class:'note',id:'k-v2-status',role:'status',style:'margin:0;'},'Karte wird geladen. Shadow ist die bevorzugte Online-Karte.'),
@@ -332,7 +373,7 @@
     }catch(e){out.push('Renderstichprobe nicht auswertbar.');}
     feld.value=out.join('\n');feld.hidden=false;feld.style.display='block';
   }
-  return Object.freeze({knoepfe,gebaeudeKnoepfe,neigung,legendeAktualisieren,kameraAnzeige,werkzeugAnzeige,sucheAktualisieren,gruppeAktualisieren,layout,vollWaehlen,ansicht});
+  return Object.freeze({knoepfe,gebaeudeKnoepfe,neigung,legendeAktualisieren,kameraAnzeige,werkzeugAnzeige,sucheAktualisieren,gruppeAktualisieren,layout,vollWaehlen,ansicht,videoSchliessen});
   }
   root.KARTE_V2_OBERFLAECHE=Object.freeze({erstellen});
 })(window);

@@ -314,6 +314,7 @@
     }
   }
   function unmount(erhalten=false,layoutErhalten=false){
+    ui.videoSchliessen();
     const c=kontext;kontext=null;
     if(!erhalten||!layoutErhalten||document.body.classList.contains('locked'))voll=false;
     if(c?.vollTaste)document.removeEventListener('keydown',c.vollTaste,true);
@@ -489,6 +490,7 @@
     return false;
   }
   function modulVerlassen(){
+    ui.videoSchliessen();
     const zielUebernommen=zielBeimVerlassen()===true;
     const c=kontext;
     if(!aktiv(c)||!c.a?.ready()||c.objektFehler||karteAuftragsansicht()||VIEW.karte.ansicht3d)return;
@@ -529,6 +531,7 @@
   // and its adapter, but hide the container until the new authorized model
   // has been installed. Never retain it across lock, mission or reset.
   function vorRender(karteOffen){
+    ui.videoSchliessen();
     const c=kontext, sicher=!document.body.classList.contains('locked')&&!karteAuftragsansicht()&&!VIEW.karte.ansicht3d;
     if(c?.geparkt&&sicher)return;
     // Departure guards remain strict; active reparenting has different
@@ -593,6 +596,7 @@
   // basemap itself (UI "Ohne Basiskarte") is not followed by a second
   // rebuild; the request gate above already blocks in the meantime.
   function onlineWiderrufen(){
+    ui.videoSchliessen();
     KCACHE.hhAbbrechen();
     const c=kontext;
     c?.wmtsRouter?.clear();c?.rasterCache?.clear();c?.grund?.abort.abort();c?.grundCache?.clear();
