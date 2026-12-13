@@ -143,27 +143,51 @@ async function main(){
    maplibregl.Map=class extends Original{
     constructor(o){
      super(o);window.__k6c.push(this);this.__k6cTransform=o.transformRequest;this.__k6cStile=0;
+     this.__k6cRemoved=false;this.on('remove',()=>{this.__k6cRemoved=true;});
      const setStyle=this.setStyle;this.setStyle=function(...a){this.__k6cStile++;return setStyle.apply(this,a);};
     }
+   };
+   // Observe all instances, including intentional local-mode teardown
+   // and recreation. Never send a camera command to a removed renderer.
+   window.__k6cAktuell=()=>{
+    const m=window.__k6c.at(-1),el=document.getElementById('k-v2-map');
+    return m&&!m.__k6cRemoved&&el?.isConnected&&m.getContainer()===el&&m.getStyle()?m:null;
    };
    window.__k6cRestore=()=>{maplibregl.Map=Original;};
    KARTE_V2_DEV.unmount(true,true);renderModule();
   });
-  try{await p.waitForFunction(()=>window.__k6c.length===1&&KARTE_V2_DEV.adapter()?.ready());}
-  finally{await p.evaluate(()=>window.__k6cRestore());}
+  try{
+  await p.waitForFunction(()=>window.__k6c.length===1&&__k6cAktuell()&&KARTE_V2_DEV.adapter()?.ready());
+  const liveBereit=()=>p.waitForFunction(()=>!!__k6cAktuell()&&KARTE_V2_DEV.adapter()?.ready());
+  const lokalBereit=()=>p.waitForFunction(()=>{
+   const m=__k6cAktuell();
+   return !!m&&KARTE_V2_DEV.adapter()?.ready()&&$('k-v2-leer')?.getAttribute('aria-pressed')==='true'&&
+     m.getStyle().layers.every(l=>l.type!=='raster')&&m.areTilesLoaded();
+  });
   const karte=()=>p.evaluate(()=>{
-   const m=__k6c.at(-1),privat=KARTE_V2_RENDERER.quellenIds;
+   const m=__k6cAktuell(),privat=KARTE_V2_RENDERER.quellenIds;
+   if(!m)throw Error('K6c: no connected live map for snapshot');
    const raster=m.getStyle().layers.filter(l=>l.type==='raster'&&!privat.includes(l.source))
      .map(l=>({id:l.id,source:l.source,sichtbar:l.layout?.visibility!=='none'}));
    return {maps:__k6c.length,stile:m.__k6cStile,raster,status:$('k-v2-status').textContent};
   });
   const ruhig=async phase=>{
-   await p.waitForFunction(()=>{const m=__k6c.at(-1);return !m.isMoving()&&m.areTilesLoaded()&&
+   await p.waitForFunction(()=>{const m=__k6cAktuell();return !!m&&KARTE_V2_DEV.adapter()?.ready()&&!m.isMoving()&&m.areTilesLoaded()&&
      m.getStyle().layers.filter(l=>l.type==='raster').filter(l=>l.layout?.visibility!=='none').length===1;});
    await providerDrain(phase);
-   console.log('K6c settled: '+phase);
+   const k=await karte();console.log('K6c settled: '+phase+' (maps='+k.maps+', styles='+k.stile+')');
   };
-  const sprung=(lon,lat,zoom)=>p.evaluate(([lon,lat,zoom])=>__k6c.at(-1).jumpTo({center:[lon,lat],zoom}),[lon,lat,zoom]);
+  const sprung=async(lon,lat,zoom)=>{
+   await liveBereit();
+   await p.evaluate(([lon,lat,zoom])=>{
+    const m=__k6cAktuell();if(!m)throw Error('K6c: map removed before camera command');
+    m.jumpTo({center:[lon,lat],zoom});
+   },[lon,lat,zoom]);
+   await p.waitForFunction(([lon,lat,zoom])=>{
+    const m=__k6cAktuell();if(!m)return false;
+    const c=m.getCenter();return Math.abs(c.lng-lon)<1e-8&&Math.abs(c.lat-lat)<1e-8&&Math.abs(m.getZoom()-zoom)<1e-8;
+   },[lon,lat,zoom]);
+  };
   const sichtbar=k=>k.raster.filter(r=>r.sichtbar);
 
   await sprung(13.40,52.52,16);
@@ -213,7 +237,7 @@ async function main(){
   const grenze=await p.evaluate(()=>{const Q=KARTE_V2_QUELLEN;let last=null;for(let lon=13.6;lon<13.9;lon+=0.0002){const k=Q.bildKandidaten([lon,52.52],16)[0];if(last&&k!==last)return lon;last=k;}return null;});
   assert.ok(Number.isFinite(grenze),'border fixture');
   await sprung(grenze-0.02,52.52,16);await ruhig("border baseline");
-  const r=await p.evaluate(()=>{const m=__k6c.at(-1),c=m.getCanvas(),rad=0.15*Math.min(c.clientWidth,c.clientHeight);
+  const r=await p.evaluate(()=>{const m=__k6cAktuell(),c=m.getCanvas(),rad=0.15*Math.min(c.clientWidth,c.clientHeight);
     return Math.abs(m.unproject([c.clientWidth/2+rad,c.clientHeight/2]).lng-m.getCenter().lng);});
   const quelle=async()=>(await karte()).status.split(' · ')[0];
   await sprung(grenze+r/3,52.52,16);await ruhig("border near east");
@@ -229,16 +253,16 @@ async function main(){
   // 5. A full render during ordinary user motion ends the motion instead
   //    of discarding the map.
   await p.evaluate(()=>{
-   const m=__k6c.at(-1);
+   const m=__k6cAktuell();
    m.panBy([m.getCanvas().clientWidth*0.5,0],{duration:1500,essential:true});
   });
-  await p.waitForFunction(()=>__k6c.at(-1).isMoving());
+  await p.waitForFunction(()=>__k6cAktuell()?.isMoving());
   await p.evaluate(()=>renderModule());
   await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready());
   const gerendert=await karte();
   assert.equal(gerendert.maps,1,'render during motion keeps the map');
   assert.equal(gerendert.stile,start.stile);
-  assert.equal(await p.evaluate(()=>__k6c.at(-1).isMoving()),false);
+  assert.equal(await p.evaluate(()=>__k6cAktuell()?.isMoving()),false);
   await ruhig("render while moving");
 
   // A partial replacement is settled but does not cover the current
@@ -247,7 +271,7 @@ async function main(){
   // mixing a long-distance camera jump and a regional replacement.
   // Cross-region navigation is already exercised above. Only the new
   // partial-replacement case is isolated here.
-  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain('before Hamburg fixture');
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await lokalBereit();await providerDrain('before Hamburg fixture');
   await sprung(10.001,53.546,8.5);
   await p.click('#k-v2-luftbild');await status('Sentinel-2');await status('Bildkacheln geladen');await ruhig("Hamburg overview");
   const vorherQuelle=sichtbar(await karte())[0];
@@ -256,22 +280,23 @@ async function main(){
   await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await status('Teil-/Ladefehler');
   // Assert the transition during its bounded lifetime, not after a
   // network-drain timeout could itself have expired that transition.
-  await p.waitForFunction(()=>__k6c.at(-1).areTilesLoaded());
+  await p.waitForFunction(()=>__k6cAktuell()?.areTilesLoaded());
   const teil=await karte();
   assert.ok(provider.hamburgRand>=2,'partial replacement had at least two actual requests');
   assert.equal(teil.raster.find(x=>x.source===vorherQuelle.source)?.sichtbar,true,'failed ideal tile must not retire old raster at idle');
   assert.match(teil.status,/Übergang/);
   console.log('K6c partial replacement: settled error, previous raster still visible');
   provider.hamburgModus='ok';
-  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain('partial replacement teardown');
-  await sprung(13.40,52.52,16);await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await ruhig("Berlin after partial case");
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await lokalBereit();await providerDrain('partial replacement teardown');
+  console.log('K6c partial replacement teardown: drained and local map ready');
+  await sprung(13.40,52.52,16);await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin after partial case");
 
   // 6. Fail-closed gate: raster URLs never bypass the protocol, even when
   //    the raster style is not current (mode change in flight).
   const berlinURL=Q.bildStil('berlin2024').sources[Q.BILD_ID].tiles[0].replace('{bbox-epsg-3857}','1490000,6890000,1490611.4962,6890611.4962');
-  await p.click('#k-v2-shadow');await status('Shadow bereit');await providerDrain('Shadow gate');
+  await p.click('#k-v2-shadow');await status('Shadow bereit');await liveBereit();await providerDrain('Shadow gate');
   const tor=await p.evaluate(u=>{
-   const t=__k6c.at(-1).__k6cTransform;
+   const t=__k6cAktuell().__k6cTransform;
    return {raster:t(u,'Tile').url,fremd:t(u,'Image').url,wmts:t('https://www.wmts.nrw.de/geobasis/wmts_nw_dop?SERVICE=WMTS','Tile').url,wmtsImage:t('https://www.wmts.nrw.de/geobasis/wmts_nw_dop?SERVICE=WMTS','Image').url,carto:t('https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/1/0/0.mvt','Tile').url};
   },berlinURL);
   assert.ok(tor.raster.startsWith('shadow-raster://'),'raster tile routed through the validated protocol');
@@ -284,16 +309,17 @@ async function main(){
   await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await ruhig("before revocation");
   const vorWiderruf=[bildAnfragen.length,anfragen.length];
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
-  await status('Ohne Basiskarte');
+  await status('Ohne Basiskarte');await lokalBereit();
   const gesperrt=await p.evaluate(u=>{
-   const t=__k6c.at(-1).__k6cTransform;
+   const t=__k6cAktuell().__k6cTransform;
    return [t(u,'Tile').url,t('https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/1/0/0.mvt','Tile').url];
   },berlinURL);
   assert.ok(gesperrt.every(u=>u.startsWith('data:')),'no remote request without online approval');
-  await p.evaluate(()=>__k6c.at(-1).panBy([300,0],{duration:0}));
+  await p.evaluate(()=>{const m=__k6cAktuell();if(!m)throw Error('K6c: no live local map');m.panBy([300,0],{duration:0});});
   await providerDrain('after revocation');
   assert.deepEqual([bildAnfragen.length,anfragen.length],vorWiderruf,'no provider request after revocation');
   assert.equal((await karte()).raster.length,0,'provider raster removed');
+  }finally{await p.evaluate(()=>window.__k6cRestore()).catch(()=>{});}
  });
 }
 main().catch(e=>{console.error(e);process.exit(1);});
