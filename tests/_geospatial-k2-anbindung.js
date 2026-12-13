@@ -44,22 +44,7 @@ function assertFlatNorth(camera){
  assert.throws(()=>assertCamera({...cam,center:[13.4000001,52.5]},cam),assert.AssertionError);
 }
 
-// Default: the real production entry. Use comparison mode only for
-// assertions that deliberately require the legacy DOM / SVG renderer.
-async function run(name,scenario,{vergleich=false}={}){
- if(typeof vergleich!=='boolean')throw TypeError('invalid comparison option');
- const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
- try{
-  const p=await b.newPage({viewport:{width:1500,height:1100},reducedMotion:'reduce'});p.setDefaultTimeout(25000);
-  await p.addInitScript(()=>{Element.prototype.requestFullscreen=function(){return Promise.resolve();};});
-  const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[],wmtsAnfragen=[];const provider={wmts:'aus',netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false,hamburgModus:'ok',hamburgRand:0,hamburgGrund:false,grundFehler:false,bildCache:'no-store'};p.on('pageerror',e=>errors.push(e.message));
-  const Q=require('../karte-v2-quellen');
-  // Generate fixtures in the actual browser, then validate the exact
-  // bytes with the production decoder before enabling any HH scenario.
-  // No hand-copied base64 image payloads or real provider data.
-  let hamburgBilder=null;
-  const hamburgFixture=async()=>{
-    if(hamburgBilder){provider.hamburgGrund=true;return;}
+async function rasterFixtures(p){
     const data=await p.evaluate(async()=>{
       const Q=KARTE_V2_QUELLEN,canvas=document.createElement('canvas');
       canvas.width=canvas.height=256;
@@ -84,8 +69,28 @@ async function run(name,scenario,{vergleich=false}={}){
       }
       return result;
     });
-    hamburgBilder={grund:Buffer.from(data.grund),transparent:Buffer.from(data.transparent)};
+    const hamburgBilder={grund:Buffer.from(data.grund),transparent:Buffer.from(data.transparent)};
     assert.ok(hamburgBilder.grund.length>8&&hamburgBilder.transparent.length>24);
+    return hamburgBilder;
+}
+
+// Default: the real production entry. Use comparison mode only for
+// assertions that deliberately require the legacy DOM / SVG renderer.
+async function run(name,scenario,{vergleich=false}={}){
+ if(typeof vergleich!=='boolean')throw TypeError('invalid comparison option');
+ const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+ try{
+  const p=await b.newPage({viewport:{width:1500,height:1100},reducedMotion:'reduce'});p.setDefaultTimeout(25000);
+  await p.addInitScript(()=>{Element.prototype.requestFullscreen=function(){return Promise.resolve();};});
+  const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[],wmtsAnfragen=[];const provider={wmts:'aus',netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false,hamburgModus:'ok',hamburgRand:0,hamburgGrund:false,grundFehler:false,bildCache:'no-store'};p.on('pageerror',e=>errors.push(e.message));
+  const Q=require('../karte-v2-quellen');
+  // Generate fixtures in the actual browser, then validate the exact
+  // bytes with the production decoder before enabling any HH scenario.
+  // No hand-copied base64 image payloads or real provider data.
+  let hamburgBilder=null;
+  const hamburgFixture=async()=>{
+    if(hamburgBilder){provider.hamburgGrund=true;return;}
+    hamburgBilder=await rasterFixtures(p);
     provider.hamburgGrund=true;
     console.log('HH fixtures: production-decoded 256x256 JPEG/PNG, blue and transparent pixels verified');
   };
@@ -300,4 +305,4 @@ async function run(name,scenario,{vergleich=false}={}){
  }finally{await b.close();}
  console.log('OK: K2-Anbindung '+name+' ['+(vergleich?'Vergleich':'Standard')+']');
 }
-module.exports={run,assertCamera,assertFlatNorth};
+module.exports={run,assertCamera,assertFlatNorth,rasterFixtures};

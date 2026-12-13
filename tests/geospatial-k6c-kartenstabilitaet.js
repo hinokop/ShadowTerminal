@@ -5,7 +5,7 @@
    shared provider fixture; no production test interface is added. */
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const {run}=require('./_geospatial-k2-anbindung');
+const {run,rasterFixtures}=require('./_geospatial-k2-anbindung');
 const {APP_PRODUCTION}=require('./_pfad');
 const Q=require('../karte-v2-quellen');
 
@@ -58,11 +58,16 @@ async function formatDreiNavigation(){
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  try{
   const p=await b.newPage({viewport:{width:1200,height:800}});p.setDefaultTimeout(30000);
-  const errors=[],bild=[];p.on('pageerror',e=>errors.push(e.message));
+  const errors=[],bild=[],grund=[];let rasterBilder=null;p.on('pageerror',e=>errors.push(e.message));
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAAQMAAABmvDolAAAABlBMVEU/fFsAAABwZYnaAAAAH0lEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAvg0hAAABYOSdlwAAAABJRU5ErkJggg==','base64');
   await p.route(/^https?:/,r=>{
    const u=new URL(r.request().url());
    if(u.hostname==='www.wms.nrw.de'){bild.push(u.href);return r.fulfill({body:png,contentType:'image/png',headers:{'access-control-allow-origin':'*'}});}
+   if(u.hostname==='tiles.maps.eox.at'){
+    assert.ok(rasterBilder,'decoded ground fixture initialized');
+    assert.ok(Q.bildKachelURL('sentinel2016',u.href)&&Number(u.pathname.split('/').at(-3))<=Q.GRUND_MAXZOOM,'exact coarse ground request');
+    grund.push(u.href);return r.fulfill({body:rasterBilder.grund,contentType:'image/jpeg',headers:{'access-control-allow-origin':'*','cache-control':'no-store'}});
+   }
    return r.fulfill({status:404,headers:{'access-control-allow-origin':'*'}});
   });
   await p.addInitScript(()=>{
@@ -82,9 +87,12 @@ async function formatDreiNavigation(){
    if(STATE.ui.modul!=='karte'){if(!window.__k6cNav)window.__k6cNav=Promise.resolve(dispatch({type:'NAVIGATION',modul:'karte'})).finally(()=>{window.__k6cNav=null;});return false;}
    return KARTE_V2_DEV.adapter()?.ready();
   },null,{polling:200});
+  rasterBilder=await rasterFixtures(p);
   await p.click('#k-v2-luftbild');
-  const ruhig=()=>p.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Bildkacheln geladen')&&!__k6cMap.isMoving()&&__k6cMap.loaded()&&__k6cMap.areTilesLoaded());
+  const ruhig=()=>p.waitForFunction(()=>$('k-v2-status')?.textContent.includes('Bildkacheln geladen')&&$('k-v2-status')?.textContent.includes('Grundabdeckung: Sentinel-2 2016/2017, grobe historische Übersicht (Kacheln geladen)')&&!__k6cMap.isMoving()&&__k6cMap.loaded()&&__k6cMap.areTilesLoaded());
   await ruhig();
+  assert.ok(grund.length>0,'production format-3 ground positive control');
+  assert.ok(await p.evaluate(()=>{const Q=KARTE_V2_QUELLEN,id=Object.keys(__k6cMap.getStyle().sources).find(id=>id.startsWith(Q.GRUND_ID+'-'));return !!id&&Q.bildKachelAbdeckung(__k6cMap,id).geladen>0;}),'production format-3 real ground texture');
   // K6d: archive on by default for a fresh profile; written off the
   // critical path, so wait for the background writes.
   assert.equal(await p.evaluate(()=>VIEW.karte.bildspeicher),true,'archive on by default');
@@ -96,7 +104,7 @@ async function formatDreiNavigation(){
    await p.waitForFunction(()=>window.__k6cFertig!==false);
    assert.equal(await p.evaluate(()=>window.__k6cFertig),true);
   };
-  const vor=await p.evaluate(()=>({...__k6c})),anfragen=bild.length;
+  const vor=await p.evaluate(()=>({...__k6c})),anfragen=bild.length,grundVor=grund.length;
   await seite(async()=>{
    const r=dispatch({type:'NAVIGATION',modul:'dossier'});
    if(typeof r?.then!=='function')throw Error('format-3 dispatch expected');
@@ -106,7 +114,8 @@ async function formatDreiNavigation(){
   });
   await ruhig();
   assert.deepEqual(await p.evaluate(()=>({...__k6c})),vor,'no new map and no style rebuild after navigation');
-  assert.equal(bild.length,anfragen,'no provider request after navigation');
+  assert.equal(bild.length,anfragen,'no detail provider request after navigation');
+  assert.equal(grund.length,grundVor,'no ground provider request after stationary navigation');
   // During ordinary motion (inertia/drag/wheel have no destination).
   await seite(async()=>{
    const m=__k6cMap;m.panBy([m.getCanvas().clientWidth*0.5,0],{duration:1500,essential:true});
@@ -120,11 +129,12 @@ async function formatDreiNavigation(){
   const nach=await p.evaluate(()=>({...__k6c}));
   assert.deepEqual(nach,vor,'motion: no new map and no style rebuild');
   // A complete remount is served from the archive, not the provider.
-  const vorRemount=bild.length;
+  const vorRemount=bild.length,grundVorRemount=grund.length;
   await p.evaluate(()=>{KARTE_V2_DEV.unmount(true,true);renderModule();});
   await p.waitForFunction(()=>__k6c.maps===2&&KARTE_V2_DEV.adapter()?.ready());
   await ruhig();
-  assert.equal(bild.length,vorRemount,'remount served from the local archive');
+  assert.equal(bild.length,vorRemount,'detail remount served from the local archive');
+  assert.ok(grund.length>grundVorRemount,'non-archived ground requested after complete remount');
   assert.match(await p.evaluate(()=>$('k-v2-status').textContent),/Lokaler Bildspeicher/);
   assert.deepEqual(errors,[]);
   console.log('K6c format-3 navigation: parked and resumed, also during motion');
