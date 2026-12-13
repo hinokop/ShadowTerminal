@@ -156,16 +156,17 @@ async function main(){
      .map(l=>({id:l.id,source:l.source,sichtbar:l.layout?.visibility!=='none'}));
    return {maps:__k6c.length,stile:m.__k6cStile,raster,status:$('k-v2-status').textContent};
   });
-  const ruhig=async()=>{
+  const ruhig=async phase=>{
    await p.waitForFunction(()=>{const m=__k6c.at(-1);return !m.isMoving()&&m.areTilesLoaded()&&
      m.getStyle().layers.filter(l=>l.type==='raster').filter(l=>l.layout?.visibility!=='none').length===1;});
-   await providerDrain();
+   await providerDrain(phase);
+   console.log('K6c settled: '+phase);
   };
   const sprung=(lon,lat,zoom)=>p.evaluate(([lon,lat,zoom])=>__k6c.at(-1).jumpTo({center:[lon,lat],zoom}),[lon,lat,zoom]);
   const sichtbar=k=>k.raster.filter(r=>r.sichtbar);
 
   await sprung(13.40,52.52,16);
-  await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig();
+  await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin start");
   const start=await karte();
   assert.equal(sichtbar(start).length,1);
   const berlin=sichtbar(start)[0];
@@ -173,7 +174,7 @@ async function main(){
   // 1. Automatic regional change: no style rebuild; the previous raster
   //    becomes a hidden dormant source after the new one has loaded.
   await sprung(13.80,52.52,16);
-  await status('Brandenburg');await status('Bildkacheln geladen');await ruhig();
+  await status('Brandenburg');await status('Bildkacheln geladen');await ruhig("Brandenburg switch");
   const bb=await karte();
   assert.equal(bb.maps,1,'same map');
   assert.equal(bb.stile,start.stile,'no setStyle on an automatic source change');
@@ -185,7 +186,7 @@ async function main(){
   // 2. Returning reactivates the dormant source from MapLibre's tile cache.
   let vor=bildAnfragen.length;
   await sprung(13.40,52.52,16);
-  await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig();
+  await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin return");
   const zurueck=await karte();
   assert.equal(zurueck.stile,start.stile,'no setStyle on return');
   assert.equal(sichtbar(zurueck)[0].source,berlin.source,'dormant source reused');
@@ -195,14 +196,14 @@ async function main(){
   // 3. Overview and back: still one map, one style, the detail source is
   //    reused (at most one dormant source is kept).
   await sprung(13.40,52.52,8.5);
-  await status('Sentinel-2');await status('Bildkacheln geladen');await ruhig();
+  await status('Sentinel-2');await status('Bildkacheln geladen');await ruhig("Sentinel overview");
   const uebersicht=await karte();
   assert.equal(uebersicht.stile,start.stile);
   assert.equal(uebersicht.raster.length,2,'current plus one dormant source');
   assert.ok(!uebersicht.raster.some(r=>r.source===brandenburg.source),'oldest dormant source released');
   vor=bildAnfragen.length;
   await sprung(13.40,52.52,16);
-  await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig();
+  await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin detail return");
   assert.equal(sichtbar(await karte())[0].source,berlin.source);
   assert.equal(bildAnfragen.length-vor,0,'detail tiles of the dormant source reused');
 
@@ -210,17 +211,17 @@ async function main(){
   // probe ring radius = 15 % of the shorter viewport side.
   const grenze=await p.evaluate(()=>{const Q=KARTE_V2_QUELLEN;let last=null;for(let lon=13.6;lon<13.9;lon+=0.0002){const k=Q.bildKandidaten([lon,52.52],16)[0];if(last&&k!==last)return lon;last=k;}return null;});
   assert.ok(Number.isFinite(grenze),'border fixture');
-  await sprung(grenze-0.02,52.52,16);await ruhig();
+  await sprung(grenze-0.02,52.52,16);await ruhig("border baseline");
   const r=await p.evaluate(()=>{const m=__k6c.at(-1),c=m.getCanvas(),rad=0.15*Math.min(c.clientWidth,c.clientHeight);
     return Math.abs(m.unproject([c.clientWidth/2+rad,c.clientHeight/2]).lng-m.getCenter().lng);});
   const quelle=async()=>(await karte()).status.split(' · ')[0];
-  await sprung(grenze+r/3,52.52,16);await ruhig();
+  await sprung(grenze+r/3,52.52,16);await ruhig("border near east");
   assert.match(await quelle(),/Berlin/,'just across the border: current source kept');
-  await sprung(grenze+3*r,52.52,16);await status('Brandenburg');await ruhig();
+  await sprung(grenze+3*r,52.52,16);await status('Brandenburg');await ruhig("border far east");
   assert.match(await quelle(),/Brandenburg/,'beyond the margin: switch');
-  await sprung(grenze-r/3,52.52,16);await ruhig();
+  await sprung(grenze-r/3,52.52,16);await ruhig("border near west");
   assert.match(await quelle(),/Brandenburg/,'just back inside Berlin: current source kept');
-  await sprung(grenze-3*r,52.52,16);await status('Berlin TrueDOP');await ruhig();
+  await sprung(grenze-3*r,52.52,16);await status('Berlin TrueDOP');await ruhig("border far west");
   assert.match(await quelle(),/Berlin/,'deep inside the preferred region: switch back');
   assert.equal((await karte()).stile,start.stile,'hysteresis without style rebuild');
 
@@ -237,28 +238,37 @@ async function main(){
   assert.equal(gerendert.maps,1,'render during motion keeps the map');
   assert.equal(gerendert.stile,start.stile);
   assert.equal(await p.evaluate(()=>__k6c.at(-1).isMoving()),false);
-  await ruhig();
+  await ruhig("render while moving");
 
   // A partial replacement is settled but does not cover the current
   // viewport. Keep the previous source rather than hiding it on idle.
-  await sprung(10.001,53.546,8.5);await status('Sentinel-2');await ruhig();
+  // Establish a fresh, settled overview at the same location instead of
+  // mixing a long-distance camera jump and a regional replacement.
+  // Cross-region navigation is already exercised above. Only the new
+  // partial-replacement case is isolated here.
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain('before Hamburg fixture');
+  await sprung(10.001,53.546,8.5);
+  await p.click('#k-v2-luftbild');await status('Sentinel-2');await status('Bildkacheln geladen');await ruhig("Hamburg overview");
   const vorherQuelle=sichtbar(await karte())[0];
   provider.hamburgModus='einzel';provider.hamburgRand=0;
-  await sprung(10.001,53.546,17);
+  await sprung(10.001,53.546,10);
   await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await status('Teil-/Ladefehler');
-  await p.waitForFunction(()=>__k6c.at(-1).areTilesLoaded());await providerDrain();
+  // Assert the transition during its bounded lifetime, not after a
+  // network-drain timeout could itself have expired that transition.
+  await p.waitForFunction(()=>__k6c.at(-1).areTilesLoaded());
   const teil=await karte();
   assert.ok(provider.hamburgRand>=2,'partial replacement had at least two actual requests');
   assert.equal(teil.raster.find(x=>x.source===vorherQuelle.source)?.sichtbar,true,'failed ideal tile must not retire old raster at idle');
   assert.match(teil.status,/Übergang/);
+  console.log('K6c partial replacement: settled error, previous raster still visible');
   provider.hamburgModus='ok';
-  await p.click('#k-v2-leer');await status('Ohne Basiskarte');
-  await sprung(13.40,52.52,16);await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await ruhig();
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');await providerDrain('partial replacement teardown');
+  await sprung(13.40,52.52,16);await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await ruhig("Berlin after partial case");
 
   // 6. Fail-closed gate: raster URLs never bypass the protocol, even when
   //    the raster style is not current (mode change in flight).
   const berlinURL=Q.bildStil('berlin2024').sources[Q.BILD_ID].tiles[0].replace('{bbox-epsg-3857}','1490000,6890000,1490611.4962,6890611.4962');
-  await p.click('#k-v2-shadow');await status('Shadow bereit');await providerDrain();
+  await p.click('#k-v2-shadow');await status('Shadow bereit');await providerDrain('Shadow gate');
   const tor=await p.evaluate(u=>{
    const t=__k6c.at(-1).__k6cTransform;
    return {raster:t(u,'Tile').url,fremd:t(u,'Image').url,wmts:t('https://www.wmts.nrw.de/geobasis/wmts_nw_dop?SERVICE=WMTS','Tile').url,wmtsImage:t('https://www.wmts.nrw.de/geobasis/wmts_nw_dop?SERVICE=WMTS','Image').url,carto:t('https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/1/0/0.mvt','Tile').url};
@@ -270,7 +280,7 @@ async function main(){
 
   // 7. Programmatic revocation: no remote request leaves the map and the
   //    provider style is replaced by the local one.
-  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await ruhig();
+  await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await ruhig("before revocation");
   const vorWiderruf=[bildAnfragen.length,anfragen.length];
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
   await status('Ohne Basiskarte');
@@ -280,7 +290,7 @@ async function main(){
   },berlinURL);
   assert.ok(gesperrt.every(u=>u.startsWith('data:')),'no remote request without online approval');
   await p.evaluate(()=>__k6c.at(-1).panBy([300,0],{duration:0}));
-  await providerDrain();
+  await providerDrain('after revocation');
   assert.deepEqual([bildAnfragen.length,anfragen.length],vorWiderruf,'no provider request after revocation');
   assert.equal((await karte()).raster.length,0,'provider raster removed');
  });

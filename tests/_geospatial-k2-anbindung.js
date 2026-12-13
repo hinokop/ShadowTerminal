@@ -119,22 +119,37 @@ async function run(name,scenario,{vergleich=false}={}){
   // Track actual outstanding provider requests, including aborted requests
   // from the preliminary raster-only hybrid style.
   const providerHosts=new Set(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','www.wmts.nrw.de','tiles.maps.eox.at','geodienste.hamburg.de','basemaps.cartocdn.com','tiles.basemaps.cartocdn.com']);
-  const pendingProvider=new Set(),providerWaiters=new Set();
-  p.on('request',req=>{if(providerHosts.has(new URL(req.url()).hostname))pendingProvider.add(req);});
+  const pendingProvider=new Set(),providerWaiters=new Set(),routeState=new WeakMap(),requestStart=new WeakMap();
+  p.on('request',req=>{if(providerHosts.has(new URL(req.url()).hostname)){
+    pendingProvider.add(req);requestStart.set(req,Date.now());
+  }});
   const providerDone=req=>{
     pendingProvider.delete(req);
     if(!pendingProvider.size)for(const done of providerWaiters)done();
   };
   p.on('requestfinished',providerDone);p.on('requestfailed',providerDone);
-  function providerDrain(){
+  function providerDrain(phase='unbenannt'){
     if(!pendingProvider.size)return Promise.resolve();
     return new Promise((resolve,reject)=>{
       const done=()=>{clearTimeout(timer);providerWaiters.delete(done);resolve();};
-      const timer=setTimeout(()=>{providerWaiters.delete(done);reject(Error('Provider requests still pending: '+pendingProvider.size));},25000);
+      const timer=setTimeout(()=>{
+        providerWaiters.delete(done);
+        // Keep the original strict drain gate. Report only fixed fixture
+        // host, transport phase and age, never complete URLs or query values.
+        const details=[...pendingProvider].map(req=>({
+          host:new URL(req.url()).hostname,resource:req.resourceType(),
+          route:routeState.get(req)||'not-entered',ageMs:Date.now()-(requestStart.get(req)||Date.now())
+        }));
+        reject(Error('Provider requests still pending: '+pendingProvider.size+' phase='+phase+' '+JSON.stringify(details)));
+      },25000);
       providerWaiters.add(done);
     });
   }
-  await p.route(/^https?:/,route);
+  await p.route(/^https?:/,async r=>{
+    const req=r.request();routeState.set(req,'entered');
+    try{await route(r);routeState.set(req,'settled');}
+    catch(e){routeState.set(req,'handler-rejected');throw e;}
+  });
   await p.goto(vergleich?APP_STANDARD+'?geospatial-v2=1':APP_STANDARD);
   await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
   await p.waitForFunction(()=>!document.body.classList.contains('locked'));
