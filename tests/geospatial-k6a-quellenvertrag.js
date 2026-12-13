@@ -9,7 +9,7 @@ assert.ok(erwartet.sources.every(x=>x.valid===true&&typeof x.storageKey==='strin
 assert.equal(erwartet.sources.filter(x=>x.wmts!==null).length,3,'positive WMTS controls required');
 function charakterisieren(Q){
  const points={berlin:[13.405,52.52],potsdam:[13.06,52.4],mainz:[8.247,49.993],duesseldorf:[6.77,51.23],brooktorkai:[10.002,53.543],atlantik:[-30,40],berlinerRand:[13.1,52.34],ausserhalb:[0,89]};
- const zooms=[0,8,9,10,14,19,20,22],ids=Q.bildListe().map(x=>x.id);
+ const zooms=[0,8,9,10,14,19,20,22],ids=erwartet.sources.map(x=>x.id);
  const w=20037508.342789244,z=14,n=2**z,g=2*w/n,x=8802,y=5373;
  const bbox=[-w+x*g,w-(y+1)*g,-w+(x+1)*g,w-y*g].join(',');
  const norm=v=>typeof v==='string'?v.replace(/LVermGeoRP \(\d{4}\)/g,'LVermGeoRP (YEAR)').replace(/^v2-amtlich:\d{4}:/,'v2-amtlich:YEAR:'):v;
@@ -23,14 +23,15 @@ function charakterisieren(Q){
     other:ids.filter(x=>x!==id).map(other=>Q.bildKachelURL(other,url))};
  });
  const matrix=Object.entries(points).flatMap(([ort,point])=>zooms.map(zoom=>({ort,zoom,bereiche:ids.map(id=>Q.bildBereich(id,point,zoom)),
-  kandidaten:Q.bildKandidaten(point,zoom),ohne:ids.map(id=>Q.bildKandidaten(point,zoom,[id]))})));
+  kandidaten:Q.bildKandidaten(point,zoom,['hamburg2026']),ohne:ids.map(id=>Q.bildKandidaten(point,zoom,['hamburg2026',id]))})));
  return {sources,matrix,unknown:{info:Q.bildInfo('unknown'),range:Q.bildBereich('unknown',[0,0],14),key:Q.bildSpeicherKey('unknown','https://example.invalid'),url:Q.bildKachelURL('unknown','https://example.invalid'),format:Q.bildSpeicherFormat('unknown')}};
 }
 assert.deepEqual(charakterisieren(Q),erwartet,'K6a public raster behavior differs from '+basis);
 console.log('K6a baseline: '+erwartet.sources.length+' sources, '+erwartet.matrix.length+' position/zoom combinations, exact URLs, storage keys, WMTS and exclusion behavior');
 
 const registry=Q.bildRegister();
-assert.equal(registry.length,erwartet.sources.length);
+assert.equal(registry.length,erwartet.sources.length+1);
+assert.deepEqual(registry.filter(q=>q.id!=='hamburg2026').map(q=>q.id),erwartet.sources.map(x=>x.id));
 const invalid=[];
 for(const q of registry){
  assert.equal(Q.quelleGueltig(q),true);

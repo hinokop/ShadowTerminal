@@ -44,6 +44,36 @@ function assertFlatNorth(camera){
  assert.throws(()=>assertCamera({...cam,center:[13.4000001,52.5]},cam),assert.AssertionError);
 }
 
+async function rasterFixtures(p){
+    const data=await p.evaluate(async()=>{
+      const Q=KARTE_V2_QUELLEN,canvas=document.createElement('canvas');
+      canvas.width=canvas.height=256;
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      const result={};
+      for(const [name,type] of [['grund','image/jpeg'],['transparent','image/png']]){
+        ctx.clearRect(0,0,256,256);
+        if(name==='grund'){ctx.fillStyle='rgb(32,110,180)';ctx.fillRect(0,0,256,256);}
+        const blob=await new Promise((ok,no)=>canvas.toBlob(b=>b?ok(b):no(Error('fixture encoder failed')),type,.9));
+        if(blob.type!==type)throw Error('fixture encoder returned wrong MIME: '+blob.type);
+        const raw=await blob.arrayBuffer(),decoded=await Q.bildDekodieren(raw,type);
+        if(!decoded)throw Error('production decoder rejected generated '+name+' fixture');
+        try{
+          if(decoded.bild.width!==256||decoded.bild.height!==256)throw Error('fixture dimensions');
+          ctx.clearRect(0,0,256,256);ctx.drawImage(decoded.bild,0,0);
+          const pixel=Array.from(ctx.getImageData(128,128,1,1).data);
+          if(name==='grund'&&(![32,110,180].every((v,i)=>Math.abs(v-pixel[i])<12)||pixel[3]!==255))
+            throw Error('fixture JPEG color '+pixel.join(','));
+          if(name==='transparent'&&pixel[3]!==0)throw Error('fixture alpha not zero');
+          result[name]=Array.from(new Uint8Array(raw));
+        }finally{decoded.bild.close();}
+      }
+      return result;
+    });
+    const hamburgBilder={grund:Buffer.from(data.grund),transparent:Buffer.from(data.transparent)};
+    assert.ok(hamburgBilder.grund.length>8&&hamburgBilder.transparent.length>24);
+    return hamburgBilder;
+}
+
 // Default: the real production entry. Use comparison mode only for
 // assertions that deliberately require the legacy DOM / SVG renderer.
 async function run(name,scenario,{vergleich=false}={}){
@@ -52,8 +82,18 @@ async function run(name,scenario,{vergleich=false}={}){
  try{
   const p=await b.newPage({viewport:{width:1500,height:1100},reducedMotion:'reduce'});p.setDefaultTimeout(25000);
   await p.addInitScript(()=>{Element.prototype.requestFullscreen=function(){return Promise.resolve();};});
-  const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[],wmtsAnfragen=[];const provider={wmts:'aus',netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false,bildCache:'no-store'};p.on('pageerror',e=>errors.push(e.message));
+  const errors=[],anfragen=[],bildAnfragen=[],wetterAnfragen=[],wmtsAnfragen=[];const provider={wmts:'aus',netz:'ok',einzelFehler:0,bildFehler:false,berlinFehler:false,hamburgModus:'ok',hamburgRand:0,hamburgGrund:false,grundFehler:false,bildCache:'no-store'};p.on('pageerror',e=>errors.push(e.message));
   const Q=require('../karte-v2-quellen');
+  // Generate fixtures in the actual browser, then validate the exact
+  // bytes with the production decoder before enabling any HH scenario.
+  // No hand-copied base64 image payloads or real provider data.
+  let hamburgBilder=null;
+  const hamburgFixture=async()=>{
+    if(hamburgBilder){provider.hamburgGrund=true;return;}
+    hamburgBilder=await rasterFixtures(p);
+    provider.hamburgGrund=true;
+    console.log('HH fixtures: production-decoded 256x256 JPEG/PNG, blue and transparent pixels verified');
+  };
   const tile='https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/{z}/{x}/{y}.mvt';
   // Leere, aber gültige MVT-Layer (Name buildings, Version 2, Extent 4096).
   const layer=Buffer.concat([Buffer.from([10,9]),Buffer.from('buildings'),Buffer.from([120,2,40,128,32])]);
@@ -90,9 +130,28 @@ async function run(name,scenario,{vergleich=false}={}){
       }
       return r.fulfill({status:400,headers});
     }
-    if(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','tiles.maps.eox.at'].includes(u.hostname)){
+    if(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','tiles.maps.eox.at','geodienste.hamburg.de'].includes(u.hostname)){
       bildAnfragen.push({url:u.href,referer:r.request().headers().referer||''});
+      if(u.hostname==='geodienste.hamburg.de'){
+        const headers={'access-control-allow-origin':'*','cache-control':'no-store'};
+        if(!Q.bildKachelURL('hamburg2026',u.href))return r.fulfill({status:400,headers});
+        if(provider.hamburgModus==='xml')return r.fulfill({body:'<ServiceExceptionReport><ServiceException>fixture</ServiceException></ServiceExceptionReport>',contentType:'text/xml',headers});
+        if(provider.hamburgModus==='gross')return r.fulfill({body:Buffer.alloc(2*1024*1024+1),contentType:'image/png',headers});
+        if(provider.hamburgModus==='einzel'&&provider.hamburgRand++===0)return r.fulfill({status:500,body:'fixture',headers});
+        if(provider.hamburgModus==='transparent'||(provider.hamburgModus==='rand'&&provider.hamburgRand++===0)){
+          assert.ok(hamburgBilder,'initialize decoded HH fixture before serving transparent tiles');
+          return r.fulfill({body:hamburgBilder.transparent,contentType:'image/png',headers});
+        }
+      }
       if(provider.bildFehler||(provider.berlinFehler&&u.hostname==='gdi.berlin.de'))return r.fulfill({status:500,body:'fixture',headers:{'access-control-allow-origin':'*'}});
+      if(u.hostname==='tiles.maps.eox.at'){
+        const headers={'access-control-allow-origin':'*','cache-control':provider.bildCache};
+        if(provider.grundFehler)return r.fulfill({status:500,headers});
+        // Synthetic blue 256x256 JPEG, deliberately distinguishable from
+        // the green detail fixture in the screenshot coverage assertion.
+        assert.ok(hamburgBilder,'initialize decoded HH fixture before serving ground tiles');
+        return r.fulfill({body:hamburgBilder.grund,contentType:'image/jpeg',headers});
+      }
       return r.fulfill({body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAAQMAAABmvDolAAAABlBMVEU/fFsAAABwZYnaAAAAH0lEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAvg0hAAABYOSdlwAAAABJRU5ErkJggg==','base64'),contentType:'image/png',headers:{'access-control-allow-origin':'*','cache-control':provider.bildCache}});
     }
     if(bare===Q.stil('voyager')||bare===Q.stil('dunkel')){
@@ -110,23 +169,40 @@ async function run(name,scenario,{vergleich=false}={}){
   };
   // Track actual outstanding provider requests, including aborted requests
   // from the preliminary raster-only hybrid style.
-  const providerHosts=new Set(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','www.wmts.nrw.de','tiles.maps.eox.at','basemaps.cartocdn.com','tiles.basemaps.cartocdn.com']);
-  const pendingProvider=new Set(),providerWaiters=new Set();
-  p.on('request',req=>{if(providerHosts.has(new URL(req.url()).hostname))pendingProvider.add(req);});
+  const providerHosts=new Set(['gdi.berlin.de','isk.geobasis-bb.de','geo4.service24.rlp.de','www.wms.nrw.de','www.wmts.nrw.de','tiles.maps.eox.at','geodienste.hamburg.de','basemaps.cartocdn.com','tiles.basemaps.cartocdn.com']);
+  const pendingProvider=new Set(),providerWaiters=new Set(),routeState=new WeakMap(),requestStart=new WeakMap(),responseStatus=new WeakMap();
+  p.on('response',res=>responseStatus.set(res.request(),res.status()));
+  p.on('request',req=>{if(providerHosts.has(new URL(req.url()).hostname)){
+    pendingProvider.add(req);requestStart.set(req,Date.now());
+  }});
   const providerDone=req=>{
     pendingProvider.delete(req);
     if(!pendingProvider.size)for(const done of providerWaiters)done();
   };
   p.on('requestfinished',providerDone);p.on('requestfailed',providerDone);
-  function providerDrain(){
+  function providerDrain(phase='unbenannt'){
     if(!pendingProvider.size)return Promise.resolve();
     return new Promise((resolve,reject)=>{
       const done=()=>{clearTimeout(timer);providerWaiters.delete(done);resolve();};
-      const timer=setTimeout(()=>{providerWaiters.delete(done);reject(Error('Provider requests still pending: '+pendingProvider.size));},25000);
+      const timer=setTimeout(()=>{
+        providerWaiters.delete(done);
+        // Keep the original strict drain gate. Report only fixed fixture
+        // host, transport phase and age, never complete URLs or query values.
+        const details=[...pendingProvider].map(req=>({
+          host:new URL(req.url()).hostname,resource:req.resourceType(),
+          route:routeState.get(req)||'not-entered',http:responseStatus.get(req)??null,
+          responseEnd:req.timing().responseEnd,ageMs:Date.now()-(requestStart.get(req)||Date.now())
+        }));
+        reject(Error('Provider requests still pending: '+pendingProvider.size+' phase='+phase+' '+JSON.stringify(details)));
+      },25000);
       providerWaiters.add(done);
     });
   }
-  await p.route(/^https?:/,route);
+  await p.route(/^https?:/,async r=>{
+    const req=r.request();routeState.set(req,'entered');
+    try{await route(r);routeState.set(req,'settled');}
+    catch(e){routeState.set(req,'handler-rejected');throw e;}
+  });
   await p.goto(vergleich?APP_STANDARD+'?geospatial-v2=1':APP_STANDARD);
   await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
   await p.waitForFunction(()=>!document.body.classList.contains('locked'));
@@ -222,10 +298,11 @@ async function run(name,scenario,{vergleich=false}={}){
     assert.equal(await p.evaluate(id=>zielZugang(id)?.gesperrt,f.pin),true,'locked linked pin fixture');
     await p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
   };
-  await scenario({p,f,ka,kb,key,hit,click,ready,status,stilAbrufe,hybridBereit,providerDrain,anfragen,bildAnfragen,wetterAnfragen,wmtsAnfragen,provider,testKey,sperren});
+  await hamburgFixture();
+  await scenario({p,f,ka,kb,key,hit,click,ready,status,stilAbrufe,hybridBereit,providerDrain,anfragen,bildAnfragen,wetterAnfragen,wmtsAnfragen,provider,testKey,sperren,hamburgFixture});
   await p.close();
   assert.deepEqual(errors,[]);
  }finally{await b.close();}
  console.log('OK: K2-Anbindung '+name+' ['+(vergleich?'Vergleich':'Standard')+']');
 }
-module.exports={run,assertCamera,assertFlatNorth};
+module.exports={run,assertCamera,assertFlatNorth,rasterFixtures};

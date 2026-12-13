@@ -82,8 +82,10 @@ run("Zugang und Lebenszyklus",async({p,f,ka,kb,key,hit,click,ready,status,stilAb
     assert.equal(await p.locator('#k-v2-'+stil).getAttribute('aria-pressed'),'true');
   }
   const vorModulwechsel=stilAbrufe();
-  await p.click('#k-v2-voll');
-  await p.evaluate(()=>{window.__alt=KARTE_V2_DEV.adapter();dispatch({type:'NAVIGATION',modul:'dossier'});});
+  // Leave fullscreen and the module in the same JS turn: the container
+  // resize is not yet observed by MapLibre (deterministic worst case of the
+  // former click-then-navigate timing; found by CI on K6d).
+  await p.evaluate(()=>{$('k-v2-voll').click();window.__alt=KARTE_V2_DEV.adapter();dispatch({type:'NAVIGATION',modul:'dossier'});});
   assert.equal(await p.locator('#k-v2-map').count(),0);
   assert.equal(await p.evaluate(()=>__alt.ready()),false);
   await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'karte'}));await status('Shadow bereit');

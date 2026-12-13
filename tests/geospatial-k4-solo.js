@@ -108,7 +108,9 @@ for(const f of ['START_3D.bat','START_GEOSPATIAL_SOLO.bat','START_GEOSPATIAL_V2.
   kameraVergleich(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),abbruch.vorher);
   // Direct object navigation while the old map is moving must win, even when
   // the explicit destination is the initial center of that animation.
-  const sprung=await unterbrechen(id);assert.equal(sprung.altBereit,false);
+  // K6c: ordinary motion is ended and the live map is retained (no
+  // remount); the explicit destination still wins, asserted below.
+  const sprung=await unterbrechen(id);assert.equal(sprung.altBereit,true,'moving map retained');
   await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready());
   const zielCam=await p.evaluate(()=>KARTE_V2_DEV.adapter().camera());
   nah(zielCam.center[0],13.4,'explicit pin longitude');nah(zielCam.center[1],52.5,'explicit pin latitude');

@@ -239,7 +239,7 @@
           h('select',{id:'k-v2-bildwahl',disabled:true,onchange:e=>bildManuell(getKontext(),e.target.value)},h('option',{value:'auto'},'Automatisch')),
           h('label',{style:'margin-left:10px;',title:'Speichert ausdrücklich gewählte amtliche offene Bilddaten und Sentinel-2 2016 auf diesem Gerät. Nicht verschlüsselt; der Kartenausschnitt kann aus den Kacheln abgeleitet werden. Keine automatische Vorabladung.'},
             h('input',{id:'k-v2-bildspeicher',type:'checkbox',checked:VIEW.karte.bildspeicher===true,onchange:e=>{
-              VIEW.karte.bildspeicher=e.target.checked;KCACHE.epoch++;
+              VIEW.karte.bildspeicher=e.target.checked;KCACHE.epoch++;KCACHE.hhAbbrechen();
               const ok=karteWahlSpeichern('bildspeicher');
               meldung((VIEW.karte.bildspeicher?'Lokaler Bildspeicher aktiv (30 Tage). Bereits gespeicherte Bilder werden bei der nächsten Bildkachelwahl verwendet.':'Lokaler Bildspeicher aus; gespeicherte Bilder können separat gelöscht werden.')+(ok?'':' Einstellung konnte nicht gespeichert werden.'));
             }}),' Lokaler Bildspeicher (30 Tage)'),
