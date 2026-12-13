@@ -18,6 +18,46 @@ for(const bad of [{...diagnostic,mediaUrl:'data:video/webm;base64,AAAA'},{...dia
   assert.throws(()=>create({...cfg,sources:[bad]}));
 for(const bad of [{...recorded,mediaUrl:undefined},{...recorded,mediaUrl:'file:///tmp/x'},{...recorded,mediaUrl:'https://evil.invalid/x'},{...recorded,embedUrl:origin+'/embed/a'},{...recorded,mode:'external'}])
   assert.throws(()=>create({...cfg,sources:[bad]}));
+// Deterministic production controller test: native URL, fake DOM and
+// clock only. The separate browser suite still must decode real bytes.
+function mediaLifecycle(){
+ const timers=new Map();let seq=0,permit=true;
+ class El{
+  constructor(tag){this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.children=[];this.events={};this.attrs={};this.style={};this.paused=true;this.ended=false;this.readyState=0;this.currentTime=0;this.error=null;this.isConnected=false;}
+  set src(v){this.attrs.src=v;} get src(){return this.attrs.src;}
+  setAttribute(k,v){this.attrs[k]=v;} hasAttribute(k){return k in this.attrs;} removeAttribute(k){delete this.attrs[k];}
+  append(...nodes){for(const n of nodes){n.parent=this;n.isConnected=this.isConnected;this.children.push(n);}}
+  prepend(...nodes){this.append(...nodes);this.children.unshift(...this.children.splice(-nodes.length));}
+  remove(){if(this.parent){this.parent.children=this.parent.children.filter(x=>x!==this);this.parent=null;}this.isConnected=false;}
+  addEventListener(k,f){(this.events[k]??=[]).push(f);} emit(k){for(const f of this.events[k]||[])f({});}
+  pause(){this.paused=true;this.emit('pause');}
+  load(){this.error=null;this.readyState=0;this.currentTime=0;}
+  play(){this.paused=false;this.emit('play');return Promise.resolve();}
+ }
+ const doc={createElement:t=>new El(t)};
+ const mod={exports:{}};
+ const source=fs.readFileSync(path.join(__dirname,'..','video-v0.js'),'utf8');
+ new Function('module','setTimeout','clearTimeout',source)(mod,(f,ms)=>{
+   assert.equal(ms,15000);timers.set(++seq,f);return seq;
+ },id=>timers.delete(id));
+ const host=new El('div');host.isConnected=true;
+ const player=mod.exports.create({host,sources:[recorded,diagnostic,{...diagnostic,id:'CAM-MP4',mode:'diagnostic-mp4'}],origins:[origin],permitted:()=>permit});
+ player.open(recorded.id);
+ const panel=host.children[0],v=panel.children.find(x=>x.tagName==='VIDEO'),status=panel.children.find(x=>x.tagName==='OUTPUT'),start=panel.children.find(x=>x.textContent==='Abspielen / erneut versuchen');
+ start.emit('click');assert.equal(timers.size,1);
+ v.error={code:4};v.emit('error');v.pause();assert.match(status.textContent,/E4/);assert.equal(v.controls,false);assert.equal(timers.size,0);
+ start.emit('click');assert.equal(v.controls,true);v.readyState=4;v.emit('playing');v.currentTime=.5;v.emit('timeupdate');
+ assert.match(status.textContent,/Wiedergabe$/);assert.equal(timers.size,1);
+ const [key,fire]=[...timers][0];timers.delete(key);fire();
+ assert.match(status.textContent,/T15/);assert.ok(v.paused&&!v.hasAttribute('src'));assert.equal(timers.size,0);
+ start.emit('click');assert.ok(v.hasAttribute('src'));assert.equal(timers.size,1);
+ player.open('CAM-MP4');assert.ok(!v.hasAttribute('src'));assert.equal(timers.size,0);
+ v.emit('playing');assert.equal(timers.size,0,'late removed-media event must not arm a timer');
+ const local=host.children[0].children.find(x=>x.tagName==='VIDEO');assert.ok(local.src.startsWith('data:video/mp4;base64,'));
+ permit=false;player.sync();assert.equal(host.children.length,0);assert.equal(timers.size,0);assert.ok(!local.hasAttribute('src'));
+ console.log('V0d deterministic media: error, retry, timeout, stale event, revoke');
+}
+mediaLifecycle();
 async function run(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'video-v0-'));
   let browser;

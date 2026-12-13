@@ -77,7 +77,7 @@
             const code=player.error?.code;
             return ({1:'Abruf abgebrochen (E1)',2:'Netzwerkfehler (E2)',3:'Dekodierfehler (E3)',4:'Quelle oder Format nicht unterstützt (E4)'})[code]||'Wiedergabe nicht verfügbar';
           };
-          const fail=text=>{if(!current())return;failed=true;clear();publish(text);};
+          const fail=text=>{if(!current())return;failed=true;clear();player.controls=false;publish(text);};
           const arm=()=>{
             if(!current())return;
             clear();const n=attempt;
@@ -92,7 +92,7 @@
           player.addEventListener('play',()=>{
             if(media!==player)return;
             if(!allowed()){close();return;}
-            if(failed)return;
+            if(failed){player.pause();return;}
             progress=player.currentTime;publish('verbindet');arm();
           });
           player.addEventListener('loadedmetadata',()=>{if(!failed)publish('Metadaten geladen');});
@@ -109,19 +109,21 @@
             clear();if(!failed&&!player.ended)publish(player.readyState<2?'pausiert · noch kein Bild':'pausiert');
           });
           player.addEventListener('ended',()=>{clear();if(!failed)publish('beendet');});
-          player.addEventListener('error',()=>{if(!failed)fail(diagnose());});
+          player.addEventListener('error',()=>{if(!failed&&player.error)fail(diagnose());});
           start.addEventListener('click',()=>{
             if(!current())return;
             ++attempt;
             if(failed||player.error||!player.hasAttribute('src')){
-              failed=false;player.src=s.mediaUrl;player.load();
+              failed=false;player.controls=true;player.src=s.mediaUrl;player.load();
             }
             const n=attempt;
             progress=player.currentTime;publish('verbindet');arm();
             try{
               Promise.resolve(player.play()).catch(e=>{
-                if(current()&&n===attempt&&!failed)fail(player.error?diagnose():
-                  e?.name==='NotAllowedError'?'Wiedergabe vom Browser blockiert':'Wiedergabestart fehlgeschlagen');
+                if(current()&&n===attempt&&!failed){
+                  if(e?.name==='AbortError'&&player.paused&&!player.error){clear();return;}
+                  fail(player.error?diagnose():e?.name==='NotAllowedError'?'Wiedergabe vom Browser blockiert':'Wiedergabestart fehlgeschlagen');
+                }
               });
             }catch(e){if(current()&&n===attempt&&!failed)fail(diagnose());}
           });
