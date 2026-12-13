@@ -13,7 +13,7 @@ const KW = 960, KH = 540, DEG = Math.PI / 180;
 /* Shared V2 camera/working-state contract. The legacy logical zoom is
    the MapLibre zoom plus the historical offset, not a CSS-scale guarantee. */
 const KARTE_V2_KAMERA = Object.freeze({ maxLat: 85.051129, minZoom: 1.1, maxZoom: 22, zoomOffset: 0.5 });
-VIEW.karte = { cartoKey: '', cartoKeyQuelle: 'keine', onlineFreigabe: null, bildspeicher: false, vergleichOnline: false, cartoStil: 'dark_all', zoneSetzen: false, statusOffen: false, lat: 50.5, lon: 8, zoom: 5, dt: 0, auswahl: null, pick: null, init: false, messen: false, messPts: [], spiel: null, flug: null, suche: '', anbieter: 'osm', url: '', dunkel: true,
+VIEW.karte = { cartoKey: '', cartoKeyQuelle: 'keine', onlineFreigabe: null, bildspeicher: true, vergleichOnline: false, cartoStil: 'dark_all', zoneSetzen: false, statusOffen: false, lat: 50.5, lon: 8, zoom: 5, dt: 0, auswahl: null, pick: null, init: false, messen: false, messPts: [], spiel: null, flug: null, suche: '', anbieter: 'osm', url: '', dunkel: true,
   ebenenOffen: true, quellenAus: {}, wetter: true,
   ebenen: { ausgang: true, standorte: true, orte: true, personen: true, organisationen: true, verbindungen: true, sichtungen: true, fenster: true, route: true, strecke: true, gelaende: true, strassen: true, namen: true, zonen: true, pins: true, kacheln: false } };
 try {
@@ -21,7 +21,9 @@ try {
   if (gespeichert && typeof gespeichert === 'object') {
     const freigabe=gespeichert.onlineFreigabe;
     if(freigabe?.quelle==='nutzer'&&typeof freigabe.wert==='boolean')VIEW.karte.onlineFreigabe=freigabe.wert;
-    VIEW.karte.bildspeicher=gespeichert.bildspeicher===true;
+    // Decision Shadow 13.12.2026: local image archive on by default; only an
+    // explicitly stored opt-out (false) switches it off.
+    VIEW.karte.bildspeicher=gespeichert.bildspeicher!==false;
     const ebenen=gespeichert.ebenen&&typeof gespeichert.ebenen==='object'?gespeichert.ebenen:{};
     Object.keys(VIEW.karte.ebenen).forEach(function (k) { if (typeof ebenen[k] === 'boolean') VIEW.karte.ebenen[k] = ebenen[k]; });
     if (typeof ebenen.akteure === 'boolean' && typeof ebenen.personen !== 'boolean') { VIEW.karte.ebenen.personen = ebenen.akteure; VIEW.karte.ebenen.organisationen = ebenen.akteure; }

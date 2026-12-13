@@ -339,6 +339,20 @@
     return bildListe().filter(q=>!ausgeschlossen.includes(q.id)&&bildBereich(q.id,center,zoom)==='kandidat'&&autoGebiet(q.id,center))
       .sort((a,b)=>a.gsd-b.gsd).map(q=>q.id);
   }
+  /* K6d (decision Shadow 13.12.2026): hysteresis at regional borders for
+     the automatic choice. The current source is kept while the centre is
+     still within a margin (ring of probe points) of its region; a
+     preferred source takes over only once the whole ring lies in its
+     region. Zoom ranges, exclusions and manual choice are unaffected. */
+  function bildKandidatenStabil(center,zoom,ausgeschlossen=[],aktuell=null,ring=[]){
+    const liste=bildKandidaten(center,zoom,ausgeschlossen),neu=liste[0]||null;
+    if(!aktuell||!neu||neu===aktuell||!Object.hasOwn(BILDQUELLEN,aktuell)||ausgeschlossen.includes(aktuell)||
+       bildBereich(aktuell,center,zoom)!=='kandidat'||!Array.isArray(ring)||!ring.length)return liste;
+    const halten=()=>[aktuell,...liste.filter(id=>id!==aktuell)];
+    if(autoGebiet(aktuell,center))
+      return ring.every(p=>bildBereich(neu,p,zoom)==='kandidat'&&autoGebiet(neu,p))?liste:halten();
+    return ring.some(p=>bildBereich(aktuell,p,zoom)==='kandidat'&&autoGebiet(aktuell,p))?halten():liste;
+  }
   function bildStil(id,sourceId=BILD_ID){
     if(!Object.hasOwn(BILDQUELLEN,id))throw Error('Unbekannte Bildquelle');
     const q=BILDQUELLEN[id],s=leererStil();
@@ -622,15 +636,19 @@
     }
     return Object.freeze({load,stop,clear,status});
   }
-  // HTTP-fresh, explicitly requested raster responses only. This small LRU
-  // lives on the active map context, not in localStorage/IndexedDB/disk.
-  // Cache-Control/Expires are CORS-safelisted. No implicit freshness or
-  // serving stale/no-store/no-cache responses. Native HTTP revalidation
-  // still applies to misses. Never prefetch or retry in the background.
-  function bildCache({jetzt=Date.now,fetcher=(...a)=>fetch(...a),maxBytes=64*1024*1024,maxTiles=192}={}){
+  // Explicitly requested raster responses only. This LRU lives on the
+  // active map context, not in localStorage/IndexedDB/disk. Never prefetch
+  // or retry in the background.
+  /* K6d (decision Shadow 13.12.2026, non-commercial use): successful image
+     responses are reused in session RAM for at most ten minutes even when
+     the provider sends no-store/no-cache or no cache headers (previously
+     only HTTP-fresh responses). Genuine HTTP freshness is still reported
+     to MapLibre. Offline, revocation and teardown clear as before. */
+  function bildCache({jetzt=Date.now,fetcher=(...a)=>fetch(...a),maxBytes=96*1024*1024,maxTiles=384}={}){
     const tiles=new Map();let bytes=0,epoch=0;
     function entfernen(k){const e=tiles.get(k);if(e){bytes-=e.data.byteLength;tiles.delete(k);}}
     function drop(){tiles.clear();bytes=0;}
+    function vergessen(url){entfernen(url);}
     function clear(){drop();epoch++;}
     function verfallen(t){for(const [k,e] of tiles)if(e.bis<=t+1000)entfernen(k);}
     function frist(headers,start){
@@ -645,10 +663,11 @@
       if(Number.isFinite(exp))bis=Math.min(bis,exp);
       return Number.isFinite(bis)?Math.min(bis,start+600000):0;
     }
+    const SITZUNG_MS=600000;
     const abbruch=()=>new DOMException('Raster request cancelled','AbortError');
-    // A qualified time-bound PNG source is rendered on demand only:
-    // bound the decoded HTTP body before assembling it, never archive or
-    // reuse it in the application's RAM cache, even if headers change.
+    // A qualified time-bound PNG source: bound the decoded HTTP body before
+    // assembling it. Never archived (source licence); session RAM reuse of
+    // the exact fixed-year URL follows the K6d decision.
     async function zeitPNG(r,gueltig){
       const max=2*1024*1024,reader=r.body?.getReader();
       if(!reader)throw Error('Zeitgebundene Rasterantwort ohne Stream');
@@ -682,10 +701,12 @@
       if(!gueltig())throw abbruch();
       const start=jetzt(),g=epoch;verfallen(start);
       const zeitgebunden=striktesBild==='zeit-png';
-      const hit=zeitgebunden?null:tiles.get(url);
+      const hit=tiles.get(url);
       if(hit){
         tiles.delete(url);tiles.set(url,hit);
-        return {data:hit.data.slice(0),cacheControl:'max-age='+Math.floor((hit.bis-start)/1000),expires:new Date(hit.bis).toUTCString()};
+        // Only genuine HTTP freshness is reported to MapLibre (tile expiry);
+        // the session reuse itself must not trigger periodic reloads.
+        return hit.http>start+1000?{data:hit.data.slice(0),cacheControl:'max-age='+Math.floor((hit.http-start)/1000),expires:new Date(hit.http).toUTCString()}:{data:hit.data.slice(0)};
       }
       const r=await fetcher(url,{signal,cache:zeitgebunden?'no-store':'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
       if(!r.ok)throw Error('Raster response unavailable');
@@ -697,20 +718,20 @@
         if(!png&&!jpg)throw Error('WMTS image unavailable');
       }
       if(g!==epoch||!gueltig())throw abbruch();
-      const t=jetzt(),bis=frist(r.headers,start);
+      const t=jetzt(),http=zeitgebunden?0:frist(r.headers,start),bis=start+SITZUNG_MS;
       // Do not change MapLibre's handling of valid images with unusual
       // MIME metadata. Such responses simply bypass the extra RAM cache.
-      if(!zeitgebunden&&/^image\/(?:png|jpeg|jpg|webp)(?:\s*;|$)/i.test(r.headers.get('content-type')||'')&&
+      if(/^image\/(?:png|jpeg|jpg|webp)(?:\s*;|$)/i.test(r.headers.get('content-type')||'')&&
          bis>t+1000&&data.byteLength>0&&data.byteLength<=Math.min(maxBytes,2*1024*1024)){
         verfallen(t);entfernen(url);
         while(tiles.size&&(tiles.size>=maxTiles||bytes+data.byteLength>maxBytes))entfernen(tiles.keys().next().value);
-        if(maxTiles>0&&data.byteLength<=maxBytes){tiles.set(url,{data:data.slice(0),bis});bytes+=data.byteLength;}
+        if(maxTiles>0&&data.byteLength<=maxBytes){tiles.set(url,{data:data.slice(0),bis,http:http>t+1000?http:0});bytes+=data.byteLength;}
       }
       return {data,cacheControl:zeitgebunden?'no-store':r.headers.get('cache-control'),expires:zeitgebunden?null:r.headers.get('expires')};
     }
-    return Object.freeze({load,clear,drop});
+    return Object.freeze({load,clear,drop,vergessen});
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildKandidatenStabil, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

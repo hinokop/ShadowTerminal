@@ -69,16 +69,13 @@
     if(key&&archiv()){
       const decoded=await Q.bildDekodieren(result.data,Q.bildSpeicherFormat(id));
       if(decoded){
-        try{
-          if(archiv()){
-            const gespeichert=await KCACHE.put(key,decoded.blob,archiv,epoch);
-            if(archiv())plus(gespeichert?'gespeichert':'schreibfehler');
-          }
-          if(!valid())throw abbruch();
-          // The validated image is already decoded and can be uploaded
-          // directly. Preserve HTTP response metadata on the network path.
-          return {...result,data:decoded.bild};
-        }catch(e){decoded.bild.close();throw e;}
+        // Archive write off the critical path (default-on archive): the tile
+        // is shown immediately; the guarded write follows in the background.
+        if(archiv())KCACHE.put(key,decoded.blob,archiv,epoch).then(ok=>{if(archiv())plus(ok?'gespeichert':'schreibfehler');});
+        if(!valid()){decoded.bild.close();throw abbruch();}
+        // The validated image is already decoded and can be uploaded
+        // directly. Preserve HTTP response metadata on the network path.
+        return {...result,data:decoded.bild};
       }
       if(archiv())plus('ungueltig');
     }

@@ -26,7 +26,13 @@
     const id=e.tile.tileID?.key;
     if(id!==undefined)c.kachelFehler.set(e.sourceId+':'+id,jetzt);
     c.kachelWarnung=true;
-    if(c.phase==='bild'&&e.sourceId===c.bildSourceId)c.rasterCache?.drop();
+    if(c.phase==='bild'&&e.sourceId===c.bildSourceId){
+      // Forget only the failed tile's bytes (exact MapLibre tile URL); fall
+      // back to discarding the whole RAM cache if it cannot be derived.
+      let url=null;
+      try{const tpl=c.map.getSource(e.sourceId)?.tiles?.[0];url=tpl&&e.tile.tileID?.canonical?.url?.([tpl],1);}catch(err){}
+      if(typeof url==='string')c.rasterCache?.vergessen(url);else c.rasterCache?.drop();
+    }
     hinweis(c,namen[c.modus]+' · einzelne Kacheln nicht verfügbar.');
     return true;
   }
@@ -128,10 +134,20 @@
      der freigegebenen Liste anhand Mittelpunkt/Zoom; keine Abdeckungsgarantie.
      Keine automatische Freischaltung weiterer Dienste oder Kostenquellen. */
   function bildPosition(c){return c.map.getCenter().wrap().toArray();}
+  // Probe ring for the border hysteresis: 15 % of the shorter viewport side.
+  function grenzRing(c){
+    try{
+      const el=c.map.getCanvas(),w=el.clientWidth,h=el.clientHeight;
+      if(!w||!h)return [];
+      const r=0.15*Math.min(w,h),ring=[];
+      for(let i=0;i<8;i++){const a=i*Math.PI/4;ring.push(c.map.unproject([w/2+r*Math.cos(a),h/2+r*Math.sin(a)]).wrap().toArray());}
+      return ring;
+    }catch(e){return [];}
+  }
   function bildKandidaten(c){
     const Q=KARTE_V2_QUELLEN, center=bildPosition(c), zoom=c.map.getZoom();
     if(c.bildWahl!=='auto')return !c.hyb?.bildManuellFehler&&Q.bildBereich(c.bildWahl,center,zoom)==='kandidat'?[c.bildWahl]:[];
-    return Q.bildKandidaten(center,zoom,c.bildAusgefallen);
+    return Q.bildKandidatenStabil(center,zoom,c.bildAusgefallen,c.bildQuelle,grenzRing(c));
   }
   function bildStatus(c){
     if(!aktiv(c)||c.phase!=='bild')return;
