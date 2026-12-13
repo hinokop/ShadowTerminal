@@ -362,9 +362,10 @@
     s.layers.push({id:BILD_LAYER,type:'raster',source:sourceId,paint:{'raster-fade-duration':0}});
     return s;
   }
-  // K6e pilot: the already qualified EOX dataset supplies a coarse
+  // K6e: the already qualified EOX dataset supplies a coarse
   // underlay, with a separate local routing marker and a lower zoom cap.
   // The marker is never a parameter of an external HTTP request.
+  function grundBildQuelle(id){return Object.hasOwn(BILDQUELLEN,id)&&id!=='sentinel2016';}
   function grundBildStil(sourceId,layerId){
     const s=bildStil('sentinel2016',sourceId),source=s.sources[sourceId];
     source.maxzoom=GRUND_MAXZOOM;source.tiles=source.tiles.map(url=>url+GRUND_MARKER);
@@ -784,7 +785,7 @@
       return {gesamt:ideal.length,geladen,voll:ideal.length>0&&geladen===ideal.length};
     }catch(e){return {gesamt:0,geladen:0,voll:false};}
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildKandidatenStabil, bildKachelAbdeckung, grundBildStil, grundBildURL, GRUND_ID, GRUND_MAXZOOM, GRUND_MARKER, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildKandidatenStabil, bildKachelAbdeckung, grundBildQuelle, grundBildStil, grundBildURL, GRUND_ID, GRUND_MAXZOOM, GRUND_MARKER, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

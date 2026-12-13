@@ -43,7 +43,8 @@ run('W3b Online-Kartenlebenszyklus',async({p,f,kb,ready,status,hybridBereit,anfr
       return {cam:a.camera(),calls:__w3StyleCalls,sources:__w3Sources.length,w:m.getContainer().offsetWidth,h:m.getContainer().offsetHeight};
     });
     assert.ok(snapshot.sources>0,'positive provider control '+mode);
-    if(mode==='hybrid')assert.equal(snapshot.sources,2);
+    if(mode==='hybrid')assert.equal(snapshot.sources,3,'detail + ground + vector');
+    if(mode==='luftbild')assert.equal(snapshot.sources,2,'detail + ground');
     // W3d: actual full renders, terminal mutation and terminal navigation
     // must keep the same map AND adapter while the map module remains open.
     await p.evaluate(()=>{window.__w3Canvas=__w3Map.getCanvas();});

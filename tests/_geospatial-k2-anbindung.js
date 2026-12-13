@@ -59,7 +59,7 @@ async function run(name,scenario,{vergleich=false}={}){
   // No hand-copied base64 image payloads or real provider data.
   let hamburgBilder=null;
   const hamburgFixture=async()=>{
-    assert.equal(hamburgBilder,null,'initialize synthetic imagery once');
+    if(hamburgBilder){provider.hamburgGrund=true;return;}
     const data=await p.evaluate(async()=>{
       const Q=KARTE_V2_QUELLEN,canvas=document.createElement('canvas');
       canvas.width=canvas.height=256;
@@ -139,7 +139,7 @@ async function run(name,scenario,{vergleich=false}={}){
         }
       }
       if(provider.bildFehler||(provider.berlinFehler&&u.hostname==='gdi.berlin.de'))return r.fulfill({status:500,body:'fixture',headers:{'access-control-allow-origin':'*'}});
-      if(u.hostname==='tiles.maps.eox.at'&&provider.hamburgGrund){
+      if(u.hostname==='tiles.maps.eox.at'){
         const headers={'access-control-allow-origin':'*','cache-control':provider.bildCache};
         if(provider.grundFehler)return r.fulfill({status:500,headers});
         // Synthetic blue 256x256 JPEG, deliberately distinguishable from
@@ -293,6 +293,7 @@ async function run(name,scenario,{vergleich=false}={}){
     assert.equal(await p.evaluate(id=>zielZugang(id)?.gesperrt,f.pin),true,'locked linked pin fixture');
     await p.waitForFunction(k=>{const a=KARTE_V2_DEV.adapter();return a?.ready()&&a.hitTest(a.project([52.51,13.41]))?.renderKey===k;},kb);
   };
+  await hamburgFixture();
   await scenario({p,f,ka,kb,key,hit,click,ready,status,stilAbrufe,hybridBereit,providerDrain,anfragen,bildAnfragen,wetterAnfragen,wmtsAnfragen,provider,testKey,sperren,hamburgFixture});
   await p.close();
   assert.deepEqual(errors,[]);

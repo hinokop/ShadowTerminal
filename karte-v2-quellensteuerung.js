@@ -75,20 +75,20 @@
     u.timer=setTimeout(()=>{if(c.ruhend?.includes(u)){c.ruhend=c.ruhend.filter(r=>r!==u);rasterEntfernen(c,u);}},STIL_RAM_MS);
     while(c.ruhend.length>RUHEND_MAX)rasterEntfernen(c,c.ruhend.pop());
   }
-  // K6e: start with Hamburg, without changing manual source selection,
-  // the existing primary raster contract or any source registration.
+  // K6e: same bounded underlay for every registered regional detail
+  // source in automatic mode; no duplicate underlay for the overview.
   function grundGewuenscht(c){
-    return c.phase==='bild'&&c.bildWahl==='auto'&&c.bildQuelle==='hamburg2026'&&
+    return c.phase==='bild'&&c.bildWahl==='auto'&&KARTE_V2_QUELLEN.grundBildQuelle(c.bildQuelle)&&
       !c.bildAusgefallen.includes('sentinel2016');
   }
   function grundNeu(c){
     const Q=KARTE_V2_QUELLEN,sourceId=Q.GRUND_ID+'-'+c.generation,layerId=sourceId+'-raster';
     const spec=Q.grundBildStil(sourceId,layerId);
-    return {sourceId,layerId,token:c.generation,spec,geladen:false,warnung:false,cache:null,abort:new AbortController()};
+    return {sourceId,layerId,token:c.generation,spec,geladen:false,warnung:false,abort:new AbortController()};
   }
   function grundEntfernen(c){
     const g=c.grund;c.grund=null;if(!g)return;
-    g.abort.abort();g.cache?.clear();
+    g.abort.abort();
     try{if(c.map.getLayer(g.layerId))c.map.removeLayer(g.layerId);}catch(e){}
     try{if(c.map.getSource(g.sourceId))c.map.removeSource(g.sourceId);}catch(e){}
   }
@@ -109,7 +109,7 @@
     if(c.uebergang)clearTimeout(c.uebergang.timer);
     for(const r of c.ruhend||[])clearTimeout(r.timer);
     c.uebergang=null;c.ruhend=[];c.bildLayerId=null;
-    c.grund?.abort.abort();c.grund?.cache?.clear();c.grund=null;c.grundFehler=false;
+    c.grund?.abort.abort();c.grund=null;c.grundFehler=false;
   }
   function tauschMoeglich(c,id){
     const h=c.hyb;
@@ -161,7 +161,7 @@
   }
   function rueckfall(c,grund){
     if(!aktiv(c)||!c.a||c.objektFehler)return;
-    const g=++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.clear();c.rasterCache?.clear();c.modus='leer';c.phase='lokal-laden';c.lokalGrund=grund;c.bildQuelle=null;c.bildSourceId=null;c.key='';c.stilCache=null;c.stilKandidat=null;kachelReset(c);
+    const g=++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.clear();c.rasterCache?.clear();c.grundCache?.clear();c.modus='leer';c.phase='lokal-laden';c.lokalGrund=grund;c.bildQuelle=null;c.bildSourceId=null;c.key='';c.stilCache=null;c.stilKandidat=null;kachelReset(c);
     knoepfe(c);gebaeudeKnoepfe(c);hinweis(c,'Lokaler Kartenstil wird wiederhergestellt.');
     rasterZuruecksetzen(c);
     try{c.a.setStyle(KARTE_V2_QUELLEN.leererStil());}

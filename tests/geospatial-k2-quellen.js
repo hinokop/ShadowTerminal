@@ -406,3 +406,7 @@ assert.equal(Q.bildEndpunkt('https://tiles.basemaps.cartocdn.com/fixture'),false
  for(const bad of [raw,tagged.replace('/12/','/13/'),tagged.replace('https://','http://'),tagged+'&key=private',tagged.replace('tiles.maps.eox.at','example.invalid'),tagged.replace('?shadow-grund=1','?key=private?shadow-grund=1')])
   assert.equal(Q.grundBildURL(bad),null,bad);
 }
+
+// All registered regional detail sources, but not the primary overview.
+for(const row of Q.bildRegister())assert.equal(Q.grundBildQuelle(row.id),row.id!=='sentinel2016',row.id);
+for(const bad of [null,undefined,'toString','unknown'])assert.equal(Q.grundBildQuelle(bad),false);

@@ -12,7 +12,7 @@
   }
   function grundAktiv(c,g,url){
     const Q=KARTE_V2_QUELLEN;
-    return !!(g&&aktiv(c)&&c.phase==='bild'&&c.bildWahl==='auto'&&c.bildQuelle==='hamburg2026'&&
+    return !!(g&&aktiv(c)&&c.phase==='bild'&&c.bildWahl==='auto'&&Q.grundBildQuelle(c.bildQuelle)&&
       c.grund===g&&!g.abort.signal.aborted&&karteOnlineFreigegeben()&&
       c.map?.getSource(g.sourceId)&&c.map.getLayer(g.layerId)?.source===g.sourceId&&
       typeof url==='string'&&Q.grundBildURL(url+Q.GRUND_MARKER)===url);
@@ -22,8 +22,9 @@
     const abbruch=()=>new DOMException('Ground raster request cancelled','AbortError');
     if(!valid())throw abbruch();
     // Independent small HTTP-fresh RAM budget; no additional persistent
-    // storage in the pilot. The live renderer can keep its own textures.
-    const cache=g.cache||(g.cache=Q.bildCache({maxBytes:8*1024*1024,maxTiles:32}));
+    // storage. The live renderer can keep its own textures. Reuse HTTP-
+    // fresh bytes across authorized style changes within the same map.
+    const cache=c.grundCache||(c.grundCache=Q.bildCache({maxBytes:8*1024*1024,maxTiles:32}));
     const cancel=()=>ac.abort();
     signal?.addEventListener('abort',cancel,{once:true});g.abort.signal.addEventListener('abort',cancel,{once:true});
     try{
@@ -321,7 +322,7 @@
     if(!c)return;
     clearTimeout(c.parkTimer);c.parkTimer=null;
     quelle.rasterZuruecksetzen(c);
-    ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.clear();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
+    ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.clear();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.grundCache?.clear();c.grundCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
     /* Ein Fehler beim Aufräumen darf die bestehende Anwendung nicht blockieren. */
     try{c.formDrag?.dispose();c.formDrag=null;}catch(e){}
     try{if(c.a)c.a.unmount();}catch(e){}
@@ -592,7 +593,7 @@
   // rebuild; the request gate above already blocks in the meantime.
   function onlineWiderrufen(){
     const c=kontext;
-    c?.wmtsRouter?.clear();c?.rasterCache?.clear();c?.grund?.abort.abort();c?.grund?.cache?.clear();
+    c?.wmtsRouter?.clear();c?.rasterCache?.clear();c?.grund?.abort.abort();c?.grundCache?.clear();
     queueMicrotask(()=>{if(aktiv(c)&&c.a&&c.modus!=='leer'&&!karteOnlineFreigegeben())wechseln(c,c.modus);});
   }
   function parkEinstellungenPruefen(){

@@ -193,13 +193,21 @@ async function main(){
     const c=m.getCenter();return Math.abs(c.lng-lon)<1e-8&&Math.abs(c.lat-lat)<1e-8&&Math.abs(m.getZoom()-zoom)<1e-8;
    },[lon,lat,zoom]);
   };
-  const sichtbar=k=>k.raster.filter(r=>r.sichtbar);
+  const grund=k=>k.raster.filter(r=>r.source.startsWith(Q.GRUND_ID+'-'));
+  const sichtbar=k=>k.raster.filter(r=>r.sichtbar&&!r.source.startsWith(Q.GRUND_ID+'-'));
+  const detail=()=>bildAnfragen.filter(a=>new URL(a.url).hostname!=='tiles.maps.eox.at').length;
 
   await sprung(13.40,52.52,16);
   await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin start");
   const start=await karte();
   assert.equal(sichtbar(start).length,1);
   const berlin=sichtbar(start)[0];
+  assert.equal(grund(start).length,1,'one coarse ground source');
+  assert.ok(grund(start)[0].sichtbar);
+  assert.ok(start.raster.indexOf(grund(start)[0])<start.raster.indexOf(berlin),'ground below detail');
+  const basis=grund(start)[0];
+  assert.match(start.status,/Grundabdeckung: Sentinel-2/);
+  assert.ok((await p.evaluate(id=>KARTE_V2_QUELLEN.bildKachelAbdeckung(__k6cAktuell(),id),basis.source)).geladen>0,'real ground textures');
 
   // 1. Automatic regional change: no style rebuild; the previous raster
   //    becomes a hidden dormant source after the new one has loaded.
@@ -210,17 +218,19 @@ async function main(){
   assert.equal(bb.stile,start.stile,'no setStyle on an automatic source change');
   assert.equal(sichtbar(bb).length,1);
   const brandenburg=sichtbar(bb)[0];
+  assert.deepEqual(grund(bb),[basis],'regional source change retains the same ground source');
   assert.notEqual(brandenburg.source,berlin.source);
   assert.deepEqual(bb.raster.find(r=>r.source===berlin.source),{...berlin,sichtbar:false},'previous source dormant');
 
   // 2. Returning reactivates the dormant source from MapLibre's tile cache.
-  let vor=bildAnfragen.length;
+  let vor=detail();
   await sprung(13.40,52.52,16);
   await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin return");
   const zurueck=await karte();
   assert.equal(zurueck.stile,start.stile,'no setStyle on return');
   assert.equal(sichtbar(zurueck)[0].source,berlin.source,'dormant source reused');
-  assert.equal(bildAnfragen.length-vor,0,'no provider request for a cached viewport');
+  assert.equal(detail()-vor,0,'no detail provider request for a cached viewport');
+  assert.deepEqual(grund(zurueck),[basis],'ground survives return across regional border');
   assert.equal(zurueck.raster.find(r=>r.source===brandenburg.source)?.sichtbar,false);
 
   // 3. Overview and back: still one map, one style, the detail source is
@@ -230,12 +240,14 @@ async function main(){
   const uebersicht=await karte();
   assert.equal(uebersicht.stile,start.stile);
   assert.equal(uebersicht.raster.length,2,'current plus one dormant source');
+  assert.equal(grund(uebersicht).length,0,'no duplicate EOX in overview');
   assert.ok(!uebersicht.raster.some(r=>r.source===brandenburg.source),'oldest dormant source released');
-  vor=bildAnfragen.length;
+  vor=detail();
   await sprung(13.40,52.52,16);
   await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin detail return");
   assert.equal(sichtbar(await karte())[0].source,berlin.source);
-  assert.equal(bildAnfragen.length-vor,0,'detail tiles of the dormant source reused');
+  assert.equal(detail()-vor,0,'detail tiles of the dormant source reused');
+  assert.equal(grund(await karte()).length,1,'underlay restored beneath detail');
 
   // K6d: border hysteresis. Wechselstelle Berlin -> Brandenburg at 52.52 N;
   // probe ring radius = 15 % of the shorter viewport side.
@@ -293,7 +305,7 @@ async function main(){
   console.log('K6c partial replacement: settled error, previous raster still visible');
   provider.hamburgModus='ok';
   await p.click('#k-v2-leer');await status('Ohne Basiskarte');await lokalBereit();await providerDrain('partial replacement teardown');
-  console.log('K6c partial replacement teardown: drained and local map ready');provider.hamburgGrund=false;
+  console.log('K6c partial replacement teardown: drained and local map ready');
   await sprung(13.40,52.52,16);await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin after partial case");
 
   // 6. Fail-closed gate: raster URLs never bypass the protocol, even when
