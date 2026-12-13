@@ -320,20 +320,14 @@ for(const {id} of Q.bildListe()){
   await load('b');await load('a');await load('c');assert.equal(calls,3);
   await load('a');assert.equal(calls,3,'LRU keeps touched entry');
   await load('b');assert.equal(calls,4,'LRU evicts oldest');
-  // K6d (decision Shadow 13.12.2026): session reuse for at most ten
-  // minutes independent of provider cache headers; only genuine HTTP
-  // freshness is reported to MapLibre.
-  t+=61000;const spaet=await load('a');assert.equal(calls,4,'session reuse after HTTP expiry');
-  assert.equal(spaet.cacheControl,undefined,'expired HTTP freshness not reported');
-  t+=600000;await load('a');assert.equal(calls,5,'session reuse bounded to ten minutes');
+  // K6d review: retain larger bounded cache, never reuse expired HTTP bytes.
+  t+=61000;await load('a');assert.equal(calls,5,'expired bytes are not reused');
   for(const control of ['no-store, max-age=60','no-cache','private, max-age=60','max-age=0','max-age=1','', 'max-age=60, max-age=30']){
-    C.clear();cc=control;const before=calls;await load('x');const zweit=await load('x');
-    assert.equal(calls,before+1,'session reuse despite '+JSON.stringify(control));
-    assert.equal(zweit.cacheControl,undefined,'no HTTP freshness reported for '+JSON.stringify(control));
+    C.clear();cc=control;const before=calls;await load('x');await load('x');
+    assert.equal(calls,before+2,'not reusable '+JSON.stringify(control));
   }
   cc='public, max-age=60';age='60';C.clear();let before=calls;
-  const alt=(await load('x'),await load('x'));assert.equal(calls,before+1,'Age only ends HTTP freshness');
-  assert.equal(alt.cacheControl,undefined);
+  await load('x');await load('x');assert.equal(calls,before+2,'Age expires response');
   age=null;bodySize=7;C.clear();before=calls;await load('x');await load('x');
   assert.equal(calls,before+2,'oversized entry never retained');
   bodySize=3;mime='application/octet-stream';C.clear();before=calls;await load('x');await load('x');
@@ -348,7 +342,7 @@ for(const {id} of Q.bildListe()){
   const pending=delayed.load('x',signal,()=>true);delayed.clear();
   release(await fetcher('x',{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-cache'}));
   await assert.rejects(pending,{name:'AbortError'},'revocation invalidates late responses');
-  console.log('OK: W3e raster URL gate, K6d session reuse, HTTP freshness reporting, LRU, revocation and cancellation');
+  console.log('OK: W3e raster URL gate, K6d bounded HTTP freshness, LRU, revocation and cancellation');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
 /* W3g: canonical archive keys share only exactly aligned legacy pixels.
@@ -377,4 +371,23 @@ for(const {id} of Q.bildListe()){
   assert.equal(Q.bildSpeicherKey('sentinel2016',eox.replace('s2cloudless_3857','s2cloudless-2024_3857')),null);
   assert.equal(Q.bildSpeicherFormat('berlin2024'),'image/png');
   assert.equal(Q.bildSpeicherFormat('brandenburg'),'image/jpeg');
+}
+
+// Review contract: every registered WMS/REST and WMTS host is classified;
+// unknown CARTO remains separate. Current ideal textures, not settled errors.
+for(const row of Q.bildRegister()){
+ assert.equal(Q.bildEndpunkt(row.url),true,row.id);
+ if(row.wmts)assert.equal(Q.bildEndpunkt(row.wmts.url+'?SERVICE=WMTS'),true,row.id+' WMTS host');
+}
+assert.equal(Q.bildEndpunkt('https://tiles.basemaps.cartocdn.com/fixture'),false);
+{
+ const coords=[{key:'a'},{key:'b'}],source={type:'raster',tileSize:256,hasTile:()=>true};
+ const ok={state:'loaded',texture:{},hasData:()=>true},bad={state:'errored',hasData:()=>false};
+ const tiles={a:ok,b:bad};
+ const m={style:{sourceCaches:{r:{getTile:c=>tiles[c.key]}}},getSource:()=>source,
+   transform:{coveringTiles:()=>coords}};
+ assert.deepEqual(Q.bildKachelAbdeckung(m,'r'),{gesamt:2,geladen:1,voll:false});
+ tiles.b=ok;assert.deepEqual(Q.bildKachelAbdeckung(m,'r'),{gesamt:2,geladen:2,voll:true});
+ source.hasTile=()=>false;assert.deepEqual(Q.bildKachelAbdeckung(m,'r'),{gesamt:0,geladen:0,voll:false});
+ assert.deepEqual(Q.bildKachelAbdeckung({},'r'),{gesamt:0,geladen:0,voll:false});
 }

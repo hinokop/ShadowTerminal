@@ -282,8 +282,8 @@
     else sitzungSichern(c);
     if(!c)return;
     clearTimeout(c.parkTimer);c.parkTimer=null;
-    if(c.uebergang){clearTimeout(c.uebergang.timer);c.uebergang=null;}
-    ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.stop();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
+    quelle.rasterZuruecksetzen(c);
+    ++c.generation;stop(c);hybridStop(c);c.wmtsRouter?.clear();c.wmtsRouter=null;c.rasterCache?.clear();c.rasterCache=null;c.key='';c.stilCache=null;c.stilKandidat=null;
     /* Ein Fehler beim Aufräumen darf die bestehende Anwendung nicht blockieren. */
     try{c.formDrag?.dispose();c.formDrag=null;}catch(e){}
     try{if(c.a)c.a.unmount();}catch(e){}
@@ -382,7 +382,7 @@
     if(remote&&!karteOnlineFreigegeben())return sperre;
     if(KARTE_V2_QUELLEN.bildEndpunkt(url)){
       if(rasterProtokoll&&typ==='Tile')return {url:RASTER_PROTO+c.rasterId+'/'+encodeURIComponent(url)};
-      return !rasterProtokoll&&typ==='Tile'&&rasterAktiv(c,url)?{url}:sperre;
+      return sperre; // no direct-provider fallback when protocol is unavailable
     }
     return KARTE_V2_QUELLEN.cartoRequest(url,c.key);
   }
@@ -454,6 +454,7 @@
     if(frist===null)return;
     quelle.uebergangBeenden(c);
     if(!parkbereit(c))return;
+    c.wmtsRouter?.stop(); // abort any pending capabilities probe before parking
     sitzungSichern(c);
     try{
       c.parkKamera=c.a.camera();c.parkStatus=c.status.textContent;
@@ -547,6 +548,7 @@
   // rebuild; the request gate above already blocks in the meantime.
   function onlineWiderrufen(){
     const c=kontext;
+    c?.wmtsRouter?.clear();c?.rasterCache?.clear();
     queueMicrotask(()=>{if(aktiv(c)&&c.a&&c.modus!=='leer'&&!karteOnlineFreigegeben())wechseln(c,c.modus);});
   }
   function parkEinstellungenPruefen(){

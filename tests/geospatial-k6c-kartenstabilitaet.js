@@ -42,9 +42,11 @@ async function wmtsPlanVertrag(){
   const laufend=b.load(id,url,signal,()=>true,cache);
   await new Promise(r=>setTimeout(r,0));
   assert.equal(caps,3,'probe in flight');
-  a.clear();await laufend;
+  // Selection stop aborts the pending shared probe without publishing a plan.
+  b.stop();await assert.rejects(laufend,{name:'AbortError'});
   haengen=false;const c=Q.wmtsRouter();await c.load(id,url,signal,()=>true,cache);
   assert.equal(caps,4,'an aborted probe is not retained as a negative result');
+  c.clear();
  }finally{globalThis.fetch=original;}
  console.log('K6c WMTS plan: shared, bounded, cleared explicitly, aborts not retained');
 }
@@ -131,7 +133,7 @@ async function formatDreiNavigation(){
 async function main(){
  await wmtsPlanVertrag();
  await formatDreiNavigation();
- await run('K6c Kartenstabilität',async({p,status,providerDrain,bildAnfragen,anfragen,testKey})=>{
+ await run('K6c Kartenstabilität',async({p,status,providerDrain,bildAnfragen,anfragen,testKey,provider})=>{
   await testKey();
   // Tile-cache reuse must not be explained by the (default-on) archive.
   await p.evaluate(()=>{VIEW.karte.bildspeicher=false;});
@@ -237,16 +239,33 @@ async function main(){
   assert.equal(await p.evaluate(()=>__k6c.at(-1).isMoving()),false);
   await ruhig();
 
+  // A partial replacement is settled but does not cover the current
+  // viewport. Keep the previous source rather than hiding it on idle.
+  await sprung(10.001,53.546,8.5);await status('Sentinel-2');await ruhig();
+  const vorherQuelle=sichtbar(await karte())[0];
+  provider.hamburgModus='einzel';provider.hamburgRand=0;
+  await sprung(10.001,53.546,17);
+  await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await status('Teil-/Ladefehler');
+  await p.waitForFunction(()=>__k6c.at(-1).areTilesLoaded());await providerDrain();
+  const teil=await karte();
+  assert.ok(provider.hamburgRand>=2,'partial replacement had at least two actual requests');
+  assert.equal(teil.raster.find(x=>x.source===vorherQuelle.source)?.sichtbar,true,'failed ideal tile must not retire old raster at idle');
+  assert.match(teil.status,/Übergang/);
+  provider.hamburgModus='ok';
+  await p.click('#k-v2-leer');await status('Ohne Basiskarte');
+  await sprung(13.40,52.52,16);await p.click('#k-v2-luftbild');await status('Berlin TrueDOP');await ruhig();
+
   // 6. Fail-closed gate: raster URLs never bypass the protocol, even when
   //    the raster style is not current (mode change in flight).
   const berlinURL=Q.bildStil('berlin2024').sources[Q.BILD_ID].tiles[0].replace('{bbox-epsg-3857}','1490000,6890000,1490611.4962,6890611.4962');
   await p.click('#k-v2-shadow');await status('Shadow bereit');await providerDrain();
   const tor=await p.evaluate(u=>{
    const t=__k6c.at(-1).__k6cTransform;
-   return {raster:t(u,'Tile').url,fremd:t(u,'Image').url,carto:t('https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/1/0/0.mvt','Tile').url};
+   return {raster:t(u,'Tile').url,fremd:t(u,'Image').url,wmts:t('https://www.wmts.nrw.de/geobasis/wmts_nw_dop?SERVICE=WMTS','Tile').url,wmtsImage:t('https://www.wmts.nrw.de/geobasis/wmts_nw_dop?SERVICE=WMTS','Image').url,carto:t('https://tiles.basemaps.cartocdn.com/v/fixture/vectortiles/test/1/0/0.mvt','Tile').url};
   },berlinURL);
   assert.ok(tor.raster.startsWith('shadow-raster://'),'raster tile routed through the validated protocol');
   assert.ok(tor.fremd.startsWith('data:'),'raster host outside the tile path is blocked');
+  assert.ok(tor.wmts.startsWith('shadow-raster://')&&tor.wmtsImage.startsWith('data:'),'distinct NRW WMTS hostname cannot bypass gate');
   assert.ok(tor.carto.startsWith('https://tiles.basemaps.cartocdn.com/')&&tor.carto.includes('key='),'vector tiles unchanged');
 
   // 7. Programmatic revocation: no remote request leaves the map and the

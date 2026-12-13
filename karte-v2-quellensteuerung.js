@@ -31,22 +31,26 @@
       // back to discarding the whole RAM cache if it cannot be derived.
       let url=null;
       try{const tpl=c.map.getSource(e.sourceId)?.tiles?.[0];url=tpl&&e.tile.tileID?.canonical?.url?.([tpl],1);}catch(err){}
-      if(typeof url==='string')c.rasterCache?.vergessen(url);else c.rasterCache?.drop();
+      if(typeof url==='string'&&c.rasterCache){
+        if(c.wmtsRouter?.vergessen)c.wmtsRouter.vergessen(url,c.rasterCache);else c.rasterCache.vergessen(url);
+      }else c.rasterCache?.drop();
     }
     hinweis(c,namen[c.modus]+' · einzelne Kacheln nicht verfügbar.');
     return true;
   }
   /* K6c: automatic change of the regional raster source without a style
      rebuild. The previous raster stays visible underneath as a backdrop
-     until the new source has loaded (or 10 s), then becomes a hidden,
+     until the new source has confirmed current texture coverage (or a
+     bounded deadline), then becomes a hidden,
      dormant source: MapLibre keeps its decoded tiles in its own tile cache,
      so returning to it (border back and forth, overview and back) needs
      no network. At most one dormant source, at most STIL_RAM_MS old; only
      sources that were confirmed and warning-free. No HTTP or archive
      storage is involved, and hidden sources request nothing. */
-  const RUHEND_MAX=1,UEBERGANG_MS=10000;
+  const RUHEND_MAX=1,UEBERGANG_MS=25000;
   function rasterLayerId(c){return c.bildLayerId||KARTE_V2_QUELLEN.BILD_LAYER;}
   function rasterEntfernen(c,e){
+    clearTimeout(e.timer);e.timer=null;
     try{if(c.map.getLayer(e.layerId))c.map.removeLayer(e.layerId);}catch(err){}
     try{if(c.map.getSource(e.sourceId))c.map.removeSource(e.sourceId);}catch(err){}
   }
@@ -63,14 +67,18 @@
     c.uebergang=null;clearTimeout(u.timer);u.timer=null;
     try{if(c.map.getLayer(u.layerId))c.map.setLayoutProperty(u.layerId,'visibility','none');else u.gesund=false;}
     catch(e){u.gesund=false;}
-    if(!u.gesund){rasterEntfernen(c,u);return;}
+    // Only the already archive-qualified sources may become additional
+    // dormant sources. The Hamburg no-store pilot has no such permission.
+    if(!u.gesund||KARTE_V2_QUELLEN.bildSpeicherTTL(u.quelle)<=0){rasterEntfernen(c,u);return;}
     u.zeit=Date.now();
     c.ruhend=[u,...(c.ruhend||[]).filter(r=>r!==u)];
+    u.timer=setTimeout(()=>{if(c.ruhend?.includes(u)){c.ruhend=c.ruhend.filter(r=>r!==u);rasterEntfernen(c,u);}},STIL_RAM_MS);
     while(c.ruhend.length>RUHEND_MAX)rasterEntfernen(c,c.ruhend.pop());
   }
   // A full style replacement removes every provider source.
   function rasterZuruecksetzen(c){
     if(c.uebergang)clearTimeout(c.uebergang.timer);
+    for(const r of c.ruhend||[])clearTimeout(r.timer);
     c.uebergang=null;c.ruhend=[];c.bildLayerId=null;
   }
   function tauschMoeglich(c,id){
@@ -89,7 +97,7 @@
     ++c.generation;stop(c);c.wmtsRouter?.stop();kachelReset(c);
     let neu;
     if(r){
-      c.ruhend=c.ruhend.filter(x=>x!==r);
+      c.ruhend=c.ruhend.filter(x=>x!==r);clearTimeout(r.timer);r.timer=null;
       map.moveLayer(r.layerId,darueber);map.setLayoutProperty(r.layerId,'visibility','visible');
       neu=r;
     }else{
@@ -100,9 +108,14 @@
       neu={quelle:id,sourceId,layerId};
     }
     c.bildQuelle=id;c.bildSourceId=neu.sourceId;c.bildLayerId=neu.layerId;c.quellen=new Set([neu.sourceId]);
-    // A dormant source returns only if it was confirmed when it went dormant.
-    if(r)c.kachelGeladen=true;
-    alt.timer=setTimeout(()=>{if(c.uebergang===alt)uebergangBeenden(c);},UEBERGANG_MS);
+    // A previously healthy source is not proof of this viewport's coverage.
+    // The idle check below also confirms genuine restored renderer tiles.
+    alt.timer=setTimeout(()=>{
+      if(c.uebergang!==alt)return;
+      if(aktiv(c)&&!c.kachelGeladen){bildAusfall(c,'Luftbild-Zeitlimit erreicht');return;}
+      if(aktiv(c)&&!Q.bildKachelAbdeckung(c.map,c.bildSourceId).voll)c.kachelWarnung=true;
+      uebergangBeenden(c);if(aktiv(c))bildStatus(c);
+    },UEBERGANG_MS);
     c.uebergang=alt;
     sync();bildStatus(c);
   }
@@ -178,7 +191,8 @@
     hinweis(c,(c.modus==='hybrid'?'Hybrid · ':'')+info.name+' · '+info.aufnahme+' · nominal '+aufloesung+' · '+(c.wmtsRouter?.status()?c.wmtsRouter.status()+' · ':'')+(c.bildArchivTreffer?'Lokaler Bildspeicher · ':'')+stand+
       (VIEW.karte.bildspeicher===true&&c.bildStat?' Bildspeicher: '+c.bildStat.lokal+' lokal, '+c.bildStat.fehlt+' fehlt, '+c.bildStat.fetch+' Bildabrufe, '+c.bildStat.gespeichert+' gespeichert, '+(c.bildStat.ungueltig+c.bildStat.keinKey+c.bildStat.lesefehler+c.bildStat.schreibfehler)+' Speicherabweichungen.':'')+
       (info.art==='Satellitenübersicht'?' Historische Übersicht, keine Gebäudedetailauflösung.':'')+
-      (c.bildAusgefallen.length?' Automatischer Quellenrückfall.':'')+
+      (c.uebergang?' Übergang · bisherige Quelle: '+Q.bildInfo(c.uebergang.quelle).name+'.':'')+
+       (c.bildAusgefallen.length?' Automatischer Quellenrückfall.':'')+
       (c.kachelWarnung||c.ressourcenWarnung?' Teil-/Ladefehler.':'')+
       (c.objektWarnung?' Fehler in lokalen Objektlayern.':'')+
       (over?' Overzoom, keine zusätzliche Bildinformation.':'')+hybridZusatz(c));
@@ -425,7 +439,7 @@
   // The existing ten-minute style cache lifetime also bounds live reuse.
   function parkFrist(c,jetzt=Date.now()){
     if(c.modus==='leer'&&c.phase==='lokal')return Infinity;
-    if(!karteOnlineFreigegeben()||c.abort||c.timer!==null||c.fehlerTimer!==null||
+    if(!karteOnlineFreigegeben()||c.uebergang||c.abort||c.timer!==null||c.fehlerTimer!==null||
        c.kachelWarnung||c.ressourcenWarnung||c.objektWarnung||c.kachelFehler.size)return null;
     if(c.phase==='online'&&['shadow','voyager'].includes(c.modus)){
       const cache=c.stilCache;
@@ -472,11 +486,15 @@
       });
       c.map.on('style.load',()=>lokalBereit(c));
       c.map.on('idle',()=>{
-        if(aktiv(c)&&c.uebergang&&c.bildSourceId&&c.map.getSource(c.bildSourceId)&&c.map.isSourceLoaded(c.bildSourceId))uebergangBeenden(c);
+        if(aktiv(c)&&c.uebergang&&c.bildSourceId){
+          const abdeckung=KARTE_V2_QUELLEN.bildKachelAbdeckung(c.map,c.bildSourceId);
+          if(abdeckung.geladen>0){c.kachelGeladen=true;bildStatus(c);}
+          if(abdeckung.voll&&!c.ressourcenWarnung)uebergangBeenden(c);
+        }
         lokalBereit(c);kachelAuswerten(c);
       });
   }
-  return Object.freeze({lokalKey,stop,hybridStop,kachelReset,bildPosition,bildAktualisieren,bildManuell,wechseln,parkFrist,ereignisse,uebergangBeenden});
+  return Object.freeze({lokalKey,stop,hybridStop,kachelReset,bildPosition,bildAktualisieren,bildManuell,wechseln,parkFrist,ereignisse,uebergangBeenden,rasterZuruecksetzen});
   }
   root.KARTE_V2_QUELLENSTEUERUNG=Object.freeze({erstellen});
 })(window);

@@ -97,6 +97,7 @@ async function run(name,scenario,{vergleich=false}={}){
         if(!Q.bildKachelURL('hamburg2026',u.href))return r.fulfill({status:400,headers});
         if(provider.hamburgModus==='xml')return r.fulfill({body:'<ServiceExceptionReport><ServiceException>fixture</ServiceException></ServiceExceptionReport>',contentType:'text/xml',headers});
         if(provider.hamburgModus==='gross')return r.fulfill({body:Buffer.alloc(2*1024*1024+1),contentType:'image/png',headers});
+        if(provider.hamburgModus==='einzel'&&provider.hamburgRand++===0)return r.fulfill({status:500,body:'fixture',headers});
         if(provider.hamburgModus==='rand'&&provider.hamburgRand++===0)return r.fulfill({body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAABFUlEQVR42u3BMQEAAADCoPVP7WsIoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeAMBPAAB2ClDBAAAAABJRU5ErkJggg==','base64'),contentType:'image/png',headers});
       }
       if(provider.bildFehler||(provider.berlinFehler&&u.hostname==='gdi.berlin.de'))return r.fulfill({status:500,body:'fixture',headers:{'access-control-allow-origin':'*'}});

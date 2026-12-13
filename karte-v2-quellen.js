@@ -439,7 +439,8 @@
     try{
       const u=new URL(url);
       if(!['https:','http:'].includes(u.protocol))return false;
-      return Object.values(BILDQUELLEN).some(q=>u.hostname===new URL(q.url).hostname);
+      return Object.values(BILDQUELLEN).some(q=>u.hostname===new URL(q.url).hostname||
+        (q.wmts&&u.hostname===new URL(q.wmts.url).hostname));
     }catch(e){return false;}
   }
   // W3g: user-enabled local copies of public official orthophotos.
@@ -587,6 +588,10 @@
     wmtsPlaene.set(id,e);
     return e.plan;
   }
+  function wmtsProbeAbbrechen(id){
+    const e=wmtsPlaene.get(id);
+    if(e?.bis===Infinity){e.verworfen=true;wmtsPlaene.delete(id);e.abort.abort();}
+  }
   function wmtsPlaeneVerwerfen(){
     for(const e of wmtsPlaene.values()){e.verworfen=true;e.abort.abort();}
     wmtsPlaene.clear();
@@ -594,9 +599,17 @@
   function wmtsNegativ(id,ms){wmtsPlaene.set(id,{bis:Date.now()+ms,abort:new AbortController(),plan:Promise.resolve(null)});}
   function wmtsRouter(){
     let current=null;
-    // Aborts the selection's tile fetches; a shared probe completes on its own.
-    function stop(){const old=current;current=null;old?.abort.abort();}
-    function clear(){stop();wmtsPlaeneVerwerfen();}
+    const transportKeys=new Map();
+    // Completed plans can be shared; an abandoned selection must never
+    // leave a pending provider probe or retain its aborted result.
+    function stop(){const old=current;current=null;if(old){old.abort.abort();wmtsProbeAbbrechen(old.id);}}
+    function clear(){stop();wmtsPlaeneVerwerfen();transportKeys.clear();}
+    function vergessen(url,cache){
+      cache.vergessen(url);
+      const target=transportKeys.get(url);
+      if(target)cache.vergessen(target);
+      transportKeys.delete(url);
+    }
     const status=()=>current?.stand||'';
     async function load(id,url,signal,allowed,cache){
       const valid=()=>!signal?.aborted&&allowed();
@@ -624,7 +637,10 @@
         const timer=setTimeout(abort,8000);
         try{
           const result=await cache.load(target,ac.signal,()=>valid()&&current===c,true);
-          if(!c.failed)c.stand='WMTS';return result;
+          if(!c.failed)c.stand='WMTS';
+          transportKeys.delete(url);transportKeys.set(url,target);
+          while(transportKeys.size>384)transportKeys.delete(transportKeys.keys().next().value);
+          return result;
         }catch(e){
           if(!valid()||current!==c)throw cancelled();
           c.failed=true;c.stand='WMS (WMTS-Kachelfehler)';wmtsNegativ(id,120000);
@@ -634,16 +650,12 @@
       }
       return cache.load(url,signal,allowed);
     }
-    return Object.freeze({load,stop,clear,status});
+    return Object.freeze({load,stop,clear,status,vergessen});
   }
-  // Explicitly requested raster responses only. This LRU lives on the
-  // active map context, not in localStorage/IndexedDB/disk. Never prefetch
-  // or retry in the background.
-  /* K6d (decision Shadow 13.12.2026, non-commercial use): successful image
-     responses are reused in session RAM for at most ten minutes even when
-     the provider sends no-store/no-cache or no cache headers (previously
-     only HTTP-fresh responses). Genuine HTTP freshness is still reported
-     to MapLibre. Offline, revocation and teardown clear as before. */
+  // Explicitly requested and HTTP-fresh raster responses only. Retain the
+  // larger K6d RAM budget, but not responses with prohibitive/expired
+  // directives or the time-bound Hamburg source. No prefetch or retry.
+  // Persistent archives are separately governed by the source register.
   function bildCache({jetzt=Date.now,fetcher=(...a)=>fetch(...a),maxBytes=96*1024*1024,maxTiles=384}={}){
     const tiles=new Map();let bytes=0,epoch=0;
     function entfernen(k){const e=tiles.get(k);if(e){bytes-=e.data.byteLength;tiles.delete(k);}}
@@ -663,11 +675,9 @@
       if(Number.isFinite(exp))bis=Math.min(bis,exp);
       return Number.isFinite(bis)?Math.min(bis,start+600000):0;
     }
-    const SITZUNG_MS=600000;
     const abbruch=()=>new DOMException('Raster request cancelled','AbortError');
-    // A qualified time-bound PNG source: bound the decoded HTTP body before
-    // assembling it. Never archived (source licence); session RAM reuse of
-    // the exact fixed-year URL follows the K6d decision.
+    // Time-bound PNG source: bound the decoded HTTP body before assembly.
+    // Neither persistent archive nor additional RAM reuse is qualified.
     async function zeitPNG(r,gueltig){
       const max=2*1024*1024,reader=r.body?.getReader();
       if(!reader)throw Error('Zeitgebundene Rasterantwort ohne Stream');
@@ -701,7 +711,7 @@
       if(!gueltig())throw abbruch();
       const start=jetzt(),g=epoch;verfallen(start);
       const zeitgebunden=striktesBild==='zeit-png';
-      const hit=tiles.get(url);
+      const hit=zeitgebunden?null:tiles.get(url);
       if(hit){
         tiles.delete(url);tiles.set(url,hit);
         // Only genuine HTTP freshness is reported to MapLibre (tile expiry);
@@ -718,10 +728,10 @@
         if(!png&&!jpg)throw Error('WMTS image unavailable');
       }
       if(g!==epoch||!gueltig())throw abbruch();
-      const t=jetzt(),http=zeitgebunden?0:frist(r.headers,start),bis=start+SITZUNG_MS;
+      const t=jetzt(),http=zeitgebunden?0:frist(r.headers,start),bis=http;
       // Do not change MapLibre's handling of valid images with unusual
       // MIME metadata. Such responses simply bypass the extra RAM cache.
-      if(/^image\/(?:png|jpeg|jpg|webp)(?:\s*;|$)/i.test(r.headers.get('content-type')||'')&&
+      if(!zeitgebunden&&/^image\/(?:png|jpeg|jpg|webp)(?:\s*;|$)/i.test(r.headers.get('content-type')||'')&&
          bis>t+1000&&data.byteLength>0&&data.byteLength<=Math.min(maxBytes,2*1024*1024)){
         verfallen(t);entfernen(url);
         while(tiles.size&&(tiles.size>=maxTiles||bytes+data.byteLength>maxBytes))entfernen(tiles.keys().next().value);
@@ -731,7 +741,23 @@
     }
     return Object.freeze({load,clear,drop,vergessen});
   }
-  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildKandidatenStabil, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
+  // MapLibre 4.7.1 has no public per-raster viewport completeness API.
+  // Use its pinned SourceCache and Transform contract only for the
+  // transition decision; fail conservatively if unavailable. An empty
+  // ideal set and errored tiles are never evidence of replacement.
+  // This is texture coverage, not an alpha/ground-resolution guarantee.
+  function bildKachelAbdeckung(map,id){
+    try{
+      const sc=map.style?.sourceCaches?.[id],source=map.getSource(id);
+      if(!sc||!source||source.type!=='raster')return {gesamt:0,geladen:0,voll:false};
+      const ideal=map.transform.coveringTiles({tileSize:source.tileSize,minzoom:source.minzoom,
+        maxzoom:source.maxzoom,roundZoom:source.roundZoom,reparseOverscaled:source.reparseOverscaled,terrain:map.terrain})
+        .filter(coord=>!source.hasTile||source.hasTile(coord));
+      const geladen=ideal.filter(coord=>{const t=sc.getTile(coord);return t?.state==='loaded'&&!!t.texture&&t.hasData();}).length;
+      return {gesamt:ideal.length,geladen,voll:ideal.length>0&&geladen===ideal.length};
+    }catch(e){return {gesamt:0,geladen:0,voll:false};}
+  }
+  const api = Object.freeze({ cartoRequest, leererStil, stil, vektorStil, gebaeudeStil, shadowStil, styleCachebar, GEBAEUDE_ID, HAUSNUMMER_ID, bildInfo, bildBereich, bildListe, bildKandidaten, bildKandidatenStabil, bildKachelAbdeckung, quelleGueltig, bildRegister, bildSpeicherTTL, registerBauen, bildStil, hybridStil, bildKachelURL, bildEndpunkt, bildSpeicherKey, bildSpeicherFormat, bildDekodieren, bildCache, wmtsMatrix, wmtsKachel, wmtsRouter, BILD_ID, BILD_LAYER });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KARTE_V2_QUELLEN = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

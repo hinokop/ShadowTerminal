@@ -256,8 +256,8 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   provider.bildFehler=true;await p.click('#k-v2-hybrid');await status('Keine geeignete Bildquelle verfügbar');await status('Vektorkacheln geladen');await hybridTreffer();
   provider.bildFehler=false;await p.click('#k-v2-leer');await status('Ohne Basiskarte');
   // W3e: actual map/source identity plus provider counts, not a mock
-  // renderer or CSS-only visibility test. Since K6d the RAM also reuses
-  // no-store bytes; the identical source/adapter/style counters (checkLive)
+  // renderer or CSS-only visibility test. The additional RAM respects
+  // no-store; the identical source/adapter/style counters (checkLive)
   // are the decisive evidence for the live overlay transitions.
   await p.evaluate(()=>{
     const proto=maplibregl.Map.prototype,orig=proto.setStyle;
@@ -318,7 +318,7 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
     await p.click('#k-v2-voyager');await status('Voyager bereit');await settled();
     const noStore=bildAnfragen.length;
     await p.click('#k-v2-luftbild');await bildBereit();
-    assert.equal(bildAnfragen.length,noStore,'K6d: no-store images reused from session RAM');
+    assert.ok(bildAnfragen.length>noStore,'no-store images are not served from extra RAM');
     await p.click('#k-v2-leer');await status('Ohne Basiskarte');await settled();
   }finally{await p.evaluate(()=>window.__w3eRestore?.());}
   // W3f: negotiate the actual raster tile matrix through real browser
