@@ -418,6 +418,16 @@
     return Object.keys(c.map.getStyle().sources).every(id=>privat.has(id)||c.map.isSourceLoaded(id));
   }
   function parkbereit(c){
+    // Process pending layout and source updates now, while the map is still
+    // active: a container resize not yet observed (e.g. leaving fullscreen
+    // in the same turn) would otherwise request tiles on the parked map and
+    // invalidate the park. map.loaded() covered this implicitly before.
+    try{
+      const cv=c.map.getCanvas(),box=c.map.getContainer();
+      if(cv.clientWidth!==box.clientWidth||cv.clientHeight!==box.clientHeight)c.map.resize();
+      c.map.redraw();
+    }catch(e){return false;}
+    if(!aktiv(c)||c.map.isMoving())return false;
     if(anbieterGeladen(c))return true;
     if(c.phase!=='bild')return false;
     const ids=rasterLaedt(c);
