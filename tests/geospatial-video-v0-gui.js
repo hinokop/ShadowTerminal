@@ -279,13 +279,15 @@ async function main(){
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
   await p.waitForFunction(()=>!$('k-v2-video').open&&!$('k-v2-video-live-frame'));
   // Independent, opt-in regional source marker, not a private object or media request.
-  const legend=p.locator('#k-v2-legende'),layer=p.locator('#k-v2-video-layer'),marker=p.locator('#k-v2-video-marker-terra');
+  const legend=p.locator('#k-v2-legende'),layer=p.locator('#k-v2-video-layer'),marker=p.locator('#k-v2-video-marker-terra'),berlinMarker=p.locator('#k-v2-video-marker-berlin');
   const openLegend=async()=>{if(!await legend.evaluate(e=>e.open))await legend.locator(':scope > summary').click();};
   const beforeSource=archiveRequests.length,beforeLive=liveRequests.length;
-  assert.equal(await marker.count(),0);
+  assert.equal(await marker.count(),0);assert.equal(await berlinMarker.count(),0);
   await p.evaluate(()=>KARTE_V2_DEV.kameraSetzen(50.56,6.42,10));
   await openLegend();assert.equal(await layer.isChecked(),false);
   await layer.check();await marker.waitFor({state:'visible'});
+  assert.equal(await berlinMarker.count(),1);
+  assert.equal(await berlinMarker.getAttribute('title'),'TERRA-02 · Aufnahmegebiet (ungefähr)');
   assert.equal(await marker.getAttribute('title'),'TERRA-01 · Aufnahmegebiet (ungefähr)');
   const selection=await p.evaluate(()=>VIEW.karte.auswahl);
   await details.evaluate(e=>{e.querySelector('#k-v2-video-category-terra').open=false;});
@@ -296,13 +298,21 @@ async function main(){
   assert.equal(await p.evaluate(()=>VIEW.karte.auswahl),selection);
   assert.equal(await panel.count(),0);assert.equal(await live.count(),0);
   assert.equal(archiveRequests.length,beforeSource);assert.equal(liveRequests.length,beforeLive);
-  await layer.uncheck();assert.equal(await marker.count(),0);
-  await layer.check();assert.equal(await marker.count(),1);
   await p.click('#k-v2-video-dock-close');
-  assert.equal(await marker.count(),1,'closing dock does not disable independent layer');
-  await nav('dossier');await p.waitForFunction(()=>!$('k-v2-video-marker-terra'));
+  await p.evaluate(()=>KARTE_V2_DEV.kameraSetzen(52.43,13.26,10));
+  await berlinMarker.click();
+  assert.equal(await details.evaluate(e=>e.open),true);
+  assert.equal(await berlinOpen.evaluate(e=>e===document.activeElement),true);
+  assert.equal(await p.evaluate(()=>VIEW.karte.auswahl),selection);
+  assert.equal(await panel.count(),0);assert.equal(await live.count(),0);
+  assert.equal(archiveRequests.length,beforeSource);assert.equal(liveRequests.length,beforeLive);
+  await layer.uncheck();assert.equal(await marker.count(),0);assert.equal(await berlinMarker.count(),0);
+  await layer.check();assert.equal(await marker.count(),1);assert.equal(await berlinMarker.count(),1);
+  await p.click('#k-v2-video-dock-close');
+  assert.equal(await marker.count(),1,'closing dock does not disable independent layer');assert.equal(await berlinMarker.count(),1);
+  await nav('dossier');await p.waitForFunction(()=>!$('k-v2-video-marker-terra')&&!$('k-v2-video-marker-berlin'));
   await nav('karte');await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&!!$('k-v2-video'));
-  assert.equal(await layer.isChecked(),false);assert.equal(await marker.count(),0);
+  assert.equal(await layer.isChecked(),false);assert.equal(await marker.count(),0);assert.equal(await berlinMarker.count(),0);
   assert.equal(archiveRequests.length,beforeSource);assert.equal(liveRequests.length,beforeLive);
   // Fixed local scenario, no geographical camera or external connection.
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));

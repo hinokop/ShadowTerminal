@@ -17,16 +17,17 @@
   const visuelleQuellen=Object.freeze({
     ORBITAL:Object.freeze([Object.freeze({kennung:'VIS-ORB-001',name:'ORBITAL-01 / ISS',typ:'Orbital · Livekanal',herkunft:'NASA / ISS · YouTube',medium:'live',kartenbezug:'global',liveKey:'nasa',prefix:'k-v2-video-live',abgenommen:true}),
       Object.freeze({kennung:'VIS-ORB-002',name:'ORBITAL-02 / SEN',typ:'Orbital · Livekanal',herkunft:'Sen · YouTube',medium:'live',kartenbezug:'global',liveKey:'sen',prefix:'k-v2-video-sen',abgenommen:true})]),
-    TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel · Dreiborner Hochfläche',gebietspunkt:Object.freeze([6.42,50.56]),quelle:archivQuelle,autor:'ACBahn',lizenz:'CC BY 3.0',lizenzUrl:'https://creativecommons.org/licenses/by/3.0/',aktion:'k-v2-video-archive-open',abgenommen:true}),
-      Object.freeze({kennung:'VIS-ARC-002',name:berlinQuelle.name,typ:'Aufzeichnung',datum:'07.10.2014',medium:'recorded',kartenbezug:'regional',region:'Berlin · Schweizerhofpark',quelle:berlinQuelle,autor:'Assenmacher',lizenz:'CC BY-SA 4.0',lizenzUrl:'https://creativecommons.org/licenses/by-sa/4.0/',aktion:'k-v2-video-berlin-open',abgenommen:true}),
+    TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel · Dreiborner Hochfläche',gebietspunkt:Object.freeze([6.42,50.56]),markerId:'k-v2-video-marker-terra',kurzname:'TERRA-01',quelle:archivQuelle,autor:'ACBahn',lizenz:'CC BY 3.0',lizenzUrl:'https://creativecommons.org/licenses/by/3.0/',aktion:'k-v2-video-archive-open',abgenommen:true}),
+      Object.freeze({kennung:'VIS-ARC-002',name:berlinQuelle.name,typ:'Aufzeichnung',datum:'07.10.2014',medium:'recorded',kartenbezug:'regional',region:'Berlin · Schweizerhofpark',gebietspunkt:Object.freeze([13.26,52.43]),markerId:'k-v2-video-marker-berlin',kurzname:'TERRA-02',quelle:berlinQuelle,autor:'Assenmacher',lizenz:'CC BY-SA 4.0',lizenzUrl:'https://creativecommons.org/licenses/by-sa/4.0/',aktion:'k-v2-video-berlin-open',abgenommen:true}),
       Object.freeze({kennung:'VIS-LIVE-003',name:'TERRA-03 / KĪLAUEA',typ:'Vulkan · Livekanal',herkunft:'V1cam-Titel · YouTube; Betreiber-ID noch abzugleichen',medium:'live',kartenbezug:'regional',liveKey:'kilauea',prefix:'k-v2-video-kilauea',abgenommen:true})]),
     CAM:Object.freeze([Object.freeze({kennung:'VIS-CAM-001',name:'CAM-01 / INNENHOF',typ:'Simulation · Aufzeichnung',medium:'scenario',kartenbezug:'fiktiv',quelle:Object.freeze({id:'CAM-SIM01',name:'CAM-01 / INNENHOF · SIMULATION',mode:'scenario'})})])
   });
-  let videoController=null,videoDetails=null,quellenMarker=null;
+  let videoController=null,videoDetails=null;
+  const quellenMarker=new Map();
   function kameraIcon(){return s('svg',{viewBox:'0 0 20 20',width:'16',height:'16','aria-hidden':'true',focusable:'false',fill:'none',stroke:'currentColor','stroke-width':'1.4','stroke-linejoin':'round'},s('rect',{x:2,y:5,width:10,height:10,rx:1.5}),s('path',{d:'M12 8l5-3v10l-5-3'}));}
   function quellenEbeneAbbau(){
-    const alt=quellenMarker;quellenMarker=null;
-    if(alt)alt.marker.remove();
+    const alt=[...quellenMarker.values()];quellenMarker.clear();
+    for(const entry of alt)entry.marker.remove();
   }
   function quellenWerkzeugAktiv(){
     const K=VIEW.karte;return !!(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||K.formEditor||karteMessungAktiv());
@@ -35,24 +36,27 @@
     const c=getKontext(),wahl=$('k-v2-video-layer');
     if(wahl)wahl.disabled=!aktiv(c)||!c.a||!c.map;
     if(!wahl?.checked||!aktiv(c)||!c.a||!c.map||quellenWerkzeugAktiv()||!$('k-v2-video')){quellenEbeneAbbau();return;}
-    if(quellenMarker?.map===c.map)return;
+    const quellen=visuelleQuellen.TERRA.filter(q=>q.abgenommen===true&&q.medium==='recorded'&&q.kartenbezug==='regional'&&q.gebietspunkt&&q.markerId);
+    if(quellenMarker.size===quellen.length&&quellen.every(q=>quellenMarker.get(q.kennung)?.map===c.map))return;
     quellenEbeneAbbau();
-    const q=visuelleQuellen.TERRA[0];
-    const b=h('button',{id:'k-v2-video-marker-terra',type:'button',title:'TERRA-01 · Aufnahmegebiet (ungefähr)',
-      'aria-label':'TERRA-01: regionale Aufzeichnung auswählen',style:'display:flex;align-items:center;gap:3px;padding:4px 5px;background:#172a39;color:#bdd8ea;border:1px solid #79a8c7;border-radius:3px;box-shadow:0 1px 5px #000;white-space:nowrap;'},kameraIcon(),h('span',{style:'font-size:10px;font-weight:600;'},'TERRA'));
-    for(const ev of ['mousedown','touchstart','dblclick'])b.addEventListener(ev,e=>e.stopPropagation());
-    b.addEventListener('click',e=>{
-      e.stopPropagation();
-      if(!aktiv(c)||quellenMarker?.element!==b||quellenWerkzeugAktiv()||!$('k-v2-video-layer')?.checked)return;
-      const dock=$('k-v2-video'),action=$('k-v2-video-archive-open');
-      if(!dock||!action)return;
-      dock.open=true;
-      const gruppe=$('k-v2-video-category-terra');if(gruppe)gruppe.open=true;
-      action.focus({preventScroll:true});action.scrollIntoView({block:'nearest',inline:'nearest'});
-    });
     try{
-      const marker=new maplibregl.Marker({element:b,anchor:'center'}).setLngLat(q.gebietspunkt);
-      quellenMarker={marker,map:c.map,element:b};marker.addTo(c.map);
+      for(const q of quellen){
+        const b=h('button',{id:q.markerId,type:'button',title:q.kurzname+' · Aufnahmegebiet (ungefähr)',
+          'aria-label':q.kurzname+': regionale Aufzeichnung auswählen',style:'display:flex;align-items:center;gap:3px;padding:4px 5px;background:#172a39;color:#bdd8ea;border:1px solid #79a8c7;border-radius:3px;box-shadow:0 1px 5px #000;white-space:nowrap;'},kameraIcon(),h('span',{style:'font-size:10px;font-weight:600;'},q.kurzname));
+        for(const ev of ['mousedown','touchstart','dblclick'])b.addEventListener(ev,e=>e.stopPropagation());
+        b.addEventListener('click',e=>{
+          e.stopPropagation();
+          const jetzt=getKontext();
+          if(!aktiv(jetzt)||jetzt.map!==c.map||quellenMarker.get(q.kennung)?.element!==b||quellenWerkzeugAktiv()||!$('k-v2-video-layer')?.checked)return;
+          const dock=$('k-v2-video'),action=$(q.aktion);
+          if(!dock||!action)return;
+          dock.open=true;
+          const gruppe=$('k-v2-video-category-terra');if(gruppe)gruppe.open=true;
+          action.focus({preventScroll:true});action.scrollIntoView({block:'nearest',inline:'nearest'});
+        });
+        const marker=new maplibregl.Marker({element:b,anchor:'center'}).setLngLat(q.gebietspunkt);
+        quellenMarker.set(q.kennung,{marker,map:c.map,element:b});marker.addTo(c.map);
+      }
     }catch(e){quellenEbeneAbbau();wahl.checked=false;meldung('Visuelle Quellenebene nicht verfügbar.');}
   }
   function videoSchliessen(){

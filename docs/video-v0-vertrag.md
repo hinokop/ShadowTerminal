@@ -102,3 +102,6 @@ Separater Präsentationsmodus ausschließlich für lokale synthetische Szenarien
 
 ## V2b-1 – Quellenkategorien
 Native einklappbare Gruppen ORBITAL/TERRA/CAM mit Zählung, Player außerhalb der Gruppen. Keine Transportänderung und kein Abruf durch Gruppentoggle. Bestehender TERRA-Regionalmarker öffnet seine Gruppe und fokussiert die Archivaktion. Keine Erweiterung geografischer Standortdaten. GUI-Regression ergänzt.
+
+## V2b-2 – mehrere regionale Archivsymbole
+Kataloggesteuerte Markerregistry ausschließlich für abgenommene regional zuordenbare Aufzeichnungen mit belegtem Gebietspunkt. Eifel und Berlin-Zehlendorf als ungefähre Aufnahmegebiete, keine realen Kamerastandorte. Auswahl fokussiert die zugehörige Aktion ohne externe Wiedergabe. Bestehende Opt-in-/Werkzeug-/Lebenszyklusgrenzen bleiben erhalten. Siehe Quellenkonsolen-Konzept.
