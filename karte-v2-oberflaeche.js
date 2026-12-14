@@ -3,10 +3,10 @@
 (function(root){
   'use strict';
   function erstellen({dev,namen,aktiv,getKontext,getVoll,setVoll,wechseln,bildManuell,bildPosition}){
-  // V0c: recorded public-domain nature video, not a live feed.
-  const videoQuelle=Object.freeze({id:'CAM-USGS01',name:'Kīlauea · Vulkanpanorama',mode:'recorded',
-    sourceUrl:'https://www.usgs.gov/media/videos/november-23-2026-video-kilauea-summit-eruption-episode-57-b1cam',
-    mediaUrl:'https://usgs-ocapsv2-public-input-media.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/video/B1cam20261123M-converted.mp4'});
+  // V0e: MDN reference clip confirmed in Windows standalone playback; no live feed.
+  const videoQuelle=Object.freeze({id:'CAM-MDN01',name:'MDN · Referenzvideo',mode:'recorded',
+    sourceUrl:'https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video',
+    mediaUrl:'https://developer.mozilla.org/shared-assets/videos/flower.webm'});
   let videoController=null,videoDetails=null;
   function videoSchliessen(){
     videoController?.close();videoController=null;
@@ -22,7 +22,7 @@
       if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
       if(controller&&local!==test){controller.close();controller=null;}
       if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[videoQuelle],
-        origins:['https://www.usgs.gov','https://usgs-ocapsv2-public-input-media.s3.us-west-2.amazonaws.com'],permitted:erlaubt});
+        origins:['https://developer.mozilla.org'],permitted:erlaubt});
       local=test;videoController=controller;videoDetails=details;
       status.textContent=controller.open(test?'CAM-TEST':videoQuelle.id)?(test?'Lokaler Test geöffnet':'Player geöffnet'):'Bereit';
     }
@@ -30,11 +30,11 @@
       h('summary',{style:'cursor:pointer;'},'Video'),
       h('div',{style:'display:grid;gap:8px;margin-top:8px;'},
         h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
-          h('strong',null,videoQuelle.name),h('small',null,'AUFZEICHNUNG · 23.11.2026')),
-        h('small',null,'USGS / Hawaiian Volcano Observatory · Gemeinfrei'),
+          h('strong',null,videoQuelle.name),h('small',null,'TESTMEDIUM · WEBM')),
+        h('small',null,'MDN Web Docs · HTML-Videobeispiel'),
         h('button',{id:'k-v2-video-open',type:'button',style:'justify-self:start;',onclick:()=>playerOeffnen(null)},'Player öffnen'),
         status,host,
-        h('details',null,h('summary',null,'Quellenhinweise'),h('p',{class:'note'},'Archiviertes Naturvideo, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
+        h('details',null,h('summary',null,'Quellenhinweise'),h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
           h('button',{id:'k-v2-video-test',type:'button',onclick:()=>playerOeffnen('diagnostic')},'Lokaler WebM-Test (blau)'),
           h('button',{id:'k-v2-video-test-mp4',type:'button',onclick:()=>playerOeffnen('diagnostic-mp4')},'Lokaler MP4-Test (grün)'))));
     host.addEventListener('click',e=>{

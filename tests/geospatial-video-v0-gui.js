@@ -4,8 +4,8 @@ const {chromium}=require('playwright');
 const {APP_PRODUCTION}=require('./_pfad');
 // 32x32 blue synthetic VP8 WebM, 1s, generated offline; no real media in CI.
 const clip=Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJdEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggJH7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIA20eryR9qUacgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4JCwgSC6gSCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIA20eryR9qUZnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QJ7ngQCjvYEAAIDQAgCdASogACAAAEcIhYWIhYSIAgICdaoD+AIIIQg9AP7/TRL//FhX8WFfxYV/8WFf/PzO7cX85gCjlYEAyACxAQAFEKwAGAAYWC/0AAhwAKOVgQGQALEBAAUQrAAYABhYL/QACHAAo5WBAlgAsQEABRCsABgAGFgv9AAIcACjlYEDIACxAQAFEKwAGAAYWC/0AAhwABxTu2uRu4+zgQC3iveBAfGCAaPwgQM=','base64');
-const mediaUrl='https://usgs-ocapsv2-public-input-media.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/video/B1cam20261123M-converted.mp4';
-const sourceUrl='https://www.usgs.gov/media/videos/november-23-2026-video-kilauea-summit-eruption-episode-57-b1cam';
+const mediaUrl='https://developer.mozilla.org/shared-assets/videos/flower.webm';
+const sourceUrl='https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video';
 async function main(){
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  try{
@@ -19,7 +19,7 @@ async function main(){
       if(mediaFailure)return r.abort('failed');
       return r.fulfill({status:200,body:clip,contentType:'video/webm',headers:{'cache-control':'no-store'}});
     }
-    if(u.hostname==='www.usgs.gov')videoRequests.push(u.href);
+    if(u.hostname==='developer.mozilla.org'||u.hostname==='www.usgs.gov'||u.hostname==='usgs-ocapsv2-public-input-media.s3.us-west-2.amazonaws.com')videoRequests.push(u.href);
     return r.fulfill({status:404,headers:{'access-control-allow-origin':'*'}});
   });
   await p.goto(APP_PRODUCTION);
@@ -46,6 +46,8 @@ async function main(){
   await open();assert.equal(await panel.count(),1);
   assert.equal(await panel.locator('iframe').count(),0);
   assert.equal(await panel.locator('a').getAttribute('href'),sourceUrl);
+  assert.equal(await panel.locator('video').getAttribute('src'),mediaUrl);
+  assert.match(await details.textContent(),/TESTMEDIUM · WEBM/);
   assert.equal(await panel.locator('video').count(),1);
   assert.equal(await panel.locator('a').getAttribute('rel'),'noopener noreferrer');
   await open();assert.equal(await panel.count(),1);
