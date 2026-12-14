@@ -120,6 +120,11 @@ async function liveLifecycle(){
  frame.clientWidth=480;observer.show(.8);assert.equal(frame.src,endpoint);assert.ok(observer.closed);
  assert.equal(player.phase(),'opened');assert.equal(statuses.at(-1).phase,'opened');
  listeners.get('hashchange')();assert.equal(children.length,0);assert.equal(timers.size,0);assert.equal(listeners.size,0);assert.equal(player.phase(),'idle');assert.equal(statuses.at(-1).phase,'idle');
+ assert.throws(()=>createLive({host,permitted:()=>true,onStatus:()=>{},source:'https://example.invalid'}));
+ const other=createLive({host,permitted:()=>true,onStatus:()=>{},source:'sen'});
+ const q=other.connect();
+ assert.deepEqual(JSON.parse(request.options.body),{op:'video-player',source:'sen'});
+ respond(result(endpoint));await q;other.close();assert.equal(children.length,0);
  console.log('V1b live deterministic: denied, late response, strict loopback URL, visibility, cleanup');
 }
 async function run(){

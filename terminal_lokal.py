@@ -782,9 +782,11 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
                 elif kind == "video-player":
                     # The authenticated bridge returns only the isolated origin,
                     # never archive data, credentials or a caller-selected URL.
-                    if set(request) != {"op"} or not auth_reported or not server.video_url:
+                    source = request.get("source", "nasa")
+                    if (set(request) not in ({"op"}, {"op", "source"}) or not auth_reported
+                            or not isinstance(source, str) or source not in server.video_urls):
                         raise Refused
-                    result = {"ok": True, "url": server.video_url}
+                    result = {"ok": True, "url": server.video_urls[source]}
                 elif kind == "dossier-standardbild":
                     if not auth_reported:
                         raise Refused
@@ -809,7 +811,7 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
     server.finish_session = finish_session
     server.warn_if_not_ready = warn_if_not_ready
     server.nmap = nmap
-    server.video_url = None
+    server.video_urls = {}
     return server
 
 
@@ -953,13 +955,13 @@ def main():
             # The archive bridge also supports standalone copies of this file.
             # Only the optional player depends on its separate module.
             from video_lokal import make_player_server
-            player_server, player_url = make_player_server()
+            player_server, player_urls = make_player_server()
             video_stack.enter_context(player_server)
             player_thread = threading.Thread(target=player_server.serve_forever, daemon=True)
             player_thread.start()
             video_stack.callback(player_thread.join)
             video_stack.callback(player_server.shutdown)
-            server.video_url = player_url
+            server.video_urls = player_urls
         except ModuleNotFoundError as exc:
             if exc.name != "video_lokal":
                 raise

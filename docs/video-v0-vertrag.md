@@ -90,3 +90,6 @@ V1d-b Gate 49320024215 vollständig grün. CAM-01 gemäß [Quellenkonsolen-Konze
 
 ## V2a-1 – Quellenkatalog
 Windows 25 auf ffe6196, Gate 49333264225 (231/231) abgenommen; funktionaler Video-Ausbau bleibt offen. Zweite TERRA-Aufzeichnung als ausdrücklich unbestätigter Wiedergabekandidat, Datenquelle und Recherche im [Quellenkonsolen-Konzept](video-quellenkonsole-konzept.md). TERRA-Liste aus festen Metadaten gerendert, Auswahl anhand eindeutiger Kennung und Identität, bestehende Eifel-Markierung unverändert. Medienabruf weiterhin ausschließlich bei ausdrücklicher Auswahl und Onlinefreigabe; kein neuer Live-Transport. Regression prüft beide Archivpfade, Offline-Sperre, Lizenz und gegenseitigen Ressourcenabbau. Reale Berlin-Wiedergabe offen; USGS-Livekandidat noch nicht integriert. Kein Merge.
+
+## V2a-2 – feste Mehrquellen-Livearchitektur
+Siehe Quellenkonsolen-Konzept. NASA, Sen und V1cam-Kandidat mit festen serverseitigen URLs; ausschließlich authentifizierte Discovery, keine freie URL, ein isolierter Server mit separaten Capability-Pfaden. GUI-Zustand je Livequelle, Wechsel baut altes iframe ab. Neue Kandidaten bis Windows-Nachweis gekennzeichnet. Keine zusätzliche Kameraebene oder realen personenbezogenen Streams.

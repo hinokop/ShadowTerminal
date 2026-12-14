@@ -448,12 +448,13 @@ class IsolatedVideoTests(unittest.TestCase):
                 proc.stderr.close()
 
     def test_player_origin_and_authenticated_discovery(self):
-        from video_lokal import make_player_server, PLAYER_URL
+        from video_lokal import make_player_server, PLAYER_URL, PLAYER_URLS
         import urllib.parse
-        player, url = make_player_server()
+        player, urls = make_player_server()
+        url = urls['nasa']
         path = urllib.parse.urlsplit(url).path
         with tempfile.TemporaryDirectory() as root, player, make_server(Path(root), "test-token", output=lambda *a, **k: None) as bridge:
-            bridge.video_url = url
+            bridge.video_urls = urls
             threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in (player, bridge)]
             for t in threads:
                 t.start()
@@ -490,6 +491,17 @@ class IsolatedVideoTests(unittest.TestCase):
                 self.assertEqual(post({"op": "video-player"}, {**headers, "Origin": "https://example.invalid"}), (403, None))
                 self.assertEqual(post({"op": "video-player", "url": "https://example.invalid"})[1], {"error": "Permission denied"})
                 self.assertEqual(post({"op": "video-player"}), (200, {"ok": True, "url": url}))
+                self.assertEqual(set(urls), {"nasa", "sen", "kilauea"})
+                self.assertEqual(len(set(urls.values())), 3)
+                for key, expected in PLAYER_URLS.items():
+                    self.assertEqual(post({"op": "video-player", "source": key}), (200, {"ok": True, "url": urls[key]}))
+                    code, _, page = call(player, "GET", urllib.parse.urlsplit(urls[key]).path)
+                    self.assertEqual(code, 200)
+                    self.assertIn(expected.encode(), page)
+                    for other in set(PLAYER_URLS.values()) - {expected}:
+                        self.assertNotIn(other.encode(), page)
+                for bad in ["unknown", "https://example.invalid", [], None]:
+                    self.assertEqual(post({"op": "video-player", "source": bad})[1], {"error": "Permission denied"})
                 bridge.finish_session()
                 self.assertEqual(post({"op": "video-player"})[1], {"error": "Lokale Sitzung getrennt"})
             finally:

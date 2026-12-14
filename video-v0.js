@@ -156,7 +156,8 @@
     return Object.freeze({open,close,sync,state});
   }
   // Dedicated fixed loopback player, not a generic URL loader.
-  function createLive({host,permitted,onStatus}){
+  function createLive({host,permitted,onStatus,source='nasa'}){
+    if(!['nasa','sen','kilauea'].includes(source))throw new TypeError('Live source');
     if(!host?.ownerDocument?.defaultView||typeof permitted!=='function'||typeof onStatus!=='function')throw new TypeError('Live player contract');
     const doc=host.ownerDocument,win=doc.defaultView;
     let active=null;
@@ -188,7 +189,7 @@
         const res=await win.fetch('http://127.0.0.1:'+match[1]+'/db',{
           method:'POST',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',
           headers:{'Content-Type':'application/json','X-Shadow-Token':match[2]},
-          body:JSON.stringify({op:'video-player'}),signal:run.abort.signal});
+          body:JSON.stringify(source==='nasa'?{op:'video-player'}:{op:'video-player',source}),signal:run.abort.signal});
         const data=res.ok?await res.json():null;
         if(!current()){if(active===run)close();return;}
         const url=data?.ok===true&&typeof data.url==='string'?data.url:'';
@@ -196,7 +197,7 @@
         if(!m||+m[1]>65535||+m[1]===+match[1]){fail('Lokaler Player nicht verfügbar');return;}
         win.clearTimeout(run.timer);run.timer=null;
         const f=doc.createElement('iframe');run.frame=f;
-        f.id='k-v2-video-live-frame';f.title='NASA / ISS – offizieller Player';
+        f.id='k-v2-video-live-frame';f.title='Externe visuelle Quelle – offizieller Player';
         f.referrerPolicy='no-referrer';
         f.setAttribute('sandbox','allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation');
         f.allow="autoplay; fullscreen; encrypted-media; camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'";

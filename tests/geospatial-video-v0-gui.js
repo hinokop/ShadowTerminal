@@ -17,6 +17,7 @@ async function main(){
   const p=await c.newPage(),videoRequests=[],errors=[],liveRequests=[],archiveRequests=[];let mediaFailure=false;
   const bridgePort=49161, playerUrl='http://127.0.0.1:49162/player/'+'p'.repeat(32);
   const ytUrl='https://www.youtube-nocookie.com/embed/1NnJYU17ulc?autoplay=1';
+  const extra={sen:{url:'http://127.0.0.1:49162/player/'+'s'.repeat(32),yt:'https://www.youtube-nocookie.com/embed/fO9e9jnhYK8?autoplay=1'},kilauea:{url:'http://127.0.0.1:49162/player/'+'k'.repeat(32),yt:'https://www.youtube-nocookie.com/embed/HggWKlZv9yk?autoplay=1'}};
   p.setDefaultTimeout(30000);p.on('pageerror',e=>errors.push(e.message));
   await c.route(/^https?:/,r=>{
     const u=new URL(r.request().url());
@@ -24,11 +25,15 @@ async function main(){
       const h={'access-control-allow-origin':'null','access-control-allow-methods':'POST','access-control-allow-headers':'Content-Type, X-Shadow-Token','access-control-allow-private-network':'true'};
       if(r.request().method()==='OPTIONS')return r.fulfill({status:204,headers:h});
       const data=r.request().postDataJSON();
-      if(data?.op==='video-player'){liveRequests.push('bridge');return r.fulfill({status:200,headers:h,json:{ok:true,url:playerUrl}});}
+      if(data?.op==='video-player'){const e=extra[data.source];liveRequests.push(e?'bridge:'+data.source:'bridge');return r.fulfill({status:200,headers:h,json:{ok:true,url:e?e.url:playerUrl}});}
       return r.fulfill({status:200,headers:h,json:{ok:true}});
     }
     if(u.href===playerUrl){liveRequests.push('local');return r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><iframe title="fixture" src="'+ytUrl+'" allow="autoplay"></iframe>'});}
     if(u.href===ytUrl){liveRequests.push('youtube');return r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><p>isolated player fixture</p>'});}
+    for(const [key,e] of Object.entries(extra)){
+      if(u.href===e.url){liveRequests.push('local:'+key);return r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><iframe src="'+e.yt+'" allow="autoplay"></iframe>'});}
+      if(u.href===e.yt){liveRequests.push('youtube:'+key);return r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><p>'+key+' fixture</p>'});}
+    }
     if(u.href===archiveUrl||u.href===berlinUrl){archiveRequests.push(u.href);return r.fulfill({status:200,body:clip,contentType:'video/webm',headers:{'cache-control':'no-store'}});}
     if(u.hostname==='commons.wikimedia.org'||u.hostname==='upload.wikimedia.org'){archiveRequests.push(u.href);return r.abort();}
     if(u.href===mediaUrl){
@@ -67,7 +72,7 @@ async function main(){
   assert.deepEqual(liveRequests,[]);
   assert.equal(await p.locator('#k-v2-video-dock').isVisible(),true);
   assert.equal(await summary.locator('svg').count(),1);
-  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 1','TERRA · 2','CAM · 1']);
+  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 2','TERRA · 3','CAM · 1']);
   assert.match(await p.locator('#k-v2-video-cam').textContent(),/VIS-CAM-001 · Simulation · Aufzeichnung/);
   assert.match(await details.textContent(),/VIS-ORB-001 · Orbital · Livekanal/);
   assert.equal(await p.locator('#k-v2-video-size').getAttribute('aria-pressed'),'false');
@@ -233,6 +238,23 @@ async function main(){
   await p.waitForFunction(url=>$('k-v2-video-live-frame')?.getAttribute('src')===url,playerUrl);
   assert.equal(await panel.count(),0);
   assert.ok(await p.evaluate(()=>__archiveVideo.paused&&!__archiveVideo.hasAttribute('src')&&!__archiveVideo.isConnected));
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
+  await p.waitForFunction(()=>!$('k-v2-video').open&&!$('k-v2-video-live-frame'));
+  // Multiple fixed live sources, one active player and per-source status.
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(true));await summary.click();
+  const beforeExtra=liveRequests.length;
+  await p.click('#k-v2-video-sen-open');
+  await p.frameLocator('#k-v2-video-live-frame').frameLocator('iframe').getByText('sen fixture').waitFor();
+  assert.equal(await live.getAttribute('src'),extra.sen.url);
+  assert.equal(await p.locator('#k-v2-video-sen-status').textContent(),'PLAYER OFFEN');
+  await live.evaluate(f=>{window.__senFrame=f;});
+  await p.click('#k-v2-video-kilauea-open');
+  await p.frameLocator('#k-v2-video-live-frame').frameLocator('iframe').getByText('kilauea fixture').waitFor();
+  assert.equal(await live.count(),1);assert.equal(await live.getAttribute('src'),extra.kilauea.url);
+  assert.ok(await p.evaluate(()=>!__senFrame.isConnected));
+  assert.equal(await p.locator('#k-v2-video-sen-status').textContent(),'BEREIT');
+  assert.equal(await p.locator('#k-v2-video-kilauea-status').textContent(),'PLAYER OFFEN');
+  assert.deepEqual(liveRequests.slice(beforeExtra),['bridge:sen','local:sen','youtube:sen','bridge:kilauea','local:kilauea','youtube:kilauea']);
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
   await p.waitForFunction(()=>!$('k-v2-video').open&&!$('k-v2-video-live-frame'));
   // Independent, opt-in regional source marker, not a private object or media request.
