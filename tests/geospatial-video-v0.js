@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {pathToFileURL}=require('node:url'),{chromium}=require('playwright');
-const {create}=require('../video-v0.js');
+const {create,createLive}=require('../video-v0.js');
 const origin='https://video-v0.invalid',a={id:'CAM-A',name:'<img src=x>',mode:'embed',sourceUrl:origin+'/source/a',embedUrl:origin+'/embed/a'};
 const cfg={host:{ownerDocument:{}},sources:[a],origins:[origin],permitted:()=>true};
 for(const url of ['http://video-v0.invalid/embed/a','https://evil.invalid/embed/a','https://u@video-v0.invalid/embed/a','https://video-v0.invalid:444/embed/a',origin+'/embed/a#x',origin+'/x/../embed/a']){
@@ -58,7 +58,57 @@ function mediaLifecycle(){
  console.log('V0d deterministic media: error, retry, timeout, stale event, revoke');
 }
 mediaLifecycle();
+// Deterministic visibility and discovery-race contract; no actual network.
+async function liveLifecycle(){
+ const endpoint='http://127.0.0.1:49162/player/'+'p'.repeat(32);
+ const timers=new Map(), listeners=new Map(),children=[],statuses=[];
+ let next=0,permit=true,observer,respond,request,visible='visible';
+ class Observer{
+   constructor(callback){this.callback=callback;this.closed=false;observer=this;}
+   observe(frame){this.frame=frame;}
+   disconnect(){this.closed=true;}
+   show(ratio){this.callback([{intersectionRatio:ratio}]);}
+ }
+ const win={
+   location:{protocol:'file:',hash:'#db=49161.'+'x'.repeat(43)},AbortController,IntersectionObserver:Observer,
+   setTimeout(f){timers.set(++next,f);return next;},clearTimeout(id){timers.delete(id);},
+   addEventListener(k,f){listeners.set(k,f);},removeEventListener(k){listeners.delete(k);},
+   fetch(url,options){request={url,options};return new Promise(resolve=>{respond=resolve;});}
+ };
+ const doc={defaultView:win,get visibilityState(){return visible;},
+   addEventListener(k,f){listeners.set(k,f);},removeEventListener(k){listeners.delete(k);},
+   createElement(){
+     const attrs=new Map();
+     return {clientWidth:480,clientHeight:270,style:{},setAttribute(k,v){attrs.set(k,v);},hasAttribute(k){return attrs.has(k);},
+       set src(v){attrs.set('src',v);},get src(){return attrs.get('src');},scrollIntoView(){},
+       remove(){const i=children.indexOf(this);if(i>=0)children.splice(i,1);}};
+   }
+ };
+ const host={ownerDocument:doc,isConnected:true,append(f){children.push(f);}};
+ const player=createLive({host,permitted:()=>permit,onStatus:s=>statuses.push(s)});
+ function result(url){return {ok:true,json:async()=>({ok:true,url})};}
+ permit=false;await player.connect();assert.equal(request,undefined);
+ permit=true;
+ const stale=player.connect();const old=request;player.close();assert.ok(old.options.signal.aborted);
+ respond(result(endpoint));await stale;assert.equal(children.length,0);assert.equal(timers.size,0);
+ for(const bad of ['https://evil.invalid/player/'+'p'.repeat(32),'http://127.0.0.1:49161/player/'+'p'.repeat(32),endpoint+'?x=1']){
+   const pending=player.connect();respond(result(bad));await pending;assert.equal(children.length,0);assert.equal(player.state(),false);
+ }
+ const pending=player.connect();
+ assert.equal(request.url,'http://127.0.0.1:49161/db');
+ assert.equal(request.options.headers['X-Shadow-Token'],'x'.repeat(43));
+ assert.deepEqual(JSON.parse(request.options.body),{op:'video-player'});
+ respond(result(endpoint));await pending;
+ assert.equal(children.length,1);const frame=children[0];
+ observer.show(.5);assert.equal(frame.src,undefined);
+ visible='hidden';observer.show(.8);assert.equal(frame.src,undefined);
+ visible='visible';frame.clientWidth=199;listeners.get('visibilitychange')();assert.equal(frame.src,undefined);
+ frame.clientWidth=480;observer.show(.8);assert.equal(frame.src,endpoint);assert.ok(observer.closed);
+ player.close();assert.equal(children.length,0);assert.equal(timers.size,0);assert.equal(listeners.size,0);
+ console.log('V1b live deterministic: denied, late response, strict loopback URL, visibility, cleanup');
+}
 async function run(){
+  await liveLifecycle();
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'video-v0-'));
   let browser;
   try{

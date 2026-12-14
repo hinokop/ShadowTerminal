@@ -9,9 +9,9 @@ PAGE = ("""<!doctype html><html lang="de"><head><meta charset="utf-8">
 html,body{margin:0;width:100%;height:100%;background:#080c10;overflow:hidden}
 iframe{display:block;width:100%;height:100%;border:0}
 </style></head><body>
-<iframe title="Offizieller NASA-Stream auf YouTube" src="%s"
+<iframe title="Offizieller NASA-Stream auf YouTube" src="__PLAYER_URL__"
 referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; fullscreen; camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'" allowfullscreen></iframe>
-</body></html>""" % PLAYER_URL).encode("utf-8")
+</body></html>""".replace("__PLAYER_URL__", PLAYER_URL)).encode("utf-8")
 
 
 def make_player_server():

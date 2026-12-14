@@ -25,7 +25,7 @@
       live=root.VIDEO_V0.createLive({host,permitted:erlaubt,onStatus:text=>{status.textContent=text;}});
       videoController=live;videoDetails=details;live.connect();
     }
-    function liveTrennen(){live?.close();live=null;status.textContent='Bereit';}
+    function liveTrennen(){if(!live)return;live.close();live=null;status.textContent='Bereit';}
     function playerOeffnen(test){
       const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&(!!test||karteOnlineFreigegeben());
       if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
