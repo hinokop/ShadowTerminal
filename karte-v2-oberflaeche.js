@@ -14,7 +14,7 @@
   const visuelleQuellen=Object.freeze({
     ORBITAL:Object.freeze([Object.freeze({kennung:'VIS-ORB-001',name:'ORBITAL-01 / ISS',typ:'Orbital · Livekanal',herkunft:'NASA / ISS · YouTube',medium:'live',kartenbezug:'global'})]),
     TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel · Dreiborner Hochfläche',gebietspunkt:Object.freeze([6.42,50.56]),quelle:archivQuelle})]),
-    CAM:Object.freeze([])
+    CAM:Object.freeze([Object.freeze({kennung:'VIS-CAM-001',name:'CAM-01 / INNENHOF',typ:'Simulation · Aufzeichnung',medium:'scenario',kartenbezug:'fiktiv',quelle:Object.freeze({id:'CAM-SIM01',name:'CAM-01 / INNENHOF · SIMULATION',mode:'scenario'})})])
   });
   let videoController=null,videoDetails=null,quellenMarker=null;
   function kameraIcon(){return s('svg',{viewBox:'0 0 20 20',width:'16',height:'16','aria-hidden':'true',focusable:'false',fill:'none',stroke:'currentColor','stroke-width':'1.4','stroke-linejoin':'round'},s('rect',{x:2,y:5,width:10,height:10,rx:1.5}),s('path',{d:'M12 8l5-3v10l-5-3'}));}
@@ -55,7 +55,7 @@
   function videoAnsicht(){
     const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
     const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Bereit');
-    const kanal=visuelleQuellen.ORBITAL[0],archiv=visuelleQuellen.TERRA[0];
+    const kanal=visuelleQuellen.ORBITAL[0],archiv=visuelleQuellen.TERRA[0],szene=visuelleQuellen.CAM[0];
     const kategorie=(name)=>h('small',{'data-video-category':name,class:'mono',style:'color:var(--text-dim);letter-spacing:.1em;'},name+' · '+visuelleQuellen[name].length);
     function zustand(text,phase='idle'){
       status.textContent=text;
@@ -82,17 +82,17 @@
       videoController=live;videoDetails=details;live.connect();
     }
     function liveTrennen(){if(!live)return;live.close();live=null;zustand('Bereit');}
-    function playerOeffnen(test,archiv=false){
-      const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&(!!test||karteOnlineFreigegeben());
-      const wahl=archiv?'archiv':test;
+    function playerOeffnen(test,archiv=false,szenario=false){
+      const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&(!!test||szenario||karteOnlineFreigegeben());
+      const wahl=szenario?'szenario':archiv?'archiv':test;
       if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
       live?.close();live=null;zustand('Bereit');
       if(controller&&local!==wahl){controller.close();controller=null;}
-      const quelle=archiv?archivQuelle:videoQuelle;
+      const quelle=szenario?szene.quelle:archiv?archivQuelle:videoQuelle;
       if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[quelle],
-        origins:archiv?['https://commons.wikimedia.org','https://upload.wikimedia.org']:['https://developer.mozilla.org'],permitted:erlaubt});
+        origins:szenario?[]:archiv?['https://commons.wikimedia.org','https://upload.wikimedia.org']:['https://developer.mozilla.org'],permitted:erlaubt});
       local=wahl;videoController=controller;videoDetails=details;
-      status.textContent=controller.open(test?'CAM-TEST':quelle.id,{autoplay:archiv})?(test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
+      status.textContent=controller.open(test?'CAM-TEST':quelle.id,{autoplay:archiv||szenario})?(szenario?'Simulation geöffnet':test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
     }
     const details=h('details',{id:'k-v2-video'},
       h('summary',{title:'Visuelle Quellen',style:'display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid var(--border-strong);background:var(--panel-raised);color:var(--text);'},kameraIcon(),'Video'),
@@ -116,13 +116,25 @@
             h('div',{style:'display:grid;gap:2px;'},h('strong',null,archiv.name),h('small',null,archiv.kennung+' · '+archiv.typ+' · '+archiv.datum)),
             h('button',{id:'k-v2-video-archive-open',type:'button',onclick:()=>playerOeffnen(null,true)},'Aufzeichnung öffnen')),
           h('small',null,'ACBahn · ',h('a',{href:'https://creativecommons.org/licenses/by/3.0/',target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'CC BY 3.0'),' · ',h('a',{href:archivQuelle.sourceUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'Originalquelle'),' · unverändert')),
-        h('div',{id:'k-v2-video-cam',style:'display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--border);padding-top:8px;'},kategorie('CAM'),h('small',{class:'dim'},'Keine Szenarioquellen')),
+        h('div',{id:'k-v2-video-cam',style:'display:grid;gap:5px;border-top:1px solid var(--border);padding-top:8px;'},
+          kategorie('CAM'),
+          h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
+            h('div',{style:'display:grid;gap:2px;'},h('strong',null,szene.name),h('small',null,szene.kennung+' · '+szene.typ)),
+            h('button',{id:'k-v2-video-cam-open',type:'button',onclick:()=>playerOeffnen(null,false,true)},'Simulation öffnen')),
+          h('details',{id:'k-v2-video-scenario-map'},h('summary',null,'Fiktiver Szenarioplan'),
+            h('div',{style:'position:relative;height:90px;background:#101820;border:1px dashed #7b8c96;margin-top:5px;'},
+              s('svg',{viewBox:'0 0 280 90',width:'100%',height:'90','aria-hidden':'true',preserveAspectRatio:'none'},
+                s('rect',{x:5,y:5,width:75,height:65,fill:'#303e46'}),s('rect',{x:200,y:5,width:75,height:65,fill:'#303e46'}),
+                s('rect',{x:85,y:5,width:110,height:12,fill:'#303e46'}),s('path',{d:'M90 73H190M140 22V73',stroke:'#60717b','stroke-width':2,fill:'none'})),
+              h('button',{id:'k-v2-video-cam-symbol',type:'button','aria-label':'CAM-01 Simulation öffnen',title:'Fiktives Symbol – kein geografischer Standort',style:'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:4px;',onclick:()=>playerOeffnen(null,false,true)},kameraIcon(),'CAM-01')),
+            h('small',null,'Simulation · ohne realen Kartenbezug'))),
         status,host,
         h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
           h('p',{class:'note'},kanal.kennung+' · Interne Anzeigenennung: '+kanal.name+' · Tatsächliche Quelle: '+kanal.herkunft+'. Keine eigene oder exklusive Satellitenverbindung.'),
           h('p',{class:'note'},'Mit Verbinden gelten die oben verlinkten YouTube-Bedingungen und Datenschutzhinweise. NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),
           h('a',{href:'https://www.youtube.com/watch?v=1NnJYU17ulc',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'NASA-Originalquelle'),
           h('p',{class:'note'},'VIS-ARC-001: Dreiborner Hochfläche, Naturaufnahme von ACBahn (Wikimedia Commons), 15.05.2013, CC BY 3.0. Originaldatei WebM/VP8, 110,6 Sekunden, ca. 18 MB. Kein Livekanal und kein permanenter Kamerastandort. Bei Abruf erhält Wikimedia übliche Verbindungsdaten. Kein Downloadarchiv in Shadow Terminal.'),
+          h('p',{class:'note'},'VIS-CAM-001: lokal erzeugte synthetische Innenhofanimation, WebM/VP8, 4 Sekunden, ohne Ton, ohne reale Personen oder Kameras. Keine geografischen Koordinaten und keine externe Verbindung.'),
           h('small',null,'TESTMEDIUM · WEBM · MDN Web Docs'),
           h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
           h('button',{id:'k-v2-video-open',type:'button',onclick:()=>playerOeffnen(null)},'Player öffnen'),

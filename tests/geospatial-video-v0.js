@@ -12,7 +12,10 @@ assert.throws(()=>create({...cfg,sources:[{...a,mode:'external'}]}));
 const recorded={id:'CAM-R',name:'Recorded nature clip',mode:'recorded',sourceUrl:origin+'/source/r',mediaUrl:origin+'/clip.webm'};
 assert.doesNotThrow(()=>create({...cfg,sources:[recorded]}));
 const diagnostic={id:'CAM-TEST',name:'Offline diagnostic',mode:'diagnostic'};
+const scenario={id:'CAM-SIM01',name:'CAM-01 / INNENHOF · SIMULATION',mode:'scenario'};
 assert.doesNotThrow(()=>create({...cfg,sources:[diagnostic],origins:[]}));
+assert.doesNotThrow(()=>create({...cfg,sources:[scenario],origins:[]}));
+for(const bad of [{...scenario,sourceUrl:origin+'/source/r'},{...scenario,mediaUrl:'data:video/webm;base64,AAAA'},{...scenario,embedUrl:origin+'/embed/a'},{...scenario,mediaUrl:'file:///tmp/x'}])assert.throws(()=>create({...cfg,sources:[bad],origins:[]}));
 assert.doesNotThrow(()=>create({...cfg,sources:[{...diagnostic,mode:'diagnostic-mp4'}],origins:[]}));
 for(const bad of [{...diagnostic,mediaUrl:'data:video/webm;base64,AAAA'},{...diagnostic,sourceUrl:origin+'/source/r'},{...diagnostic,embedUrl:origin+'/embed/a'}])
   assert.throws(()=>create({...cfg,sources:[bad]}));
@@ -41,7 +44,7 @@ function mediaLifecycle(){
    assert.equal(ms,15000);timers.set(++seq,f);return seq;
  },id=>timers.delete(id));
  const host=new El('div');host.isConnected=true;
- const player=mod.exports.create({host,sources:[recorded,diagnostic,{...diagnostic,id:'CAM-MP4',mode:'diagnostic-mp4'}],origins:[origin],permitted:()=>permit});
+ const player=mod.exports.create({host,sources:[recorded,diagnostic,{...diagnostic,id:'CAM-MP4',mode:'diagnostic-mp4'},scenario],origins:[origin],permitted:()=>permit});
  player.open(recorded.id);
  const panel=host.children[0],v=panel.children.find(x=>x.tagName==='VIDEO'),status=panel.children.find(x=>x.tagName==='OUTPUT'),start=panel.children.find(x=>x.textContent==='Abspielen / erneut versuchen');
  start.emit('click');assert.equal(timers.size,1);
@@ -61,7 +64,11 @@ function mediaLifecycle(){
  player.open('CAM-MP4',{autoplay:true});assert.ok(!v.hasAttribute('src'));assert.ok(!auto.hasAttribute('src'));assert.equal(timers.size,0);
  v.emit('playing');assert.equal(timers.size,0,'late removed-media event must not arm a timer');
  const local=host.children[0].children.find(x=>x.tagName==='VIDEO');assert.ok(local.src.startsWith('data:video/mp4;base64,'));
- permit=false;player.sync();assert.equal(host.children.length,0);assert.equal(timers.size,0);assert.ok(!local.hasAttribute('src'));
+ player.open(scenario.id,{autoplay:true});assert.ok(!local.hasAttribute('src'));
+ const sim=host.children[0].children.find(x=>x.tagName==='VIDEO');
+ assert.ok(sim.src.startsWith('data:video/webm;base64,'));assert.equal(sim.paused,false);
+ assert.equal(require('node:crypto').createHash('sha256').update(Buffer.from(sim.src.split(',')[1],'base64')).digest('hex'),'c6a789952be5700d6f28d120d9c8912d4ab27ce93316bb97682f2070b42a93f7');
+ permit=false;player.sync();assert.ok(!sim.hasAttribute('src'));assert.equal(host.children.length,0);assert.equal(timers.size,0);assert.ok(!local.hasAttribute('src'));
  console.log('V0d deterministic media: error, retry, timeout, stale event, revoke');
 }
 mediaLifecycle();

@@ -65,8 +65,8 @@ async function main(){
   assert.deepEqual(liveRequests,[]);
   assert.equal(await p.locator('#k-v2-video-dock').isVisible(),true);
   assert.equal(await summary.locator('svg').count(),1);
-  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 1','TERRA · 1','CAM · 0']);
-  assert.match(await p.locator('#k-v2-video-cam').textContent(),/Keine Szenarioquellen/);
+  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 1','TERRA · 1','CAM · 1']);
+  assert.match(await p.locator('#k-v2-video-cam').textContent(),/VIS-CAM-001 · Simulation · Aufzeichnung/);
   assert.match(await details.textContent(),/VIS-ORB-001 · Orbital · Livekanal/);
   assert.equal(await p.locator('#k-v2-video-size').getAttribute('aria-pressed'),'false');
   assert.deepEqual(await p.locator('#k-v2-map').boundingBox(),mapSize,'dock does not resize or move map');
@@ -241,6 +241,26 @@ async function main(){
   await nav('karte');await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&!!$('k-v2-video'));
   assert.equal(await layer.isChecked(),false);assert.equal(await marker.count(),0);
   assert.equal(archiveRequests.length,beforeSource);assert.equal(liveRequests.length,beforeLive);
+  // Fixed local scenario, no geographical camera or external connection.
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
+  await summary.click();
+  const camMap=p.locator('#k-v2-video-scenario-map'),camSymbol=p.locator('#k-v2-video-cam-symbol');
+  await camMap.locator(':scope > summary').click();
+  assert.match(await camMap.textContent(),/ohne realen Kartenbezug/);
+  // Existing map provider work may be draining; assert scenario emits no media or external URL.
+  const sourceBefore=archiveRequests.length,liveBefore=liveRequests.length,videoBefore=videoRequests.length;
+  await camSymbol.click();
+  const sim=panel.locator('video');
+  await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===192&&v.videoHeight===108&&v.currentTime>0;});
+  assert.match(await sim.getAttribute('src'),/^data:video\/webm;base64,/);
+  assert.match(await panel.locator('output').textContent(),/Simulation/);
+  assert.equal(await panel.locator('a').count(),0);
+  assert.equal(await live.count(),0);
+  await sim.evaluate(v=>{window.__simVideo=v;});
+  await p.click('#k-v2-video-cam-open');assert.ok(await sim.evaluate(v=>v===window.__simVideo));
+  await nav('dossier');await p.waitForFunction(()=>!$('k-v2-video'));
+  assert.ok(await p.evaluate(()=>__simVideo.paused&&!__simVideo.hasAttribute('src')&&!__simVideo.isConnected));
+  assert.equal(archiveRequests.length,sourceBefore);assert.equal(liveRequests.length,liveBefore);assert.equal(videoRequests.length,videoBefore);
   assert.deepEqual(errors,[]);
   console.log('V0c GUI: production start, actual decoded media fixture, explicit selection, singleton, close, revoke, render, navigation');
  }finally{await b.close();}
