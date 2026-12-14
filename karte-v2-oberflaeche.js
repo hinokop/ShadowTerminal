@@ -16,7 +16,17 @@
   function videoAnsicht(){
     const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
     const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Bereit');
-    let controller=null,local=null,live=null;
+    let controller=null,local=null,live=null,gross=false;
+    const kameraIcon=()=>s('svg',{viewBox:'0 0 20 20',width:'16',height:'16','aria-hidden':'true',focusable:'false',fill:'none',stroke:'currentColor','stroke-width':'1.4','stroke-linejoin':'round'},
+      s('rect',{x:2,y:5,width:10,height:10,rx:1.5}),s('path',{d:'M12 8l5-3v10l-5-3'}));
+    function groesse(wert){
+      gross=!!wert;
+      const dock=details.querySelector('#k-v2-video-dock'),btn=details.querySelector('#k-v2-video-size');
+      if(!dock||!btn)return;
+      dock.style.width=gross?'min(840px, 100%)':'min(520px, 100%)';
+      btn.setAttribute('aria-pressed',String(gross));
+      btn.textContent=gross?'Verkleinern':'Vergrößern';
+    }
     function liveOeffnen(){
       if(live?.state())return;
       const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&karteOnlineFreigegeben();
@@ -37,21 +47,24 @@
       status.textContent=controller.open(test?'CAM-TEST':videoQuelle.id)?(test?'Lokaler Test geöffnet':'Player geöffnet'):'Bereit';
     }
     const details=h('details',{id:'k-v2-video'},
-      h('summary',{style:'cursor:pointer;white-space:nowrap;'},'Video'),
+      h('summary',{title:'Visuelle Quellen',style:'display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid var(--border-strong);background:var(--panel-raised);color:var(--text);'},kameraIcon(),'Video'),
       h('div',{id:'k-v2-video-dock',role:'region','aria-label':'Visuelle Quellen',style:'position:absolute;right:0;top:calc(100% + 8px);z-index:20;width:min(520px,100%);max-height:70vh;overflow:auto;box-sizing:border-box;display:grid;gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border-strong);box-shadow:0 6px 22px rgba(0,0,0,.55);'},
         h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;'},
-          h('strong',{style:'font-size:12px;letter-spacing:.08em;text-transform:uppercase;'},'Visuelle Quellen'),
-          h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen')),
+          h('div',{style:'display:flex;align-items:center;gap:6px;'},kameraIcon(),h('strong',{style:'font-size:12px;letter-spacing:.08em;text-transform:uppercase;'},'Visuelle Quellen')),
+          h('div',{style:'display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;'},
+            h('button',{id:'k-v2-video-size',type:'button','aria-pressed':'false',onclick:()=>groesse(!gross)},'Vergrößern'),
+            h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen'))),
         h('div',{style:'display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
-          h('strong',null,'NASA / ISS'),h('small',{id:'k-v2-video-live-status'},'YouTube')),
+          h('div',{style:'display:grid;gap:2px;'},h('strong',null,'NASA / ISS'),h('small',{class:'dim'},'Erdbeobachtung · Livekanal')),
+          h('small',{id:'k-v2-video-live-status',style:'color:var(--text-dim);'},'YouTube')),
         h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;'},
           h('button',{id:'k-v2-video-live-open',type:'button',onclick:liveOeffnen},'Verbinden'),
           h('button',{id:'k-v2-video-live-stop',type:'button',onclick:liveTrennen},'Trennen')),
-        h('small',{class:'note'},'Mit Verbinden gelten die ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer'},'YouTube-Bedingungen'),' und ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer'},'Datenschutzhinweise'),'.'),
+        h('small',{class:'note'},'Mit Verbinden gelten die ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'YouTube-Bedingungen'),' und ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'Datenschutzhinweise'),'.'),
         status,host,
         h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
           h('p',{class:'note'},'NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),
-          h('a',{href:'https://www.youtube.com/watch?v=1NnJYU17ulc',target:'_blank',rel:'noopener noreferrer'},'NASA-Originalquelle'),
+          h('a',{href:'https://www.youtube.com/watch?v=1NnJYU17ulc',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'NASA-Originalquelle'),
           h('small',null,'TESTMEDIUM · WEBM · MDN Web Docs'),
           h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
           h('button',{id:'k-v2-video-open',type:'button',onclick:()=>playerOeffnen(null)},'Player öffnen'),
@@ -64,7 +77,7 @@
       if(!details.open){
         controller?.close();controller=null;live?.close();live=null;
         if(videoDetails===details){videoController=null;videoDetails=null;}
-        status.textContent='Bereit';
+        status.textContent='Bereit';groesse(false);
       }
     });
     return details;
