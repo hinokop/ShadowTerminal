@@ -117,7 +117,7 @@
         h('small',{id:'k-v2-video-provider-note',class:'note'},'Mit Verbinden gelten: ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'YouTube-Bedingungen'),' · ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'Datenschutz')),
         h('div',{id:'k-v2-video-terra',style:'display:grid;gap:8px;border-top:1px solid var(--border);padding-top:8px;'},
           kategorie('TERRA'),
-          ...visuelleQuellen.TERRA.map(q=>h('div',{id:q.abgenommen?'k-v2-video-archive':'k-v2-video-berlin',style:'display:grid;gap:4px;'},
+          ...visuelleQuellen.TERRA.map(q=>h('div',{id:q.aktion.replace(/-open$/,''),style:'display:grid;gap:4px;'},
             h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
               h('div',{style:'display:grid;gap:2px;'},h('strong',null,q.name),h('small',null,q.kennung+' · '+q.typ+' · '+q.datum)),
               h('button',{id:q.aktion,type:'button',onclick:()=>playerOeffnen(null,q)},q.abgenommen?'Aufzeichnung öffnen':'Wiedergabe prüfen')),
