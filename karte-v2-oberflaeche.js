@@ -11,9 +11,13 @@
   const archivQuelle=Object.freeze({id:'CAM-EIFEL01',name:'TERRA-01 / EIFEL',mode:'recorded',
     sourceUrl:'https://commons.wikimedia.org/wiki/File:DreibornerHochfl%C3%A4cheSchafherde.webm',
     mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/9/98/DreibornerHochfl%C3%A4cheSchafherde.webm'});
+  const berlinQuelle=Object.freeze({id:'CAM-BERLIN01',name:'TERRA-02 / BERLIN',mode:'recorded',
+    sourceUrl:'https://commons.wikimedia.org/wiki/File:Berlin-Zehlendorf_Schweizerhofpark.webm',
+    mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/a/ab/Berlin-Zehlendorf_Schweizerhofpark.webm'});
   const visuelleQuellen=Object.freeze({
     ORBITAL:Object.freeze([Object.freeze({kennung:'VIS-ORB-001',name:'ORBITAL-01 / ISS',typ:'Orbital · Livekanal',herkunft:'NASA / ISS · YouTube',medium:'live',kartenbezug:'global'})]),
-    TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel · Dreiborner Hochfläche',gebietspunkt:Object.freeze([6.42,50.56]),quelle:archivQuelle})]),
+    TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel · Dreiborner Hochfläche',gebietspunkt:Object.freeze([6.42,50.56]),quelle:archivQuelle,autor:'ACBahn',lizenz:'CC BY 3.0',lizenzUrl:'https://creativecommons.org/licenses/by/3.0/',aktion:'k-v2-video-archive-open',abgenommen:true}),
+      Object.freeze({kennung:'VIS-ARC-002',name:berlinQuelle.name,typ:'Aufzeichnung',datum:'07.10.2014',medium:'recorded',kartenbezug:'regional',region:'Berlin · Schweizerhofpark',quelle:berlinQuelle,autor:'Assenmacher',lizenz:'CC BY-SA 4.0',lizenzUrl:'https://creativecommons.org/licenses/by-sa/4.0/',aktion:'k-v2-video-berlin-open',abgenommen:false})]),
     CAM:Object.freeze([Object.freeze({kennung:'VIS-CAM-001',name:'CAM-01 / INNENHOF',typ:'Simulation · Aufzeichnung',medium:'scenario',kartenbezug:'fiktiv',quelle:Object.freeze({id:'CAM-SIM01',name:'CAM-01 / INNENHOF · SIMULATION',mode:'scenario'})})])
   });
   let videoController=null,videoDetails=null,quellenMarker=null;
@@ -55,7 +59,7 @@
   function videoAnsicht(){
     const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
     const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Bereit');
-    const kanal=visuelleQuellen.ORBITAL[0],archiv=visuelleQuellen.TERRA[0],szene=visuelleQuellen.CAM[0];
+    const kanal=visuelleQuellen.ORBITAL[0],szene=visuelleQuellen.CAM[0];
     const kategorie=(name)=>h('small',{'data-video-category':name,class:'mono',style:'color:var(--text-dim);letter-spacing:.1em;'},name+' · '+visuelleQuellen[name].length);
     function zustand(text,phase='idle'){
       status.textContent=text;
@@ -82,17 +86,18 @@
       videoController=live;videoDetails=details;live.connect();
     }
     function liveTrennen(){if(!live)return;live.close();live=null;zustand('Bereit');}
-    function playerOeffnen(test,archiv=false,szenario=false){
+    function playerOeffnen(test,archiv=null,szenario=false){
+      if(archiv&&!visuelleQuellen.TERRA.includes(archiv))return;
       const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&(!!test||szenario||karteOnlineFreigegeben());
-      const wahl=szenario?'szenario':archiv?'archiv':test;
+      const wahl=szenario?'szenario':archiv?archiv.kennung:test;
       if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
       live?.close();live=null;zustand('Bereit');
       if(controller&&local!==wahl){controller.close();controller=null;}
-      const quelle=szenario?szene.quelle:archiv?archivQuelle:videoQuelle;
+      const quelle=szenario?szene.quelle:archiv?archiv.quelle:videoQuelle;
       if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[quelle],
         origins:szenario?[]:archiv?['https://commons.wikimedia.org','https://upload.wikimedia.org']:['https://developer.mozilla.org'],permitted:erlaubt});
       local=wahl;videoController=controller;videoDetails=details;
-      status.textContent=controller.open(test?'CAM-TEST':quelle.id,{autoplay:archiv||szenario})?(szenario?'Simulation geöffnet':test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
+      status.textContent=controller.open(test?'CAM-TEST':quelle.id,{autoplay:!!archiv||szenario})?(szenario?'Simulation geöffnet':test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
     }
     const details=h('details',{id:'k-v2-video'},
       h('summary',{title:'Visuelle Quellen',style:'display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid var(--border-strong);background:var(--panel-raised);color:var(--text);'},kameraIcon(),'Video'),
@@ -110,23 +115,25 @@
           h('button',{id:'k-v2-video-live-open',type:'button','aria-disabled':'false','aria-describedby':'k-v2-video-provider-note',onclick:liveOeffnen},'Verbinden'),
           h('button',{id:'k-v2-video-live-stop',type:'button',disabled:true,onclick:liveTrennen},'Trennen')),
         h('small',{id:'k-v2-video-provider-note',class:'note'},'Mit Verbinden gelten: ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'YouTube-Bedingungen'),' · ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'Datenschutz')),
-        h('div',{id:'k-v2-video-archive',style:'display:grid;gap:5px;border-top:1px solid var(--border);padding-top:8px;'},
+        h('div',{id:'k-v2-video-terra',style:'display:grid;gap:8px;border-top:1px solid var(--border);padding-top:8px;'},
           kategorie('TERRA'),
-          h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
-            h('div',{style:'display:grid;gap:2px;'},h('strong',null,archiv.name),h('small',null,archiv.kennung+' · '+archiv.typ+' · '+archiv.datum)),
-            h('button',{id:'k-v2-video-archive-open',type:'button',onclick:()=>playerOeffnen(null,true)},'Aufzeichnung öffnen')),
-          h('small',null,'ACBahn · ',h('a',{href:'https://creativecommons.org/licenses/by/3.0/',target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'CC BY 3.0'),' · ',h('a',{href:archivQuelle.sourceUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'Originalquelle'),' · unverändert')),
+          ...visuelleQuellen.TERRA.map(q=>h('div',{id:q.abgenommen?'k-v2-video-archive':'k-v2-video-berlin',style:'display:grid;gap:4px;'},
+            h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
+              h('div',{style:'display:grid;gap:2px;'},h('strong',null,q.name),h('small',null,q.kennung+' · '+q.typ+' · '+q.datum)),
+              h('button',{id:q.aktion,type:'button',onclick:()=>playerOeffnen(null,q)},q.abgenommen?'Aufzeichnung öffnen':'Wiedergabe prüfen')),
+            q.abgenommen?null:h('small',{class:'dim'},q.region+' · Wiedergabe noch nicht bestätigt'),
+            h('small',null,q.autor+' · ',h('a',{href:q.lizenzUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},q.lizenz),' · ',h('a',{href:q.quelle.sourceUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'Originalquelle'),' · unverändert')))),
         h('div',{id:'k-v2-video-cam',style:'display:grid;gap:5px;border-top:1px solid var(--border);padding-top:8px;'},
           kategorie('CAM'),
           h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
             h('div',{style:'display:grid;gap:2px;'},h('strong',null,szene.name),h('small',null,szene.kennung+' · '+szene.typ)),
-            h('button',{id:'k-v2-video-cam-open',type:'button',onclick:()=>playerOeffnen(null,false,true)},'Simulation öffnen')),
+            h('button',{id:'k-v2-video-cam-open',type:'button',onclick:()=>playerOeffnen(null,null,true)},'Simulation öffnen')),
           h('details',{id:'k-v2-video-scenario-map'},h('summary',null,'Fiktiver Szenarioplan'),
             h('div',{style:'position:relative;height:90px;background:#101820;border:1px dashed #7b8c96;margin-top:5px;'},
               s('svg',{viewBox:'0 0 280 90',width:'100%',height:'90','aria-hidden':'true',preserveAspectRatio:'none'},
                 s('rect',{x:5,y:5,width:75,height:65,fill:'#303e46'}),s('rect',{x:200,y:5,width:75,height:65,fill:'#303e46'}),
                 s('rect',{x:85,y:5,width:110,height:12,fill:'#303e46'}),s('path',{d:'M90 73H190M140 22V73',stroke:'#60717b','stroke-width':2,fill:'none'})),
-              h('button',{id:'k-v2-video-cam-symbol',type:'button','aria-label':'CAM-01 Simulation öffnen',title:'Fiktives Symbol – kein geografischer Standort',style:'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:4px;',onclick:()=>playerOeffnen(null,false,true)},kameraIcon(),'CAM-01')),
+              h('button',{id:'k-v2-video-cam-symbol',type:'button','aria-label':'CAM-01 Simulation öffnen',title:'Fiktives Symbol – kein geografischer Standort',style:'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:4px;',onclick:()=>playerOeffnen(null,null,true)},kameraIcon(),'CAM-01')),
             h('small',null,'Simulation · ohne realen Kartenbezug'))),
         status,host,
         h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
@@ -134,6 +141,7 @@
           h('p',{class:'note'},'Mit Verbinden gelten die oben verlinkten YouTube-Bedingungen und Datenschutzhinweise. NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),
           h('a',{href:'https://www.youtube.com/watch?v=1NnJYU17ulc',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'NASA-Originalquelle'),
           h('p',{class:'note'},'VIS-ARC-001: Dreiborner Hochfläche, Naturaufnahme von ACBahn (Wikimedia Commons), 15.05.2013, CC BY 3.0. Originaldatei WebM/VP8, 110,6 Sekunden, ca. 18 MB. Kein Livekanal und kein permanenter Kamerastandort. Bei Abruf erhält Wikimedia übliche Verbindungsdaten. Kein Downloadarchiv in Shadow Terminal.'),
+          h('p',{class:'note'},'VIS-ARC-002: Schweizerhofpark, Berlin-Zehlendorf, Panorama von Assenmacher, 07.10.2014, CC BY-SA 4.0, VP8/Vorbis, 32 Sekunden, 18,05 MB laut Originalbeschreibung. Historische Aufnahme, keine Livekamera. Wiedergabe noch nicht bestätigt; bei Abruf erhält Wikimedia Verbindungsdaten.'),
           h('p',{class:'note'},'VIS-CAM-001: lokal erzeugte synthetische Innenhofanimation, WebM/VP8, 4 Sekunden, ohne Ton, ohne reale Personen oder Kameras. Keine geografischen Koordinaten und keine externe Verbindung.'),
           h('small',null,'TESTMEDIUM · WEBM · MDN Web Docs'),
           h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),

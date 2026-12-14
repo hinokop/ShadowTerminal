@@ -8,6 +8,8 @@ const mediaUrl='https://developer.mozilla.org/shared-assets/videos/flower.webm';
 const sourceUrl='https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video';
 const archiveUrl='https://upload.wikimedia.org/wikipedia/commons/9/98/DreibornerHochfl%C3%A4cheSchafherde.webm';
 const archiveSource='https://commons.wikimedia.org/wiki/File:DreibornerHochfl%C3%A4cheSchafherde.webm';
+const berlinUrl='https://upload.wikimedia.org/wikipedia/commons/a/ab/Berlin-Zehlendorf_Schweizerhofpark.webm';
+const berlinSource='https://commons.wikimedia.org/wiki/File:Berlin-Zehlendorf_Schweizerhofpark.webm';
 async function main(){
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  try{
@@ -27,7 +29,7 @@ async function main(){
     }
     if(u.href===playerUrl){liveRequests.push('local');return r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><iframe title="fixture" src="'+ytUrl+'" allow="autoplay"></iframe>'});}
     if(u.href===ytUrl){liveRequests.push('youtube');return r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><p>isolated player fixture</p>'});}
-    if(u.href===archiveUrl){archiveRequests.push(u.href);return r.fulfill({status:200,body:clip,contentType:'video/webm',headers:{'cache-control':'no-store'}});}
+    if(u.href===archiveUrl||u.href===berlinUrl){archiveRequests.push(u.href);return r.fulfill({status:200,body:clip,contentType:'video/webm',headers:{'cache-control':'no-store'}});}
     if(u.hostname==='commons.wikimedia.org'||u.hostname==='upload.wikimedia.org'){archiveRequests.push(u.href);return r.abort();}
     if(u.href===mediaUrl){
       videoRequests.push(u.href);
@@ -65,7 +67,7 @@ async function main(){
   assert.deepEqual(liveRequests,[]);
   assert.equal(await p.locator('#k-v2-video-dock').isVisible(),true);
   assert.equal(await summary.locator('svg').count(),1);
-  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 1','TERRA · 1','CAM · 1']);
+  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 1','TERRA · 2','CAM · 1']);
   assert.match(await p.locator('#k-v2-video-cam').textContent(),/VIS-CAM-001 · Simulation · Aufzeichnung/);
   assert.match(await details.textContent(),/VIS-ORB-001 · Orbital · Livekanal/);
   assert.equal(await p.locator('#k-v2-video-size').getAttribute('aria-pressed'),'false');
@@ -188,6 +190,13 @@ async function main(){
   assert.match(await archive.textContent(),/ACBahn/);
   assert.equal(await archive.getByText('CC BY 3.0',{exact:true}).getAttribute('href'),'https://creativecommons.org/licenses/by/3.0/');
   assert.equal(await archive.getByText('Originalquelle',{exact:true}).getAttribute('href'),archiveSource);
+  const berlin=p.locator('#k-v2-video-berlin'),berlinOpen=p.locator('#k-v2-video-berlin-open');
+  assert.match(await berlin.textContent(),/VIS-ARC-002 · Aufzeichnung · 07.10.2014/);
+  assert.match(await berlin.textContent(),/Wiedergabe noch nicht bestätigt/);
+  assert.match(await berlin.textContent(),/Assenmacher/);
+  assert.equal(await berlin.getByText('CC BY-SA 4.0',{exact:true}).getAttribute('href'),'https://creativecommons.org/licenses/by-sa/4.0/');
+  assert.equal(await berlin.getByText('Originalquelle',{exact:true}).getAttribute('href'),berlinSource);
+  await berlinOpen.click();assert.equal(await panel.count(),0);assert.deepEqual(archiveRequests,[]);
   await archiveOpen.click();assert.equal(await panel.count(),0);assert.deepEqual(archiveRequests,[]);
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(true));
   // Explicit source action starts recorded media; no second click.
@@ -210,6 +219,15 @@ async function main(){
   await retry.click();
   await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
   assert.ok(archiveRequests.length>0&&archiveRequests.every(u=>u===archiveUrl));
+  await panel.locator('video').evaluate(v=>{window.__eifelVideo=v;});
+  await berlinOpen.click();
+  assert.equal(await panel.count(),1);
+  assert.equal(await panel.locator('video').getAttribute('src'),berlinUrl);
+  assert.equal(await panel.locator('a').getAttribute('href'),berlinSource);
+  assert.ok(await p.evaluate(()=>__eifelVideo.paused&&!__eifelVideo.hasAttribute('src')&&!__eifelVideo.isConnected));
+  await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
+  assert.ok(archiveRequests.includes(berlinUrl));
+  assert.ok(archiveRequests.every(u=>u===archiveUrl||u===berlinUrl));
   await panel.locator('video').evaluate(v=>{window.__archiveVideo=v;});
   await p.click('#k-v2-video-live-open');
   await p.waitForFunction(url=>$('k-v2-video-live-frame')?.getAttribute('src')===url,playerUrl);
