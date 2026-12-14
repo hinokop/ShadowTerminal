@@ -195,7 +195,10 @@ async function main(){
   assert.equal(await panel.locator('video').getAttribute('src'),archiveUrl);
   assert.equal(await panel.locator('a').getAttribute('href'),archiveSource);
   await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
-  assert.equal(await panel.getByRole('button',{name:'Abspielen / erneut versuchen',includeHidden:true}).isVisible(),false);
+  const directRetry=panel.locator('button').filter({hasText:'Abspielen / erneut versuchen'});
+  assert.equal(await directRetry.count(),1);
+  assert.equal(await directRetry.evaluate(el=>el.hidden),true);
+  assert.equal(await directRetry.isVisible(),false);
   await panel.getByRole('button',{name:'Schließen'}).click();
   // Force a browser-policy rejection once; native retry must be recoverable.
   await p.evaluate(()=>{window.__originalMediaPlay=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){return Promise.reject(new DOMException('fixture','NotAllowedError'));};});
