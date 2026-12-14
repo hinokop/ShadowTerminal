@@ -93,3 +93,6 @@ Windows 25 auf ffe6196, Gate 49333264225 (231/231) abgenommen; funktionaler Vide
 
 ## V2a-2 – feste Mehrquellen-Livearchitektur
 Siehe Quellenkonsolen-Konzept. NASA, Sen und V1cam-Kandidat mit festen serverseitigen URLs; ausschließlich authentifizierte Discovery, keine freie URL, ein isolierter Server mit separaten Capability-Pfaden. GUI-Zustand je Livequelle, Wechsel baut altes iframe ab. Neue Kandidaten bis Windows-Nachweis gekennzeichnet. Keine zusätzliche Kameraebene oder realen personenbezogenen Streams.
+
+## V2a-3 – Wiedergabefokus und Wiederholen
+Windows 26 / e4d9d97, Gate 49355991641 (231/231) vom Eigentümer für alle Quellen als funktionierend bestätigt. Playerbereich oberhalb der Liste, explizite Auswahl scrollt Dock zum Anfang. Optionaler lokaler nativer Loop für Aufzeichnung/Simulation mit eindeutiger Kennzeichnung, kein falscher Livezustand; Timer berücksichtigt Rücksprung. YouTube-Parameter und Branding unverändert. Tests für Sichtbarkeit, Loop-Schalter und Watchdog ergänzt; siehe Quellenkonsolen-Konzept.

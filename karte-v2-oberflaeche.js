@@ -16,10 +16,10 @@
     mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/a/ab/Berlin-Zehlendorf_Schweizerhofpark.webm'});
   const visuelleQuellen=Object.freeze({
     ORBITAL:Object.freeze([Object.freeze({kennung:'VIS-ORB-001',name:'ORBITAL-01 / ISS',typ:'Orbital · Livekanal',herkunft:'NASA / ISS · YouTube',medium:'live',kartenbezug:'global',liveKey:'nasa',prefix:'k-v2-video-live',abgenommen:true}),
-      Object.freeze({kennung:'VIS-ORB-002',name:'ORBITAL-02 / SEN',typ:'Orbital · Livekanal',herkunft:'Sen · YouTube',medium:'live',kartenbezug:'global',liveKey:'sen',prefix:'k-v2-video-sen',abgenommen:false})]),
+      Object.freeze({kennung:'VIS-ORB-002',name:'ORBITAL-02 / SEN',typ:'Orbital · Livekanal',herkunft:'Sen · YouTube',medium:'live',kartenbezug:'global',liveKey:'sen',prefix:'k-v2-video-sen',abgenommen:true})]),
     TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel · Dreiborner Hochfläche',gebietspunkt:Object.freeze([6.42,50.56]),quelle:archivQuelle,autor:'ACBahn',lizenz:'CC BY 3.0',lizenzUrl:'https://creativecommons.org/licenses/by/3.0/',aktion:'k-v2-video-archive-open',abgenommen:true}),
-      Object.freeze({kennung:'VIS-ARC-002',name:berlinQuelle.name,typ:'Aufzeichnung',datum:'07.10.2014',medium:'recorded',kartenbezug:'regional',region:'Berlin · Schweizerhofpark',quelle:berlinQuelle,autor:'Assenmacher',lizenz:'CC BY-SA 4.0',lizenzUrl:'https://creativecommons.org/licenses/by-sa/4.0/',aktion:'k-v2-video-berlin-open',abgenommen:false}),
-      Object.freeze({kennung:'VIS-LIVE-003',name:'TERRA-03 / KĪLAUEA',typ:'Vulkan · Livekanal',herkunft:'V1cam-Titel · YouTube; Betreiber-ID noch abzugleichen',medium:'live',kartenbezug:'regional',liveKey:'kilauea',prefix:'k-v2-video-kilauea',abgenommen:false})]),
+      Object.freeze({kennung:'VIS-ARC-002',name:berlinQuelle.name,typ:'Aufzeichnung',datum:'07.10.2014',medium:'recorded',kartenbezug:'regional',region:'Berlin · Schweizerhofpark',quelle:berlinQuelle,autor:'Assenmacher',lizenz:'CC BY-SA 4.0',lizenzUrl:'https://creativecommons.org/licenses/by-sa/4.0/',aktion:'k-v2-video-berlin-open',abgenommen:true}),
+      Object.freeze({kennung:'VIS-LIVE-003',name:'TERRA-03 / KĪLAUEA',typ:'Vulkan · Livekanal',herkunft:'V1cam-Titel · YouTube; Betreiber-ID noch abzugleichen',medium:'live',kartenbezug:'regional',liveKey:'kilauea',prefix:'k-v2-video-kilauea',abgenommen:true})]),
     CAM:Object.freeze([Object.freeze({kennung:'VIS-CAM-001',name:'CAM-01 / INNENHOF',typ:'Simulation · Aufzeichnung',medium:'scenario',kartenbezug:'fiktiv',quelle:Object.freeze({id:'CAM-SIM01',name:'CAM-01 / INNENHOF · SIMULATION',mode:'scenario'})})])
   });
   let videoController=null,videoDetails=null,quellenMarker=null;
@@ -92,6 +92,10 @@
       btn.setAttribute('aria-pressed',String(gross));
       btn.textContent=gross?'Verkleinern':'Vergrößern';
     }
+    function bildFokus(){
+      const dock=details.querySelector('#k-v2-video-dock');
+      if(dock)dock.scrollTop=0;
+    }
     function liveOeffnen(q){
       if(!liveQuellen.includes(q)||liveQuelle===q&&live?.state())return;
       const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&karteOnlineFreigegeben();
@@ -99,7 +103,7 @@
       controller?.close();controller=null;
       live?.close();liveQuelle=q;
       live=root.VIDEO_V0.createLive({host,permitted:erlaubt,onStatus:zustand,source:q.liveKey});
-      videoController=live;videoDetails=details;live.connect();
+      videoController=live;videoDetails=details;bildFokus();live.connect();
     }
     function liveTrennen(q){if(!live||q!==liveQuelle)return;live.close();live=null;liveQuelle=null;zustand('Bereit');}
     function playerOeffnen(test,archiv=null,szenario=false){
@@ -114,6 +118,7 @@
         origins:szenario?[]:archiv?['https://commons.wikimedia.org','https://upload.wikimedia.org']:['https://developer.mozilla.org'],permitted:erlaubt});
       local=wahl;videoController=controller;videoDetails=details;
       status.textContent=controller.open(test?'CAM-TEST':quelle.id,{autoplay:!!archiv||szenario})?(szenario?'Simulation geöffnet':test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
+      if(controller.state())bildFokus();
     }
     const details=h('details',{id:'k-v2-video'},
       h('summary',{title:'Visuelle Quellen',style:'display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid var(--border-strong);background:var(--panel-raised);color:var(--text);'},kameraIcon(),'Video'),
@@ -123,6 +128,7 @@
           h('div',{style:'display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;'},
             h('button',{id:'k-v2-video-size',type:'button','aria-pressed':'false',onclick:()=>groesse(!gross)},'Vergrößern'),
             h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen'))),
+        status,host,
         kategorie('ORBITAL'),
         ...visuelleQuellen.ORBITAL.map(liveZeile),
         h('small',{id:'k-v2-video-provider-note',class:'note'},'Mit Verbinden gelten: ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'YouTube-Bedingungen'),' · ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'Datenschutz')),
@@ -146,16 +152,15 @@
                 s('rect',{x:85,y:5,width:110,height:12,fill:'#303e46'}),s('path',{d:'M90 73H190M140 22V73',stroke:'#60717b','stroke-width':2,fill:'none'})),
               h('button',{id:'k-v2-video-cam-symbol',type:'button','aria-label':'CAM-01 Simulation öffnen',title:'Fiktives Symbol – kein geografischer Standort',style:'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:4px;',onclick:()=>playerOeffnen(null,null,true)},kameraIcon(),'CAM-01')),
             h('small',null,'Simulation · ohne realen Kartenbezug'))),
-        status,host,
         h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
           h('p',{class:'note'},kanal.kennung+' · Interne Anzeigenennung: '+kanal.name+' · Tatsächliche Quelle: '+kanal.herkunft+'. Keine eigene oder exklusive Satellitenverbindung.'),
           h('p',{class:'note'},'Mit Verbinden gelten die oben verlinkten YouTube-Bedingungen und Datenschutzhinweise. NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),
           h('a',{href:'https://www.youtube.com/watch?v=1NnJYU17ulc',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'NASA-Originalquelle'),
-          h('p',{class:'note'},'VIS-ORB-002: Sen, privates Betrachten über offiziellen YouTube-Player; https://www.sen.com/terms-of-use. VIS-LIVE-003: Kīlauea V1cam-Titel, neue Video-ID vom Eigentümer getestet, USGS-Betreiberlink noch nicht auf dieselbe ID abgeglichen. Beide Einbettungen noch nicht abgenommen.'),
+          h('p',{class:'note'},'VIS-ORB-002: Sen, privates Betrachten über offiziellen YouTube-Player; https://www.sen.com/terms-of-use. VIS-LIVE-003: Kīlauea V1cam-Titel, neue Video-ID vom Eigentümer getestet, USGS-Betreiberlink noch nicht auf dieselbe ID abgeglichen. Beide Einbettungen in Windows 26 durch den Eigentümer als funktionsfähig bestätigt. Betreiber-ID-Abgleich V1cam weiterhin offen.'),
           h('a',{href:'https://www.youtube.com/watch?v=fO9e9jnhYK8',target:'_blank',rel:'noopener noreferrer'},'Sen-Originalvideo'),
           h('a',{href:'https://www.youtube.com/watch?v=HggWKlZv9yk',target:'_blank',rel:'noopener noreferrer'},'V1cam-Kandidat'),
           h('p',{class:'note'},'VIS-ARC-001: Dreiborner Hochfläche, Naturaufnahme von ACBahn (Wikimedia Commons), 15.05.2013, CC BY 3.0. Originaldatei WebM/VP8, 110,6 Sekunden, ca. 18 MB. Kein Livekanal und kein permanenter Kamerastandort. Bei Abruf erhält Wikimedia übliche Verbindungsdaten. Kein Downloadarchiv in Shadow Terminal.'),
-          h('p',{class:'note'},'VIS-ARC-002: Schweizerhofpark, Berlin-Zehlendorf, Panorama von Assenmacher, 07.10.2014, CC BY-SA 4.0, VP8/Vorbis, 32 Sekunden, 18,05 MB laut Originalbeschreibung. Historische Aufnahme, keine Livekamera. Wiedergabe noch nicht bestätigt; bei Abruf erhält Wikimedia Verbindungsdaten.'),
+          h('p',{class:'note'},'VIS-ARC-002: Schweizerhofpark, Berlin-Zehlendorf, Panorama von Assenmacher, 07.10.2014, CC BY-SA 4.0, VP8/Vorbis, 32 Sekunden, 18,05 MB laut Originalbeschreibung. Historische Aufnahme, keine Livekamera. Wiedergabe in Windows 26 bestätigt; bei Abruf erhält Wikimedia Verbindungsdaten.'),
           h('p',{class:'note'},'VIS-CAM-001: lokal erzeugte synthetische Innenhofanimation, WebM/VP8, 4 Sekunden, ohne Ton, ohne reale Personen oder Kameras. Keine geografischen Koordinaten und keine externe Verbindung.'),
           h('small',null,'TESTMEDIUM · WEBM · MDN Web Docs'),
           h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),

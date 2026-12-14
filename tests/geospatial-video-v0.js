@@ -61,6 +61,11 @@ function mediaLifecycle(){
  player.open(recorded.id,{autoplay:true});assert.equal(host.children[0],autoPanel);
  auto.error={code:4};auto.emit('error');assert.equal(retry.hidden,false);assert.equal(timers.size,0);
  retry.emit('click');assert.equal(retry.hidden,true);assert.equal(auto.paused,false);
+ const repeat=autoPanel.children.find(x=>x.textContent==='Wiederholen: aus');
+ assert.ok(repeat);repeat.emit('click');assert.equal(auto.loop,true);assert.equal(repeat.attrs['aria-pressed'],'true');
+ auto.currentTime=.8;auto.emit('timeupdate');const oldTimer=[...timers.keys()][0];
+ auto.currentTime=.1;auto.emit('timeupdate');assert.equal(timers.size,1);assert.ok(!timers.has(oldTimer),'loop wrap must reset watchdog');
+ repeat.emit('click');assert.equal(auto.loop,false);assert.equal(repeat.attrs['aria-pressed'],'false');
  player.open('CAM-MP4',{autoplay:true});assert.ok(!v.hasAttribute('src'));assert.ok(!auto.hasAttribute('src'));assert.equal(timers.size,0);
  v.emit('playing');assert.equal(timers.size,0,'late removed-media event must not arm a timer');
  const local=host.children[0].children.find(x=>x.tagName==='VIDEO');assert.ok(local.src.startsWith('data:video/mp4;base64,'));

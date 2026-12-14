@@ -76,8 +76,19 @@
           const direct=autoplay===true&&(s.mode==='recorded'||s.mode==='scenario');
           start.hidden=direct;
           let timer=null,failed=false,attempt=0,progress=0;
+          const repeat=(s.mode==='recorded'||s.mode==='scenario')?doc.createElement('button'):null;
           const current=()=>media===player&&active===s&&allowed();
-          const publish=text=>{if(current())status.textContent=label+' · '+text;};
+          const publish=text=>{if(current())status.textContent=label+' · '+text+(player.loop?' · Schleife':'');};
+          if(repeat){
+            repeat.type='button';repeat.textContent='Wiederholen: aus';repeat.setAttribute('aria-pressed','false');
+            repeat.addEventListener('click',()=>{
+              if(!current())return;
+              player.loop=!player.loop;repeat.setAttribute('aria-pressed',String(player.loop));
+              repeat.textContent='Wiederholen: '+(player.loop?'an':'aus');
+              const base=status.textContent.replace(/ · Schleife$/,'');
+              status.textContent=base+(player.loop?' · Schleife':'');
+            });
+          }
           const clear=()=>{if(timer!==null){clearTimeout(timer);timer=null;}};
           stopMediaTimer=clear;
           const diagnose=()=>{
@@ -108,7 +119,7 @@
             if(current()&&!failed&&!player.paused){publish('wartet auf Mediendaten');if(timer===null)arm();}
           });
           player.addEventListener('timeupdate',()=>{
-            if(current()&&!failed&&!player.paused&&player.currentTime>progress){
+            if(current()&&!failed&&!player.paused&&(player.currentTime>progress||(player.loop&&player.currentTime<progress))){
               progress=player.currentTime;publish('Wiedergabe');arm();
             }
           });
@@ -138,6 +149,7 @@
           start.addEventListener('click',play);
           if(direct)autoStart=play;
           player.src=s.mediaUrl;panel.prepend(player,status,start);
+          if(repeat)panel.append(repeat);
 
         }
         if(s.mode==='embed'){

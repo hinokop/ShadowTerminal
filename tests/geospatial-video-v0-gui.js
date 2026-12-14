@@ -197,7 +197,7 @@ async function main(){
   assert.equal(await archive.getByText('Originalquelle',{exact:true}).getAttribute('href'),archiveSource);
   const berlin=p.locator('#k-v2-video-berlin'),berlinOpen=p.locator('#k-v2-video-berlin-open');
   assert.match(await berlin.textContent(),/VIS-ARC-002 · Aufzeichnung · 07.10.2014/);
-  assert.match(await berlin.textContent(),/Wiedergabe noch nicht bestätigt/);
+  assert.equal(await berlinOpen.textContent(),'Aufzeichnung öffnen');
   assert.match(await berlin.textContent(),/Assenmacher/);
   assert.equal(await berlin.getByText('CC BY-SA 4.0',{exact:true}).getAttribute('href'),'https://creativecommons.org/licenses/by-sa/4.0/');
   assert.equal(await berlin.getByText('Originalquelle',{exact:true}).getAttribute('href'),berlinSource);
@@ -231,6 +231,12 @@ async function main(){
   assert.equal(await panel.locator('a').getAttribute('href'),berlinSource);
   assert.ok(await p.evaluate(()=>__eifelVideo.paused&&!__eifelVideo.hasAttribute('src')&&!__eifelVideo.isConnected));
   await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
+  // Active native player appears before the growing source catalog.
+  assert.ok(await p.evaluate(()=>{const d=$('k-v2-video-dock').getBoundingClientRect(),v=$('k-v2-video-host').querySelector('video').getBoundingClientRect();return v.top>=d.top&&v.bottom<=d.bottom+1;}));
+  const repeat=panel.getByRole('button',{name:'Wiederholen: aus'});
+  await repeat.click();assert.equal(await panel.locator('video').evaluate(v=>v.loop),true);
+  assert.match(await panel.locator('output').textContent(),/Aufzeichnung.*Schleife/);
+  await panel.getByRole('button',{name:'Wiederholen: an'}).click();assert.equal(await panel.locator('video').evaluate(v=>v.loop),false);
   assert.ok(archiveRequests.includes(berlinUrl));
   assert.ok(archiveRequests.every(u=>u===archiveUrl||u===berlinUrl));
   await panel.locator('video').evaluate(v=>{window.__archiveVideo=v;});
@@ -247,6 +253,7 @@ async function main(){
   await p.frameLocator('#k-v2-video-live-frame').frameLocator('iframe').getByText('sen fixture').waitFor();
   assert.equal(await live.getAttribute('src'),extra.sen.url);
   assert.equal(await p.locator('#k-v2-video-sen-status').textContent(),'PLAYER OFFEN');
+  assert.ok(await live.evaluate(f=>{const d=document.getElementById('k-v2-video-dock').getBoundingClientRect(),r=f.getBoundingClientRect();return r.top>=d.top&&r.bottom<=d.bottom+1;}));
   await live.evaluate(f=>{window.__senFrame=f;});
   await p.click('#k-v2-video-kilauea-open');
   await p.frameLocator('#k-v2-video-live-frame').frameLocator('iframe').getByText('kilauea fixture').waitFor();
