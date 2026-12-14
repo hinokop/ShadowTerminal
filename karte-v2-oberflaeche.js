@@ -46,7 +46,9 @@
       if(!aktiv(c)||quellenMarker?.element!==b||quellenWerkzeugAktiv()||!$('k-v2-video-layer')?.checked)return;
       const dock=$('k-v2-video'),action=$('k-v2-video-archive-open');
       if(!dock||!action)return;
-      dock.open=true;action.focus({preventScroll:true});
+      dock.open=true;
+      const gruppe=$('k-v2-video-category-terra');if(gruppe)gruppe.open=true;
+      action.focus({preventScroll:true});action.scrollIntoView({block:'nearest',inline:'nearest'});
     });
     try{
       const marker=new maplibregl.Marker({element:b,anchor:'center'}).setLngLat(q.gebietspunkt);
@@ -62,7 +64,9 @@
     const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
     const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Bereit');
     const kanal=visuelleQuellen.ORBITAL[0],szene=visuelleQuellen.CAM[0];
-    const kategorie=(name)=>h('small',{'data-video-category':name,class:'mono',style:'color:var(--text-dim);letter-spacing:.1em;'},name+' · '+visuelleQuellen[name].length);
+    const kategorie=(name,...zeilen)=>h('details',{id:'k-v2-video-category-'+name.toLowerCase(),open:true,style:'border-top:1px solid var(--border);padding-top:6px;'},
+      h('summary',{'data-video-category':name,class:'mono',style:'cursor:pointer;color:var(--text-dim);letter-spacing:.1em;padding:3px 0;'},name+' · '+visuelleQuellen[name].length),
+      h('div',{style:'display:grid;gap:8px;padding:5px 0 0;'},...zeilen));
     const liveQuellen=[...visuelleQuellen.ORBITAL,...visuelleQuellen.TERRA.filter(q=>q.medium==='live')];
     let controller=null,local=null,live=null,liveQuelle=null,gross=false;
     function zustand(text,phase='idle'){
@@ -129,19 +133,16 @@
             h('button',{id:'k-v2-video-size',type:'button','aria-pressed':'false',onclick:()=>groesse(!gross)},'Vergrößern'),
             h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen'))),
         status,host,
-        kategorie('ORBITAL'),
-        ...visuelleQuellen.ORBITAL.map(liveZeile),
+        kategorie('ORBITAL',...visuelleQuellen.ORBITAL.map(liveZeile)),
         h('small',{id:'k-v2-video-provider-note',class:'note'},'Mit Verbinden gelten: ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'YouTube-Bedingungen'),' · ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'Datenschutz')),
-        h('div',{id:'k-v2-video-terra',style:'display:grid;gap:8px;border-top:1px solid var(--border);padding-top:8px;'},
-          kategorie('TERRA'),
+        kategorie('TERRA',h('div',{id:'k-v2-video-terra',style:'display:grid;gap:8px;'},
           ...visuelleQuellen.TERRA.map(q=>q.medium==='live'?liveZeile(q):h('div',{id:q.aktion.replace(/-open$/,''),style:'display:grid;gap:4px;'},
             h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
               h('div',{style:'display:grid;gap:2px;'},h('strong',null,q.name),h('small',null,q.kennung+' · '+q.typ+' · '+q.datum)),
               h('button',{id:q.aktion,type:'button',onclick:()=>playerOeffnen(null,q)},q.abgenommen?'Aufzeichnung öffnen':'Wiedergabe prüfen')),
             q.abgenommen?null:h('small',{class:'dim'},q.region+' · Wiedergabe noch nicht bestätigt'),
-            h('small',null,q.autor+' · ',h('a',{href:q.lizenzUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},q.lizenz),' · ',h('a',{href:q.quelle.sourceUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'Originalquelle'),' · unverändert')))),
-        h('div',{id:'k-v2-video-cam',style:'display:grid;gap:5px;border-top:1px solid var(--border);padding-top:8px;'},
-          kategorie('CAM'),
+            h('small',null,q.autor+' · ',h('a',{href:q.lizenzUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},q.lizenz),' · ',h('a',{href:q.quelle.sourceUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'Originalquelle'),' · unverändert'))))),
+        kategorie('CAM',h('div',{id:'k-v2-video-cam',style:'display:grid;gap:5px;'},
           h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
             h('div',{style:'display:grid;gap:2px;'},h('strong',null,szene.name),h('small',null,szene.kennung+' · '+szene.typ)),
             h('button',{id:'k-v2-video-cam-open',type:'button',onclick:()=>playerOeffnen(null,null,true)},'Simulation öffnen')),
@@ -151,7 +152,7 @@
                 s('rect',{x:5,y:5,width:75,height:65,fill:'#303e46'}),s('rect',{x:200,y:5,width:75,height:65,fill:'#303e46'}),
                 s('rect',{x:85,y:5,width:110,height:12,fill:'#303e46'}),s('path',{d:'M90 73H190M140 22V73',stroke:'#60717b','stroke-width':2,fill:'none'})),
               h('button',{id:'k-v2-video-cam-symbol',type:'button','aria-label':'CAM-01 Simulation öffnen',title:'Fiktives Symbol – kein geografischer Standort',style:'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:4px;',onclick:()=>playerOeffnen(null,null,true)},kameraIcon(),'CAM-01')),
-            h('small',null,'Simulation · ohne realen Kartenbezug'))),
+            h('small',null,'Simulation · ohne realen Kartenbezug')))),
         h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
           h('p',{class:'note'},kanal.kennung+' · Interne Anzeigenennung: '+kanal.name+' · Tatsächliche Quelle: '+kanal.herkunft+'. Keine eigene oder exklusive Satellitenverbindung.'),
           h('p',{class:'note'},'Mit Verbinden gelten die oben verlinkten YouTube-Bedingungen und Datenschutzhinweise. NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),

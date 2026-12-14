@@ -74,6 +74,13 @@ async function main(){
   assert.equal(await summary.locator('svg').count(),1);
   assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 2','TERRA · 3','CAM · 1']);
   assert.match(await p.locator('#k-v2-video-cam').textContent(),/VIS-CAM-001 · Simulation · Aufzeichnung/);
+  for(const name of ['orbital','terra','cam']){
+    const group=p.locator('#k-v2-video-category-'+name),head=group.locator(':scope > summary');
+    assert.equal(await group.evaluate(e=>e.open),true);await head.click();
+    assert.equal(await group.evaluate(e=>e.open),false);await head.click();
+    assert.equal(await group.evaluate(e=>e.open),true);
+  }
+  assert.deepEqual(liveRequests,[]);assert.deepEqual(archiveRequests,[]);
   assert.match(await details.textContent(),/VIS-ORB-001 · Orbital · Livekanal/);
   assert.equal(await p.locator('#k-v2-video-size').getAttribute('aria-pressed'),'false');
   assert.deepEqual(await p.locator('#k-v2-map').boundingBox(),mapSize,'dock does not resize or move map');
@@ -255,6 +262,13 @@ async function main(){
   assert.equal(await p.locator('#k-v2-video-sen-status').textContent(),'PLAYER OFFEN');
   assert.ok(await live.evaluate(f=>{const d=document.getElementById('k-v2-video-dock').getBoundingClientRect(),r=f.getBoundingClientRect();return r.top>=d.top&&r.bottom<=d.bottom+1;}));
   await live.evaluate(f=>{window.__senFrame=f;});
+  const orbitalGroup=p.locator('#k-v2-video-category-orbital');
+  const countBeforeCollapse=liveRequests.length;
+  await orbitalGroup.locator(':scope > summary').click();
+  assert.equal(await orbitalGroup.evaluate(e=>e.open),false);
+  assert.ok(await live.evaluate(f=>f===window.__senFrame&&f.isConnected));
+  assert.equal(liveRequests.length,countBeforeCollapse);
+  await orbitalGroup.locator(':scope > summary').click();
   await p.click('#k-v2-video-kilauea-open');
   await p.frameLocator('#k-v2-video-live-frame').frameLocator('iframe').getByText('kilauea fixture').waitFor();
   assert.equal(await live.count(),1);assert.equal(await live.getAttribute('src'),extra.kilauea.url);
@@ -274,8 +288,10 @@ async function main(){
   await layer.check();await marker.waitFor({state:'visible'});
   assert.equal(await marker.getAttribute('title'),'TERRA-01 · Aufnahmegebiet (ungefähr)');
   const selection=await p.evaluate(()=>VIEW.karte.auswahl);
+  await details.evaluate(e=>{e.querySelector('#k-v2-video-category-terra').open=false;});
   await marker.click();
   assert.equal(await details.evaluate(e=>e.open),true);
+  assert.equal(await p.locator('#k-v2-video-category-terra').evaluate(e=>e.open),true);
   assert.equal(await archiveOpen.evaluate(e=>e===document.activeElement),true);
   assert.equal(await p.evaluate(()=>VIEW.karte.auswahl),selection);
   assert.equal(await panel.count(),0);assert.equal(await live.count(),0);

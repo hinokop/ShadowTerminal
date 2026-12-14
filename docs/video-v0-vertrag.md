@@ -99,3 +99,6 @@ Windows 26 / e4d9d97, Gate 49355991641 (231/231) vom Eigentümer für alle Quell
 
 ## V2c-1 – CAM-Operativmodus
 Separater Präsentationsmodus ausschließlich für lokale synthetische Szenarien. Direkter Start, Loop, reduzierte Steuerung, dauerhaft sichtbare SIMULATION-Kennung und ehrlicher lokaler Wiedergabestatus. Keine Änderung an externen Playern/Branding oder Kartendaten. Fehlerbehandlung und Abbau bleiben im bestehenden Mediencontroller. Siehe Quellenkonsolen-Konzept.
+
+## V2b-1 – Quellenkategorien
+Native einklappbare Gruppen ORBITAL/TERRA/CAM mit Zählung, Player außerhalb der Gruppen. Keine Transportänderung und kein Abruf durch Gruppentoggle. Bestehender TERRA-Regionalmarker öffnet seine Gruppe und fokussiert die Archivaktion. Keine Erweiterung geografischer Standortdaten. GUI-Regression ergänzt.
