@@ -16,6 +16,14 @@
   function videoAnsicht(){
     const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
     const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Bereit');
+    const kanal=Object.freeze({kennung:'VIS-ORB-001',name:'ORBITAL-01 / ISS',typ:'Orbital · Livekanal',herkunft:'NASA / ISS · YouTube'});
+    function zustand(text,phase='idle'){
+      status.textContent=text;
+      const el=details.querySelector('#k-v2-video-live-status');
+      el.textContent=({idle:'BEREIT',connecting:'VERBINDET',opened:'PLAYER OFFEN'})[phase]||'BEREIT';
+      details.querySelector('#k-v2-video-live-stop').disabled=phase==='idle';
+      details.querySelector('#k-v2-video-live-open').setAttribute('aria-disabled',String(phase!=='idle'));
+    }
     let controller=null,local=null,live=null,gross=false;
     const kameraIcon=()=>s('svg',{viewBox:'0 0 20 20',width:'16',height:'16','aria-hidden':'true',focusable:'false',fill:'none',stroke:'currentColor','stroke-width':'1.4','stroke-linejoin':'round'},
       s('rect',{x:2,y:5,width:10,height:10,rx:1.5}),s('path',{d:'M12 8l5-3v10l-5-3'}));
@@ -32,14 +40,14 @@
       const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&karteOnlineFreigegeben();
       if(!erlaubt()){status.textContent='Onlinefreigabe erforderlich';return;}
       controller?.close();controller=null;
-      live=root.VIDEO_V0.createLive({host,permitted:erlaubt,onStatus:text=>{status.textContent=text;}});
+      live=root.VIDEO_V0.createLive({host,permitted:erlaubt,onStatus:zustand});
       videoController=live;videoDetails=details;live.connect();
     }
-    function liveTrennen(){if(!live)return;live.close();live=null;status.textContent='Bereit';}
+    function liveTrennen(){if(!live)return;live.close();live=null;zustand('Bereit');}
     function playerOeffnen(test){
       const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&(!!test||karteOnlineFreigegeben());
       if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
-      live?.close();live=null;
+      live?.close();live=null;zustand('Bereit');
       if(controller&&local!==test){controller.close();controller=null;}
       if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[videoQuelle],
         origins:['https://developer.mozilla.org'],permitted:erlaubt});
@@ -55,14 +63,15 @@
             h('button',{id:'k-v2-video-size',type:'button','aria-pressed':'false',onclick:()=>groesse(!gross)},'Vergrößern'),
             h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen'))),
         h('div',{style:'display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
-          h('div',{style:'display:grid;gap:2px;'},h('strong',null,'NASA / ISS'),h('small',{class:'dim'},'Erdbeobachtung · Livekanal')),
-          h('small',{id:'k-v2-video-live-status',style:'color:var(--text-dim);'},'YouTube')),
+          h('div',{style:'display:grid;gap:2px;'},h('strong',{id:'k-v2-video-name'},kanal.name),h('small',{class:'dim'},kanal.kennung+' · '+kanal.typ)),
+          h('small',{id:'k-v2-video-live-status',style:'color:var(--text-dim);'},'BEREIT')),
         h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;'},
-          h('button',{id:'k-v2-video-live-open',type:'button',onclick:liveOeffnen},'Verbinden'),
-          h('button',{id:'k-v2-video-live-stop',type:'button',onclick:liveTrennen},'Trennen')),
+          h('button',{id:'k-v2-video-live-open',type:'button','aria-disabled':'false',onclick:liveOeffnen},'Verbinden'),
+          h('button',{id:'k-v2-video-live-stop',type:'button',disabled:true,onclick:liveTrennen},'Trennen')),
         h('small',{class:'note'},'Mit Verbinden gelten die ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'YouTube-Bedingungen'),' und ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'Datenschutzhinweise'),'.'),
         status,host,
         h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
+          h('p',{class:'note'},kanal.kennung+' · Interne Anzeigenennung: '+kanal.name+' · Tatsächliche Quelle: '+kanal.herkunft+'. Keine eigene oder exklusive Satellitenverbindung.'),
           h('p',{class:'note'},'NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),
           h('a',{href:'https://www.youtube.com/watch?v=1NnJYU17ulc',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'NASA-Originalquelle'),
           h('small',null,'TESTMEDIUM · WEBM · MDN Web Docs'),
@@ -77,7 +86,7 @@
       if(!details.open){
         controller?.close();controller=null;live?.close();live=null;
         if(videoDetails===details){videoController=null;videoDetails=null;}
-        status.textContent='Bereit';groesse(false);
+        zustand('Bereit');groesse(false);
       }
     });
     return details;

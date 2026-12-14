@@ -158,17 +158,18 @@
       run.frame?.remove();
     }
     const state=()=>!!active;
+    const phase=()=>active?.phase||'idle';
     async function connect(){
       if(active)return;
       const hash=win.location.hash,match=/^#db=(\d{1,5})\.([\w-]{43})$/.exec(hash);
-      if(!allowed()){onStatus('Onlinefreigabe erforderlich');return;}
-      if(win.location.protocol!=='file:'||!match||+match[1]<1||+match[1]>65535){onStatus('Lokalen Terminalstart mit Python verwenden');return;}
-      const run={abort:new win.AbortController(),frame:null,observer:null,visible:null,timer:null};
+      if(!allowed()){onStatus('Onlinefreigabe erforderlich','idle');return;}
+      if(win.location.protocol!=='file:'||!match||+match[1]<1||+match[1]>65535){onStatus('Lokalen Terminalstart mit Python verwenden','idle');return;}
+      const run={abort:new win.AbortController(),frame:null,observer:null,visible:null,timer:null,phase:'connecting'};
       active=run;
       const current=()=>active===run&&allowed()&&win.location.hash===hash;
-      function fail(text){if(active!==run)return;close();onStatus(text);}
+      function fail(text){if(active!==run)return;close();onStatus(text,'idle');}
       win.addEventListener('hashchange',close);win.addEventListener('pagehide',close);
-      onStatus('Verbindet …');
+      onStatus('Verbindet …',run.phase);
       run.timer=win.setTimeout(()=>fail('Lokaler Player nicht erreichbar'),10000);
       try{
         const res=await win.fetch('http://127.0.0.1:'+match[1]+'/db',{
@@ -197,17 +198,17 @@
           if(doc.visibilityState!=='visible'||ratio<.6||f.clientWidth<200||f.clientHeight<200)return;
           if(f.hasAttribute('src'))return;
           run.observer?.disconnect();doc.removeEventListener('visibilitychange',run.visible);
-          f.src=url;onStatus('Player geöffnet · Status im Player');
+          f.src=url;run.phase='opened';onStatus('Player geöffnet · Status im Player',run.phase);
         };
         run.visible=begin;
         run.observer=new win.IntersectionObserver(entries=>{ratio=entries[entries.length-1]?.intersectionRatio||0;begin();},{threshold:[0,.6,1]});
         doc.addEventListener('visibilitychange',begin);
         run.observer.observe(f);
-        onStatus('Player wird geöffnet');
+        onStatus('Player wird geöffnet',run.phase);
         f.scrollIntoView({block:'nearest',inline:'nearest'});
       }catch(e){if(active===run)fail('Lokaler Player nicht erreichbar');}
     }
-    return Object.freeze({connect,close,state});
+    return Object.freeze({connect,close,state,phase});
   }
   const api=Object.freeze({create,createLive});
   if(typeof module==='object' && module.exports)module.exports=api;
