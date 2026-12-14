@@ -7,6 +7,10 @@
   const videoQuelle=Object.freeze({id:'CAM-MDN01',name:'MDN · Referenzvideo',mode:'recorded',
     sourceUrl:'https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video',
     mediaUrl:'https://developer.mozilla.org/shared-assets/videos/flower.webm'});
+  // Fixed, openly licensed nature recording. No live or camera endpoint.
+  const archivQuelle=Object.freeze({id:'CAM-EIFEL01',name:'TERRA-01 / EIFEL',mode:'recorded',
+    sourceUrl:'https://commons.wikimedia.org/wiki/File:DreibornerHochfl%C3%A4cheSchafherde.webm',
+    mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/9/98/DreibornerHochfl%C3%A4cheSchafherde.webm'});
   let videoController=null,videoDetails=null;
   function videoSchliessen(){
     videoController?.close();videoController=null;
@@ -44,15 +48,17 @@
       videoController=live;videoDetails=details;live.connect();
     }
     function liveTrennen(){if(!live)return;live.close();live=null;zustand('Bereit');}
-    function playerOeffnen(test){
+    function playerOeffnen(test,archiv=false){
       const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&(!!test||karteOnlineFreigegeben());
+      const wahl=archiv?'archiv':test;
       if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
       live?.close();live=null;zustand('Bereit');
-      if(controller&&local!==test){controller.close();controller=null;}
-      if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[videoQuelle],
-        origins:['https://developer.mozilla.org'],permitted:erlaubt});
-      local=test;videoController=controller;videoDetails=details;
-      status.textContent=controller.open(test?'CAM-TEST':videoQuelle.id)?(test?'Lokaler Test geöffnet':'Player geöffnet'):'Bereit';
+      if(controller&&local!==wahl){controller.close();controller=null;}
+      const quelle=archiv?archivQuelle:videoQuelle;
+      if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[quelle],
+        origins:archiv?['https://commons.wikimedia.org','https://upload.wikimedia.org']:['https://developer.mozilla.org'],permitted:erlaubt});
+      local=wahl;videoController=controller;videoDetails=details;
+      status.textContent=controller.open(test?'CAM-TEST':quelle.id)?(test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
     }
     const details=h('details',{id:'k-v2-video'},
       h('summary',{title:'Visuelle Quellen',style:'display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid var(--border-strong);background:var(--panel-raised);color:var(--text);'},kameraIcon(),'Video'),
@@ -69,11 +75,18 @@
           h('button',{id:'k-v2-video-live-open',type:'button','aria-disabled':'false',onclick:liveOeffnen},'Verbinden'),
           h('button',{id:'k-v2-video-live-stop',type:'button',disabled:true,onclick:liveTrennen},'Trennen')),
         h('small',{class:'note'},'Mit Verbinden gelten die ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'YouTube-Bedingungen'),' und ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'Datenschutzhinweise'),'.'),
+        h('div',{id:'k-v2-video-archive',style:'display:grid;gap:5px;border-top:1px solid var(--border);padding-top:8px;'},
+          h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
+            h('div',{style:'display:grid;gap:2px;'},h('strong',null,archivQuelle.name),h('small',null,'VIS-ARC-001 · Aufzeichnung · 15.05.2013')),
+            h('button',{id:'k-v2-video-archive-open',type:'button',onclick:()=>playerOeffnen(null,true)},'Aufzeichnung öffnen')),
+          h('small',null,'Nationalpark Eifel · Landschaftspflege · Wiedergabeprüfung offen'),
+          h('small',null,'ACBahn · ',h('a',{href:'https://creativecommons.org/licenses/by/3.0/',target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'CC BY 3.0'),' · ',h('a',{href:archivQuelle.sourceUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'Originalquelle'),' · unverändert')),
         status,host,
         h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
           h('p',{class:'note'},kanal.kennung+' · Interne Anzeigenennung: '+kanal.name+' · Tatsächliche Quelle: '+kanal.herkunft+'. Keine eigene oder exklusive Satellitenverbindung.'),
           h('p',{class:'note'},'NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),
           h('a',{href:'https://www.youtube.com/watch?v=1NnJYU17ulc',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'NASA-Originalquelle'),
+          h('p',{class:'note'},'VIS-ARC-001: Dreiborner Hochfläche, Naturaufnahme von ACBahn (Wikimedia Commons), 15.05.2013, CC BY 3.0. Originaldatei WebM/VP8, 110,6 Sekunden, ca. 18 MB. Kein Livekanal und kein permanenter Kamerastandort. Bei Abruf erhält Wikimedia übliche Verbindungsdaten. Kein Downloadarchiv in Shadow Terminal.'),
           h('small',null,'TESTMEDIUM · WEBM · MDN Web Docs'),
           h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
           h('button',{id:'k-v2-video-open',type:'button',onclick:()=>playerOeffnen(null)},'Player öffnen'),

@@ -6,11 +6,13 @@ const {APP_PRODUCTION}=require('./_pfad');
 const clip=Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJdEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggJH7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIA20eryR9qUacgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4JCwgSC6gSCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIA20eryR9qUZnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QJ7ngQCjvYEAAIDQAgCdASogACAAAEcIhYWIhYSIAgICdaoD+AIIIQg9AP7/TRL//FhX8WFfxYV/8WFf/PzO7cX85gCjlYEAyACxAQAFEKwAGAAYWC/0AAhwAKOVgQGQALEBAAUQrAAYABhYL/QACHAAo5WBAlgAsQEABRCsABgAGFgv9AAIcACjlYEDIACxAQAFEKwAGAAYWC/0AAhwABxTu2uRu4+zgQC3iveBAfGCAaPwgQM=','base64');
 const mediaUrl='https://developer.mozilla.org/shared-assets/videos/flower.webm';
 const sourceUrl='https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video';
+const archiveUrl='https://upload.wikimedia.org/wikipedia/commons/9/98/DreibornerHochfl%C3%A4cheSchafherde.webm';
+const archiveSource='https://commons.wikimedia.org/wiki/File:DreibornerHochfl%C3%A4cheSchafherde.webm';
 async function main(){
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  try{
   const c=await b.newContext({viewport:{width:1200,height:800}});
-  const p=await c.newPage(),videoRequests=[],errors=[],liveRequests=[];let mediaFailure=false;
+  const p=await c.newPage(),videoRequests=[],errors=[],liveRequests=[],archiveRequests=[];let mediaFailure=false;
   const bridgePort=49161, playerUrl='http://127.0.0.1:49162/player/'+'p'.repeat(32);
   const ytUrl='https://www.youtube-nocookie.com/embed/1NnJYU17ulc?autoplay=1';
   p.setDefaultTimeout(30000);p.on('pageerror',e=>errors.push(e.message));
@@ -25,6 +27,8 @@ async function main(){
     }
     if(u.href===playerUrl){liveRequests.push('local');return r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><iframe title="fixture" src="'+ytUrl+'" allow="autoplay"></iframe>'});}
     if(u.href===ytUrl){liveRequests.push('youtube');return r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><p>isolated player fixture</p>'});}
+    if(u.href===archiveUrl){archiveRequests.push(u.href);return r.fulfill({status:200,body:clip,contentType:'video/webm',headers:{'cache-control':'no-store'}});}
+    if(u.hostname==='commons.wikimedia.org'||u.hostname==='upload.wikimedia.org'){archiveRequests.push(u.href);return r.abort();}
     if(u.href===mediaUrl){
       videoRequests.push(u.href);
       if(mediaFailure)return r.abort('failed');
@@ -174,6 +178,29 @@ async function main(){
   await p.waitForFunction(()=>!$('k-v2-video').open&&!$('k-v2-video-live-frame')&&$('k-v2-video-size').getAttribute('aria-pressed')==='false');
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(true));
   assert.equal(await live.count(),0);
+  assert.deepEqual(archiveRequests,[],'no archive requests during ordinary map/player use');
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
+  await summary.click();
+  const archive=p.locator('#k-v2-video-archive'),archiveOpen=p.locator('#k-v2-video-archive-open');
+  assert.match(await archive.textContent(),/VIS-ARC-001 · Aufzeichnung · 15.05.2013/);
+  assert.match(await archive.textContent(),/ACBahn/);
+  assert.equal(await archive.getByText('CC BY 3.0',{exact:true}).getAttribute('href'),'https://creativecommons.org/licenses/by/3.0/');
+  assert.equal(await archive.getByText('Originalquelle',{exact:true}).getAttribute('href'),archiveSource);
+  await archiveOpen.click();assert.equal(await panel.count(),0);assert.deepEqual(archiveRequests,[]);
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(true));
+  await archiveOpen.click();
+  assert.equal(await panel.locator('video').getAttribute('src'),archiveUrl);
+  assert.equal(await panel.locator('a').getAttribute('href'),archiveSource);
+  await panel.getByRole('button',{name:'Abspielen / erneut versuchen'}).click();
+  await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
+  assert.ok(archiveRequests.length>0&&archiveRequests.every(u=>u===archiveUrl));
+  await panel.locator('video').evaluate(v=>{window.__archiveVideo=v;});
+  await p.click('#k-v2-video-live-open');
+  await p.waitForFunction(url=>$('k-v2-video-live-frame')?.getAttribute('src')===url,playerUrl);
+  assert.equal(await panel.count(),0);
+  assert.ok(await p.evaluate(()=>__archiveVideo.paused&&!__archiveVideo.hasAttribute('src')&&!__archiveVideo.isConnected));
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
+  await p.waitForFunction(()=>!$('k-v2-video').open&&!$('k-v2-video-live-frame'));
   assert.deepEqual(errors,[]);
   console.log('V0c GUI: production start, actual decoded media fixture, explicit selection, singleton, close, revoke, render, navigation');
  }finally{await b.close();}
