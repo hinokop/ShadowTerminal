@@ -51,7 +51,14 @@ function mediaLifecycle(){
  const [key,fire]=[...timers][0];timers.delete(key);fire();
  assert.match(status.textContent,/T15/);assert.ok(v.paused&&!v.hasAttribute('src'));assert.equal(timers.size,0);
  start.emit('click');assert.ok(v.hasAttribute('src'));assert.equal(timers.size,1);
- player.open('CAM-MP4');assert.ok(!v.hasAttribute('src'));assert.equal(timers.size,0);
+ player.close();
+ player.open(recorded.id,{autoplay:true});
+ const autoPanel=host.children[0],auto=autoPanel.children.find(x=>x.tagName==='VIDEO'),retry=autoPanel.children.find(x=>x.textContent==='Abspielen / erneut versuchen');
+ assert.equal(auto.paused,false);assert.equal(retry.hidden,true);assert.equal(timers.size,1);
+ player.open(recorded.id,{autoplay:true});assert.equal(host.children[0],autoPanel);
+ auto.error={code:4};auto.emit('error');assert.equal(retry.hidden,false);assert.equal(timers.size,0);
+ retry.emit('click');assert.equal(retry.hidden,true);assert.equal(auto.paused,false);
+ player.open('CAM-MP4',{autoplay:true});assert.ok(!v.hasAttribute('src'));assert.ok(!auto.hasAttribute('src'));assert.equal(timers.size,0);
  v.emit('playing');assert.equal(timers.size,0,'late removed-media event must not arm a timer');
  const local=host.children[0].children.find(x=>x.tagName==='VIDEO');assert.ok(local.src.startsWith('data:video/mp4;base64,'));
  permit=false;player.sync();assert.equal(host.children.length,0);assert.equal(timers.size,0);assert.ok(!local.hasAttribute('src'));

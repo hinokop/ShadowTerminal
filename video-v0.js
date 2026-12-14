@@ -40,12 +40,13 @@
       frame=null;panel=null;active=null;
     }
     function sync(){if(!allowed() || (panel && !panel.isConnected))close();return state();}
-    function open(id){
+    function open(id,{autoplay=false}={}){
       if(!allowed()){close();return null;}
       const s=catalog.get(id);
       if(!s){close();return null;}
       if(active===s && panel && panel.isConnected)return state();
       close();
+      let autoStart=null;
       try{
         panel=doc.createElement('section');
         panel.setAttribute('aria-label','Videoquelle');
@@ -68,6 +69,8 @@
           const label=diagnostic(s.mode)?(s.mode==='diagnostic-mp4'?'MP4-Test':'WebM-Test'):'Aufzeichnung';
           status.setAttribute('role','status');status.textContent=label+' · bereit zum Abspielen';
           start.type='button';start.textContent='Abspielen / erneut versuchen';
+          const direct=autoplay===true&&s.mode==='recorded';
+          start.hidden=direct;
           let timer=null,failed=false,attempt=0,progress=0;
           const current=()=>media===player&&active===s&&allowed();
           const publish=text=>{if(current())status.textContent=label+' · '+text;};
@@ -77,7 +80,7 @@
             const code=player.error?.code;
             return ({1:'Abruf abgebrochen (E1)',2:'Netzwerkfehler (E2)',3:'Dekodierfehler (E3)',4:'Quelle oder Format nicht unterstützt (E4)'})[code]||'Wiedergabe nicht verfügbar';
           };
-          const fail=text=>{if(!current())return;failed=true;clear();player.controls=false;publish(text);};
+          const fail=text=>{if(!current())return;failed=true;clear();player.controls=false;start.hidden=false;publish(text);};
           const arm=()=>{
             if(!current())return;
             clear();const n=attempt;
@@ -110,8 +113,9 @@
           });
           player.addEventListener('ended',()=>{clear();if(!failed)publish('beendet');});
           player.addEventListener('error',()=>{if(!failed&&player.error)fail(diagnose());});
-          start.addEventListener('click',()=>{
+          const play=()=>{
             if(!current())return;
+            if(direct)start.hidden=true;
             ++attempt;
             if(failed||player.error||!player.hasAttribute('src')){
               failed=false;player.controls=true;player.src=s.mediaUrl;player.load();
@@ -126,7 +130,9 @@
                 }
               });
             }catch(e){if(current()&&n===attempt&&!failed)fail(diagnose());}
-          });
+          };
+          start.addEventListener('click',play);
+          if(direct)autoStart=play;
           player.src=s.mediaUrl;panel.prepend(player,status,start);
 
         }
@@ -138,7 +144,9 @@
           frame.src=s.embedUrl;panel.append(frame);
         }
         if(!allowed()){close();return null;}
-        host.append(panel);active=s;return state();
+        host.append(panel);active=s;
+        if(autoStart)autoStart(); // synchronous explicit source action; no implicit autoplay on mount elsewhere
+        return state();
       }catch(e){close();throw e;}
     }
     return Object.freeze({open,close,sync,state});

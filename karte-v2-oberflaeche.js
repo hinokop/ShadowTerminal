@@ -11,6 +11,11 @@
   const archivQuelle=Object.freeze({id:'CAM-EIFEL01',name:'TERRA-01 / EIFEL',mode:'recorded',
     sourceUrl:'https://commons.wikimedia.org/wiki/File:DreibornerHochfl%C3%A4cheSchafherde.webm',
     mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/9/98/DreibornerHochfl%C3%A4cheSchafherde.webm'});
+  const visuelleQuellen=Object.freeze({
+    ORBITAL:Object.freeze([Object.freeze({kennung:'VIS-ORB-001',name:'ORBITAL-01 / ISS',typ:'Orbital · Livekanal',herkunft:'NASA / ISS · YouTube',medium:'live',kartenbezug:'global'})]),
+    TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel',quelle:archivQuelle})]),
+    CAM:Object.freeze([])
+  });
   let videoController=null,videoDetails=null;
   function videoSchliessen(){
     videoController?.close();videoController=null;
@@ -20,7 +25,8 @@
   function videoAnsicht(){
     const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
     const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Bereit');
-    const kanal=Object.freeze({kennung:'VIS-ORB-001',name:'ORBITAL-01 / ISS',typ:'Orbital · Livekanal',herkunft:'NASA / ISS · YouTube'});
+    const kanal=visuelleQuellen.ORBITAL[0],archiv=visuelleQuellen.TERRA[0];
+    const kategorie=(name)=>h('small',{'data-video-category':name,class:'mono',style:'color:var(--text-dim);letter-spacing:.1em;'},name+' · '+visuelleQuellen[name].length);
     function zustand(text,phase='idle'){
       status.textContent=text;
       const el=details.querySelector('#k-v2-video-live-status');
@@ -58,7 +64,7 @@
       if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[quelle],
         origins:archiv?['https://commons.wikimedia.org','https://upload.wikimedia.org']:['https://developer.mozilla.org'],permitted:erlaubt});
       local=wahl;videoController=controller;videoDetails=details;
-      status.textContent=controller.open(test?'CAM-TEST':quelle.id)?(test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
+      status.textContent=controller.open(test?'CAM-TEST':quelle.id,{autoplay:archiv})?(test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
     }
     const details=h('details',{id:'k-v2-video'},
       h('summary',{title:'Visuelle Quellen',style:'display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid var(--border-strong);background:var(--panel-raised);color:var(--text);'},kameraIcon(),'Video'),
@@ -68,23 +74,25 @@
           h('div',{style:'display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;'},
             h('button',{id:'k-v2-video-size',type:'button','aria-pressed':'false',onclick:()=>groesse(!gross)},'Vergrößern'),
             h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen'))),
+        kategorie('ORBITAL'),
         h('div',{style:'display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
           h('div',{style:'display:grid;gap:2px;'},h('strong',{id:'k-v2-video-name'},kanal.name),h('small',{class:'dim'},kanal.kennung+' · '+kanal.typ)),
           h('small',{id:'k-v2-video-live-status',style:'color:var(--text-dim);'},'BEREIT')),
         h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;'},
           h('button',{id:'k-v2-video-live-open',type:'button','aria-disabled':'false',onclick:liveOeffnen},'Verbinden'),
           h('button',{id:'k-v2-video-live-stop',type:'button',disabled:true,onclick:liveTrennen},'Trennen')),
-        h('small',{class:'note'},'Mit Verbinden gelten die ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'YouTube-Bedingungen'),' und ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'Datenschutzhinweise'),'.'),
+        h('small',{class:'note'},'Externe Quelle · ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'YouTube-Bedingungen'),' · ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'Datenschutz')),
         h('div',{id:'k-v2-video-archive',style:'display:grid;gap:5px;border-top:1px solid var(--border);padding-top:8px;'},
+          kategorie('TERRA'),
           h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
-            h('div',{style:'display:grid;gap:2px;'},h('strong',null,archivQuelle.name),h('small',null,'VIS-ARC-001 · Aufzeichnung · 15.05.2013')),
+            h('div',{style:'display:grid;gap:2px;'},h('strong',null,archiv.name),h('small',null,archiv.kennung+' · '+archiv.typ+' · '+archiv.datum)),
             h('button',{id:'k-v2-video-archive-open',type:'button',onclick:()=>playerOeffnen(null,true)},'Aufzeichnung öffnen')),
-          h('small',null,'Nationalpark Eifel · Landschaftspflege · Wiedergabeprüfung offen'),
           h('small',null,'ACBahn · ',h('a',{href:'https://creativecommons.org/licenses/by/3.0/',target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'CC BY 3.0'),' · ',h('a',{href:archivQuelle.sourceUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'Originalquelle'),' · unverändert')),
+        h('div',{id:'k-v2-video-cam',style:'display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--border);padding-top:8px;'},kategorie('CAM'),h('small',{class:'dim'},'Keine Szenarioquellen')),
         status,host,
         h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
           h('p',{class:'note'},kanal.kennung+' · Interne Anzeigenennung: '+kanal.name+' · Tatsächliche Quelle: '+kanal.herkunft+'. Keine eigene oder exklusive Satellitenverbindung.'),
-          h('p',{class:'note'},'NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),
+          h('p',{class:'note'},'Mit Verbinden gelten die oben verlinkten YouTube-Bedingungen und Datenschutzhinweise. NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),
           h('a',{href:'https://www.youtube.com/watch?v=1NnJYU17ulc',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'NASA-Originalquelle'),
           h('p',{class:'note'},'VIS-ARC-001: Dreiborner Hochfläche, Naturaufnahme von ACBahn (Wikimedia Commons), 15.05.2013, CC BY 3.0. Originaldatei WebM/VP8, 110,6 Sekunden, ca. 18 MB. Kein Livekanal und kein permanenter Kamerastandort. Bei Abruf erhält Wikimedia übliche Verbindungsdaten. Kein Downloadarchiv in Shadow Terminal.'),
           h('small',null,'TESTMEDIUM · WEBM · MDN Web Docs'),

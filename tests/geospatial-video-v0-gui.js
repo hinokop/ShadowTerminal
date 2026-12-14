@@ -65,6 +65,8 @@ async function main(){
   assert.deepEqual(liveRequests,[]);
   assert.equal(await p.locator('#k-v2-video-dock').isVisible(),true);
   assert.equal(await summary.locator('svg').count(),1);
+  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 1','TERRA · 1','CAM · 0']);
+  assert.match(await p.locator('#k-v2-video-cam').textContent(),/Keine Szenarioquellen/);
   assert.match(await details.textContent(),/VIS-ORB-001 · Orbital · Livekanal/);
   assert.equal(await p.locator('#k-v2-video-size').getAttribute('aria-pressed'),'false');
   assert.deepEqual(await p.locator('#k-v2-map').boundingBox(),mapSize,'dock does not resize or move map');
@@ -188,10 +190,21 @@ async function main(){
   assert.equal(await archive.getByText('Originalquelle',{exact:true}).getAttribute('href'),archiveSource);
   await archiveOpen.click();assert.equal(await panel.count(),0);assert.deepEqual(archiveRequests,[]);
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(true));
+  // Explicit source action starts recorded media; no second click.
   await archiveOpen.click();
   assert.equal(await panel.locator('video').getAttribute('src'),archiveUrl);
   assert.equal(await panel.locator('a').getAttribute('href'),archiveSource);
-  await panel.getByRole('button',{name:'Abspielen / erneut versuchen'}).click();
+  await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
+  assert.equal(await panel.getByRole('button',{name:'Abspielen / erneut versuchen',includeHidden:true}).isVisible(),false);
+  await panel.getByRole('button',{name:'Schließen'}).click();
+  // Force a browser-policy rejection once; native retry must be recoverable.
+  await p.evaluate(()=>{window.__originalMediaPlay=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){return Promise.reject(new DOMException('fixture','NotAllowedError'));};});
+  await archiveOpen.click();
+  await p.waitForFunction(()=>/vom Browser blockiert/.test($('k-v2-video-host').querySelector('output')?.textContent||''));
+  await p.evaluate(()=>{HTMLMediaElement.prototype.play=window.__originalMediaPlay;delete window.__originalMediaPlay;});
+  const retry=panel.getByRole('button',{name:'Abspielen / erneut versuchen'});
+  assert.ok(await retry.isVisible());
+  await retry.click();
   await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===32&&v.currentTime>0;});
   assert.ok(archiveRequests.length>0&&archiveRequests.every(u=>u===archiveUrl));
   await panel.locator('video').evaluate(v=>{window.__archiveVideo=v;});
