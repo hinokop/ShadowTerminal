@@ -10,7 +10,7 @@
   let videoController=null,videoDetails=null;
   function videoSchliessen(){
     videoController?.close();videoController=null;
-    if(videoDetails)videoDetails.open=false;
+    const details=videoDetails||$('k-v2-video');if(details)details.open=false;
     videoDetails=null;
   }
   function videoAnsicht(){
@@ -26,15 +26,19 @@
       local=test;videoController=controller;videoDetails=details;
       status.textContent=controller.open(test?'CAM-TEST':videoQuelle.id)?(test?'Lokaler Test geöffnet':'Player geöffnet'):'Bereit';
     }
-    const details=h('details',{id:'k-v2-video',style:'max-width:680px;border:1px solid var(--border);padding:8px 10px;background:var(--panel);'},
-      h('summary',{style:'cursor:pointer;'},'Video'),
-      h('div',{style:'display:grid;gap:8px;margin-top:8px;'},
-        h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
-          h('strong',null,videoQuelle.name),h('small',null,'TESTMEDIUM · WEBM')),
-        h('small',null,'MDN Web Docs · HTML-Videobeispiel'),
-        h('button',{id:'k-v2-video-open',type:'button',style:'justify-self:start;',onclick:()=>playerOeffnen(null)},'Player öffnen'),
+    const details=h('details',{id:'k-v2-video',style:'position:relative;'},
+      h('summary',{style:'cursor:pointer;white-space:nowrap;'},'Video'),
+      h('div',{id:'k-v2-video-dock',role:'region','aria-label':'Visuelle Quellen',style:'position:absolute;right:0;top:calc(100% + 8px);z-index:20;width:min(520px,calc(100vw - 40px));max-height:70vh;overflow:auto;box-sizing:border-box;display:grid;gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border-strong);box-shadow:0 6px 22px rgba(0,0,0,.55);'},
+        h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;'},
+          h('strong',{style:'font-size:12px;letter-spacing:.08em;text-transform:uppercase;'},'Visuelle Quellen'),
+          h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen')),
+        h('div',{style:'display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
+          h('small',null,'Livequellen'),h('small',{id:'k-v2-video-live-status'},'Keine freigegeben')),
         status,host,
-        h('details',null,h('summary',null,'Quellenhinweise'),h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
+        h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
+          h('small',null,'TESTMEDIUM · WEBM · MDN Web Docs'),
+          h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
+          h('button',{id:'k-v2-video-open',type:'button',onclick:()=>playerOeffnen(null)},'Player öffnen'),
           h('button',{id:'k-v2-video-test',type:'button',onclick:()=>playerOeffnen('diagnostic')},'Lokaler WebM-Test (blau)'),
           h('button',{id:'k-v2-video-test-mp4',type:'button',onclick:()=>playerOeffnen('diagnostic-mp4')},'Lokaler MP4-Test (grün)'))));
     host.addEventListener('click',e=>{
@@ -264,6 +268,7 @@
       h('div',{class:'pad',style:'display:flex;flex-direction:column;gap:8px;min-width:0;'},
         h('div',{style:'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'},
           h('strong',null,'Lagekarte · MapLibre'),h('small',null,root.KARTE_V2_DEV?.solo?'Rechercheansicht':'Entwicklungsansicht (Vergleich)'),
+          root.KARTE_V2_DEV?.solo&&root.VIDEO_V0?videoAnsicht():null,
           h('button',{type:'button',id:'k-v2-voll',disabled:true,'aria-pressed':String(getVoll()),onclick:()=>vollWaehlen(!getVoll())},getVoll()?'Vollbild verlassen (Esc)':'Vollbild')),
         h('div',{style:'display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;'},
           gruppe('Basiskarte',Object.keys(namen).map(n=>h('button',{type:'button',id:'k-v2-'+n,disabled:true,'aria-pressed':String(n==='leer'),onclick:()=>{
@@ -326,7 +331,6 @@
           h('div',{class:'k-status',id:'k-status','aria-label':'Lage'}),
           h('div',{class:'k-popup',id:'k-auswahl',hidden:true,'aria-live':'polite',role:'region','aria-label':'Objektinspektor'}))),
       h('div',{id:'k-v2-gruppe',class:'pad',hidden:true,role:'region','aria-label':'Objekte im Sammelmarker',style:'border-top:1px solid var(--border);'}),
-      root.KARTE_V2_DEV?.solo&&root.VIDEO_V0? h('div',{class:'pad'},videoAnsicht()):null,
       h('div',{class:'pad',style:'display:flex;flex-direction:column;gap:4px;border-bottom:1px solid var(--border);'},
         h('div',{id:'k-v2-kamera',style:'font-size:11px;font-variant-numeric:tabular-nums;'},'Kamera wird geladen.'),
         h('p',{class:'note',id:'k-v2-status',role:'status',style:'margin:0;'},'Karte wird geladen. Shadow ist die bevorzugte Online-Karte.'),

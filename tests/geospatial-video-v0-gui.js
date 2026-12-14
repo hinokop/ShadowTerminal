@@ -37,10 +37,17 @@ async function main(){
   };
   await nav('karte');await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&!!$('k-v2-video'));
   const details=p.locator('#k-v2-video'),panel=p.locator('#k-v2-video-host section'),summary=details.locator(':scope > summary');
-  const open=()=>p.click('#k-v2-video-open');
+  const diagnose=p.locator('#k-v2-video-diagnose');
+  const open=async()=>{if(!await diagnose.evaluate(el=>el.open))await diagnose.locator(':scope > summary').click();await p.click('#k-v2-video-open');};
   assert.equal(await details.evaluate(el=>el.open),false);
   assert.equal(await panel.count(),0);assert.deepEqual(videoRequests,[]);
-  await summary.click();await open();
+  const mapSize=await p.locator('#k-v2-map').boundingBox();
+  await summary.click();
+  assert.equal(await p.locator('#k-v2-video-live-status').textContent(),'Keine freigegeben');
+  assert.equal(await p.locator('#k-v2-video-dock').isVisible(),true);
+  assert.deepEqual(await p.locator('#k-v2-map').boundingBox(),mapSize,'dock does not resize or move map');
+  assert.equal(await panel.count(),0);assert.deepEqual(videoRequests,[]);
+  await open();
   assert.equal(await panel.count(),0);assert.match(await p.locator('#k-v2-video-status').textContent(),/Onlinefreigabe/);
   await p.evaluate(()=>{karteOnlineFreigabeWaehlen(true);window.__videoAdapter=KARTE_V2_DEV.adapter();});
   await open();assert.equal(await panel.count(),1);
@@ -78,7 +85,7 @@ async function main(){
   assert.equal(await panel.count(),0,'no automatic reopen');
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
   await summary.click();
-  await details.getByText('Quellenhinweise',{exact:true}).click();
+  if(!await diagnose.evaluate(el=>el.open))await diagnose.locator(':scope > summary').click();
   const beforeLocal=videoRequests.length;
   await p.click('#k-v2-video-test');
   assert.equal(await panel.locator('a').count(),0);
@@ -97,7 +104,7 @@ async function main(){
   }
   console.log('V0d MP4 diagnostic: '+(mp4Supported?'decoded':'codec not advertised in CI'));
   assert.equal(videoRequests.length,beforeLocal,'MP4 diagnostic also offline');
-  await summary.click();await p.waitForFunction(()=>!$('k-v2-video-host').querySelector('section'));
+  await p.click('#k-v2-video-dock-close');await p.waitForFunction(()=>!$('k-v2-video').open&&!$('k-v2-video-host').querySelector('section'));
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(true));
   await summary.click();await open();
   await p.evaluate(()=>renderModule());await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&!!$('k-v2-video'));

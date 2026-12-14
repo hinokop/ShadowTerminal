@@ -1,6 +1,6 @@
 # Shadow Terminal – aktueller Stand
 
-**Stand:** 13.12.2026 · `main` 820766bc53b44774421277cf90fc4db108e03df7: K6b–K6e (#154/#155) integriert, Windows 18.3 abgenommen, [Post-Merge-Gate 49148920482](https://github.com/hinokop/ShadowTerminal/actions/runs/49148920482) alle vier Jobs grün. K6-DE bedarfsorientiert [#156](https://github.com/hinokop/ShadowTerminal/issues/156). Neue Priorität Public Video Intelligence, V0a auf feature/video-v0; kein produktiver Video-Player oder Feed freigegeben. B1-Persistenzrace und EOX-Lücken separat offen.
+**Stand:** 13.12.2026 · `main` 820766bc53b44774421277cf90fc4db108e03df7: K6b–K6e (#154/#155) integriert, Windows 18.3 abgenommen, [Post-Merge-Gate 49148920482](https://github.com/hinokop/ShadowTerminal/actions/runs/49148920482) alle vier Jobs grün. K6-DE bedarfsorientiert [#156](https://github.com/hinokop/ShadowTerminal/issues/156). Public Video Intelligence #157: V0e auf 61e33ea (Gate 49243421125 grün), Windows 22 interne Referenzwiedergabe erfolgreich. V1a kompakter Quelleninspektor im Entwicklungsbranch; keine Livequelle freigegeben, kein Merge. Liveanbieterqualifizierung weiterhin offen. B1-Persistenzrace und EOX-Lücken separat offen.
 
 <details><summary>K6-Stabilisierung – vorheriger Prüfverlauf (historisch)</summary>
 
