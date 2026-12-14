@@ -143,7 +143,73 @@
     }
     return Object.freeze({open,close,sync,state});
   }
-  const api=Object.freeze({create});
+  // Dedicated fixed loopback player, not a generic URL loader.
+  function createLive({host,permitted,onStatus}){
+    if(!host?.ownerDocument?.defaultView||typeof permitted!=='function'||typeof onStatus!=='function')throw new TypeError('Live player contract');
+    const doc=host.ownerDocument,win=doc.defaultView;
+    let active=null;
+    const allowed=()=>{try{return host.isConnected&&permitted()===true;}catch(e){return false;}};
+    function close(){
+      const run=active;active=null;
+      if(!run)return;
+      run.abort.abort();win.clearTimeout(run.timer);run.observer?.disconnect();
+      doc.removeEventListener('visibilitychange',run.visible);
+      win.removeEventListener('hashchange',close);win.removeEventListener('pagehide',close);
+      run.frame?.remove();
+    }
+    const state=()=>!!active;
+    async function connect(){
+      if(active)return;
+      const hash=win.location.hash,match=/^#db=(\d{1,5})\.([\w-]{43})$/.exec(hash);
+      if(!allowed()){onStatus('Onlinefreigabe erforderlich');return;}
+      if(win.location.protocol!=='file:'||!match||+match[1]<1||+match[1]>65535){onStatus('Lokalen Terminalstart mit Python verwenden');return;}
+      const run={abort:new win.AbortController(),frame:null,observer:null,visible:null,timer:null};
+      active=run;
+      const current=()=>active===run&&allowed()&&win.location.hash===hash;
+      function fail(text){if(active!==run)return;close();onStatus(text);}
+      win.addEventListener('hashchange',close);win.addEventListener('pagehide',close);
+      onStatus('Verbindet …');
+      run.timer=win.setTimeout(()=>fail('Lokaler Player nicht erreichbar'),10000);
+      try{
+        const res=await win.fetch('http://127.0.0.1:'+match[1]+'/db',{
+          method:'POST',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',
+          headers:{'Content-Type':'application/json','X-Shadow-Token':match[2]},
+          body:JSON.stringify({op:'video-player'}),signal:run.abort.signal});
+        const data=res.ok?await res.json():null;
+        if(!current()){if(active===run)close();return;}
+        const url=data?.ok===true&&typeof data.url==='string'?data.url:'';
+        const m=/^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/player\/[A-Za-z0-9_-]{32}$/.exec(url);
+        if(!m||+m[1]>65535||+m[1]===+match[1]){fail('Lokaler Player nicht verfügbar');return;}
+        win.clearTimeout(run.timer);run.timer=null;
+        const f=doc.createElement('iframe');run.frame=f;
+        f.id='k-v2-video-live-frame';f.title='NASA / ISS – offizieller Player';
+        f.referrerPolicy='no-referrer';
+        f.setAttribute('sandbox','allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation');
+        f.allow="autoplay; fullscreen; encrypted-media; camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'";
+        f.allowFullscreen=true;
+        f.style.cssText='display:block;width:100%;min-height:270px;aspect-ratio:16/9;border:0;background:#080c10;';
+        host.append(f);
+        // No YouTube request while the player is hidden or too small.
+        // The local page requests official autoplay only after this gate.
+        let ratio=0;
+        const begin=()=>{
+          if(!current()){if(active===run)close();return;}
+          if(doc.visibilityState!=='visible'||ratio<.6||f.clientWidth<200||f.clientHeight<200)return;
+          if(f.hasAttribute('src'))return;
+          run.observer?.disconnect();doc.removeEventListener('visibilitychange',run.visible);
+          f.src=url;onStatus('Player geöffnet · Status im Player');
+        };
+        run.visible=begin;
+        run.observer=new win.IntersectionObserver(entries=>{ratio=entries[entries.length-1]?.intersectionRatio||0;begin();},{threshold:[0,.6,1]});
+        doc.addEventListener('visibilitychange',begin);
+        run.observer.observe(f);
+        onStatus('Player wird geöffnet');
+        f.scrollIntoView({block:'nearest',inline:'nearest'});
+      }catch(e){if(active===run)fail('Lokaler Player nicht erreichbar');}
+    }
+    return Object.freeze({connect,close,state});
+  }
+  const api=Object.freeze({create,createLive});
   if(typeof module==='object' && module.exports)module.exports=api;
   else root.VIDEO_V0=api;
 })(typeof globalThis==='object'?globalThis:this);

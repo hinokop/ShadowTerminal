@@ -16,10 +16,20 @@
   function videoAnsicht(){
     const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
     const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Bereit');
-    let controller=null,local=null;
+    let controller=null,local=null,live=null;
+    function liveOeffnen(){
+      if(live?.state())return;
+      const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&karteOnlineFreigegeben();
+      if(!erlaubt()){status.textContent='Onlinefreigabe erforderlich';return;}
+      controller?.close();controller=null;
+      live=root.VIDEO_V0.createLive({host,permitted:erlaubt,onStatus:text=>{status.textContent=text;}});
+      videoController=live;videoDetails=details;live.connect();
+    }
+    function liveTrennen(){live?.close();live=null;status.textContent='Bereit';}
     function playerOeffnen(test){
       const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&(!!test||karteOnlineFreigegeben());
       if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
+      live?.close();live=null;
       if(controller&&local!==test){controller.close();controller=null;}
       if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[videoQuelle],
         origins:['https://developer.mozilla.org'],permitted:erlaubt});
@@ -33,9 +43,15 @@
           h('strong',{style:'font-size:12px;letter-spacing:.08em;text-transform:uppercase;'},'Visuelle Quellen'),
           h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen')),
         h('div',{style:'display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
-          h('small',null,'Livequellen'),h('small',{id:'k-v2-video-live-status'},'Keine freigegeben')),
+          h('strong',null,'NASA / ISS'),h('small',{id:'k-v2-video-live-status'},'YouTube')),
+        h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;'},
+          h('button',{id:'k-v2-video-live-open',type:'button',onclick:liveOeffnen},'Verbinden'),
+          h('button',{id:'k-v2-video-live-stop',type:'button',onclick:liveTrennen},'Trennen')),
+        h('small',{class:'note'},'Mit Verbinden gelten die ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer'},'YouTube-Bedingungen'),' und ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer'},'Datenschutzhinweise'),'.'),
         status,host,
         h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
+          h('p',{class:'note'},'NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),
+          h('a',{href:'https://www.youtube.com/watch?v=1NnJYU17ulc',target:'_blank',rel:'noopener noreferrer'},'NASA-Originalquelle'),
           h('small',null,'TESTMEDIUM · WEBM · MDN Web Docs'),
           h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
           h('button',{id:'k-v2-video-open',type:'button',onclick:()=>playerOeffnen(null)},'Player öffnen'),
@@ -46,7 +62,7 @@
     });
     details.addEventListener('toggle',()=>{
       if(!details.open){
-        controller?.close();controller=null;
+        controller?.close();controller=null;live?.close();live=null;
         if(videoDetails===details){videoController=null;videoDetails=null;}
         status.textContent='Bereit';
       }

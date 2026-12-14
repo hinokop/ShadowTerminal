@@ -398,5 +398,58 @@ class BootstrapTests(unittest.TestCase):
                              {"name", "file", "data"})
 
 
+class IsolatedVideoTests(unittest.TestCase):
+    def test_player_origin_and_authenticated_discovery(self):
+        from video_lokal import make_player_server, PLAYER_URL
+        import urllib.parse
+        player, url = make_player_server()
+        path = urllib.parse.urlsplit(url).path
+        with tempfile.TemporaryDirectory() as root, player, make_server(Path(root), "test-token", output=lambda *a, **k: None) as bridge:
+            bridge.video_url = url
+            threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in (player, bridge)]
+            for t in threads:
+                t.start()
+            def call(server, method, target, headers=None, body=None):
+                conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                try:
+                    conn.request(method, target, body=body, headers=headers or {})
+                    response = conn.getresponse()
+                    return response.status, dict(response.getheaders()), response.read()
+                finally:
+                    conn.close()
+            headers = {"Content-Type": "application/json", "Origin": "null", "X-Shadow-Token": "test-token"}
+            def post(value, h=headers):
+                status, _, body = call(bridge, "POST", "/db", h, json.dumps(value))
+                return status, json.loads(body)
+            try:
+                self.assertNotEqual(player.server_port, bridge.server_port)
+                self.assertEqual(call(player, "GET", "/")[0], 404)
+                self.assertEqual(call(player, "GET", path + "?x=1")[0], 404)
+                self.assertEqual(call(player, "GET", path, {"Host": "example.invalid"})[0], 403)
+                self.assertEqual(call(player, "POST", path)[0], 501)
+                self.assertEqual(call(bridge, "GET", path)[0], 501)
+                status, meta, body = call(player, "GET", path)
+                self.assertEqual(status, 200)
+                self.assertIn(PLAYER_URL.encode(), body)
+                self.assertIn(b"allow=\"autoplay;", body)
+                self.assertNotIn(b"test-token", body)
+                self.assertNotIn(b"type=\"checkbox\"", body)
+                self.assertEqual(meta["Referrer-Policy"], "strict-origin-when-cross-origin")
+                self.assertNotIn("Access-Control-Allow-Origin", meta)
+                self.assertEqual(post({"op": "video-player"})[1], {"error": "Permission denied"})
+                self.assertEqual(post({"op": "signal", "name": "auth"})[1], {"ok": True})
+                self.assertEqual(post({"op": "video-player"}, {**headers, "X-Shadow-Token": "wrong"})[0], 403)
+                self.assertEqual(post({"op": "video-player"}, {**headers, "Origin": "https://example.invalid"})[0], 403)
+                self.assertEqual(post({"op": "video-player", "url": "https://example.invalid"})[1], {"error": "Permission denied"})
+                self.assertEqual(post({"op": "video-player"}), (200, {"ok": True, "url": url}))
+                bridge.finish_session()
+                self.assertEqual(post({"op": "video-player"})[1], {"error": "Lokale Sitzung getrennt"})
+            finally:
+                for s in (player, bridge):
+                    s.shutdown()
+                for t in threads:
+                    t.join()
+
+
 if __name__ == "__main__":
     unittest.main()

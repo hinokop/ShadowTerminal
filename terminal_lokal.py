@@ -23,6 +23,7 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from video_lokal import make_player_server
 
 DATABASE = "pgcl-eu3.arch07"
 TOKEN_HEADER = "X-Shadow-Token"
@@ -779,6 +780,12 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
                     result = session_signal(request)
                 elif disconnected.is_set():
                     result = {"error": "Lokale Sitzung getrennt"}
+                elif kind == "video-player":
+                    # The authenticated bridge returns only the isolated origin,
+                    # never archive data, credentials or a caller-selected URL.
+                    if set(request) != {"op"} or not auth_reported or not server.video_url:
+                        raise Refused
+                    result = {"ok": True, "url": server.video_url}
                 elif kind == "dossier-standardbild":
                     if not auth_reported:
                         raise Refused
@@ -803,6 +810,7 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
     server.finish_session = finish_session
     server.warn_if_not_ready = warn_if_not_ready
     server.nmap = nmap
+    server.video_url = None
     return server
 
 
@@ -939,7 +947,19 @@ def main():
         server = make_server(root, token)
     except OSError:
         raise SystemExit("[err] Local bridge could not be started.")
-    with server:
+    with server, ExitStack() as video_stack:
+        # A separate loopback origin, no serving from the archive bridge.
+        # Binding the listener makes no external provider request.
+        try:
+            player_server, player_url = make_player_server()
+            video_stack.enter_context(player_server)
+            player_thread = threading.Thread(target=player_server.serve_forever, daemon=True)
+            player_thread.start()
+            video_stack.callback(player_thread.join)
+            video_stack.callback(player_server.shutdown)
+            server.video_url = player_url
+        except (OSError, RuntimeError):
+            pass  # The core terminal still works if the optional player is unavailable.
         fragment = f"#db={server.server_port}.{token}"
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         try:

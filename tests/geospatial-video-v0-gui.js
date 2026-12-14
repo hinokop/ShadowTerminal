@@ -10,10 +10,21 @@ async function main(){
  const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
  try{
   const c=await b.newContext({viewport:{width:1200,height:800}});
-  const p=await c.newPage(),videoRequests=[],errors=[];let mediaFailure=false;
+  const p=await c.newPage(),videoRequests=[],errors=[],liveRequests=[];let mediaFailure=false;
+  const bridgePort=49161, playerUrl='http://127.0.0.1:49162/player/'+'p'.repeat(32);
+  const ytUrl='https://www.youtube-nocookie.com/embed/1NnJYU17ulc?autoplay=1';
   p.setDefaultTimeout(30000);p.on('pageerror',e=>errors.push(e.message));
   await c.route(/^https?:/,r=>{
     const u=new URL(r.request().url());
+    if(u.href==='http://127.0.0.1:'+bridgePort+'/db'){
+      const h={'access-control-allow-origin':'null','access-control-allow-methods':'POST','access-control-allow-headers':'Content-Type, X-Shadow-Token','access-control-allow-private-network':'true'};
+      if(r.request().method()==='OPTIONS')return r.fulfill({status:204,headers:h});
+      const data=r.request().postDataJSON();
+      if(data?.op==='video-player'){liveRequests.push('bridge');return r.fulfill({status:200,headers:h,json:{ok:true,url:playerUrl}});}
+      return r.fulfill({status:200,headers:h,json:{ok:true}});
+    }
+    if(u.href===playerUrl){liveRequests.push('local');return r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><iframe title="fixture" src="'+ytUrl+'" allow="autoplay"></iframe>'});}
+    if(u.href===ytUrl){liveRequests.push('youtube');return r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><p>isolated player fixture</p>'});}
     if(u.href===mediaUrl){
       videoRequests.push(u.href);
       if(mediaFailure)return r.abort('failed');
@@ -43,7 +54,8 @@ async function main(){
   assert.equal(await panel.count(),0);assert.deepEqual(videoRequests,[]);
   const mapSize=await p.locator('#k-v2-map').boundingBox();
   await summary.click();
-  assert.equal(await p.locator('#k-v2-video-live-status').textContent(),'Keine freigegeben');
+  assert.equal(await p.locator('#k-v2-video-live-status').textContent(),'YouTube');
+  assert.deepEqual(liveRequests,[]);
   assert.equal(await p.locator('#k-v2-video-dock').isVisible(),true);
   assert.deepEqual(await p.locator('#k-v2-map').boundingBox(),mapSize,'dock does not resize or move map');
   assert.equal(await panel.count(),0);assert.deepEqual(videoRequests,[]);
@@ -113,7 +125,30 @@ async function main(){
   await nav('dossier');await p.waitForFunction(()=>!$('k-v2-video'));
   await nav('karte');await p.waitForFunction(()=>KARTE_V2_DEV.adapter()?.ready()&&!!$('k-v2-video'));
   assert.equal(await details.evaluate(el=>el.open),false);assert.equal(await panel.count(),0);
-  assert.ok(videoRequests.every(u=>u===mediaUrl));assert.deepEqual(errors,[]);
+  assert.ok(videoRequests.every(u=>u===mediaUrl));
+  // One explicit source action, no checkbox or intermediate provider dialog.
+  await summary.click();
+  await p.click('#k-v2-video-live-open');
+  assert.match(await p.locator('#k-v2-video-status').textContent(),/Terminalstart mit Python/);
+  assert.deepEqual(liveRequests,[]);
+  await p.evaluate(port=>{history.replaceState(null,'','#db='+port+'.'+'x'.repeat(43));},bridgePort);
+  await p.click('#k-v2-video-live-open');
+  const live=p.locator('#k-v2-video-live-frame');
+  await p.waitForFunction(url=>$('k-v2-video-live-frame')?.getAttribute('src')===url,playerUrl);
+  await p.frameLocator('#k-v2-video-live-frame').frameLocator('iframe').getByText('isolated player fixture').waitFor();
+  assert.deepEqual(liveRequests,['bridge','local','youtube']);
+  assert.equal(await live.getAttribute('referrerpolicy'),'no-referrer');
+  assert.match(await live.getAttribute('sandbox'),/allow-same-origin/);
+  await p.click('#k-v2-video-live-open');
+  assert.deepEqual(liveRequests,['bridge','local','youtube']);
+  await p.click('#k-v2-video-live-stop');assert.equal(await live.count(),0);
+  await p.click('#k-v2-video-live-open');
+  await p.waitForFunction(url=>$('k-v2-video-live-frame')?.getAttribute('src')===url,playerUrl);
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
+  await p.waitForFunction(()=>!$('k-v2-video').open&&!$('k-v2-video-live-frame'));
+  await p.evaluate(()=>karteOnlineFreigabeWaehlen(true));
+  assert.equal(await live.count(),0);
+  assert.deepEqual(errors,[]);
   console.log('V0c GUI: production start, actual decoded media fixture, explicit selection, singleton, close, revoke, render, navigation');
  }finally{await b.close();}
 }
