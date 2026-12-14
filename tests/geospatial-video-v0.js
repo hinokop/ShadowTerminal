@@ -69,9 +69,15 @@ function mediaLifecycle(){
  player.open('CAM-MP4',{autoplay:true});assert.ok(!v.hasAttribute('src'));assert.ok(!auto.hasAttribute('src'));assert.equal(timers.size,0);
  v.emit('playing');assert.equal(timers.size,0,'late removed-media event must not arm a timer');
  const local=host.children[0].children.find(x=>x.tagName==='VIDEO');assert.ok(local.src.startsWith('data:video/mp4;base64,'));
- player.open(scenario.id,{autoplay:true});assert.ok(!local.hasAttribute('src'));
+ assert.throws(()=>player.open(recorded.id,{presentation:'cam'}));
+ player.open(scenario.id,{presentation:'cam'});assert.ok(!local.hasAttribute('src'));
  const sim=host.children[0].children.find(x=>x.tagName==='VIDEO');
  assert.ok(sim.src.startsWith('data:video/webm;base64,'));assert.equal(sim.paused,false);
+ const cam=host.children[0],camStatus=cam.children.find(x=>x.tagName==='OUTPUT'),camRetry=cam.children.find(x=>x.textContent==='Abspielen / erneut versuchen'),camPause=cam.children.find(x=>x.tagName==='DIV').children[0];
+ assert.equal(cam.attrs['data-presentation'],'cam');assert.equal(sim.controls,false);assert.equal(sim.loop,true);assert.equal(sim.muted,true);assert.equal(camRetry.hidden,true);assert.match(camStatus.textContent,/Simulation.*Schleife/);
+ camPause.emit('click');assert.ok(sim.paused);assert.equal(camPause.textContent,'Fortsetzen');assert.equal(timers.size,0);
+ camPause.emit('click');assert.equal(sim.paused,false);assert.equal(camPause.textContent,'Pause');
+ sim.error={code:4};sim.emit('error');assert.equal(camRetry.hidden,false);assert.equal(camPause.disabled,true);camRetry.emit('click');assert.equal(sim.controls,false);assert.equal(sim.loop,true);assert.equal(camRetry.hidden,true);
  assert.equal(require('node:crypto').createHash('sha256').update(Buffer.from(sim.src.split(',')[1],'base64')).digest('hex'),'c6a789952be5700d6f28d120d9c8912d4ab27ce93316bb97682f2070b42a93f7');
  permit=false;player.sync();assert.ok(!sim.hasAttribute('src'));assert.equal(host.children.length,0);assert.equal(timers.size,0);assert.ok(!local.hasAttribute('src'));
  console.log('V0d deterministic media: error, retry, timeout, stale event, revoke');

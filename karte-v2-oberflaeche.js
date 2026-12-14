@@ -117,7 +117,7 @@
       if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[quelle],
         origins:szenario?[]:archiv?['https://commons.wikimedia.org','https://upload.wikimedia.org']:['https://developer.mozilla.org'],permitted:erlaubt});
       local=wahl;videoController=controller;videoDetails=details;
-      status.textContent=controller.open(test?'CAM-TEST':quelle.id,{autoplay:!!archiv||szenario})?(szenario?'Simulation geöffnet':test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
+      status.textContent=controller.open(test?'CAM-TEST':quelle.id,{autoplay:!!archiv||szenario,presentation:szenario?'cam':'standard'})?(szenario?'Simulation geöffnet':test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
       if(controller.state())bildFokus();
     }
     const details=h('details',{id:'k-v2-video'},

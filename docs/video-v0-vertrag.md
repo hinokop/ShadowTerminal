@@ -96,3 +96,6 @@ Siehe Quellenkonsolen-Konzept. NASA, Sen und V1cam-Kandidat mit festen serversei
 
 ## V2a-3 – Wiedergabefokus und Wiederholen
 Windows 26 / e4d9d97, Gate 49355991641 (231/231) vom Eigentümer für alle Quellen als funktionierend bestätigt. Playerbereich oberhalb der Liste, explizite Auswahl scrollt Dock zum Anfang. Optionaler lokaler nativer Loop für Aufzeichnung/Simulation mit eindeutiger Kennzeichnung, kein falscher Livezustand; Timer berücksichtigt Rücksprung. YouTube-Parameter und Branding unverändert. Tests für Sichtbarkeit, Loop-Schalter und Watchdog ergänzt; siehe Quellenkonsolen-Konzept.
+
+## V2c-1 – CAM-Operativmodus
+Separater Präsentationsmodus ausschließlich für lokale synthetische Szenarien. Direkter Start, Loop, reduzierte Steuerung, dauerhaft sichtbare SIMULATION-Kennung und ehrlicher lokaler Wiedergabestatus. Keine Änderung an externen Playern/Branding oder Kartendaten. Fehlerbehandlung und Abbau bleiben im bestehenden Mediencontroller. Siehe Quellenkonsolen-Konzept.

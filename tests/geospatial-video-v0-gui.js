@@ -300,11 +300,21 @@ async function main(){
   const sim=panel.locator('video');
   await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===192&&v.videoHeight===108&&v.currentTime>0;});
   assert.match(await sim.getAttribute('src'),/^data:video\/webm;base64,/);
-  assert.match(await panel.locator('output').textContent(),/Simulation/);
+  assert.match(await panel.locator('output').textContent(),/Simulation.*Schleife/);
+  assert.equal(await panel.getAttribute('data-presentation'),'cam');
+  assert.deepEqual(await sim.evaluate(v=>({controls:v.controls,loop:v.loop,muted:v.muted})),{controls:false,loop:true,muted:true});
+  assert.match(await panel.locator('h3').textContent(),/SIMULATION/);
+  await panel.getByRole('button',{name:'Pause',exact:true}).click();
+  assert.ok(await sim.evaluate(v=>v.paused));
+  await panel.getByRole('button',{name:'Fortsetzen',exact:true}).click();
+  await p.waitForFunction(()=>!$('k-v2-video-host').querySelector('video').paused);
   assert.equal(await panel.locator('a').count(),0);
   assert.equal(await live.count(),0);
   await sim.evaluate(v=>{window.__simVideo=v;});
   await p.click('#k-v2-video-cam-open');assert.ok(await sim.evaluate(v=>v===window.__simVideo));
+  // Seek near the end and observe a real native loop, not a new player.
+  await sim.evaluate(v=>{v.currentTime=v.duration-.15;});
+  await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v&&v===window.__simVideo&&!v.paused&&!v.ended&&v.currentTime<1;});
   await nav('dossier');await p.waitForFunction(()=>!$('k-v2-video'));
   assert.ok(await p.evaluate(()=>__simVideo.paused&&!__simVideo.hasAttribute('src')&&!__simVideo.isConnected));
   assert.equal(archiveRequests.length,sourceBefore);assert.equal(liveRequests.length,liveBefore);assert.equal(videoRequests.length,videoBefore);

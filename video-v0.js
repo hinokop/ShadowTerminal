@@ -44,10 +44,12 @@
       frame=null;panel=null;active=null;
     }
     function sync(){if(!allowed() || (panel && !panel.isConnected))close();return state();}
-    function open(id,{autoplay=false}={}){
+    function open(id,{autoplay=false,presentation='standard'}={}){
       if(!allowed()){close();return null;}
       const s=catalog.get(id);
       if(!s){close();return null;}
+      if(presentation!=='standard'&&(presentation!=='cam'||s.mode!=='scenario'))throw new TypeError('Simulation presentation only');
+      const operative=presentation==='cam';
       if(active===s && panel && panel.isConnected)return state();
       close();
       let autoStart=null;
@@ -56,8 +58,13 @@
         panel.setAttribute('aria-label','Videoquelle');
         panel.style.cssText='display:grid;gap:8px;min-width:0;';
         const heading=doc.createElement('h3');heading.textContent=s.name;panel.append(heading);
+        if(operative){
+          panel.setAttribute('data-presentation','cam');
+          panel.style.cssText+='background:#0b1015;border:1px solid #536775;padding:8px;';
+          heading.style.cssText='font:600 12px monospace;letter-spacing:.07em;margin:0;color:#bdd8ea;';
+        }
         const stop=doc.createElement('button');stop.type='button';stop.textContent='Schließen';
-        stop.addEventListener('click',close);panel.append(stop);
+        stop.addEventListener('click',close);if(!operative)panel.append(stop);
         if(s.sourceUrl){
           const link=doc.createElement('a');link.textContent='Originalquelle öffnen';link.style.color='inherit';
           link.href=s.sourceUrl;link.target='_blank';link.rel='noopener noreferrer';
@@ -66,17 +73,23 @@
         if(s.mode==='recorded'||localMedia(s.mode)){
           const player=doc.createElement('video');
           media=player;
-          player.controls=true;player.preload='none';player.playsInline=true;
+          player.controls=!operative;player.preload='none';player.playsInline=true;
+          if(operative){player.loop=true;player.muted=true;}
           player.setAttribute('aria-label',s.name);
           player.style.cssText='width:100%;aspect-ratio:16/9;background:#080c10;object-fit:contain;display:block;';
           const status=doc.createElement('output'),start=doc.createElement('button');
           const label=s.mode==='scenario'?'Simulation':diagnostic(s.mode)?(s.mode==='diagnostic-mp4'?'MP4-Test':'WebM-Test'):'Aufzeichnung';
           status.setAttribute('role','status');status.textContent=label+' · bereit zum Abspielen';
           start.type='button';start.textContent='Abspielen / erneut versuchen';
-          const direct=autoplay===true&&(s.mode==='recorded'||s.mode==='scenario');
+          const direct=operative||(autoplay===true&&(s.mode==='recorded'||s.mode==='scenario'));
           start.hidden=direct;
           let timer=null,failed=false,attempt=0,progress=0;
-          const repeat=(s.mode==='recorded'||s.mode==='scenario')?doc.createElement('button'):null;
+          const repeat=!operative&&(s.mode==='recorded'||s.mode==='scenario')?doc.createElement('button'):null;
+          const pause=operative?doc.createElement('button'):null;
+          if(operative){
+            status.style.cssText='font:11px monospace;letter-spacing:.04em;color:#bdd8ea;';
+            pause.type='button';pause.textContent='Pause';pause.disabled=true;
+          }
           const current=()=>media===player&&active===s&&allowed();
           const publish=text=>{if(current())status.textContent=label+' · '+text+(player.loop?' · Schleife':'');};
           if(repeat){
@@ -95,7 +108,7 @@
             const code=player.error?.code;
             return ({1:'Abruf abgebrochen (E1)',2:'Netzwerkfehler (E2)',3:'Dekodierfehler (E3)',4:'Quelle oder Format nicht unterstützt (E4)'})[code]||'Wiedergabe nicht verfügbar';
           };
-          const fail=text=>{if(!current())return;failed=true;clear();player.controls=false;start.hidden=false;publish(text);};
+          const fail=text=>{if(!current())return;failed=true;clear();player.controls=false;start.hidden=false;if(pause)pause.disabled=true;publish(text);};
           const arm=()=>{
             if(!current())return;
             clear();const n=attempt;
@@ -111,6 +124,7 @@
             if(media!==player)return;
             if(!allowed()){close();return;}
             if(failed){player.pause();return;}
+            if(pause){pause.disabled=false;pause.textContent='Pause';}
             progress=player.currentTime;publish('verbindet');arm();
           });
           player.addEventListener('loadedmetadata',()=>{if(!failed)publish('Metadaten geladen');});
@@ -124,7 +138,8 @@
             }
           });
           player.addEventListener('pause',()=>{
-            clear();if(!failed&&!player.ended)publish(player.readyState<2?'pausiert · noch kein Bild':'pausiert');
+            clear();if(pause&&!failed){pause.disabled=false;pause.textContent='Fortsetzen';}
+            if(!failed&&!player.ended)publish(player.readyState<2?'pausiert · noch kein Bild':'pausiert');
           });
           player.addEventListener('ended',()=>{clear();if(!failed)publish('beendet');});
           player.addEventListener('error',()=>{if(!failed&&player.error)fail(diagnose());});
@@ -133,7 +148,7 @@
             if(direct)start.hidden=true;
             ++attempt;
             if(failed||player.error||!player.hasAttribute('src')){
-              failed=false;player.controls=true;player.src=s.mediaUrl;player.load();
+              failed=false;player.controls=!operative;player.src=s.mediaUrl;player.load();
             }
             const n=attempt;
             progress=player.currentTime;publish('verbindet');arm();
@@ -148,8 +163,13 @@
           };
           start.addEventListener('click',play);
           if(direct)autoStart=play;
-          player.src=s.mediaUrl;panel.prepend(player,status,start);
-          if(repeat)panel.append(repeat);
+          player.src=s.mediaUrl;
+          if(operative){
+            pause.addEventListener('click',()=>{if(!current()||failed)return;if(player.paused)play();else player.pause();});
+            stop.textContent='Schließen';
+            const controls=doc.createElement('div');controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;';
+            controls.append(pause,stop);panel.append(player,status,start,controls);
+          }else{panel.prepend(player,status,start);if(repeat)panel.append(repeat);}
 
         }
         if(s.mode==='embed'){
