@@ -105,3 +105,6 @@ Native einklappbare Gruppen ORBITAL/TERRA/CAM mit Zählung, Player außerhalb de
 
 ## V2b-2 – mehrere regionale Archivsymbole
 Kataloggesteuerte Markerregistry ausschließlich für abgenommene regional zuordenbare Aufzeichnungen mit belegtem Gebietspunkt. Eifel und Berlin-Zehlendorf als ungefähre Aufnahmegebiete, keine realen Kamerastandorte. Auswahl fokussiert die zugehörige Aktion ohne externe Wiedergabe. Bestehende Opt-in-/Werkzeug-/Lebenszyklusgrenzen bleiben erhalten. Siehe Quellenkonsolen-Konzept.
+
+## V3a – Livekatalog und Referenzmedien
+Normale ORBITAL-/TERRA-Kategorien ausschließlich Livekanäle; historische TERRA-Referenzen mit Lizenz/Datum in Diagnose, keine historischen Kartenmarker. Regionaler Live-Quellenlayer bleibt bis explizit qualifiziertem Umweltkanal deaktiviert. Anbieterlinks in Quellenhinweise und Diagnose; Onlinefreigabe und offizieller Player unverändert. Siehe V3 im Quellenkonsolen-Konzept. CAM-Referenz bleibt bis Medienersatz.
