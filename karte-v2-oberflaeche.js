@@ -26,9 +26,9 @@
       local=test;videoController=controller;videoDetails=details;
       status.textContent=controller.open(test?'CAM-TEST':videoQuelle.id)?(test?'Lokaler Test geöffnet':'Player geöffnet'):'Bereit';
     }
-    const details=h('details',{id:'k-v2-video',style:'position:relative;'},
+    const details=h('details',{id:'k-v2-video'},
       h('summary',{style:'cursor:pointer;white-space:nowrap;'},'Video'),
-      h('div',{id:'k-v2-video-dock',role:'region','aria-label':'Visuelle Quellen',style:'position:absolute;right:0;top:calc(100% + 8px);z-index:20;width:min(520px,calc(100vw - 40px));max-height:70vh;overflow:auto;box-sizing:border-box;display:grid;gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border-strong);box-shadow:0 6px 22px rgba(0,0,0,.55);'},
+      h('div',{id:'k-v2-video-dock',role:'region','aria-label':'Visuelle Quellen',style:'position:absolute;right:0;top:calc(100% + 8px);z-index:20;width:min(520px,100%);max-height:70vh;overflow:auto;box-sizing:border-box;display:grid;gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border-strong);box-shadow:0 6px 22px rgba(0,0,0,.55);'},
         h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;'},
           h('strong',{style:'font-size:12px;letter-spacing:.08em;text-transform:uppercase;'},'Visuelle Quellen'),
           h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen')),
@@ -266,7 +266,7 @@
     if(!dev)return null;
     return h('section',{class:'panel',id:'k-v2-panel'},
       h('div',{class:'pad',style:'display:flex;flex-direction:column;gap:8px;min-width:0;'},
-        h('div',{style:'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'},
+        h('div',{style:'position:relative;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'},
           h('strong',null,'Lagekarte · MapLibre'),h('small',null,root.KARTE_V2_DEV?.solo?'Rechercheansicht':'Entwicklungsansicht (Vergleich)'),
           root.KARTE_V2_DEV?.solo&&root.VIDEO_V0?videoAnsicht():null,
           h('button',{type:'button',id:'k-v2-voll',disabled:true,'aria-pressed':String(getVoll()),onclick:()=>vollWaehlen(!getVoll())},getVoll()?'Vollbild verlassen (Esc)':'Vollbild')),
