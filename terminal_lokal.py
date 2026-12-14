@@ -23,7 +23,6 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from video_lokal import make_player_server
 
 DATABASE = "pgcl-eu3.arch07"
 TOKEN_HEADER = "X-Shadow-Token"
@@ -951,6 +950,9 @@ def main():
         # A separate loopback origin, no serving from the archive bridge.
         # Binding the listener makes no external provider request.
         try:
+            # The archive bridge also supports standalone copies of this file.
+            # Only the optional player depends on its separate module.
+            from video_lokal import make_player_server
             player_server, player_url = make_player_server()
             video_stack.enter_context(player_server)
             player_thread = threading.Thread(target=player_server.serve_forever, daemon=True)
@@ -958,6 +960,10 @@ def main():
             video_stack.callback(player_thread.join)
             video_stack.callback(player_server.shutdown)
             server.video_url = player_url
+        except ModuleNotFoundError as exc:
+            if exc.name != "video_lokal":
+                raise
+            # Standalone archive bridge: video discovery stays unavailable.
         except (OSError, RuntimeError):
             pass  # The core terminal still works if the optional player is unavailable.
         fragment = f"#db={server.server_port}.{token}"
