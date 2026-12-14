@@ -13,10 +13,40 @@
     mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/9/98/DreibornerHochfl%C3%A4cheSchafherde.webm'});
   const visuelleQuellen=Object.freeze({
     ORBITAL:Object.freeze([Object.freeze({kennung:'VIS-ORB-001',name:'ORBITAL-01 / ISS',typ:'Orbital · Livekanal',herkunft:'NASA / ISS · YouTube',medium:'live',kartenbezug:'global'})]),
-    TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel',quelle:archivQuelle})]),
+    TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel · Dreiborner Hochfläche',gebietspunkt:Object.freeze([6.42,50.56]),quelle:archivQuelle})]),
     CAM:Object.freeze([])
   });
-  let videoController=null,videoDetails=null;
+  let videoController=null,videoDetails=null,quellenMarker=null;
+  function kameraIcon(){return s('svg',{viewBox:'0 0 20 20',width:'16',height:'16','aria-hidden':'true',focusable:'false',fill:'none',stroke:'currentColor','stroke-width':'1.4','stroke-linejoin':'round'},s('rect',{x:2,y:5,width:10,height:10,rx:1.5}),s('path',{d:'M12 8l5-3v10l-5-3'}));}
+  function quellenEbeneAbbau(){
+    const alt=quellenMarker;quellenMarker=null;
+    if(alt)alt.marker.remove();
+  }
+  function quellenWerkzeugAktiv(){
+    const K=VIEW.karte;return !!(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||K.formEditor||karteMessungAktiv());
+  }
+  function quellenEbeneSync(){
+    const c=getKontext(),wahl=$('k-v2-video-layer');
+    if(wahl)wahl.disabled=!aktiv(c)||!c.a||!c.map;
+    if(!wahl?.checked||!aktiv(c)||!c.a||!c.map||quellenWerkzeugAktiv()||!$('k-v2-video')){quellenEbeneAbbau();return;}
+    if(quellenMarker?.map===c.map)return;
+    quellenEbeneAbbau();
+    const q=visuelleQuellen.TERRA[0];
+    const b=h('button',{id:'k-v2-video-marker-terra',type:'button',title:'TERRA-01 · Aufnahmegebiet (ungefähr)',
+      'aria-label':'TERRA-01: regionale Aufzeichnung auswählen',style:'display:flex;align-items:center;gap:3px;padding:4px 5px;background:#172a39;color:#bdd8ea;border:1px solid #79a8c7;border-radius:3px;box-shadow:0 1px 5px #000;white-space:nowrap;'},kameraIcon(),h('span',{style:'font-size:10px;font-weight:600;'},'TERRA'));
+    for(const ev of ['mousedown','touchstart','dblclick'])b.addEventListener(ev,e=>e.stopPropagation());
+    b.addEventListener('click',e=>{
+      e.stopPropagation();
+      if(!aktiv(c)||quellenMarker?.element!==b||quellenWerkzeugAktiv()||!$('k-v2-video-layer')?.checked)return;
+      const dock=$('k-v2-video'),action=$('k-v2-video-archive-open');
+      if(!dock||!action)return;
+      dock.open=true;action.focus({preventScroll:true});
+    });
+    try{
+      const marker=new maplibregl.Marker({element:b,anchor:'center'}).setLngLat(q.gebietspunkt);
+      quellenMarker={marker,map:c.map,element:b};marker.addTo(c.map);
+    }catch(e){quellenEbeneAbbau();wahl.checked=false;meldung('Visuelle Quellenebene nicht verfügbar.');}
+  }
   function videoSchliessen(){
     videoController?.close();videoController=null;
     const details=videoDetails||$('k-v2-video');if(details)details.open=false;
@@ -35,8 +65,6 @@
       details.querySelector('#k-v2-video-live-open').setAttribute('aria-disabled',String(phase!=='idle'));
     }
     let controller=null,local=null,live=null,gross=false;
-    const kameraIcon=()=>s('svg',{viewBox:'0 0 20 20',width:'16',height:'16','aria-hidden':'true',focusable:'false',fill:'none',stroke:'currentColor','stroke-width':'1.4','stroke-linejoin':'round'},
-      s('rect',{x:2,y:5,width:10,height:10,rx:1.5}),s('path',{d:'M12 8l5-3v10l-5-3'}));
     function groesse(wert){
       gross=!!wert;
       const dock=details.querySelector('#k-v2-video-dock'),btn=details.querySelector('#k-v2-video-size');
@@ -275,6 +303,7 @@
     if(fokus){titel.focus({preventScroll:true});box.scrollIntoView({block:'nearest'});}
   }
   function werkzeugAnzeige(){
+    quellenEbeneSync();
     const K=VIEW.karte;
     const slot=$('k-v2-platzierung');
     if(slot){
@@ -383,6 +412,7 @@
           h('div',{role:'group','aria-label':'Ebenenvoreinstellungen',style:'display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;'},
             ...[['gesamt','Gesamt'],['netzwerk','Netzwerk']].map(([name,label])=>h('button',{type:'button',id:'k-v2-preset-'+name,disabled:true,'aria-pressed':'false',onclick:()=>ebenenWaehlen(karteRecherchePreset(name))},label))),
           h('div',{id:'k-v2-legendenliste',style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:4px 12px;margin:6px 0;'}),
+          root.KARTE_V2_DEV?.solo&&root.VIDEO_V0?h('label',{style:'display:flex;gap:8px;align-items:center;margin:6px 0;'},h('input',{id:'k-v2-video-layer',type:'checkbox',disabled:true,onchange:quellenEbeneSync}),kameraIcon(),h('span',null,'Visuelle Quellen · Aufnahmegebiete')):null,
           h('small',null,'Objekte werden nach den vorhandenen Zugriffs- und Ebenenfiltern angezeigt. Basiskartenbeschriftungen sind davon unabhängig.'))),
       h('div',{id:'k-v2-buehne'},
         h('div',{id:'k-v2-map',style:'position:relative;width:100%;box-sizing:border-box;height:clamp(420px,60vh,850px);min-height:240px;background:#101820;border:1px solid var(--border);'}),
@@ -442,7 +472,7 @@
     }catch(e){out.push('Renderstichprobe nicht auswertbar.');}
     feld.value=out.join('\n');feld.hidden=false;feld.style.display='block';
   }
-  return Object.freeze({knoepfe,gebaeudeKnoepfe,neigung,legendeAktualisieren,kameraAnzeige,werkzeugAnzeige,sucheAktualisieren,gruppeAktualisieren,layout,vollWaehlen,ansicht,videoSchliessen});
+  return Object.freeze({knoepfe,gebaeudeKnoepfe,neigung,legendeAktualisieren,kameraAnzeige,werkzeugAnzeige,sucheAktualisieren,gruppeAktualisieren,layout,vollWaehlen,ansicht,videoSchliessen,quellenEbeneAbbau});
   }
   root.KARTE_V2_OBERFLAECHE=Object.freeze({erstellen});
 })(window);
