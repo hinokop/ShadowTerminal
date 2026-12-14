@@ -85,14 +85,14 @@ async function liveLifecycle(){
    }
  };
  const host={ownerDocument:doc,isConnected:true,append(f){children.push(f);}};
- const player=createLive({host,permitted:()=>permit,onStatus:s=>statuses.push(s)});
+ const player=createLive({host,permitted:()=>permit,onStatus:(text,phase)=>statuses.push({text,phase})});
  function result(url){return {ok:true,json:async()=>({ok:true,url})};}
- permit=false;await player.connect();assert.equal(request,undefined);
+ permit=false;await player.connect();assert.equal(request,undefined);assert.equal(player.phase(),'idle');assert.equal(statuses.at(-1).phase,'idle');
  permit=true;
- const stale=player.connect();const old=request;player.close();assert.ok(old.options.signal.aborted);
+ const stale=player.connect();assert.equal(player.phase(),'connecting');assert.equal(statuses.at(-1).phase,'connecting');const old=request;player.close();assert.ok(old.options.signal.aborted);assert.equal(statuses.at(-1).phase,'idle');
  respond(result(endpoint));await stale;assert.equal(children.length,0);assert.equal(timers.size,0);
  for(const bad of ['https://evil.invalid/player/'+'p'.repeat(32),'http://127.0.0.1:49161/player/'+'p'.repeat(32),endpoint+'?x=1']){
-   const pending=player.connect();respond(result(bad));await pending;assert.equal(children.length,0);assert.equal(player.state(),false);
+   const pending=player.connect();respond(result(bad));await pending;assert.equal(children.length,0);assert.equal(player.state(),false);assert.equal(statuses.at(-1).phase,'idle');assert.equal(statuses.at(-1).text,'Lokaler Player nicht verfügbar');
  }
  const pending=player.connect();
  assert.equal(request.url,'http://127.0.0.1:49161/db');
@@ -100,11 +100,12 @@ async function liveLifecycle(){
  assert.deepEqual(JSON.parse(request.options.body),{op:'video-player'});
  respond(result(endpoint));await pending;
  assert.equal(children.length,1);const frame=children[0];
- observer.show(.5);assert.equal(frame.src,undefined);
+ observer.show(.5);assert.equal(frame.src,undefined);assert.equal(player.phase(),'connecting');
  visible='hidden';observer.show(.8);assert.equal(frame.src,undefined);
  visible='visible';frame.clientWidth=199;listeners.get('visibilitychange')();assert.equal(frame.src,undefined);
  frame.clientWidth=480;observer.show(.8);assert.equal(frame.src,endpoint);assert.ok(observer.closed);
- player.close();assert.equal(children.length,0);assert.equal(timers.size,0);assert.equal(listeners.size,0);
+ assert.equal(player.phase(),'opened');assert.equal(statuses.at(-1).phase,'opened');
+ listeners.get('hashchange')();assert.equal(children.length,0);assert.equal(timers.size,0);assert.equal(listeners.size,0);assert.equal(player.phase(),'idle');assert.equal(statuses.at(-1).phase,'idle');
  console.log('V1b live deterministic: denied, late response, strict loopback URL, visibility, cleanup');
 }
 async function run(){

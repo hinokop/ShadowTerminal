@@ -156,6 +156,7 @@
       doc.removeEventListener('visibilitychange',run.visible);
       win.removeEventListener('hashchange',close);win.removeEventListener('pagehide',close);
       run.frame?.remove();
+      onStatus('Bereit','idle');
     }
     const state=()=>!!active;
     const phase=()=>active?.phase||'idle';
