@@ -110,7 +110,11 @@
       if(!erlaubt()){status.textContent='Onlinefreigabe erforderlich';return;}
       controller?.close();controller=null;
       live?.close();liveQuelle=q;
-      live=root.VIDEO_V0.createLive({host,permitted:erlaubt,onStatus:zustand,source:q.liveKey});
+      live=root.VIDEO_V0.createLive({host,permitted:erlaubt,onStatus:(text,phase)=>{
+        zustand(text,phase);
+        // Re-focus the dock once the asynchronously mounted frame exists.
+        if(phase==='connecting'&&host.querySelector('iframe'))bildFokus();
+      },source:q.liveKey});
       videoController=live;videoDetails=details;bildFokus();live.connect();
     }
     function liveTrennen(q){if(!live||q!==liveQuelle)return;live.close();live=null;liveQuelle=null;zustand('Bereit');}
@@ -130,7 +134,7 @@
     }
     const details=h('details',{id:'k-v2-video'},
       h('summary',{title:'Visuelle Quellen',style:'display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid var(--border-strong);background:var(--panel-raised);color:var(--text);'},kameraIcon(),'Video'),
-      h('div',{id:'k-v2-video-dock',role:'region','aria-label':'Visuelle Quellen',style:'position:absolute;right:0;top:calc(100% + 8px);z-index:20;width:min(520px,100%);max-height:70vh;overflow:auto;box-sizing:border-box;display:grid;gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border-strong);box-shadow:0 6px 22px rgba(0,0,0,.55);'},
+      h('div',{id:'k-v2-video-dock',role:'region','aria-label':'Visuelle Quellen',style:'position:absolute;right:0;top:calc(100% + 8px);z-index:20;width:min(520px,100%);max-height:70vh;overflow:auto;overflow-anchor:none;box-sizing:border-box;display:grid;gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border-strong);box-shadow:0 6px 22px rgba(0,0,0,.55);'},
         h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;'},
           h('div',{style:'display:flex;align-items:center;gap:6px;'},kameraIcon(),h('strong',{style:'font-size:12px;letter-spacing:.08em;text-transform:uppercase;'},'Visuelle Quellen')),
           h('div',{style:'display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;'},

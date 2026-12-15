@@ -278,7 +278,15 @@ async function main(){
   assert.equal(liveRequests.length,countBeforeCollapse);
   await orbitalGroup.locator(':scope > summary').click();
   await p.click('#k-v2-video-kilauea-open');
-  await p.frameLocator('#k-v2-video-live-frame').frameLocator('iframe').getByText('kilauea fixture').waitFor();
+  try{
+    await p.waitForFunction(url=>$('k-v2-video-live-frame')?.getAttribute('src')===url,extra.kilauea.url);
+    await p.frameLocator('#k-v2-video-live-frame').frameLocator('iframe').getByText('kilauea fixture').waitFor();
+  }catch(e){
+    console.error('Kilauea switch diagnostic',JSON.stringify({requests:liveRequests.slice(beforeExtra),dom:await p.evaluate(()=>{
+      const f=$('k-v2-video-live-frame'),d=$('k-v2-video-dock');
+      return {status:$('k-v2-video-status')?.textContent,src:f?.getAttribute('src'),frame:f?.getBoundingClientRect().toJSON(),dock:d?.getBoundingClientRect().toJSON(),scrollTop:d?.scrollTop,visibility:document.visibilityState};
+    })}));throw e;
+  }
   assert.equal(await live.count(),1);assert.equal(await live.getAttribute('src'),extra.kilauea.url);
   assert.ok(await p.evaluate(()=>!__senFrame.isConnected));
   assert.equal(await p.locator('#k-v2-video-sen-status').textContent(),'BEREIT');
