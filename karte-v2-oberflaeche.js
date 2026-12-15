@@ -103,6 +103,8 @@
     function bildFokus(){
       const dock=details.querySelector('#k-v2-video-dock');
       if(dock)dock.scrollTop=0;
+      // Do not reset the independent catalog scroll position; the next source
+      // remains reachable while the active player stays above it.
     }
     function liveOeffnen(q){
       if(!liveQuellen.includes(q)||liveQuelle===q&&live?.state())return;
@@ -134,13 +136,14 @@
     }
     const details=h('details',{id:'k-v2-video'},
       h('summary',{title:'Visuelle Quellen',style:'display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid var(--border-strong);background:var(--panel-raised);color:var(--text);'},kameraIcon(),'Video'),
-      h('div',{id:'k-v2-video-dock',role:'region','aria-label':'Visuelle Quellen',style:'position:absolute;right:0;top:calc(100% + 8px);z-index:20;width:min(520px,100%);max-height:70vh;overflow:auto;overflow-anchor:none;box-sizing:border-box;display:grid;gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border-strong);box-shadow:0 6px 22px rgba(0,0,0,.55);'},
+      h('div',{id:'k-v2-video-dock',role:'region','aria-label':'Visuelle Quellen',style:'position:absolute;right:0;top:calc(100% + 8px);z-index:20;width:min(520px,100%);max-height:70vh;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;box-sizing:border-box;display:grid;grid-template-rows:auto auto auto minmax(100px,1fr);gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border-strong);box-shadow:0 6px 22px rgba(0,0,0,.55);'},
         h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;'},
           h('div',{style:'display:flex;align-items:center;gap:6px;'},kameraIcon(),h('strong',{style:'font-size:12px;letter-spacing:.08em;text-transform:uppercase;'},'Visuelle Quellen')),
           h('div',{style:'display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;'},
             h('button',{id:'k-v2-video-size',type:'button','aria-pressed':'false',onclick:()=>groesse(!gross)},'Vergrößern'),
             h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen'))),
         status,host,
+        h('div',{id:'k-v2-video-catalog',style:'display:grid;align-content:start;gap:10px;min-height:0;min-width:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;'},
         kategorie('ORBITAL',...visuelleQuellen.ORBITAL.map(liveZeile)),
         kategorie('TERRA',...visuelleQuellen.TERRA.filter(q=>q.medium==='live').map(liveZeile)),
         kategorie('CAM',h('div',{id:'k-v2-video-cam',style:'display:grid;gap:5px;'},
@@ -177,7 +180,7 @@
           h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
           h('button',{id:'k-v2-video-open',type:'button',onclick:()=>playerOeffnen(null)},'Player öffnen'),
           h('button',{id:'k-v2-video-test',type:'button',onclick:()=>playerOeffnen('diagnostic')},'Lokaler WebM-Test (blau)'),
-          h('button',{id:'k-v2-video-test-mp4',type:'button',onclick:()=>playerOeffnen('diagnostic-mp4')},'Lokaler MP4-Test (grün)'))));
+          h('button',{id:'k-v2-video-test-mp4',type:'button',onclick:()=>playerOeffnen('diagnostic-mp4')},'Lokaler MP4-Test (grün)')))));
     host.addEventListener('click',e=>{
       if(e.target?.tagName==='BUTTON'&&!controller?.state())status.textContent='Bereit';
     });

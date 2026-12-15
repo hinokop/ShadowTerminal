@@ -277,14 +277,20 @@ async function main(){
   assert.ok(await live.evaluate(f=>f===window.__senFrame&&f.isConnected));
   assert.equal(liveRequests.length,countBeforeCollapse);
   await orbitalGroup.locator(':scope > summary').click();
-  await p.click('#k-v2-video-kilauea-open');
+  assert.equal(await orbitalGroup.evaluate(e=>e.open),true);
+  const catalog=p.locator('#k-v2-video-catalog'),kilauea=p.locator('#k-v2-video-kilauea-open');
+  await kilauea.scrollIntoViewIfNeeded();
+  assert.ok(await catalog.evaluate(el=>el.scrollHeight>el.clientHeight&&el.contains($('k-v2-video-kilauea-open'))),'catalog scrolls independently');
+  assert.ok(await live.evaluate(f=>{const d=$('k-v2-video-dock').getBoundingClientRect(),r=f.getBoundingClientRect();return r.top>=d.top&&r.bottom<=d.bottom+1;}),'scrolling catalog keeps the active frame visible');
+  await p.evaluate(()=>{window.__videoClickTrace=[];for(const type of ['pointerdown','pointerup','click'])document.addEventListener(type,e=>window.__videoClickTrace.push({type,id:e.target?.id,tag:e.target?.tagName}),{capture:true});});
   try{
+    await kilauea.click();
     await p.waitForFunction(url=>$('k-v2-video-live-frame')?.getAttribute('src')===url,extra.kilauea.url);
     await p.frameLocator('#k-v2-video-live-frame').frameLocator('iframe').getByText('kilauea fixture').waitFor();
   }catch(e){
-    console.error('Kilauea switch diagnostic',JSON.stringify({requests:liveRequests.slice(beforeExtra),dom:await p.evaluate(()=>{
+    console.error('Kilauea switch diagnostic',JSON.stringify({requests:liveRequests.slice(beforeExtra),errors,dom:await p.evaluate(()=>{
       const f=$('k-v2-video-live-frame'),d=$('k-v2-video-dock');
-      return {status:$('k-v2-video-status')?.textContent,src:f?.getAttribute('src'),frame:f?.getBoundingClientRect().toJSON(),dock:d?.getBoundingClientRect().toJSON(),scrollTop:d?.scrollTop,visibility:document.visibilityState};
+      return {status:$('k-v2-video-status')?.textContent,src:f?.getAttribute('src'),frame:f?.getBoundingClientRect().toJSON(),dock:d?.getBoundingClientRect().toJSON(),scrollTop:d?.scrollTop,catalogScroll:$('k-v2-video-catalog')?.scrollTop,clicks:window.__videoClickTrace,active:document.activeElement?.id,visibility:document.visibilityState};
     })}));throw e;
   }
   assert.equal(await live.count(),1);assert.equal(await live.getAttribute('src'),extra.kilauea.url);
