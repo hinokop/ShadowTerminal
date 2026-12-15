@@ -3,6 +3,253 @@
 (function(root){
   'use strict';
   function erstellen({dev,namen,aktiv,getKontext,getVoll,setVoll,wechseln,bildManuell,bildPosition}){
+  // V0e: MDN reference clip confirmed in Windows standalone playback; no live feed.
+  const videoQuelle=Object.freeze({id:'CAM-MDN01',name:'MDN · Referenzvideo',mode:'recorded',
+    sourceUrl:'https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video',
+    mediaUrl:'https://developer.mozilla.org/shared-assets/videos/flower.webm'});
+  // Fixed, openly licensed nature recording. No live or camera endpoint.
+  const archivQuelle=Object.freeze({id:'CAM-EIFEL01',name:'TERRA-01 / EIFEL',mode:'recorded',
+    sourceUrl:'https://commons.wikimedia.org/wiki/File:DreibornerHochfl%C3%A4cheSchafherde.webm',
+    mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/9/98/DreibornerHochfl%C3%A4cheSchafherde.webm'});
+  const berlinQuelle=Object.freeze({id:'CAM-BERLIN01',name:'TERRA-02 / BERLIN',mode:'recorded',
+    sourceUrl:'https://commons.wikimedia.org/wiki/File:Berlin-Zehlendorf_Schweizerhofpark.webm',
+    mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/a/ab/Berlin-Zehlendorf_Schweizerhofpark.webm'});
+  const visuelleQuellen=Object.freeze({
+    ORBITAL:Object.freeze([Object.freeze({kennung:'VIS-ORB-001',name:'ORBITAL-01 / ISS',typ:'Orbital · Livekanal',herkunft:'NASA / ISS · YouTube',medium:'live',kartenbezug:'global',liveKey:'nasa',prefix:'k-v2-video-live',abgenommen:true}),
+      Object.freeze({kennung:'VIS-ORB-002',name:'ORBITAL-02 / SEN',typ:'Orbital · Livekanal',herkunft:'Sen · YouTube',medium:'live',kartenbezug:'global',liveKey:'sen',prefix:'k-v2-video-sen',abgenommen:true})]),
+    TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel · Dreiborner Hochfläche',gebietspunkt:Object.freeze([6.42,50.56]),markerId:'k-v2-video-marker-terra',kurzname:'TERRA-01',quelle:archivQuelle,autor:'ACBahn',lizenz:'CC BY 3.0',lizenzUrl:'https://creativecommons.org/licenses/by/3.0/',aktion:'k-v2-video-archive-open',abgenommen:true}),
+      Object.freeze({kennung:'VIS-ARC-002',name:berlinQuelle.name,typ:'Aufzeichnung',datum:'07.10.2014',medium:'recorded',kartenbezug:'regional',region:'Berlin · Schweizerhofpark',gebietspunkt:Object.freeze([13.26,52.43]),markerId:'k-v2-video-marker-berlin',kurzname:'TERRA-02',quelle:berlinQuelle,autor:'Assenmacher',lizenz:'CC BY-SA 4.0',lizenzUrl:'https://creativecommons.org/licenses/by-sa/4.0/',aktion:'k-v2-video-berlin-open',abgenommen:true}),
+      Object.freeze({kennung:'VIS-LIVE-003',name:'TERRA-03 / KĪLAUEA',typ:'Vulkan · Livekanal',herkunft:'V1cam-Titel · YouTube; Betreiber-ID noch abzugleichen',medium:'live',kartenbezug:'regional',liveKey:'kilauea',prefix:'k-v2-video-kilauea',abgenommen:true}),
+      Object.freeze({kennung:'VIS-LIVE-004',name:'TERRA-04 / KĪLAUEA OST',typ:'Vulkan · Livekanal-Kandidat',herkunft:'USGS V2cam; YouTube-ID und Wiedergabe noch zu bestätigen',medium:'live',kartenbezug:'regional',liveKey:'kilauea-v2',prefix:'k-v2-video-kilauea-v2',abgenommen:false})]),
+    CAM:Object.freeze([Object.freeze({kennung:'VIS-CAM-001',name:'CAM-01 / INNENHOF',typ:'Simulation · Aufzeichnung',medium:'scenario',kartenbezug:'fiktiv',quelle:Object.freeze({id:'CAM-SIM01',name:'CAM-01 / INNENHOF · SIMULATION',mode:'scenario'})})])
+  });
+  let videoController=null,videoDetails=null,videoDockCleanup=null;
+  const quellenMarker=new Map();
+  function kameraIcon(){return s('svg',{viewBox:'0 0 20 20',width:'16',height:'16','aria-hidden':'true',focusable:'false',fill:'none',stroke:'currentColor','stroke-width':'1.4','stroke-linejoin':'round'},s('rect',{x:2,y:5,width:10,height:10,rx:1.5}),s('path',{d:'M12 8l5-3v10l-5-3'}));}
+  function quellenEbeneAbbau(){
+    const alt=[...quellenMarker.values()];quellenMarker.clear();
+    for(const entry of alt)entry.marker.remove();
+  }
+  function quellenWerkzeugAktiv(){
+    const K=VIEW.karte;return !!(K.pick||K.pinSetzen||K.zoneSetzen||K.zugriffSetzen||K.messen||K.formEditor||karteMessungAktiv());
+  }
+  function quellenEbeneSync(){
+    const c=getKontext(),wahl=$('k-v2-video-layer');
+    const quellen=visuelleQuellen.TERRA.filter(q=>q.abgenommen===true&&q.medium==='live'&&q.markerFreigabe===true&&q.kartenbezug==='regional'&&q.gebietspunkt&&q.markerId&&q.aktion);
+    if(wahl){wahl.disabled=!aktiv(c)||!c.a||!c.map||!quellen.length;if(!quellen.length)wahl.checked=false;}
+    if(!wahl?.checked||!aktiv(c)||!c.a||!c.map||quellenWerkzeugAktiv()||!$('k-v2-video')){quellenEbeneAbbau();return;}
+    if(quellenMarker.size===quellen.length&&quellen.every(q=>quellenMarker.get(q.kennung)?.map===c.map))return;
+    quellenEbeneAbbau();
+    try{
+      for(const q of quellen){
+        const b=h('button',{id:q.markerId,type:'button',title:q.kurzname+' · Regionaler Umweltkanal',
+          'aria-label':q.kurzname+': regionalen Umweltkanal auswählen',style:'display:flex;align-items:center;gap:3px;padding:4px 5px;background:#172a39;color:#bdd8ea;border:1px solid #79a8c7;border-radius:3px;box-shadow:0 1px 5px #000;white-space:nowrap;'},kameraIcon(),h('span',{style:'font-size:10px;font-weight:600;'},q.kurzname));
+        for(const ev of ['mousedown','touchstart','dblclick'])b.addEventListener(ev,e=>e.stopPropagation());
+        b.addEventListener('click',e=>{
+          e.stopPropagation();
+          const jetzt=getKontext();
+          if(!aktiv(jetzt)||jetzt.map!==c.map||quellenMarker.get(q.kennung)?.element!==b||quellenWerkzeugAktiv()||!$('k-v2-video-layer')?.checked)return;
+          const dock=$('k-v2-video'),action=$(q.aktion);
+          if(!dock||!action)return;
+          dock.open=true;
+          const suche=$('k-v2-video-search');if(suche?.value){suche.value='';suche.dispatchEvent(new Event('input'));}
+          const gruppe=$('k-v2-video-category-terra');if(gruppe)gruppe.open=true;
+          action.focus({preventScroll:true});action.scrollIntoView({block:'nearest',inline:'nearest'});
+        });
+        const marker=new maplibregl.Marker({element:b,anchor:'center'}).setLngLat(q.gebietspunkt);
+        quellenMarker.set(q.kennung,{marker,map:c.map,element:b});marker.addTo(c.map);
+      }
+    }catch(e){quellenEbeneAbbau();wahl.checked=false;meldung('Visuelle Quellenebene nicht verfügbar.');}
+  }
+  function videoSchliessen(){
+    videoDockCleanup?.();videoDockCleanup=null;
+    videoController?.close();videoController=null;
+    const details=videoDetails||$('k-v2-video');if(details)details.open=false;
+    videoDetails=null;
+  }
+  function videoAnsicht(){
+    const host=h('div',{id:'k-v2-video-host',style:'display:grid;gap:6px;min-width:0;'});
+    const status=h('p',{id:'k-v2-video-status',class:'note',role:'status',style:'margin:0;'},'Bereit');
+    const kanal=visuelleQuellen.ORBITAL[0],szene=visuelleQuellen.CAM[0];
+    const kategorie=(name,...zeilen)=>h('details',{id:'k-v2-video-category-'+name.toLowerCase(),open:true,style:'border-top:1px solid var(--border);padding-top:6px;'},
+      h('summary',{'data-video-category':name,class:'mono',style:'cursor:pointer;color:var(--text-dim);letter-spacing:.1em;padding:3px 0;'},name+' · '+(name==='TERRA'?visuelleQuellen.TERRA.filter(q=>q.medium==='live').length:visuelleQuellen[name].length)),
+      h('div',{style:'display:grid;gap:8px;padding:5px 0 0;'},...zeilen));
+    const liveQuellen=[...visuelleQuellen.ORBITAL,...visuelleQuellen.TERRA.filter(q=>q.medium==='live')];
+    let controller=null,local=null,live=null,liveQuelle=null,gross=false;
+    function zustand(text,phase='idle'){
+      status.textContent=text;
+      for(const q of liveQuellen){
+        const p=q===liveQuelle?phase:'idle';
+        details.querySelector('#'+q.prefix+'-status').textContent=({idle:'BEREIT',connecting:'VERBINDET',opened:'PLAYER OFFEN'})[p]||'BEREIT';
+        details.querySelector('#'+q.prefix+'-stop').disabled=p==='idle';
+        details.querySelector('#'+q.prefix+'-open').setAttribute('aria-disabled',String(p!=='idle'));
+      }
+    }
+    const suchText=(q,kategorie)=>[kategorie,q.name,q.kennung,q.typ].join(' ');
+    function liveZeile(q){
+      return h('div',{'data-video-entry':suchText(q,q.kennung.startsWith('VIS-ORB-')?'ORBITAL':'TERRA'),style:'display:grid;gap:4px;'},
+        h('div',{style:'display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
+          h('div',{style:'display:grid;gap:2px;'},h('strong',{id:q===kanal?'k-v2-video-name':q.prefix+'-name'},q.name),h('small',{class:'dim'},q.kennung+' · '+q.typ)),
+          h('small',{id:q.prefix+'-status',style:'color:var(--text-dim);'},'BEREIT')),
+        h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;'},
+          h('button',{id:q.prefix+'-open',type:'button','aria-disabled':'false','aria-describedby':'k-v2-video-provider-note',onclick:()=>liveOeffnen(q)},q.abgenommen?'Verbinden':'Wiedergabe prüfen'),
+          h('button',{id:q.prefix+'-stop',type:'button',disabled:true,onclick:()=>liveTrennen(q)},'Trennen')),
+        q.abgenommen?null:h('small',{class:'dim'},'Einbettung noch nicht bestätigt'));
+    }
+    function groesse(wert){
+      gross=!!wert;
+      const dock=details.querySelector('#k-v2-video-dock'),btn=details.querySelector('#k-v2-video-size');
+      if(!dock||!btn)return;
+      dock.style.width=gross?'min(840px, 100%)':'min(520px, 100%)';
+      btn.setAttribute('aria-pressed',String(gross));
+      btn.textContent=gross?'Verkleinern':'Vergrößern';
+    }
+    function bildFokus(){
+      const dock=details.querySelector('#k-v2-video-dock');
+      if(dock)dock.scrollTop=0;
+      // Do not reset the independent catalog scroll position; the next source
+      // remains reachable while the active player stays above it.
+    }
+    function liveOeffnen(q){
+      if(!liveQuellen.includes(q)||liveQuelle===q&&live?.state())return;
+      const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&karteOnlineFreigegeben();
+      if(!erlaubt()){status.textContent='Onlinefreigabe erforderlich';return;}
+      controller?.close();controller=null;
+      live?.close();liveQuelle=q;
+      live=root.VIDEO_V0.createLive({host,permitted:erlaubt,onStatus:(text,phase)=>{
+        zustand(text,phase);
+        // Re-focus the dock once the asynchronously mounted frame exists.
+        if(phase==='connecting'&&host.querySelector('iframe'))bildFokus();
+      },source:q.liveKey});
+      videoController=live;videoDetails=details;bildFokus();live.connect();
+    }
+    function liveTrennen(q){if(!live||q!==liveQuelle)return;live.close();live=null;liveQuelle=null;zustand('Bereit');}
+    function playerOeffnen(test,archiv=null,szenario=false){
+      if(archiv&&(!visuelleQuellen.TERRA.includes(archiv)||archiv.medium!=='recorded'))return;
+      const erlaubt=()=>aktiv(getKontext())&&details.open&&host.isConnected&&(!!test||szenario||karteOnlineFreigegeben());
+      const wahl=szenario?'szenario':archiv?archiv.kennung:test;
+      if(!erlaubt()){controller?.close();status.textContent='Onlinefreigabe oder aktiver Kartenkontext fehlt.';return;}
+      live?.close();live=null;liveQuelle=null;zustand('Bereit');
+      if(controller&&local!==wahl){controller.close();controller=null;}
+      const quelle=szenario?szene.quelle:archiv?archiv.quelle:videoQuelle;
+      if(!controller)controller=root.VIDEO_V0.create({host,sources:test?[{id:'CAM-TEST',name:test==='diagnostic-mp4'?'Lokaler MP4-Test (grün)':'Lokaler WebM-Test (blau)',mode:test}]:[quelle],
+        origins:szenario?[]:archiv?['https://commons.wikimedia.org','https://upload.wikimedia.org']:['https://developer.mozilla.org'],permitted:erlaubt});
+      local=wahl;videoController=controller;videoDetails=details;
+      status.textContent=controller.open(test?'CAM-TEST':quelle.id,{autoplay:!!archiv||szenario,presentation:szenario?'cam':'standard'})?(szenario?'Simulation geöffnet':test?'Lokaler Test geöffnet':archiv?'Aufzeichnung geöffnet':'Player geöffnet'):'Bereit';
+      if(controller.state())bildFokus();
+    }
+    const details=h('details',{id:'k-v2-video'},
+      h('summary',{title:'Visuelle Quellen',style:'display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid var(--border-strong);background:var(--panel-raised);color:var(--text);'},kameraIcon(),'Video'),
+      h('div',{id:'k-v2-video-dock',role:'region','aria-label':'Visuelle Quellen',style:'position:absolute;right:0;top:calc(100% + 8px);z-index:20;width:min(520px,100%);max-height:70vh;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;box-sizing:border-box;display:grid;grid-template-rows:auto auto auto minmax(100px,1fr);gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border-strong);box-shadow:0 6px 22px rgba(0,0,0,.55);'},
+        h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;'},
+          h('div',{style:'display:flex;align-items:center;gap:6px;'},kameraIcon(),h('strong',{style:'font-size:12px;letter-spacing:.08em;text-transform:uppercase;'},'Visuelle Quellen')),
+          h('div',{style:'display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;'},
+            h('button',{id:'k-v2-video-size',type:'button','aria-pressed':'false',onclick:()=>groesse(!gross)},'Vergrößern'),
+            h('button',{id:'k-v2-video-dock-close',type:'button',onclick:()=>{videoSchliessen();details.querySelector('summary')?.focus();}},'Schließen'))),
+        status,host,
+        h('div',{id:'k-v2-video-catalog',style:'display:grid;align-content:start;gap:10px;min-height:0;min-width:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;'},
+        h('div',{style:'display:flex;gap:6px;align-items:center;'},
+          h('input',{id:'k-v2-video-search',type:'search','aria-label':'Visuelle Quellen suchen',placeholder:'Quelle oder Kennung',style:'flex:1;min-width:0;'}),
+          h('button',{id:'k-v2-video-search-clear',type:'button',title:'Quellensuche zurücksetzen','aria-label':'Quellensuche zurücksetzen'},'×')),
+        h('small',{id:'k-v2-video-search-empty',role:'status',style:'display:none;'},'Keine passenden Quellen'),
+        kategorie('ORBITAL',...visuelleQuellen.ORBITAL.map(liveZeile)),
+        kategorie('TERRA',...visuelleQuellen.TERRA.filter(q=>q.medium==='live').map(liveZeile)),
+        kategorie('CAM',h('div',{id:'k-v2-video-cam','data-video-entry':suchText(szene,'CAM'),style:'display:grid;gap:5px;'},
+          h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
+            h('div',{style:'display:grid;gap:2px;'},h('strong',null,szene.name),h('small',null,szene.kennung+' · '+szene.typ)),
+            h('button',{id:'k-v2-video-cam-open',type:'button',onclick:()=>playerOeffnen(null,null,true)},'Simulation öffnen')),
+          h('details',{id:'k-v2-video-scenario-map'},h('summary',null,'Fiktiver Szenarioplan'),
+            h('div',{style:'position:relative;height:90px;background:#101820;border:1px dashed #7b8c96;margin-top:5px;'},
+              s('svg',{viewBox:'0 0 280 90',width:'100%',height:'90','aria-hidden':'true',preserveAspectRatio:'none'},
+                s('rect',{x:5,y:5,width:75,height:65,fill:'#303e46'}),s('rect',{x:200,y:5,width:75,height:65,fill:'#303e46'}),
+                s('rect',{x:85,y:5,width:110,height:12,fill:'#303e46'}),s('path',{d:'M90 73H190M140 22V73',stroke:'#60717b','stroke-width':2,fill:'none'})),
+              h('button',{id:'k-v2-video-cam-symbol',type:'button','aria-label':'CAM-01 Simulation öffnen',title:'Fiktives Symbol – kein geografischer Standort',style:'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:4px;',onclick:()=>playerOeffnen(null,null,true)},kameraIcon(),'CAM-01')),
+            h('small',null,'Simulation · ohne realen Kartenbezug')))),
+        h('details',{id:'k-v2-video-diagnose'},h('summary',null,'Quellenhinweise und Diagnose'),
+          h('small',{id:'k-v2-video-provider-note',class:'note'},'Mit Verbinden gelten: ',h('a',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'YouTube-Bedingungen'),' · ',h('a',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'Datenschutz')),
+          h('p',{class:'note'},kanal.kennung+' · Interne Anzeigenennung: '+kanal.name+' · Tatsächliche Quelle: '+kanal.herkunft+'. Keine eigene oder exklusive Satellitenverbindung.'),
+          h('p',{class:'note'},'Mit Verbinden gelten die hier verlinkten YouTube-Bedingungen und Datenschutzhinweise. NASA-Quelle über den offiziellen YouTube-Player. Google/YouTube erhält Verbindungsdaten (z. B. IP-Adresse und Browserinformationen); der Anbieter kann Cookies, andere Speichermechanismen und Werbung verwenden. Shadow Terminal übermittelt keine Profil-, Karten- oder Dossierdaten, zeichnet den Stream nicht auf und wertet ihn nicht aus. Trennen beendet die Einbettung.'),
+          h('a',{href:'https://www.youtube.com/watch?v=1NnJYU17ulc',target:'_blank',rel:'noopener noreferrer',style:'color:var(--text);text-decoration:underline;'},'NASA-Originalquelle'),
+          h('p',{class:'note'},'VIS-ORB-002: Sen, privates Betrachten über offiziellen YouTube-Player; https://www.sen.com/terms-of-use. VIS-LIVE-003: Kīlauea V1cam-Titel, neue Video-ID vom Eigentümer getestet, USGS-Betreiberlink noch nicht auf dieselbe ID abgeglichen. Beide Einbettungen in Windows 26 durch den Eigentümer als funktionsfähig bestätigt. Betreiber-ID-Abgleich V1cam weiterhin offen.'),
+          h('a',{href:'https://www.youtube.com/watch?v=fO9e9jnhYK8',target:'_blank',rel:'noopener noreferrer'},'Sen-Originalvideo'),
+          h('a',{href:'https://www.youtube.com/watch?v=HggWKlZv9yk',target:'_blank',rel:'noopener noreferrer'},'V1cam-Kandidat'),
+          h('p',{class:'note'},'VIS-LIVE-004: USGS V2cam (östlicher Halemaʻumaʻu-Krater). Offizielle Betreiberseite bestätigt den Livekanal; der Suchtreffer JH8npQ8FhjA trägt den passenden Titel, die Zuordnung zur aktuellen Betreiber-Weiterleitung und die reale Einbettung sind noch nicht bestätigt. Kein Kartenmarker bis zur Qualifizierung.'),
+          h('a',{href:'https://www.usgs.gov/volcanoes/kilauea/v2cam-kilauea-volcano-hawaii-east-halemaumau-crater',target:'_blank',rel:'noopener noreferrer'},'USGS V2cam · Betreiberseite'),
+          h('a',{href:'https://www.youtube.com/watch?v=JH8npQ8FhjA',target:'_blank',rel:'noopener noreferrer'},'V2cam · Wiedergabekandidat'),
+          h('details',{id:'k-v2-video-legacy'},h('summary',null,'Historische Referenzmedien'),
+            h('div',{id:'k-v2-video-terra',style:'display:grid;gap:8px;'},
+          ...visuelleQuellen.TERRA.filter(q=>q.medium==='recorded').map(q=>h('div',{id:q.aktion.replace(/-open$/,''),style:'display:grid;gap:4px;'},
+            h('div',{style:'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'},
+              h('div',{style:'display:grid;gap:2px;'},h('strong',null,q.name),h('small',null,q.kennung+' · '+q.typ+' · '+q.datum)),
+              h('button',{id:q.aktion,type:'button',onclick:()=>playerOeffnen(null,q)},q.abgenommen?'Aufzeichnung öffnen':'Wiedergabe prüfen')),
+            q.abgenommen?null:h('small',{class:'dim'},q.region+' · Wiedergabe noch nicht bestätigt'),
+            h('small',null,q.autor+' · ',h('a',{href:q.lizenzUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},q.lizenz),' · ',h('a',{href:q.quelle.sourceUrl,target:'_blank',rel:'noopener noreferrer',style:'color:inherit;text-decoration:underline;'},'Originalquelle'),' · unverändert'))))),
+          h('p',{class:'note'},'VIS-ARC-001: Dreiborner Hochfläche, Naturaufnahme von ACBahn (Wikimedia Commons), 15.05.2013, CC BY 3.0. Originaldatei WebM/VP8, 110,6 Sekunden, ca. 18 MB. Kein Livekanal und kein permanenter Kamerastandort. Bei Abruf erhält Wikimedia übliche Verbindungsdaten. Kein Downloadarchiv in Shadow Terminal.'),
+          h('p',{class:'note'},'VIS-ARC-002: Schweizerhofpark, Berlin-Zehlendorf, Panorama von Assenmacher, 07.10.2014, CC BY-SA 4.0, VP8/Vorbis, 32 Sekunden, 18,05 MB laut Originalbeschreibung. Historische Aufnahme, keine Livekamera. Wiedergabe in Windows 26 bestätigt; bei Abruf erhält Wikimedia Verbindungsdaten.'),
+          h('p',{class:'note'},'VIS-CAM-001: lokal erzeugte synthetische Innenhofanimation, WebM/VP8, 4 Sekunden, ohne Ton, ohne reale Personen oder Kameras. Keine geografischen Koordinaten und keine externe Verbindung.'),
+          h('small',null,'TESTMEDIUM · WEBM · MDN Web Docs'),
+          h('p',{class:'note'},'Referenzclip zur Prüfung des Players, keine Liveübertragung. Beim Abspielen wird die IP-Adresse an den Medienhost übertragen. Onlinefreigabe erforderlich. Keine Aufzeichnung durch die Anwendung.'),
+          h('button',{id:'k-v2-video-open',type:'button',onclick:()=>playerOeffnen(null)},'Player öffnen'),
+          h('button',{id:'k-v2-video-test',type:'button',onclick:()=>playerOeffnen('diagnostic')},'Lokaler WebM-Test (blau)'),
+          h('button',{id:'k-v2-video-test-mp4',type:'button',onclick:()=>playerOeffnen('diagnostic-mp4')},'Lokaler MP4-Test (grün)')))));
+    const suche=details.querySelector('#k-v2-video-search'),leer=details.querySelector('#k-v2-video-search-empty');
+    const gruppen=[...details.querySelectorAll('[data-video-category]')].map(e=>({group:e.parentElement,summary:e,rows:[...e.parentElement.querySelectorAll('[data-video-entry]')],open:true}));
+    const normalisieren=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('de');
+    let suchAktiv=false;
+    function quellenSuchen(){
+      const tokens=normalisieren(suche.value).trim().split(/\s+/).filter(Boolean),aktiv=tokens.length>0;
+      if(aktiv&&!suchAktiv)for(const g of gruppen)g.open=g.group.open;
+      let treffer=0;
+      for(const g of gruppen){
+        let anzahl=0;
+        for(const row of g.rows){const passt=tokens.every(t=>normalisieren(row.getAttribute('data-video-entry')).includes(t));row.style.display=passt?'grid':'none';if(passt)anzahl++;}
+        g.group.style.display=anzahl?'':'none';
+        g.summary.textContent=g.summary.getAttribute('data-video-category')+' · '+anzahl;
+        if(aktiv&&anzahl)g.group.open=true;else if(!aktiv&&suchAktiv)g.group.open=g.open;
+        treffer+=anzahl;
+      }
+      leer.style.display=treffer?'none':'block';suchAktiv=aktiv;
+    }
+    suche.addEventListener('input',quellenSuchen);
+    details.querySelector('#k-v2-video-search-clear').addEventListener('click',()=>{suche.value='';quellenSuchen();suche.focus({preventScroll:true});});
+    host.addEventListener('click',e=>{
+      if(e.target?.tagName==='BUTTON'&&!controller?.state())status.textContent='Bereit';
+    });
+    // Keep the floating dock inside the available viewport, rather than
+    // letting a longer catalog force the document to scroll to its bottom.
+    const dock=details.querySelector('#k-v2-video-dock');
+    let dockEvents=null;
+    function dockHoehe(){
+      if(!details.open||!details.isConnected)return;
+      const platz=Math.max(180,Math.floor(window.innerHeight-Math.max(0,dock.getBoundingClientRect().top)-8));
+      dock.style.maxHeight='min(70vh, '+platz+'px)';
+    }
+    function dockStop(){
+      dockEvents?.abort();dockEvents=null;
+      if(videoDockCleanup===dockStop)videoDockCleanup=null;
+    }
+    function dockStart(){
+      dockStop();if(!details.isConnected)return;
+      videoDockCleanup?.();videoDockCleanup=dockStop;
+      dockHoehe();dockEvents=new AbortController();
+      const signal=dockEvents.signal;
+      window.addEventListener('resize',dockHoehe,{signal});
+      window.addEventListener('scroll',e=>{
+        if(!details.isConnected||!details.open){dockStop();return;}
+        if(!dock.contains(e.target))dockHoehe();
+      },{capture:true,passive:true,signal});
+    }
+    details.addEventListener('toggle',()=>{
+      if(details.open){dockStart();}
+      else{
+        dockStop();
+        controller?.close();controller=null;live?.close();live=null;liveQuelle=null;
+        if(videoDetails===details){videoController=null;videoDetails=null;}
+        zustand('Bereit');groesse(false);suche.value='';quellenSuchen();
+      }
+    });
+    return details;
+  }
   function knoepfe(c){
     if(!aktiv(c))return;
     for(const n of Object.keys(namen)){
@@ -166,6 +413,7 @@
     if(fokus){titel.focus({preventScroll:true});box.scrollIntoView({block:'nearest'});}
   }
   function werkzeugAnzeige(){
+    quellenEbeneSync();
     const K=VIEW.karte;
     const slot=$('k-v2-platzierung');
     if(slot){
@@ -216,8 +464,9 @@
     if(!dev)return null;
     return h('section',{class:'panel',id:'k-v2-panel'},
       h('div',{class:'pad',style:'display:flex;flex-direction:column;gap:8px;min-width:0;'},
-        h('div',{style:'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'},
+        h('div',{style:'position:relative;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'},
           h('strong',null,'Lagekarte · MapLibre'),h('small',null,root.KARTE_V2_DEV?.solo?'Rechercheansicht':'Entwicklungsansicht (Vergleich)'),
+          root.KARTE_V2_DEV?.solo&&root.VIDEO_V0?videoAnsicht():null,
           h('button',{type:'button',id:'k-v2-voll',disabled:true,'aria-pressed':String(getVoll()),onclick:()=>vollWaehlen(!getVoll())},getVoll()?'Vollbild verlassen (Esc)':'Vollbild')),
         h('div',{style:'display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;'},
           gruppe('Basiskarte',Object.keys(namen).map(n=>h('button',{type:'button',id:'k-v2-'+n,disabled:true,'aria-pressed':String(n==='leer'),onclick:()=>{
@@ -273,6 +522,7 @@
           h('div',{role:'group','aria-label':'Ebenenvoreinstellungen',style:'display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;'},
             ...[['gesamt','Gesamt'],['netzwerk','Netzwerk']].map(([name,label])=>h('button',{type:'button',id:'k-v2-preset-'+name,disabled:true,'aria-pressed':'false',onclick:()=>ebenenWaehlen(karteRecherchePreset(name))},label))),
           h('div',{id:'k-v2-legendenliste',style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:4px 12px;margin:6px 0;'}),
+          root.KARTE_V2_DEV?.solo&&root.VIDEO_V0?h('label',{style:'display:flex;gap:8px;align-items:center;margin:6px 0;'},h('input',{id:'k-v2-video-layer',type:'checkbox',disabled:true,onchange:quellenEbeneSync}),kameraIcon(),h('span',null,'Visuelle Quellen · Umweltkanäle')):null,
           h('small',null,'Objekte werden nach den vorhandenen Zugriffs- und Ebenenfiltern angezeigt. Basiskartenbeschriftungen sind davon unabhängig.'))),
       h('div',{id:'k-v2-buehne'},
         h('div',{id:'k-v2-map',style:'position:relative;width:100%;box-sizing:border-box;height:clamp(420px,60vh,850px);min-height:240px;background:#101820;border:1px solid var(--border);'}),
@@ -332,7 +582,7 @@
     }catch(e){out.push('Renderstichprobe nicht auswertbar.');}
     feld.value=out.join('\n');feld.hidden=false;feld.style.display='block';
   }
-  return Object.freeze({knoepfe,gebaeudeKnoepfe,neigung,legendeAktualisieren,kameraAnzeige,werkzeugAnzeige,sucheAktualisieren,gruppeAktualisieren,layout,vollWaehlen,ansicht});
+  return Object.freeze({knoepfe,gebaeudeKnoepfe,neigung,legendeAktualisieren,kameraAnzeige,werkzeugAnzeige,sucheAktualisieren,gruppeAktualisieren,layout,vollWaehlen,ansicht,videoSchliessen,quellenEbeneAbbau});
   }
   root.KARTE_V2_OBERFLAECHE=Object.freeze({erstellen});
 })(window);

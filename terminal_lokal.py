@@ -779,6 +779,14 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
                     result = session_signal(request)
                 elif disconnected.is_set():
                     result = {"error": "Lokale Sitzung getrennt"}
+                elif kind == "video-player":
+                    # The authenticated bridge returns only the isolated origin,
+                    # never archive data, credentials or a caller-selected URL.
+                    source = request.get("source", "nasa")
+                    if (set(request) not in ({"op"}, {"op", "source"}) or not auth_reported
+                            or not isinstance(source, str) or source not in server.video_urls):
+                        raise Refused
+                    result = {"ok": True, "url": server.video_urls[source]}
                 elif kind == "dossier-standardbild":
                     if not auth_reported:
                         raise Refused
@@ -803,6 +811,7 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
     server.finish_session = finish_session
     server.warn_if_not_ready = warn_if_not_ready
     server.nmap = nmap
+    server.video_urls = {}
     return server
 
 
@@ -939,7 +948,26 @@ def main():
         server = make_server(root, token)
     except OSError:
         raise SystemExit("[err] Local bridge could not be started.")
-    with server:
+    with server, ExitStack() as video_stack:
+        # A separate loopback origin, no serving from the archive bridge.
+        # Binding the listener makes no external provider request.
+        try:
+            # The archive bridge also supports standalone copies of this file.
+            # Only the optional player depends on its separate module.
+            from video_lokal import make_player_server
+            player_server, player_urls = make_player_server()
+            video_stack.enter_context(player_server)
+            player_thread = threading.Thread(target=player_server.serve_forever, daemon=True)
+            player_thread.start()
+            video_stack.callback(player_thread.join)
+            video_stack.callback(player_server.shutdown)
+            server.video_urls = player_urls
+        except ModuleNotFoundError as exc:
+            if exc.name != "video_lokal":
+                raise
+            # Standalone archive bridge: video discovery stays unavailable.
+        except (OSError, RuntimeError):
+            pass  # The core terminal still works if the optional player is unavailable.
         fragment = f"#db={server.server_port}.{token}"
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         try:
