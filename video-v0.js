@@ -189,7 +189,7 @@
   }
   // Dedicated fixed loopback player, not a generic URL loader.
   function createLive({host,permitted,onStatus,source='nasa'}){
-    if(!['nasa','sen','kilauea'].includes(source))throw new TypeError('Live source');
+    if(!['nasa','sen','kilauea','kilauea-v2'].includes(source))throw new TypeError('Live source');
     if(!host?.ownerDocument?.defaultView||typeof permitted!=='function'||typeof onStatus!=='function')throw new TypeError('Live player contract');
     const doc=host.ownerDocument,win=doc.defaultView;
     let active=null;

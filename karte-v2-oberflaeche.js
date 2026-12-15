@@ -19,7 +19,8 @@
       Object.freeze({kennung:'VIS-ORB-002',name:'ORBITAL-02 / SEN',typ:'Orbital · Livekanal',herkunft:'Sen · YouTube',medium:'live',kartenbezug:'global',liveKey:'sen',prefix:'k-v2-video-sen',abgenommen:true})]),
     TERRA:Object.freeze([Object.freeze({kennung:'VIS-ARC-001',name:archivQuelle.name,typ:'Aufzeichnung',datum:'15.05.2013',medium:'recorded',kartenbezug:'regional',region:'Nationalpark Eifel · Dreiborner Hochfläche',gebietspunkt:Object.freeze([6.42,50.56]),markerId:'k-v2-video-marker-terra',kurzname:'TERRA-01',quelle:archivQuelle,autor:'ACBahn',lizenz:'CC BY 3.0',lizenzUrl:'https://creativecommons.org/licenses/by/3.0/',aktion:'k-v2-video-archive-open',abgenommen:true}),
       Object.freeze({kennung:'VIS-ARC-002',name:berlinQuelle.name,typ:'Aufzeichnung',datum:'07.10.2014',medium:'recorded',kartenbezug:'regional',region:'Berlin · Schweizerhofpark',gebietspunkt:Object.freeze([13.26,52.43]),markerId:'k-v2-video-marker-berlin',kurzname:'TERRA-02',quelle:berlinQuelle,autor:'Assenmacher',lizenz:'CC BY-SA 4.0',lizenzUrl:'https://creativecommons.org/licenses/by-sa/4.0/',aktion:'k-v2-video-berlin-open',abgenommen:true}),
-      Object.freeze({kennung:'VIS-LIVE-003',name:'TERRA-03 / KĪLAUEA',typ:'Vulkan · Livekanal',herkunft:'V1cam-Titel · YouTube; Betreiber-ID noch abzugleichen',medium:'live',kartenbezug:'regional',liveKey:'kilauea',prefix:'k-v2-video-kilauea',abgenommen:true})]),
+      Object.freeze({kennung:'VIS-LIVE-003',name:'TERRA-03 / KĪLAUEA',typ:'Vulkan · Livekanal',herkunft:'V1cam-Titel · YouTube; Betreiber-ID noch abzugleichen',medium:'live',kartenbezug:'regional',liveKey:'kilauea',prefix:'k-v2-video-kilauea',abgenommen:true}),
+      Object.freeze({kennung:'VIS-LIVE-004',name:'TERRA-04 / KĪLAUEA OST',typ:'Vulkan · Livekanal-Kandidat',herkunft:'USGS V2cam; YouTube-ID und Wiedergabe noch zu bestätigen',medium:'live',kartenbezug:'regional',liveKey:'kilauea-v2',prefix:'k-v2-video-kilauea-v2',abgenommen:false})]),
     CAM:Object.freeze([Object.freeze({kennung:'VIS-CAM-001',name:'CAM-01 / INNENHOF',typ:'Simulation · Aufzeichnung',medium:'scenario',kartenbezug:'fiktiv',quelle:Object.freeze({id:'CAM-SIM01',name:'CAM-01 / INNENHOF · SIMULATION',mode:'scenario'})})])
   });
   let videoController=null,videoDetails=null;
@@ -171,6 +172,9 @@
           h('p',{class:'note'},'VIS-ORB-002: Sen, privates Betrachten über offiziellen YouTube-Player; https://www.sen.com/terms-of-use. VIS-LIVE-003: Kīlauea V1cam-Titel, neue Video-ID vom Eigentümer getestet, USGS-Betreiberlink noch nicht auf dieselbe ID abgeglichen. Beide Einbettungen in Windows 26 durch den Eigentümer als funktionsfähig bestätigt. Betreiber-ID-Abgleich V1cam weiterhin offen.'),
           h('a',{href:'https://www.youtube.com/watch?v=fO9e9jnhYK8',target:'_blank',rel:'noopener noreferrer'},'Sen-Originalvideo'),
           h('a',{href:'https://www.youtube.com/watch?v=HggWKlZv9yk',target:'_blank',rel:'noopener noreferrer'},'V1cam-Kandidat'),
+          h('p',{class:'note'},'VIS-LIVE-004: USGS V2cam (östlicher Halemaʻumaʻu-Krater). Offizielle Betreiberseite bestätigt den Livekanal; der Suchtreffer JH8npQ8FhjA trägt den passenden Titel, die Zuordnung zur aktuellen Betreiber-Weiterleitung und die reale Einbettung sind noch nicht bestätigt. Kein Kartenmarker bis zur Qualifizierung.'),
+          h('a',{href:'https://www.usgs.gov/volcanoes/kilauea/v2cam-kilauea-volcano-hawaii-east-halemaumau-crater',target:'_blank',rel:'noopener noreferrer'},'USGS V2cam · Betreiberseite'),
+          h('a',{href:'https://www.youtube.com/watch?v=JH8npQ8FhjA',target:'_blank',rel:'noopener noreferrer'},'V2cam · Wiedergabekandidat'),
           h('details',{id:'k-v2-video-legacy'},h('summary',null,'Historische Referenzmedien'),
             h('div',{id:'k-v2-video-terra',style:'display:grid;gap:8px;'},
           ...visuelleQuellen.TERRA.filter(q=>q.medium==='recorded').map(q=>h('div',{id:q.aktion.replace(/-open$/,''),style:'display:grid;gap:4px;'},

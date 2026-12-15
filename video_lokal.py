@@ -5,7 +5,8 @@ import secrets
 PLAYER_URL = "https://www.youtube-nocookie.com/embed/1NnJYU17ulc?autoplay=1"
 PLAYER_URLS = {"nasa": PLAYER_URL,
                "sen": "https://www.youtube-nocookie.com/embed/fO9e9jnhYK8?autoplay=1",
-               "kilauea": "https://www.youtube-nocookie.com/embed/HggWKlZv9yk?autoplay=1"}
+               "kilauea": "https://www.youtube-nocookie.com/embed/HggWKlZv9yk?autoplay=1",
+               "kilauea-v2": "https://www.youtube-nocookie.com/embed/JH8npQ8FhjA?autoplay=1"}
 TEMPLATE = ("""<!doctype html><html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Externe visuelle Quelle</title><style>

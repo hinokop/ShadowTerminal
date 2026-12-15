@@ -17,7 +17,7 @@ async function main(){
   const p=await c.newPage(),videoRequests=[],errors=[],liveRequests=[],archiveRequests=[];let mediaFailure=false;
   const bridgePort=49161, playerUrl='http://127.0.0.1:49162/player/'+'p'.repeat(32);
   const ytUrl='https://www.youtube-nocookie.com/embed/1NnJYU17ulc?autoplay=1';
-  const extra={sen:{url:'http://127.0.0.1:49162/player/'+'s'.repeat(32),yt:'https://www.youtube-nocookie.com/embed/fO9e9jnhYK8?autoplay=1'},kilauea:{url:'http://127.0.0.1:49162/player/'+'k'.repeat(32),yt:'https://www.youtube-nocookie.com/embed/HggWKlZv9yk?autoplay=1'}};
+  const extra={sen:{url:'http://127.0.0.1:49162/player/'+'s'.repeat(32),yt:'https://www.youtube-nocookie.com/embed/fO9e9jnhYK8?autoplay=1'},kilauea:{url:'http://127.0.0.1:49162/player/'+'k'.repeat(32),yt:'https://www.youtube-nocookie.com/embed/HggWKlZv9yk?autoplay=1'},'kilauea-v2':{url:'http://127.0.0.1:49162/player/'+'v'.repeat(32),yt:'https://www.youtube-nocookie.com/embed/JH8npQ8FhjA?autoplay=1'}};
   p.setDefaultTimeout(30000);p.on('pageerror',e=>errors.push(e.message));
   await c.route(/^https?:/,r=>{
     const u=new URL(r.request().url());
@@ -72,7 +72,7 @@ async function main(){
   assert.deepEqual(liveRequests,[]);
   assert.equal(await p.locator('#k-v2-video-dock').isVisible(),true);
   assert.equal(await summary.locator('svg').count(),1);
-  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 2','TERRA · 1','CAM · 1']);
+  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 2','TERRA · 2','CAM · 1']);
   assert.match(await p.locator('#k-v2-video-cam').textContent(),/VIS-CAM-001 · Simulation · Aufzeichnung/);
   assert.equal(await p.locator('#k-v2-video-provider-note').isVisible(),false);
   assert.equal(await diagnose.locator('#k-v2-video-provider-note a').count(),2);
@@ -89,6 +89,11 @@ async function main(){
   await terraGroup.locator(':scope > summary').click();
   await search.fill('kilauea');
   assert.ok(await p.locator('#k-v2-video-kilauea-open').isVisible(),'accent-insensitive search opens matching group');
+  assert.ok(await p.locator('#k-v2-video-kilauea-v2-open').isVisible());
+  assert.equal(await p.locator('#k-v2-video-kilauea-v2-open').textContent(),'Wiedergabe prüfen');
+  await search.fill('VIS-LIVE-004');
+  assert.ok(await p.locator('#k-v2-video-kilauea-v2-open').isVisible());
+  assert.equal(await p.locator('#k-v2-video-kilauea-open').isVisible(),false);
   assert.equal(await p.locator('#k-v2-video-sen-open').isVisible(),false);
   assert.equal(await p.locator('#k-v2-video-cam-open').isVisible(),false);
   await search.fill('VIS-ORB-002');
@@ -100,7 +105,7 @@ async function main(){
   await clearSearch.click();
   assert.equal(await terraGroup.evaluate(e=>e.open),false,'clear restores previous category expansion');
   await terraGroup.locator(':scope > summary').click();
-  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 2','TERRA · 1','CAM · 1']);
+  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 2','TERRA · 2','CAM · 1']);
   assert.deepEqual(liveRequests,[]);assert.deepEqual(archiveRequests,[]);
   assert.match(await details.textContent(),/VIS-ORB-001 · Orbital · Livekanal/);
   assert.equal(await p.locator('#k-v2-video-size').getAttribute('aria-pressed'),'false');
@@ -320,6 +325,16 @@ async function main(){
   assert.equal(await p.locator('#k-v2-video-sen-status').textContent(),'BEREIT');
   assert.equal(await p.locator('#k-v2-video-kilauea-status').textContent(),'PLAYER OFFEN');
   assert.deepEqual(liveRequests.slice(beforeExtra),['bridge:sen','local:sen','youtube:sen','bridge:kilauea','local:kilauea','youtube:kilauea']);
+  await live.evaluate(f=>{window.__v1Frame=f;});
+  await search.fill('VIS-LIVE-004');
+  await p.locator('#k-v2-video-kilauea-v2-open').click();
+  await p.waitForFunction(url=>$('k-v2-video-live-frame')?.getAttribute('src')===url,extra['kilauea-v2'].url);
+  await p.frameLocator('#k-v2-video-live-frame').frameLocator('iframe').getByText('kilauea-v2 fixture').waitFor();
+  assert.equal(await live.count(),1);
+  assert.ok(await p.evaluate(()=>!__v1Frame.isConnected));
+  assert.equal(await p.locator('#k-v2-video-kilauea-status').textContent(),'BEREIT');
+  assert.equal(await p.locator('#k-v2-video-kilauea-v2-status').textContent(),'PLAYER OFFEN');
+  assert.deepEqual(liveRequests.slice(beforeExtra),['bridge:sen','local:sen','youtube:sen','bridge:kilauea','local:kilauea','youtube:kilauea','bridge:kilauea-v2','local:kilauea-v2','youtube:kilauea-v2']);
   await p.evaluate(()=>karteOnlineFreigabeWaehlen(false));
   await p.waitForFunction(()=>!$('k-v2-video').open&&!$('k-v2-video-live-frame'));
   // Historical markers retired; no qualified live regional marker yet.

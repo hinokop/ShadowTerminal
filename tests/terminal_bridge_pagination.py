@@ -491,8 +491,8 @@ class IsolatedVideoTests(unittest.TestCase):
                 self.assertEqual(post({"op": "video-player"}, {**headers, "Origin": "https://example.invalid"}), (403, None))
                 self.assertEqual(post({"op": "video-player", "url": "https://example.invalid"})[1], {"error": "Permission denied"})
                 self.assertEqual(post({"op": "video-player"}), (200, {"ok": True, "url": url}))
-                self.assertEqual(set(urls), {"nasa", "sen", "kilauea"})
-                self.assertEqual(len(set(urls.values())), 3)
+                self.assertEqual(set(urls), {"nasa", "sen", "kilauea", "kilauea-v2"})
+                self.assertEqual(len(set(urls.values())), 4)
                 for key, expected in PLAYER_URLS.items():
                     self.assertEqual(post({"op": "video-player", "source": key}), (200, {"ok": True, "url": urls[key]}))
                     code, _, page = call(player, "GET", urllib.parse.urlsplit(urls[key]).path)
