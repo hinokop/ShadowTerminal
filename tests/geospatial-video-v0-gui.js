@@ -84,6 +84,23 @@ async function main(){
     assert.equal(await group.evaluate(e=>e.open),false);await head.click();
     assert.equal(await group.evaluate(e=>e.open),true);
   }
+  const search=p.locator('#k-v2-video-search'),clearSearch=p.locator('#k-v2-video-search-clear');
+  const terraGroup=p.locator('#k-v2-video-category-terra');
+  await terraGroup.locator(':scope > summary').click();
+  await search.fill('kilauea');
+  assert.ok(await p.locator('#k-v2-video-kilauea-open').isVisible(),'accent-insensitive search opens matching group');
+  assert.equal(await p.locator('#k-v2-video-sen-open').isVisible(),false);
+  assert.equal(await p.locator('#k-v2-video-cam-open').isVisible(),false);
+  await search.fill('VIS-ORB-002');
+  assert.ok(await p.locator('#k-v2-video-sen-open').isVisible());
+  assert.equal(await p.locator('#k-v2-video-live-open').isVisible(),false);
+  await search.fill('Eifel');
+  assert.ok(await p.locator('#k-v2-video-search-empty').isVisible(),'historical media excluded from regular search');
+  assert.ok(await diagnose.locator(':scope > summary').isVisible(),'diagnosis always reachable');
+  await clearSearch.click();
+  assert.equal(await terraGroup.evaluate(e=>e.open),false,'clear restores previous category expansion');
+  await terraGroup.locator(':scope > summary').click();
+  assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 2','TERRA · 1','CAM · 1']);
   assert.deepEqual(liveRequests,[]);assert.deepEqual(archiveRequests,[]);
   assert.match(await details.textContent(),/VIS-ORB-001 · Orbital · Livekanal/);
   assert.equal(await p.locator('#k-v2-video-size').getAttribute('aria-pressed'),'false');
@@ -272,6 +289,11 @@ async function main(){
   await live.evaluate(f=>{window.__senFrame=f;});
   const orbitalGroup=p.locator('#k-v2-video-category-orbital');
   const countBeforeCollapse=liveRequests.length;
+  await search.fill('CAM');
+  assert.equal(await p.locator('#k-v2-video-sen-open').isVisible(),false);
+  assert.ok(await live.evaluate(f=>f===window.__senFrame&&f.isConnected),'search preserves active frame');
+  assert.equal(liveRequests.length,countBeforeCollapse,'search does not reconnect');
+  await clearSearch.click();
   await orbitalGroup.locator(':scope > summary').click();
   assert.equal(await orbitalGroup.evaluate(e=>e.open),false);
   assert.ok(await live.evaluate(f=>f===window.__senFrame&&f.isConnected));
