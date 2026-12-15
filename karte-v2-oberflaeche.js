@@ -23,7 +23,7 @@
       Object.freeze({kennung:'VIS-LIVE-004',name:'TERRA-04 / KĪLAUEA OST',typ:'Vulkan · Livekanal-Kandidat',herkunft:'USGS V2cam; YouTube-ID und Wiedergabe noch zu bestätigen',medium:'live',kartenbezug:'regional',liveKey:'kilauea-v2',prefix:'k-v2-video-kilauea-v2',abgenommen:false})]),
     CAM:Object.freeze([Object.freeze({kennung:'VIS-CAM-001',name:'CAM-01 / INNENHOF',typ:'Simulation · Aufzeichnung',medium:'scenario',kartenbezug:'fiktiv',quelle:Object.freeze({id:'CAM-SIM01',name:'CAM-01 / INNENHOF · SIMULATION',mode:'scenario'})})])
   });
-  let videoController=null,videoDetails=null;
+  let videoController=null,videoDetails=null,videoDockCleanup=null;
   const quellenMarker=new Map();
   function kameraIcon(){return s('svg',{viewBox:'0 0 20 20',width:'16',height:'16','aria-hidden':'true',focusable:'false',fill:'none',stroke:'currentColor','stroke-width':'1.4','stroke-linejoin':'round'},s('rect',{x:2,y:5,width:10,height:10,rx:1.5}),s('path',{d:'M12 8l5-3v10l-5-3'}));}
   function quellenEbeneAbbau(){
@@ -62,6 +62,7 @@
     }catch(e){quellenEbeneAbbau();wahl.checked=false;meldung('Visuelle Quellenebene nicht verfügbar.');}
   }
   function videoSchliessen(){
+    videoDockCleanup?.();videoDockCleanup=null;
     videoController?.close();videoController=null;
     const details=videoDetails||$('k-v2-video');if(details)details.open=false;
     videoDetails=null;
@@ -214,8 +215,34 @@
     host.addEventListener('click',e=>{
       if(e.target?.tagName==='BUTTON'&&!controller?.state())status.textContent='Bereit';
     });
+    // Keep the floating dock inside the available viewport, rather than
+    // letting a longer catalog force the document to scroll to its bottom.
+    const dock=details.querySelector('#k-v2-video-dock');
+    let dockEvents=null;
+    function dockHoehe(){
+      if(!details.open||!details.isConnected)return;
+      const platz=Math.max(180,Math.floor(window.innerHeight-Math.max(0,dock.getBoundingClientRect().top)-8));
+      dock.style.maxHeight='min(70vh, '+platz+'px)';
+    }
+    function dockStop(){
+      dockEvents?.abort();dockEvents=null;
+      if(videoDockCleanup===dockStop)videoDockCleanup=null;
+    }
+    function dockStart(){
+      dockStop();if(!details.isConnected)return;
+      videoDockCleanup?.();videoDockCleanup=dockStop;
+      dockHoehe();dockEvents=new AbortController();
+      const signal=dockEvents.signal;
+      window.addEventListener('resize',dockHoehe,{signal});
+      window.addEventListener('scroll',e=>{
+        if(!details.isConnected||!details.open){dockStop();return;}
+        if(!dock.contains(e.target))dockHoehe();
+      },{capture:true,passive:true,signal});
+    }
     details.addEventListener('toggle',()=>{
-      if(!details.open){
+      if(details.open){dockStart();}
+      else{
+        dockStop();
         controller?.close();controller=null;live?.close();live=null;liveQuelle=null;
         if(videoDetails===details){videoController=null;videoDetails=null;}
         zustand('Bereit');groesse(false);suche.value='';quellenSuchen();

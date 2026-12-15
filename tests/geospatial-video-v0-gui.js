@@ -64,7 +64,9 @@ async function main(){
   assert.equal(await details.evaluate(el=>el.open),false);
   assert.equal(await panel.count(),0);assert.deepEqual(videoRequests,[]);
   const mapSize=await p.locator('#k-v2-map').boundingBox();
+  const initialScroll=await p.evaluate(()=>({x:window.scrollX,y:window.scrollY}));
   await summary.click();
+  await p.waitForFunction(()=>{const d=$('k-v2-video-dock');return d.style.maxHeight.includes('px')&&d.getBoundingClientRect().bottom<=window.innerHeight;});
   assert.equal(await p.locator('#k-v2-video-live-status').textContent(),'BEREIT');
   assert.equal(await p.locator('#k-v2-video-name').textContent(),'ORBITAL-01 / ISS');
   assert.match(await diagnose.textContent(),/Tatsächliche Quelle: NASA \/ ISS · YouTube/);
@@ -109,7 +111,10 @@ async function main(){
   assert.deepEqual(liveRequests,[]);assert.deepEqual(archiveRequests,[]);
   assert.match(await details.textContent(),/VIS-ORB-001 · Orbital · Livekanal/);
   assert.equal(await p.locator('#k-v2-video-size').getAttribute('aria-pressed'),'false');
-  assert.deepEqual(await p.locator('#k-v2-map').boundingBox(),mapSize,'dock does not resize or move map');
+  const dockLayout=await p.evaluate(()=>{const d=$('k-v2-video-dock'),c=$('k-v2-video-catalog');return {scroll:{x:window.scrollX,y:window.scrollY},bottom:d.getBoundingClientRect().bottom,viewport:window.innerHeight,maxHeight:d.style.maxHeight,catalogHeight:c.clientHeight,catalogScrollHeight:c.scrollHeight};});
+  assert.ok(dockLayout.bottom<=dockLayout.viewport,'expanded catalog stays inside viewport: '+JSON.stringify(dockLayout));
+  assert.deepEqual(dockLayout.scroll,initialScroll,'catalog interactions must not scroll the page: '+JSON.stringify(dockLayout));
+  assert.deepEqual(await p.locator('#k-v2-map').boundingBox(),mapSize,'dock does not resize or move map: '+JSON.stringify(dockLayout));
   assert.equal(await panel.count(),0);assert.deepEqual(videoRequests,[]);
   await open();
   assert.equal(await panel.count(),0);assert.match(await p.locator('#k-v2-video-status').textContent(),/Onlinefreigabe/);
