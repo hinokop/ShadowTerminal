@@ -373,6 +373,7 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   const vorArchiv=bildAnfragen.length;
   await p.click('#k-v2-luftbild');await status('Bildkacheln geladen');await settled();
   assert.ok(bildAnfragen.length>vorArchiv,'cold local image archive');
+  await p.waitForFunction(async()=>await KCACHE.anzahl()>0);
   const gespeicherte=await p.evaluate(()=>KCACHE.anzahl());
   assert.ok(gespeicherte>0,'real IndexedDB image copies');
   const archivCounts=()=>[detailAnfragen(),wmtsAnfragen.length];
@@ -426,6 +427,14 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   assertCamera(await p.evaluate(()=>KARTE_V2_DEV.adapter().camera()),cam);
   // A real page reload removes all JS state, not just MapLibre.
   await p.click('#k-v2-leer');await status('Ohne Basiskarte');await settled();
+  // Offline stops new raster work; the IDB read is ordered after any
+  // already queued write transactions. Compare the actual pre-reload keys.
+  const archivKeys=()=>p.evaluate(async()=>{
+    const db=await KCACHE.oeffnen();
+    return new Promise((ok,no)=>{const r=db.transaction('k').objectStore('k').getAllKeys();r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
+  });
+  const vorReload=(await archivKeys()).sort();
+  assert.ok(vorReload.length>=gespeicherte,'previously written copies retained before reload');
   await p.reload();
   await p.fill('#gate-pw','pw-test-123');if(await p.isVisible('#gate-pw2'))await p.fill('#gate-pw2','pw-test-123');await p.click('#gate-go');
   await p.waitForFunction(()=>!document.body.classList.contains('locked'));
@@ -437,7 +446,7 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
   },cam);
   await ready();
   assert.equal(await p.evaluate(()=>VIEW.karte.bildspeicher),true,'explicit preference after reload');
-  assert.equal(await p.evaluate(()=>KCACHE.anzahl()),gespeicherte,'real persistent copies survive reload');
+  assert.deepEqual((await archivKeys()).sort(),vorReload,'exact persistent archive keys survive reload');
   await p.evaluate(()=>{
     const proto=maplibregl.Map.prototype,orig=proto.setStyle;
     proto.setStyle=function(...args){window.__w3eMap=this;return orig.apply(this,args);};
@@ -525,7 +534,10 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
     const bbox=[-w+x*g,w-(y+1)*g,-w+(x+1)*g,w-y*g].join(',');
     let requests=0,online=true,release=null;
     const ctx={bildQuelle:'',bildSourceId:'fixture',bildStat:null};
-    const create=q=>new Function('KARTE_V2_QUELLEN','VIEW','KCACHE','rasterAktiv',loader+'\nreturn rasterLaden;')(q,view,KCACHE,(c,url)=>online&&q.bildKachelURL(c.bildQuelle,url));
+    const writes=[];
+    const store={get epoch(){return KCACHE.epoch;},get:(...args)=>KCACHE.get(...args),
+      put:(...args)=>{const done=KCACHE.put(...args);writes.push(done);return done;}};
+    const create=q=>new Function('KARTE_V2_QUELLEN','VIEW','KCACHE','rasterAktiv',loader+'\nreturn rasterLaden;')(q,view,store,(c,url)=>online&&q.bildKachelURL(c.bildQuelle,url));
     const yes=create(Q),no=create(N),shortLoad=create(S);
     const data={};
     const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
@@ -543,6 +555,9 @@ run("Basiskarten und Anbieterfehler",async({p,f,ka,kb,key,hit,click,ready,anfrag
       const result=await fn(ctx,url,signal,null,r);
       if(result.data instanceof ImageBitmap)result.data.close();
       else check(result.data instanceof ArrayBuffer,'renderable response');
+      // Production intentionally returns before archive commit; this
+      // isolated fixture checks persisted state, so await real writes.
+      for(const saved of await Promise.all(writes.splice(0)))check(saved,'expected archive write completed');
       return result;
     };
     const age=async(key,ms)=>{

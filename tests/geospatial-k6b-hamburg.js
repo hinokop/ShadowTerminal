@@ -65,6 +65,16 @@ async function streamVertrag(){
  assert.deepEqual(Buffer.from((await load()).data),png,'valid request still works after rejected response bodies');
  console.log('K6b native stream: no-store, exact URL, MIME, size, signature, dimensions');
 }
+// The archive can finish already authorized offscreen requests after the
+// visible tile set is ready. Prove provenance and retention independently.
+function archivNachweis(vorher,nachher,erlaubt){
+ const ist=new Set(nachher);
+ assert.ok(vorher.every(k=>ist.has(k)),'no previously archived key lost');
+ assert.ok(nachher.every(k=>erlaubt.has(k)),'no unrequested or foreign archive key');
+}
+archivNachweis(['a'],['a','b'],new Set(['a','b']));
+assert.throws(()=>archivNachweis(['a'],['b'],new Set(['a','b'])),/lost/);
+assert.throws(()=>archivNachweis(['a'],['a','c'],new Set(['a','b'])),/unrequested/);
 async function main(){
  await streamVertrag();
  await run('K6b Hamburg',async({p,f,status,ready,provider,providerDrain,bildAnfragen,hamburgFixture,testKey})=>{
@@ -138,6 +148,8 @@ async function main(){
  assert.ok(gespeichert.length>0&&gespeichert.every(k=>k.startsWith(Q.HH_ARCHIV_PREFIX)&&k.endsWith('&time=2026')),
    'only fixed-year HH data persisted; no underlay archive');
  const warm=hh().length;
+ const erlaubteKeys=new Set(hh().map(a=>Q.bildSpeicherKey(id,a.url)).filter(Boolean));
+ archivNachweis([],gespeichert,erlaubteKeys);
  for(const [mode,label] of [['shadow','Shadow bereit'],['voyager','Voyager bereit']]){
    await p.click('#k-v2-'+mode);await status(label);await providerDrain('HH '+mode);
    await p.click('#k-v2-hybrid');await status('Hamburg DOP 2026');await status('Lokaler Bildspeicher');
@@ -149,7 +161,10 @@ async function main(){
  await p.evaluate(()=>{KARTE_V2_DEV.unmount(true,true);KCACHE.db?.close();KCACHE.db=null;renderModule();});
  await status('Hamburg DOP 2026');await status('Lokaler Bildspeicher');await grundBereit();await hhArchivBereit();await providerDrain('HH remount');
  assert.equal(hh().length,warm,'complete renderer remount and IndexedDB reopen use local HH images');
- assert.deepEqual((await archivKeys()).sort(),gespeichert.sort(),'no extra persistent source or changed keys');
+ // No new provider requests above. A late commit for an already fetched
+ // canonical 2026 tile is legal; an unrequested key or lost key is not.
+ const nachWarm=await archivKeys();
+ archivNachweis(gespeichert,nachWarm,erlaubteKeys);
  // Test the production eviction algorithm without allocating 128 MiB.
  await p.evaluate(()=>{
    const row=(i,size)=>({key:String(i).padStart(4,'0'),t:i,size});
@@ -164,11 +179,14 @@ async function main(){
  // Opt-out must not serve existing HH data or create new entries.
  // Keep the existing fixture failure/alpha scenarios independent of the archive.
  await p.uncheck('#k-v2-bildspeicher');
+ await p.waitForFunction(()=>VIEW.karte.bildspeicher===false&&KCACHE.hhOffen===0&&KCACHE.hhTx.size===0);
+ const optOutKeys=await archivKeys();
+ archivNachweis(nachWarm,optOutKeys,erlaubteKeys);
  await p.click('#k-v2-shadow');await status('Shadow bereit');await providerDrain('HH opt-out shadow');
  const optOutBefore=hh().length;
  await p.click('#k-v2-luftbild');await status('Hamburg DOP 2026');await status('Bildkacheln geladen');await providerDrain('HH opt-out');
  assert.ok(hh().length>optOutBefore,'opt-out bypasses HH application archive');
- assert.deepEqual((await archivKeys()).sort(),gespeichert.sort(),'opt-out does not create archive keys');
+ assert.deepEqual((await archivKeys()).sort(),optOutKeys.sort(),'opt-out does not create or remove archive keys');
  assert.ok(!(await p.locator('#k-v2-status').textContent()).includes('Lokaler Bildspeicher'),'no archive status when off');
  // Isolated transaction regression, using a previously decoded archive
  // blob and synthetic grid keys only. No provider or profile data.
