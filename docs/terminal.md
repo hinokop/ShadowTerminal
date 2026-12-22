@@ -79,7 +79,7 @@ Die Shell läuft als gewöhnlicher Benutzer `raizo` (Prompt `raizo@terminal:~$`,
 - Archivpfade werden streng mit Groß- und Kleinschreibung geprüft, auch unter Windows (`cd DOSSIERS` scheitert, ebenso Kurznamen wie `dossi~1`). Die Prüfung liest das Elternverzeichnis über die Brücke; der Zugangsschutz der Brücke gilt weiterhin.
 - Die strenge Namensprüfung gilt nur für `cd`; `ls`, Tab und `cat` nutzen noch die bisherige Brückenlogik (spätere Etappen).
 - Mit dem Sitzungsende (Abmeldung) werden Arbeitsverzeichnis und vorheriges Verzeichnis zurückgesetzt.
-- Nicht nachgebildet: `CDPATH`, `cdable_vars`, Variablen (`$HOME`, `$PWD`, `$OLDPWD`).
+- Nicht nachgebildet: `CDPATH`, `cdable_vars`. Variablen siehe Abschnitt „Shell-Erweiterung (T6)“.
 
 ## Sprache und Locale (seit 6a-4a)
 
@@ -186,7 +186,7 @@ Vertrag: [terminal-dateiintegration-konzept.md](terminal-dateiintegration-konzep
 Umsetzung in `terminal-recherche.js`; Konzept und Abgleich in `docs/terminal-recherchewerkzeuge-konzept.md` (§9).
 
 - **Befehle:** `grep` (`-i -n -r -l -v -c -F -E -G -e -h -H -s -q -w -x`, kombinierbar, `--` und die gleichnamigen Langoptionen), `find` (Startpfade, `-name`, `-iname`, `-type f|d|l`, `-maxdepth`, `-mindepth`, `-print`, `-a`), `wc` (`-l -w -m -c`), `sort` (`-r -n -u`), `uniq` (`-c -d -u -i`), `sha256sum`. Weitere gültige GNU-Optionen werden mit `<befehl>: -X: option not supported in Shadow Terminal` abgewiesen, unbekannte mit dem GNU-Wortlaut; Rückgabewerte wie GNU (grep 0/1/2, find 1, sort 2, sonst 1).
-- **Pipelines:** einfaches `|` zwischen `ls`, `cat`, `head`, `tail`, `echo`, `pwd` und den Befehlen oben, höchstens 8 Stufen, eine abschließende Umleitung `>` oder `>>`. `&&`, `||` und `;` binden schwächer. Rückgabewert der letzten Stufe (kein `pipefail`). Nicht vorhanden: `|&`, `2>`, Umleitung mitten in der Pipeline, `<`, Befehlsersetzung, Globs; andere Befehle in einer Pipeline ergeben `terminal: <befehl>: not supported in a pipeline`. Die Stufen laufen nacheinander gepuffert im Speicher, nicht als Prozesse. Die erste Stufe hat eine leere Standardeingabe (wie `</dev/null`); `grep x` ohne Datei liefert daher sofort Status 1.
+- **Pipelines:** einfaches `|` zwischen `ls`, `cat`, `head`, `tail`, `echo`, `pwd` und den Befehlen oben, höchstens 8 Stufen, eine abschließende Umleitung `>` oder `>>`. `&&`, `||` und `;` binden schwächer. Rückgabewert der letzten Stufe (kein `pipefail`). Nicht vorhanden: `|&`, `2>`, Umleitung mitten in der Pipeline, `<`, Befehlsersetzung (Platzhalter seit T6); andere Befehle in einer Pipeline ergeben `terminal: <befehl>: not supported in a pipeline`. Die Stufen laufen nacheinander gepuffert im Speicher, nicht als Prozesse. Die erste Stufe hat eine leere Standardeingabe (wie `</dev/null`); `grep x` ohne Datei liefert daher sofort Status 1.
 - **`-w` wie GNU:** vor und nach dem Treffer kein Wortzeichen; der Treffer darf leer sein oder aus Satzzeichen bestehen (`grep -w -- -`, `grep -Fw ''`).
 - **Muster:** eigene Automatenmaschine mit linearer Laufzeit je Zeile (keine Rückverfolgung). BRE wie GNU (`\( \) \{ \} \| \+ \?`, `*` am Anfang literal) und ERE (`( ) | + ? { }`), Klammerausdrücke mit Bereichen und `[:alpha:]` usw., `\w \W \s \S`. Nicht unterstützt und abgewiesen: Rückverweise `\1`, `\b \B \< \>`, Sammel- und Äquivalenzklassen. Höchstens 1.024 Zeichen und 4.096 Automatenzustände (`Regular expression too big`); Intervalle bis 255. `-i` faltet mit der Kleinschreibung von JavaScript.
 - **Ausgabe wie GNU:** Dateinamen bei mehreren Dateien oder bei `-r` über Verzeichnisse; `grep -r` ohne Operand durchsucht das Arbeitsverzeichnis ohne `./`; `-r` folgt Links nur auf der Befehlszeile, `find` folgt keinen Links (`-P`). Meldungen und Treffer der letzten Stufe erscheinen in Entstehungsreihenfolge. `~` wird in Ausgaben wie von bash zu `/home/raizo` erweitert. `wc` berechnet die Spaltenbreite wie coreutils 9.4. `sort` nutzt die Kollation `en_US.UTF-8` der Locale-Tabelle (wie `ls`), `-n` mit Tausendertrennzeichen `,` und exakt als Zeichenkette (keine Rundung großer Zahlen).
@@ -198,6 +198,19 @@ Umsetzung in `terminal-recherche.js`; Konzept und Abgleich in `docs/terminal-rec
 - **Tab:** nach `|` (nur Pipeline-Befehle), Pfadpositionen bei `grep` (nach dem Muster oder nach `-e`) und `find` (vor dem ersten Ausdruck), Ausdrücke und `-type`-Arten von `find`. Eine offene Auswahlliste oder ein Vorschlag aus `/intel` oder `/exports` verfällt, sobald ein Kandidat gesperrt, verwaist oder gelöscht wird.
 - **Messung (Testrechner, synthetische Daten, keine Zusage):** 231 Dossiers und 1.000 Exporte: `grep -ri x /intel/dossiers/persons | wc -l` etwa 0,15 s; `find /exports -name "*.txt" | wc -l` etwa 0,1 s; `grep -r x /exports | wc -l` etwa 0,5 s; `sort` über 60.000 Zeilen etwa 0,2 s mit einer Unterbrechung der Oberfläche von etwa 0,15 s (Sortieren ist synchron). Mehrere Fenster: wie bisher keine Profilsynchronisierung.
 
+
+## Shell-Erweiterung (T6)
+
+Entscheidung Master Wayne, 22.12.2026. Umsetzung in `terminal-recherche.js` (Befehle, Platzhalter) und `profil-modul.js` (Zerleger, Variablen, Systemprotokoll); Test `tests/terminal-t6-shell.js`. `jq` und `awk` sind bewusst nicht enthalten: im Terminal gibt es kaum JSON, `cut`, `grep` und `sort` decken die vorhandenen Textformate ab.
+
+- **`cut`:** `-f LISTE` mit `-d`, `-s`; `-c LISTE`; `--complement`, `--output-delimiter`. `-c` zählt Unicode-Zeichen (coreutils 9.4 zählt Bytes und zerlegt Umlaute); `-b` wird abgewiesen.
+- **`diff`:** zwei Dateien oder `-`; Normalformat, `-u`, `-U N`, `-q`, `-s`, `-i`, `-w`, `-b`. Rückgabewerte 0/1/2 wie GNU. Kürzeste Änderungsfolge nach Myers bis 1.500 Änderungen, darüber ein gröberer, weiterhin richtiger Block. Bei mehreren gleich kurzen Lösungen kann die Blockwahl von GNU abweichen. Verzeichnisse werden nicht verglichen.
+- **`stat`:** Name, Größe, Art, Änderungszeit (UTC); `-c` mit `%n %s %F %y %Y %%`. Blöcke, Inode, Rechte und Eigentümer fehlen, weil kein Anbieter sie führt; nicht bekannte Angaben erscheinen als `-`.
+- **`history`:** Verlauf dieser Sitzung (höchstens 50 Zeilen), `history N`, `history -c`.
+- **Platzhalter:** `*`, `?`, `[...]` außerhalb von Anführungszeichen, auch in mehreren Pfadteilen; ohne Treffer bleibt das Wort stehen (wie bash). Punktdateien nur mit ausdrücklichem Punkt. Umleitungsziele und das Befehlswort werden nicht erweitert.
+- **Variablen:** `$HOME`, `$PWD`, `$OLDPWD`, `$USER`, `$LOGNAME`, `$UID`, `$HOSTNAME`, `$LANG`, auch als `${NAME}`; nur lesbar, unbekannte Namen sind leer. Abweichungen von bash: keine Worttrennung im Ergebnis, und `$` vor einer Ziffer bleibt Text (`$500` in einer Notiz).
+- **Schutz der Platzhalter:** Durchlaufen werden nur sichtbare Einträge; jeder Treffer trägt seine Schutzabhängigkeiten. Zeilen ohne eigene Abhängigkeit (`echo`, Kopfzeilen, Fehlermeldungen) erben die aller Treffer und verschwinden nach einer Sperre. Durchläuft ein Platzhalter `/intel`, `/exports` oder Exportnamen im Archiv, ist eine Umleitung in eine Datei auch ohne Treffer abgewiesen (E6), und nur lesende Befehle sowie `cd` nehmen ihn an (kein `rm /exports/*`).
+- **Systemprotokoll:** `/var/log/syslog` ist jetzt über die Dateischnittstelle lesbar (`grep`, Pipelines, Umleitung; vorher `Operation not supported`). Es hält 500 statt 60 Zeilen, weiterhin nur im Speicher der Sitzung; dauerhafte Protokolle gehören zu T8. `head /var/log/syslog` zeigt nun den Anfang statt des Endes.
 
 ### B1 – Dienstadresse, Launcher und Zugang
 
