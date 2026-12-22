@@ -398,5 +398,118 @@ class BootstrapTests(unittest.TestCase):
                              {"name", "file", "data"})
 
 
+class IsolatedVideoTests(unittest.TestCase):
+    def test_standalone_bridge_without_optional_video_module(self):
+        import os
+        import re
+        import shutil
+        import subprocess
+        source = Path(__file__).resolve().parents[1] / "terminal_lokal.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / source.name
+            shutil.copyfile(source, script)
+            (root / "pgcl-eu3.arch07").mkdir()
+            env = {**os.environ, "PYTHONPATH": "", "SHADOW_TERMINAL_HOME": str(root / "home")}
+            # Isolated subprocess: no import of the project's video module.
+            proc = subprocess.Popen([sys.executable, "-I", str(script), "--serve-only"],
+                                    cwd=root, env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True)
+            lines = []
+            reader = threading.Thread(target=lambda: lines.append(proc.stdout.readline()), daemon=True)
+            reader.start()
+            try:
+                reader.join(5)
+                self.assertFalse(reader.is_alive(), "standalone bridge did not report its address")
+                self.assertTrue(lines)
+                match = re.fullmatch(r"#db=(\d{1,5})\.([\w-]{43})\s*", lines[0])
+                self.assertIsNotNone(match, "standalone bridge must start without optional video module")
+                port, token = int(match[1]), match[2]
+                headers = {"Content-Type": "application/json", "Origin": "null", "X-Shadow-Token": token}
+                def post(payload):
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                    try:
+                        conn.request("POST", "/db", json.dumps(payload), headers)
+                        reply = conn.getresponse()
+                        return reply.status, json.loads(reply.read())
+                    finally:
+                        conn.close()
+                self.assertEqual(post({"op": "signal", "name": "auth"}), (200, {"ok": True}))
+                self.assertEqual(post({"op": "video-player"}), (200, {"error": "Permission denied"}))
+                self.assertEqual(post({"op": "ls", "parts": []})[0], 200)
+                self.assertEqual(post({"op": "disconnect"}), (200, {"ok": True}))
+                self.assertEqual(proc.wait(timeout=5), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                reader.join(5)
+                proc.stdout.close()
+                proc.stderr.close()
+
+    def test_player_origin_and_authenticated_discovery(self):
+        from video_lokal import make_player_server, PLAYER_URL, PLAYER_URLS
+        import urllib.parse
+        player, urls = make_player_server()
+        url = urls['nasa']
+        path = urllib.parse.urlsplit(url).path
+        with tempfile.TemporaryDirectory() as root, player, make_server(Path(root), "test-token", output=lambda *a, **k: None) as bridge:
+            bridge.video_urls = urls
+            threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in (player, bridge)]
+            for t in threads:
+                t.start()
+            def call(server, method, target, headers=None, body=None):
+                conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                try:
+                    conn.request(method, target, body=body, headers=headers or {})
+                    response = conn.getresponse()
+                    return response.status, dict(response.getheaders()), response.read()
+                finally:
+                    conn.close()
+            headers = {"Content-Type": "application/json", "Origin": "null", "X-Shadow-Token": "test-token"}
+            def post(value, h=headers):
+                status, _, body = call(bridge, "POST", "/db", h, json.dumps(value))
+                return status, json.loads(body) if body else None
+            try:
+                self.assertNotEqual(player.server_port, bridge.server_port)
+                self.assertEqual(call(player, "GET", "/")[0], 404)
+                self.assertEqual(call(player, "GET", path + "?x=1")[0], 404)
+                self.assertEqual(call(player, "GET", path, {"Host": "example.invalid"})[0], 403)
+                self.assertEqual(call(player, "POST", path)[0], 501)
+                self.assertEqual(call(bridge, "GET", path)[0], 501)
+                status, meta, body = call(player, "GET", path)
+                self.assertEqual(status, 200)
+                self.assertIn(PLAYER_URL.encode(), body)
+                self.assertIn(b"allow=\"autoplay;", body)
+                self.assertNotIn(b"test-token", body)
+                self.assertNotIn(b"type=\"checkbox\"", body)
+                self.assertEqual(meta["Referrer-Policy"], "strict-origin-when-cross-origin")
+                self.assertNotIn("Access-Control-Allow-Origin", meta)
+                self.assertEqual(post({"op": "video-player"})[1], {"error": "Permission denied"})
+                self.assertEqual(post({"op": "signal", "name": "auth"})[1], {"ok": True})
+                self.assertEqual(post({"op": "video-player"}, {**headers, "X-Shadow-Token": "wrong"})[0], 403)
+                self.assertEqual(post({"op": "video-player"}, {**headers, "Origin": "https://example.invalid"}), (403, None))
+                self.assertEqual(post({"op": "video-player", "url": "https://example.invalid"})[1], {"error": "Permission denied"})
+                self.assertEqual(post({"op": "video-player"}), (200, {"ok": True, "url": url}))
+                self.assertEqual(set(urls), {"nasa", "sen", "kilauea", "kilauea-v2"})
+                self.assertEqual(len(set(urls.values())), 4)
+                for key, expected in PLAYER_URLS.items():
+                    self.assertEqual(post({"op": "video-player", "source": key}), (200, {"ok": True, "url": urls[key]}))
+                    code, _, page = call(player, "GET", urllib.parse.urlsplit(urls[key]).path)
+                    self.assertEqual(code, 200)
+                    self.assertIn(expected.encode(), page)
+                    for other in set(PLAYER_URLS.values()) - {expected}:
+                        self.assertNotIn(other.encode(), page)
+                for bad in ["unknown", "https://example.invalid", [], None]:
+                    self.assertEqual(post({"op": "video-player", "source": bad})[1], {"error": "Permission denied"})
+                bridge.finish_session()
+                self.assertEqual(post({"op": "video-player"})[1], {"error": "Lokale Sitzung getrennt"})
+            finally:
+                for s in (player, bridge):
+                    s.shutdown()
+                for t in threads:
+                    t.join()
+
+
 if __name__ == "__main__":
     unittest.main()
