@@ -341,7 +341,7 @@ const TERMINAL_ARCHIV_NAME_SUCHE = /(?:lageblatt-PIN-\d{3,15}(?:-v\d{1,2})?|zone
 function terminalZeileMitGesperrtemName(zeile, sicht) {
   sicht = sicht || terminalArchivSichtbarkeit();
   const roh = String(zeile), texte = [roh], z = terminalZerlegen(roh);
-  if (!z.fehler) z.folge.forEach(function (f) { (f.stufen ? [].concat.apply([], f.stufen) : f.woerter).forEach(function (w) { texte.push(w); }); if (f.umleit && f.umleit.ziel) texte.push(f.umleit.ziel); });
+  if (!z.fehler) z.folge.forEach(function (f) { (f.stufen ? [].concat.apply([], f.stufen) : f.woerter).forEach(function (w) { texte.push(terminalMarkenKlar(w)); }); if (f.umleit && f.umleit.ziel) texte.push(terminalMarkenKlar(f.umleit.ziel)); });
   return texte.some(function (text) { return (text.match(TERMINAL_ARCHIV_NAME_SUCHE) || []).some(function (m) { return !sicht(m); }); });
 }
 /* Sperrstand als Zeichenkette; ändert er sich (Sperren, Entsperren, Verknüpfung von Pin oder Zone), verfallen alle abgeleiteten Zustände
@@ -658,7 +658,7 @@ async function terminalDateiBefehl(befehl, arg, version) {
   }
   if (voll === '/var/log/syslog' || TERMINAL_VIRT_DATEIEN.has(voll)) {
     if (befehl === 'wget') { terminalAusgabe('wget: ' + name + ': unsupported source'); return 1; }
-    if (voll === '/var/log/syslog') terminalSyslog(befehl === 'cat' ? 60 : 10);
+    if (voll === '/var/log/syslog') terminalSyslog(befehl === 'cat' ? TERMINAL_SYSLOG_MAX : 10, befehl === 'head');
     else {
       const zeilen = TERMINAL_VIRT_DATEIEN.get(voll)().split('\n');
       terminalAusgabe(befehl === 'head' ? zeilen.slice(0, 10) : befehl === 'tail' ? zeilen.slice(-10) : zeilen);
@@ -723,7 +723,7 @@ const TERMINAL_ANBIETER = {
       const voll = '/' + seg.join('/');
       if (TERMINAL_VIRT_DATEIEN.has(voll)) return { text: TERMINAL_VIRT_DATEIEN.get(voll)() };
       if (!seg.length || TERMINAL_TLE_DIRS.has(voll)) return { fehler: 'EISDIR' };
-      if (voll === '/var/log/syslog') return { fehler: 'ENOSYS' };
+      if (voll === '/var/log/syslog') { const log = TERMINAL_ZUSTAND.syslog; return { text: log.length ? log.join('\n') + '\n' : '' }; }
       return { fehler: 'ENOENT' };
     }
   },
@@ -1850,11 +1850,12 @@ function terminalPppFensterWechsel(chat, i) {
   chat.kontakt = f.kontakt || null;
   terminalPppAnzeige();
 }
+const TERMINAL_SYSLOG_MAX = 500;   /* Systemprotokoll der Sitzung, nur im Speicher */
 function terminalPppLog(text) {
   const t = TERMINAL_ZUSTAND, jetzt = new Date();
   const tag = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(jetzt);
   const zeile = tag + ' ' + terminalPppZeit(+jetzt) + ' ' + TERMINAL_SYS.hostname + ' ' + text;   /* aktiver Hostname (Paket 3) */
-  t.syslog = t.syslog.concat(zeile).slice(-60);
+  t.syslog = t.syslog.concat(zeile).slice(-TERMINAL_SYSLOG_MAX);
   terminalPlogZeile(zeile);
 }
 function terminalPppChatAus() {
@@ -2410,9 +2411,9 @@ function terminalPlogEnde(code) {
   t.plogFolgen = null;
   terminalVordergrundEnde(folgen, code);
 }
-function terminalSyslog(n) {
+function terminalSyslog(n, anfang) {
   const log = TERMINAL_ZUSTAND.syslog;
-  terminalAusgabe(n ? log.slice(-n) : '');
+  terminalAusgabe(n ? (anfang ? log.slice(0, n) : log.slice(-n)) : '');
 }
 const TERMINAL_PPP_ALNUM = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 /* SHA-256 (FIPS 180-4), synchron, für UTF-8-Text; Ergebnis als Hex. crypto.subtle wäre asynchron, die Ableitungen
@@ -3078,9 +3079,38 @@ function terminalNmapEnde(code) {
    und führt nacheinander aus. Jeder Befehl liefert einen Rückgabewert; die Befehle selbst kennen keine Verkettung.
    Einfache Pipes "|" und eine abschließende Umleitung (Paket 5, terminal-recherche.js); Befehlsersetzung, "<", "2>" und "|&" sind nicht vorhanden. */
 const TERMINAL_STATUS_MARKE = '\u0001';
+/* T6: Marken des Zerlegers, aufgelöst unmittelbar vor der Ausführung: $NAME ohne (\u0002) und in doppelten Anführungszeichen (\u0003),
+   Platzhalter * ? [ außerhalb von Anführungszeichen (\u0004 bis \u0006). Variablen sind nur lesbar; unbekannte Namen sind leer wie in bash.
+   Abweichungen: keine Worttrennung im Ergebnis (Pfade mit Leerzeichen bleiben ganz) und "$5" bleibt Text (Beträge in Notizen). */
+const TERMINAL_VARIABLEN = {
+  HOME: function () { return '/' + TERMINAL_HEIM.join('/'); }, USER: function () { return TERMINAL_BENUTZER; }, LOGNAME: function () { return TERMINAL_BENUTZER; },
+  UID: function () { return String(TERMINAL_UID); }, PWD: function () { return terminalArbeitsverzeichnis(); }, OLDPWD: function () { return TERMINAL_ZUSTAND.oldpwd || ''; },
+  HOSTNAME: function () { return TERMINAL_SYS.hostname; }, LANG: function () { return 'en_US.UTF-8'; }
+};
+function terminalVariable(name) { return Object.hasOwn(TERMINAL_VARIABLEN, name) ? TERMINAL_VARIABLEN[name]() : ''; }
+/* Marken zurück in den getippten Text (Platzhalter ohne Treffer, Prüfung des Verlaufs) */
+function terminalMarkenKlar(wort) {
+  return wort.replace(/[\u0002\u0003]([A-Za-z_][A-Za-z0-9_]*)[\u0002\u0003]/g, '$$$1').replace(/\u0004/g, '*').replace(/\u0005/g, '?').replace(/\u0006/g, '[');
+}
+/* Wortliste mit $? und Variablen; ein Wort, das nur aus leeren, nicht gequoteten Variablen besteht, entfällt wie in bash. Platzhalter bleiben markiert. */
+function terminalWoerterErweitern(woerter, status) {
+  const aus = [];
+  for (const w of woerter) {
+    const x = w.split(TERMINAL_STATUS_MARKE).join(String(status)).replace(/([\u0002\u0003])([A-Za-z_][A-Za-z0-9_]*)\1/g, function (_, m, name) { return terminalVariable(name); });
+    if (x === '' && w.includes('\u0002') && !w.includes('\u0003')) continue;
+    aus.push(x);
+  }
+  return aus;
+}
 function terminalZerlegen(zeile) {
   const folge = [];
   let woerter = [], wort = null, quote = null, umleit = null, offen = null, syntax = null, stufen = [];
+  /* Variable ab Stelle i ("$"): { text, laenge } oder { fehler } oder null (kein Name: das Zeichen bleibt Text) */
+  const variable = function (i, marke) {
+    const m = /^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})/.exec(zeile.slice(i, i + 256));
+    if (m) return { text: marke + (m[1] || m[2]) + marke, laenge: m[0].length };
+    return zeile[i + 1] === '{' ? { fehler: 'terminal: ${: only ${NAME} is supported' } : null;
+  };
   /* Umleitung ">" und ">>" (Paket 1): das nächste Wort ist das Ziel und gehört nicht zu den Argumenten */
   const wortEnde = function () { if (wort !== null) { if (offen) { offen.ziel = wort; offen = null; } else woerter.push(wort); wort = null; } };
   /* Pipeline (Paket 5): stufen sammelt die Wortlisten vor jedem "|"; woerter bleibt die erste Stufe (bisherige Verwender) */
@@ -3098,11 +3128,13 @@ function terminalZerlegen(zeile) {
       if (c === '"') quote = null;
       else if (c === '\\' && n !== undefined && '"\\$'.includes(n)) { wort += n; i++; }
       else if (c === '$' && n === '?') { wort += TERMINAL_STATUS_MARKE; i++; }
+      else if (c === '$') { const v = variable(i, '\u0003'); if (v && v.fehler) return v; if (v) { wort += v.text; i += v.laenge - 1; } else wort += c; }
       else wort += c;
       continue;
     }
     if (c === "'" || c === '"') { quote = c; wort = wort ?? ''; continue; }
     if (/\s/.test(c)) { wortEnde(); continue; }
+    if (/[\u0001-\u0006]/.test(c)) continue;   /* eingefügte Steuerzeichen sind keine Marken */
     if (c === '\\') { if (n !== undefined) { wort = (wort ?? '') + n; i++; } continue; }
     if (c === '&' && n === '&') { befehlEnde('&&'); i++; continue; }
     if (c === '|' && n === '|') { befehlEnde('||'); i++; continue; }
@@ -3128,7 +3160,8 @@ function terminalZerlegen(zeile) {
     }
     if ('&<>`'.includes(c) || (c === '$' && n === '(')) return { fehler: 'terminal: ' + (c === '$' ? '$(' : c) + ': pipes, redirections and substitutions are not supported' };
     if (c === '$' && n === '?') { wort = (wort ?? '') + TERMINAL_STATUS_MARKE; i++; continue; }
-    wort = (wort ?? '') + c;
+    if (c === '$') { const v = variable(i, '\u0002'); if (v && v.fehler) return v; if (v) { wort = (wort ?? '') + v.text; i += v.laenge - 1; continue; } }
+    wort = (wort ?? '') + (c === '*' ? '\u0004' : c === '?' ? '\u0005' : c === '[' ? '\u0006' : c);
   }
   if (quote) return { fehler: 'terminal: unexpected EOF while looking for matching `' + quote + "'" };
   befehlEnde(null);
@@ -4043,6 +4076,10 @@ const TERMINAL_TABELLE = [
   { name: 'sort', hilfe: [[0, 5.4, 'sort [-rnu] [FILE]...']], tab: { art: 'pfad', optionen: ['-r', '-n', '-u'] }, aus: function (args) { return terminalRechercheAusfuehren([['sort'].concat(args)], null); } },
   { name: 'uniq', hilfe: [[0, 5.5, 'uniq [-cdui] [FILE]']], tab: { art: 'pfad', optionen: ['-c', '-d', '-u', '-i'] }, aus: function (args) { return terminalRechercheAusfuehren([['uniq'].concat(args)], null); } },
   { name: 'sha256sum', hilfe: [[0, 5.6, 'sha256sum [FILE]...']], tab: { art: 'pfad' }, aus: function (args) { return terminalRechercheAusfuehren([['sha256sum'].concat(args)], null); } },
+  { name: 'cut', hilfe: [[0, 5.31, 'cut -f LIST [-d C] [-s] | -c LIST [FILE]...']], tab: { art: 'pfad', optionen: ['-d', '-f', '-c', '-s'] }, aus: function (args) { return terminalRechercheAusfuehren([['cut'].concat(args)], null); } },
+  { name: 'diff', hilfe: [[0, 5.65, 'diff [-uqsiwb] FILE FILE']], tab: { art: 'pfad', optionen: ['-u', '-q', '-s', '-i', '-w', '-b'] }, aus: function (args) { return terminalRechercheAusfuehren([['diff'].concat(args)], null); } },
+  { name: 'stat', hilfe: [[0, 5.7, 'stat [-c FORMAT] FILE...']], tab: { art: 'pfad', optionen: ['-c'] }, aus: function (args) { return terminalRechercheAusfuehren([['stat'].concat(args)], null); } },
+  { name: 'history', hilfe: [[0, 14.5, 'history [N|-c]']], tab: { art: 'optionen', werte: ['-c'] }, aus: function (args) { return terminalRechercheAusfuehren([['history'].concat(args)], null); } },
   { name: 'wget', hilfe: [[0, 6, 'wget <datei>']], tab: { art: 'pfad' }, aus: TERMINAL_DATEI('wget') },
   { name: 'help', aus: function (args, arg) { if (arg) return terminalUsage('help'); terminalAusgabe(terminalHilfe()); return 0; } },
   { name: 'pwd', hilfe: [[0, 2, 'pwd']], aus: function (args, arg) { return terminalBefehlLauf(terminalBefehlPwd, args, arg, TERMINAL_ZUSTAND.version); } },
@@ -4157,13 +4194,25 @@ async function terminalKetteAusfuehren(folge) {
       op = teil.op;
       if (ueberspringen) continue;
       if (t.satLink) terminalSatLinkAktiv(t.satLink);
-      const status = function (w) { return w.split(TERMINAL_STATUS_MARKE).join(String(t.status)); };
-      const woerter = teil.woerter.map(status);
-      let code;
+      let stufen = (teil.stufen || [teil.woerter]).map(function (s) { return terminalWoerterErweitern(s, t.status); }), schutz = null, code;
       try {
-        const um = teil.umleit ? { art: teil.umleit.art, ziel: status(teil.umleit.ziel) } : null;
+        const um = teil.umleit ? { art: teil.umleit.art, ziel: terminalMarkenKlar(terminalWoerterErweitern([teil.umleit.ziel], t.status)[0] || '') } : null;
+        /* T6: Platzhalter erweitern. Ohne Platzhalter bleibt der Start synchron wie bisher (A0). */
+        if (stufen.some(function (s) { return s.some(function (w, i) { return i && R_GLOB_MARKEN.test(w); }); })) {
+          const g = await terminalGlobErweitern(stufen);
+          if (t.kette !== kette) return;
+          if (g.meldung) terminalAusgabe(g.meldung);
+          if (g.stufen) { stufen = g.stufen; schutz = g.schutz; } else { t.status = kette.abgebrochen ? kette.code : g.code; continue; }
+        } else stufen = stufen.map(function (s) { return s.map(terminalMarkenKlar); });
+        const woerter = stufen[0];
+        if (stufen.length > 1 && stufen.some(function (s) { return !s.length; })) { terminalAusgabe('terminal: empty command in a pipeline'); t.status = 2; continue; }
+        if (!woerter.length && !um) { t.status = 0; continue; }
+        /* Geschützte Bereiche: erweiterte Namen nur an lesende Befehle, die ihre Schutzabhängigkeiten bis zur Ausgabe mitführen (und an cd) */
+        if (schutz && stufen.length === 1 && woerter[0] !== 'cd' && !RECHERCHE_PIPE.has(woerter[0])) {
+          terminalAusgabe('terminal: ' + woerter[0] + ': wildcards in /intel, /exports and for protected archive names are limited to read commands'); t.status = 1; continue;
+        }
         /* Pipelines und die Recherchewerkzeuge (Paket 5) laufen über terminal-recherche.js, alles Übrige unverändert */
-        if (teil.stufen || RECHERCHE_EIGEN.has(woerter[0])) code = await terminalRechercheAusfuehren((teil.stufen || [teil.woerter]).map(function (s) { return s.map(status); }), um);
+        if (stufen.length > 1 || RECHERCHE_EIGEN.has(woerter[0]) || (schutz && woerter[0] !== 'cd')) code = await terminalRechercheAusfuehren(stufen, um, schutz);
         else code = um ? await terminalUmgeleitet(woerter, um) : await terminalEinzelbefehl(woerter);
       } catch (e) { code = 1; }
       if (t.kette !== kette) return;
@@ -4399,7 +4448,7 @@ async function terminalTab(lauf, m) {
     return;
   }
   /* Befehle mit mehreren Operanden: ergänzt wird das letzte Wort (cp a.txt b<Tab>) */
-  if (['cp', 'mv', 'rm', 'touch', 'mkdir', 'rmdir', 'cat', 'head', 'tail', 'nano', 'readlink', 'wc', 'sort', 'uniq', 'sha256sum'].includes(befehl) && !/['"]/.test(arg)) {
+  if (['cp', 'mv', 'rm', 'touch', 'mkdir', 'rmdir', 'cat', 'head', 'tail', 'nano', 'readlink', 'wc', 'sort', 'uniq', 'sha256sum', 'cut', 'diff', 'stat'].includes(befehl) && !/['"]/.test(arg)) {
     const mm = /^(.*\s)?(\S*)$/.exec(arg);
     kopfB += mm[1] || ''; arg = mm[2];
   }
