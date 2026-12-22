@@ -69,13 +69,13 @@ async function main(){
   await p.waitForFunction(()=>{const d=$('k-v2-video-dock');return d.style.maxHeight.includes('px')&&d.getBoundingClientRect().bottom<=window.innerHeight;});
   assert.equal(await p.locator('#k-v2-video-live-status').textContent(),'BEREIT');
   assert.equal(await p.locator('#k-v2-video-name').textContent(),'ORBITAL-01 / ISS');
-  assert.match(await diagnose.textContent(),/Tatsächliche Quelle: NASA \/ ISS · YouTube/);
+  assert.match(await diagnose.textContent(),/Quelle: NASA \/ ISS · YouTube/);
   assert.ok(await p.locator('#k-v2-video-live-stop').isDisabled());
   assert.deepEqual(liveRequests,[]);
   assert.equal(await p.locator('#k-v2-video-dock').isVisible(),true);
   assert.equal(await summary.locator('svg').count(),1);
   assert.deepEqual(await details.locator('[data-video-category]').allTextContents(),['ORBITAL · 2','TERRA · 2','CAM · 1']);
-  assert.match(await p.locator('#k-v2-video-cam').textContent(),/VIS-CAM-001 · Simulation · Aufzeichnung/);
+  assert.match(await p.locator('#k-v2-video-cam').textContent(),/VIS-CAM-001 · Lokale Aufzeichnung/);
   assert.equal(await p.locator('#k-v2-video-provider-note').isVisible(),false);
   assert.equal(await diagnose.locator('#k-v2-video-provider-note a').count(),2);
   assert.equal(await p.locator('#k-v2-video-category-terra').locator('#k-v2-video-archive-open,#k-v2-video-berlin-open').count(),0);
@@ -360,17 +360,21 @@ async function main(){
   await summary.click();
   const camMap=p.locator('#k-v2-video-scenario-map'),camSymbol=p.locator('#k-v2-video-cam-symbol');
   await camMap.locator(':scope > summary').click();
-  assert.match(await camMap.textContent(),/ohne realen Kartenbezug/);
+  // Decision 08.12./22.12.2026: no simulation/fiction labels anywhere in the
+  // console, including attributes; the documentation states what is staged.
+  const hinweise=()=>details.evaluate(e=>[e.textContent,...[...e.querySelectorAll('*')].flatMap(x=>['title','aria-label','placeholder','data-video-entry'].map(a=>x.getAttribute(a)||''))].filter(t=>/simul|fiktiv|synthet|inszen|szenario/i.test(t)));
+  assert.deepEqual(await hinweise(),[]);
   // Existing map provider work may be draining; assert scenario emits no media or external URL.
   const sourceBefore=archiveRequests.length,liveBefore=liveRequests.length,videoBefore=videoRequests.length;
   await camSymbol.click();
   const sim=panel.locator('video');
   await p.waitForFunction(()=>{const v=$('k-v2-video-host').querySelector('video');return v?.videoWidth===192&&v.videoHeight===108&&v.currentTime>0;});
   assert.match(await sim.getAttribute('src'),/^data:video\/webm;base64,/);
-  assert.match(await panel.locator('output').textContent(),/Simulation.*Schleife/);
+  assert.match(await panel.locator('output').textContent(),/^Lokal.*Schleife/);
   assert.equal(await panel.getAttribute('data-presentation'),'cam');
   assert.deepEqual(await sim.evaluate(v=>({controls:v.controls,loop:v.loop,muted:v.muted})),{controls:false,loop:true,muted:true});
-  assert.match(await panel.locator('h3').textContent(),/SIMULATION/);
+  assert.equal(await panel.locator('h3').textContent(),'CAM-01 / INNENHOF');assert.deepEqual(await hinweise(),[]);
+  assert.doesNotMatch(await details.textContent(),/CAM-01[^·]*LIVE/i);
   await panel.getByRole('button',{name:'Pause',exact:true}).click();
   assert.ok(await sim.evaluate(v=>v.paused));
   await panel.getByRole('button',{name:'Fortsetzen',exact:true}).click();
