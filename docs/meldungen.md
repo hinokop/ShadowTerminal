@@ -1,6 +1,6 @@
-# Meldungen: Vertrag (Schritte M1 bis M3)
+# Meldungen: Vertrag (Schritte M1 bis M4)
 
-**Stand:** 24.12.2026. Entscheidungen von Shadow vom selben Tag; Konzept und weitere Schritte in #161 (`meldungen-konzept.md`). M1 liefert Abruf, Lesen und Zwischenspeicher, M2 den Bereich „Meldungen“ der Ablage und den Schalter im Profil. **Ohne Freigabe findet kein Abruf statt.** M3 die Kartenebene. `/feeds` folgt in M4.
+**Stand:** 24.12.2026. Entscheidungen von Shadow vom selben Tag; Konzept und weitere Schritte in #161 (`meldungen-konzept.md`). M1 liefert Abruf, Lesen und Zwischenspeicher, M2 den Bereich „Meldungen“ der Ablage und den Schalter im Profil. **Ohne Freigabe findet kein Abruf statt.** M3 die Kartenebene, M4 `/feeds` im Terminal.
 
 ## Quellen
 `meldungen-quellen.js` ist die einzige Liste, gelesen vom Browser und von der Brücke: 73 Quellen, 60 vorausgewählt.
@@ -57,6 +57,15 @@ Die Länderfeeds unterscheiden sich nur in einer Kennzahl. Für die 12 antwortet
 - Ein Fehler in dieser Quelle leert nur die Ebene und löst keinen Rückfall der Karte aus.
 - Die SVG-Rückfallkarte zeigt keine Meldungen. „Als Pin übernehmen“ aus dem Konzept ist nicht enthalten.
 - Messung ohne Grafikkarte, 2 Kerne, Schwenk: ohne Ebene 67 bis 100 ms je Bild, mit 40 Flächen zu 1.000 Punkten 100 ms, mit 300 solcher Flächen 367 ms.
+
+## Terminal (`terminal-feeds.js`)
+- Baum `/feeds/<topic>/<source>/`: Themen `warnings`, `hazards`, `emergency`, `regional`, `news`, `world`, `cyber`, `research`, darunter die ausgewählten Quellen in Kleinschreibung. Je Quelle eine Datei `index` (eine Zeile je Meldung, neueste zuerst) und je Meldung eine Datei `<JJJJMMTT>T<hhmm>Z-<Kennung>`. Feldnamen englisch, Inhalte in ihrer Sprache.
+- **Lesen löst nie einen Abruf aus.** `ls`, `cd`, `cat`, `head`, `tail`, `grep`, `find`, `wc`, `sort`, `uniq`, `sha256sum`, `cp` und Umleitungen arbeiten auf einer Momentaufnahme des Bestands, höchstens 60 Sekunden alt und sofort verworfen bei neuem Abruf oder geänderter Auswahl.
+- Schreibgeschützt (`Read-only file system`), auch für `sudo`. Umleiten und Kopieren in das Heimverzeichnis sind erlaubt, weil die Inhalte öffentlich sind.
+- `feeds status`: Quelle, letzter Erfolg, Zustand. `feeds update [source]...`: Abruf aller oder einzelner ausgewählter Quellen; die Brücke hält 60 Sekunden Mindestabstand je Quelle ein. Status 1, sobald eine Quelle scheitert. Strg+C gibt die Shell frei, der Lauf endet im Hintergrund.
+- Ohne Freigabe ist `/feeds` leer; `feeds` nennt, wo sie erteilt wird. Das Terminal kann sie nicht selbst erteilen.
+- Geltende Warnungen nennen unter `Confirmed` die letzte vollständige Bestätigung durch die Quelle und gegebenenfalls deren Störung.
+- Umrisse der Warnflächen stehen nicht in den Dateien, Punkte als `Location`.
 
 ## Messung vom 24.12.2026
 Über das Brückenmodul aus der Cloud-Umgebung: 70 von 70 abgerufenen Quellen lieferten lesbare Inhalte (zuletzt 02:40 UTC mit der strengeren Prüfung), 41 von 41 Warnflächen waren gültig, alle Warnlisten vollständig. Die drei Adressen von tagesschau.de wurden mit diesem Modul nicht abgerufen, weil die Seite für Claudes Werkzeuge gesperrt ist. Erster Lauf rund 5 MiB, danach höchstens rund 9 MiB je Stunde, beides unkomprimiert gerechnet.
