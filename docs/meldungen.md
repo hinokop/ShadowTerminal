@@ -1,0 +1,50 @@
+# Meldungen: Vertrag (Schritt M1)
+
+**Stand:** 24.12.2026. Entscheidungen von Shadow vom selben Tag; Konzept und weitere Schritte in #161 (`meldungen-konzept.md`). M1 liefert Abruf, Lesen und Zwischenspeicher. **Es gibt noch keine Oberfläche und keinen Schalter; ohne Freigabe findet kein Abruf statt.** Ablage und Schalter folgen in M2, die Karte in M3, `/feeds` in M4.
+
+## Quellen
+`meldungen-quellen.js` ist die einzige Liste, gelesen vom Browser und von der Brücke: 73 Quellen, 60 vorausgewählt.
+
+| Thema | Quellen |
+|---|---|
+| Warnungen (6) | NINA: MoWaS, DWD, Hochwasser, KATWARN, BIWAPP, Polizei |
+| Natur (3) | USGS, GDACS, NOAA Weltraumwetter |
+| Welt (9) | Auswärtiges Amt, UN, Rat der EU, IAEA, BBC, Guardian, France 24, Al Jazeera, DW |
+| Nachrichten (5) | tagesschau (3), Deutschlandfunk, Bundestag |
+| Regional (15) | Berlin (3), NRW (5), Rheinland-Pfalz (6); Hamburg wählbar |
+| Blaulicht (17) | Polizei Berlin, Bundespolizei, Presseportal je Land: Berlin/Brandenburg, NRW und Rheinland-Pfalz vorausgewählt, zwölf weitere wählbar |
+| Cyber (10) | BSI, CERT-Bund, CERT.at, CERT-FR, CERT-EU, NCSC, heise, Golem, Krebs, Schneier |
+| Recherche (8) | Bellingcat, OCCRP, CORRECTIV, netzpolitik.org, Augen geradeaus!, SIPRI, Crisis Group, War on the Rocks |
+
+Die Länderfeeds unterscheiden sich nur in einer Kennzahl. Für die 12 antwortet Presseportal mit 404; Brandenburg steht im Feed von Berlin.
+
+## Brücke (`terminal_feeds.py`)
+- Auftrag `{"op":"feed","id":"USGS"}`, für NINA zusätzlich `"detail":"geo"|"text"` und `"entry"`. **Nie eine Adresse vom Browser**; jeder andere Schlüssel wird abgewiesen. Nur nach der Anmeldung.
+- Nur `https` auf Port 443 mit Zertifikatsprüfung. Der Name wird je Anfrage einmal aufgelöst; ist **eine** der Adressen nicht öffentlich, wird abgewiesen. Verbunden wird mit der geprüften Adresse. Höchstens zwei Weiterleitungen, nur auf demselben Server.
+- Höchstens 1 MiB nach dem Entpacken, 10 s insgesamt (die Namensauflösung des Systems selbst ist nicht unterbrechbar), drei Abrufe zugleich, 60 s Mindestabstand je Quelle, auch nach Fehlern, höchstens 24 wartende Anfragen. Keine Cookies, kein Referer. `ETag` und `Last-Modified` werden genutzt.
+- Nur Textzeichensätze (UTF, ISO-8859, Windows-125x); Unbekanntes wird als UTF-8 gelesen. Daten nach dem Ende eines gzip-Stroms weisen die Antwort ab.
+- Status 200 genügt nicht: Der Inhalt muss mit RSS, Atom oder JSON beginnen.
+- Kein Proxy: In einem Netz, das einen verlangt, scheitern die Abrufe.
+- Prüfung aller Quellen unter Windows: `py -3 terminal_feeds.py --check`, einzelne: `… --check USGS DLF`.
+
+## Browser (`meldungen-modul.js`)
+- **Fremder Inhalt nur als Text:** `DOCTYPE` abgewiesen, HTML zu Text in einem Dokument ohne Ansicht (Bilder, Rahmen, Stile und Umleitungen darin lösen nachweislich keinen Abruf aus), Links nur `https`, Zeichen zur Umkehr der Leserichtung entfernt.
+- **Ort nur aus der Quelle** (GeoRSS, W3C-Geo, NINA-Fläche); ungültige Koordinaten verwerfen die Geometrie. Aus Text wird nie ein Ort abgeleitet. Ebenso `schwere`: nur ausdrückliche Angaben, bei USGS aus der Magnitude (ab 6 mittel, ab 7 hoch).
+- **Warnungen, Ende nur mit Beleg:** Fehlen in der Liste beendet eine Warnung nur, wenn die Liste lückenlos lesbar ist (jeder Eintrag mit Kennung, bekannter Art, Beginn und Titel, höchstens 2.000). Enthält sie Unlesbares, werden die lesbaren Warnungen übernommen, nichts wird beendet und die Quelle meldet „Warnliste unvollständig“. Ohne einen lesbaren Eintrag oder bei einem Ausfall bleibt der Bestand unverändert. `erfolg` nennt die letzte vollständige Bestätigung. Vier Zustände sind unterscheidbar: geltend, abgelaufen (`bis`), beendet (`beendet`), nicht bestätigt (`stand().fehler`).
+- **Flächen** gehören zu genau einer Fassung; bei einer neuen Fassung entfällt die alte sofort. Höchstens 60 je Lauf über alle Quellen. Nach einem Fehlschlag wächst der Abstand von 5 Minuten auf 6 Stunden; nur eine ausdrücklich leere Liste heißt „keine Fläche“.
+- **Zeiten:** Angabe der Quelle und Abruf getrennt. `abruf` und `erfolg` nennen, wann die Quelle den Stand bestätigt hat, nicht wann er aus dem Zwischenspeicher der Brücke gelesen wurde. Zeiten in der Zukunft werden zum Sortieren auf den Abruf begrenzt.
+- **Speicher:** eigene IndexedDB `fieldterminal.meldungen`, nicht im Profil und nicht im Fallpaket. Titel, Anriss bis 500 Zeichen, Link, Zeiten, Ort. Je Quelle 200, insgesamt 8.000 Meldungen; geltende Warnungen verdrängt keine der Grenzen. 14 Tage, seltene Quellen bis 90.
+- **Aufbewahrung hängt nur am Alter:** Abgelaufenes liefert `liste()` nie, auch bei Ausfall, Abwahl oder ohne Freigabe; physisch entfernt wird es zu Beginn jeder Sitzung und danach stündlich. Bei geschlossener Anwendung geschieht das beim nächsten Start.
+- **Blaulicht 7 Tage:** Vermisstenfahndungen nennen Namen, auch von Minderjährigen, und werden nach Erledigung von der Polizei zurückgenommen. Der Feed meldet das nicht.
+- **Takt:** Warnungen 5, Nachrichten 15, übrige 60 oder 180 Minuten; nur bei sichtbarem Fenster und offener Sitzung. Nach Fehlern doppelter Abstand bis 2 Stunden (seltene Quellen: ihr eigener Takt). Ein Lauf je Zeit über alle Fenster.
+- **Freigabe und Auswahl** stehen in `localStorage` (`fieldterminal.meldungen.freigabe`), nur für diesen Browser. Dieser Schlüssel und die Datenbank sind bei der Speicherumstellung (`profil-bild-start.js`) und im Nutzlastinventar (`profil-nutzlast-inventar.js`) als bekannt eingetragen; ein unbekannter Eintrag hielte beide an. **Widerruf:** Entzug, Leeren und Bildschirmsperre beenden einen Lauf sofort und endgültig, in allen Fenstern; eine erneute Freigabe belebt ihn nicht. Abwahl beendet die Arbeit an dieser Quelle. Geprüft wird vor jedem Abruf und vor Beginn und Abschluss jeder Speicherung. Eine Anfrage, die die Brücke schon stellt, läuft dort aus; ihr Ergebnis wird verworfen. Eine ausdrücklich genannte Quelle überstimmt die Abwahl nicht.
+- **Ohne Brücke** (Linux): nur Quellen mit `direkt`; 10 s, 1 MiB, jede Weiterleitung wird abgewiesen. Der Browser legt die Zieladresse nicht offen, die Prüfung auf öffentliche Adressen entfällt dort.
+
+## Messung vom 24.12.2026
+Über das Brückenmodul aus der Cloud-Umgebung: 70 von 70 abgerufenen Quellen lieferten lesbare Inhalte (zuletzt 02:40 UTC mit der strengeren Prüfung), 41 von 41 Warnflächen waren gültig, alle Warnlisten vollständig. Die drei Adressen von tagesschau.de wurden mit diesem Modul nicht abgerufen, weil die Seite für Claudes Werkzeuge gesperrt ist. Erster Lauf rund 5 MiB, danach höchstens rund 9 MiB je Stunde, beides unkomprimiert gerechnet.
+
+## Grenzen
+- Presseportal liefert je Land 15 Meldungen, in NRW und Rheinland-Pfalz zur Messzeit rund 12 Stunden. Bei längerer Pause fehlen Meldungen.
+- Dieselbe Meldung kann über mehrere Quellen kommen (WDR-Regionen, SWR-Studios). Zusammengefasst wird erst in der Liste (M2).
+- Rechte sind nur dort geprüft, wo `rechte` etwas anderes als „ungeprüft“ nennt. Gespeichert werden deshalb nur Titel, kurzer Anriss und Link.
+- Windows, Edge und Python für Windows sind noch nicht geprüft.

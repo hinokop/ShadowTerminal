@@ -17,6 +17,8 @@ if not exist "%SHADOW_ROOT%karte-modul.js" goto fehlt
 if not exist "%SHADOW_ROOT%akten-modul.js" goto fehlt
 if not exist "%SHADOW_ROOT%recherche-modul.js" goto fehlt
 if not exist "%SHADOW_ROOT%fall-modul.js" goto fehlt
+if not exist "%SHADOW_ROOT%meldungen-quellen.js" goto fehlt
+if not exist "%SHADOW_ROOT%meldungen-modul.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-locale.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-vfs.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-intel.js" goto fehlt
