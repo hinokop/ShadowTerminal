@@ -1,5 +1,5 @@
 'use strict';
-/* T6: Shell-Erweiterung (docs/terminal-t6-shell.md) im echten Browser mit echter Brücke.
+/* T6: Shell-Erweiterung (docs/terminal.md, "Shell-Erweiterung (T6)") im echten Browser mit echter Brücke.
    A: cut und diff gegen GNU coreutils/diffutils, Platzhalter und Variablen gegen bash (sofern vorhanden, sonst gemeldet).
    B: stat, history, Systemprotokoll, Fehlermeldungen, eingebaute Grenzen.
    C: Schutz: Platzhalter in /intel, /exports und Archiv; Umleitung, Sperre nach der Ausgabe, gesperrte Einträge, schreibende Befehle. */
@@ -58,15 +58,17 @@ async function bruecke() {
       assert.equal(norm(aus), norm((g.stdout + g.stderr).replace(/\n$/, '')), zeile); assert.equal(st, g.status, zeile + ': Status');
     };
     for (const z of ['cut -d: -f2 a.csv', 'cut -d : -f 1,3 a.csv', 'cut -d: -f2- a.csv', 'cut -d: -f-2 -s a.csv', 'cut -f1,3 tab.txt', 'cut -c1-3 x1.txt', 'cut -c 2 x1.txt', 'cut -d: -f1 --complement a.csv',
-      "cut -d: -f1,3 --output-delimiter=' | ' a.csv", 'cat a.csv | cut -d: -f2 | sort -u', 'cut -d: -f3,1 a.csv']) await vergleich('cut', z);
+      "cut -d: -f1,3 --output-delimiter=' | ' a.csv", 'cat a.csv | cut -d: -f2 | sort -u', 'cut -d: -f3,1 a.csv',
+      'cut -c1-2,3-4 --output-delimiter=: x1.txt', 'cut -c1-3,2,4- --output-delimiter=: x1.txt', 'cut -c2,5 --complement --output-delimiter=: x1.txt', 'cut -c3- --complement x1.txt', 'cut -c1- --complement x1.txt', 'cut -d: -f2-3,1-2 a.csv', 'cut -d: -f9 a.csv', "cut -d: -f1- --output-delimiter= a.csv", 'cut -c99 x1.txt', 'cut -d: -s -f2 --complement a.csv']) await vergleich('cut', z);
     const zeitWeg = x => x.replace(/^((?:---|\+\+\+) \S+)\t.*$/gm, '$1');
     for (const z of ['diff a.csv b.csv', 'diff b.csv a.csv', 'diff x1.txt x2.txt', 'diff -u x1.txt x2.txt', 'diff -u a.csv b.csv', 'diff -U1 x1.txt x2.txt', 'diff -U0 x1.txt x2.txt', 'diff -i x1.txt x2.txt', 'diff -q a.csv b.csv', 'diff -s a.csv a.csv',
       'diff a.csv a.csv', 'diff leer.txt a.csv', 'diff -u leer.txt tab.txt', 'diff -u tab.txt leer.txt', 'cat a.csv | diff - b.csv', 'diff a.csv fehlt.csv']) await vergleich('diff', z, zeitWeg);
     for (const z of ['echo *.csv', 'echo x?.txt', 'echo [ab].csv', 'echo [!a].csv', 'echo *.nix', "echo '*.csv' \"*.csv\" \\*.csv", 'echo unter/*', 'echo */q.txt', 'echo */fehlt', 'echo */', 'echo .p*', 'echo z\\[*', 'cat x[12].txt | wc -l',
-      'echo $HOME', 'echo "$HOME/x" \'$HOME\' ${HOME}y', 'echo a$FEHLT b', 'echo "$FEHLT" | wc -c', 'echo \\$HOME "\\$HOME"', 'echo $', 'cd unter && echo $PWD $OLDPWD; cd ..', 'false; echo $?$FEHLT', 'cat $PWD/a.csv | head -n 1']) {
+      'echo $HOME', 'echo "$HOME/x" \'$HOME\' ${HOME}y', 'echo a$FEHLT b', 'echo "$FEHLT" | wc -c', 'echo \\$HOME "\\$HOME"', 'echo $', 'cd unter && echo $PWD $OLDPWD; cd ..', 'false; echo $?$FEHLT', 'echo ""$FEHLT | wc -c', 'echo a "" $FEHLT b', "echo '$HOME'$FEHLT''", 'cat $PWD/a.csv | head -n 1']) {
       await vergleich('bash', z, x => x.replaceAll(heim, '/home/raizo/t6').replaceAll('/home/raizo/t6', '~~').replaceAll('/home/raizo', '~~'));
     }
     assert.equal(await lauf('echo ~/t6/x1*'), '/home/raizo/t6/x1.txt', 'Tilde mit Platzhalter');
+    await lauf('clear');   /* Abstand zur Puffergrenze des Scrollbacks */
     /* zufällige Dateien: die Ausgabe von diff führt mit patch exakt von a nach b (Gültigkeit unabhängig von der Blockwahl) */
     if (hat('patch')) {
       let s = 7; const z = n => (s = (s * 48271) % 2147483647) % n;
