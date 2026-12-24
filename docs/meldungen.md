@@ -38,7 +38,7 @@ Die Länderfeeds unterscheiden sich nur in einer Kennzahl. Für die 12 antwortet
 - **Ohne Brücke** (Linux): nur Quellen mit `direkt`.
 
 ## Messung vom 24.12.2026
-Über das Brückenmodul aus der Cloud-Umgebung: 70 von 70 abgerufenen Quellen lieferten lesbare Inhalte, 21 von 21 Warnflächen waren gültig. Die drei Adressen von tagesschau.de wurden mit diesem Modul nicht abgerufen, weil die Seite für Claudes Werkzeuge gesperrt ist. Erster Lauf rund 4,5 MiB, danach höchstens rund 8 MiB je Stunde, beides unkomprimiert.
+Über das Brückenmodul aus der Cloud-Umgebung: 70 von 70 abgerufenen Quellen lieferten lesbare Inhalte, 21 von 21 Warnflächen waren gültig. Die drei Adressen von tagesschau.de wurden mit diesem Modul nicht abgerufen, weil die Seite für Claudes Werkzeuge gesperrt ist. Erster Lauf rund 5 MiB, danach höchstens rund 9 MiB je Stunde, beides unkomprimiert gerechnet.
 
 ## Grenzen
 - Presseportal liefert je Land 15 Meldungen, in NRW und Rheinland-Pfalz zur Messzeit rund 12 Stunden. Bei längerer Pause fehlen Meldungen.
