@@ -14,7 +14,7 @@ const { chromium } = require('playwright');
       await p.waitForFunction(() => !document.body.classList.contains('locked'));
     }
     await p.goto(PF.APP); await login();
-    assert.deepEqual(await p.getByRole('tablist').getByRole('tab').allTextContents(), ['Profil', 'Identitäten (3)', 'Ausgangsorte', 'Wartung']);
+    assert.deepEqual(await p.getByRole('tablist').getByRole('tab').allTextContents(), ['Profil', 'Identitäten (3)', 'Ausgangsorte', 'Meldungen', 'Wartung']);
     const wartungsIds='#btn-profil-ex,#file-profil,#btn-profil-leer,#btn-profil-v3,#btn-profil-sicherungen,#btn-profil-nutzlast';
     assert.equal(await p.locator(wartungsIds).count(),0);
     await p.click('#reiter-wartung');

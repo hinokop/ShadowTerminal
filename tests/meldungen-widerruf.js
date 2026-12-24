@@ -23,6 +23,7 @@ const quadrat = x => JSON.stringify({ features: [{ geometry: { type: 'Polygon', 
         if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
         const d = q.postDataJSON();
         if (d.op !== 'feed') return d.name === 'anwesend' ? undefined : r.fulfill({ status: 200, headers: cors, json: { ok: true, entries: [], next: null } });
+        if (d.detail === 'text') return r.fulfill({ status: 200, headers: cors, json: { ok: true, text: JSON.stringify({ info: [{ language: 'de', description: 'Text ' + d.entry }] }), fetched: null, same: false } }).catch(() => {});   /* Zählung und Antworten unten betreffen die Flächen */
         anfragen.push(d); const a = await antwort(d);
         return r.fulfill({ status: 200, headers: cors, json: typeof a === 'string' ? { ok: true, text: a, fetched: null, same: false } : a }).catch(() => {});
       }
@@ -31,7 +32,7 @@ const quadrat = x => JSON.stringify({ features: [{ geometry: { type: 'Polygon', 
     const oeffnen = async fragment => {
       const p = await cx.newPage(); p.setDefaultTimeout(20000); p.fehler = []; p.on('pageerror', e => p.fehler.push(e.message)); await p.goto(APP + fragment);
       await p.fill('#gate-pw', PW); if (await p.isVisible('#gate-pw2')) await p.fill('#gate-pw2', PW); await p.click('#gate-go');
-      await p.waitForFunction(() => typeof APP_BEREIT !== 'undefined' && APP_BEREIT && !!STATE && !document.body.classList.contains('locked') && typeof MELDUNGEN !== 'undefined'); return p;
+      await p.waitForFunction(() => typeof APP_BEREIT !== 'undefined' && APP_BEREIT && !!STATE && !document.body.classList.contains('locked') && typeof MELDUNGEN !== 'undefined'); await p.evaluate(() => MELDUNGEN._takt && MELDUNGEN._takt(false)); return p;
     };
     const B = '#db=45678.' + 'x'.repeat(43), p = await oeffnen(B);
     const nur = (...ids) => p.evaluate(ids => { for (const q of MELDUNGEN.QUELLEN) MELDUNGEN.waehlen(q.id, ids.includes(q.id)); }, ids), lauf = o => p.evaluate(o => MELDUNGEN.aktualisieren(o), { erzwingen: true, ...o });
