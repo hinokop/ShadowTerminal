@@ -56,6 +56,11 @@ const { imUeberflug, schnelleWahl } = require('./_kestrel');
     await taste('ArrowDown'); assert.deepEqual(await namen(), ['predict', 'plog*']);
     await taste('ArrowDown'); assert.deepEqual(await namen(), ['predict', 'plog']); assert.equal(await fenster(), 'bash');
     assert.equal(await inp.evaluate(e => e.readOnly), false);
+    /* T von außen führt in die Shell, auch wenn oben ein Bereich aktiv war; danach lässt sich sofort schreiben, die Bereiche laufen weiter */
+    await taste('ArrowUp'); assert.deepEqual(await namen(), ['predict', 'plog*']); await p.locator('#mod-title').focus(); await p.keyboard.press('t');
+    assert.deepEqual(await namen(), ['predict', 'plog']); await p.keyboard.type('echo da'); assert.equal(await inp.inputValue(), 'echo da'); await p.keyboard.press('Enter'); assert.equal(await letzte(), 'da');
+    /* in der Konsole selbst gehört T weiterhin dem aktiven Bereich */
+    await taste('ArrowUp'); await p.keyboard.press('t'); assert.deepEqual(await namen(), ['predict', 'plog*']); assert.equal(await inp.inputValue(), ''); await taste('ArrowDown');
     await taste('o'); assert.deepEqual(await namen(), ['predict*', 'plog']);
     await taste('o'); assert.deepEqual(await namen(), ['predict', 'plog*']);
     await taste('o'); assert.deepEqual(await namen(), ['predict', 'plog']);
