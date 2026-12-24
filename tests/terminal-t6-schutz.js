@@ -89,8 +89,47 @@ const PW = 'pw-test-123', P3 = '/intel/dossiers/persons/P-0003', G3 = '/intel/do
       await p.evaluate(id => { PROFIL.pins.find(x => x.id === id).dossier = 'P-0001'; terminalSchutzPruefen(); }, pin); assert.match(await roh(), new RegExp(pin), 'Verknüpfung allein sperrt nicht');
       await sperren(); assert.doesNotMatch(await roh(), new RegExp(pin), 'ursprüngliches Dossier gesperrt'); await frei();
     });
+    /* Zweites Review (24.12.2026), P1.1: Ein weiterer Wechsel bindet den Ort nicht neu, die ursprüngliche Zuordnung bleibt erhalten */
+    const pinNeu = () => p.evaluate(() => { dispatch({ type: 'PIN_ANGELEGT', ll: [52.47, 13.45], name: 'Wechselpunkt', dossier: 'P-0003', notiz: 'x' }); return PROFIL.pins.at(-1).id; });
+    const umhaengen = (id, d) => p.evaluate(([id, d]) => { PROFIL.pins.find(x => x.id === id).dossier = d; terminalSchutzPruefen(); }, [id, d]);
+    for (const [name, vorher, wechsel] of [['cd -', ['cd ~/w'], ['cd -']], ['cd $OLDPWD', ['cd ~/w'], ['cd $OLDPWD']], ['cd "$OLDPWD"/.', ['cd ~/w'], ['cd "$OLDPWD"/.']], ['cd .', [], ['cd .']], ['cd $PWD', [], ['cd $PWD']], ['cd - zweimal', ['cd ~/w'], ['cd -', 'cd ~/w', 'cd -']], ['verlassen', [], ['cd ~/w']],
+      ['über ..', [], ['cd ../' + 'PIN']], ['Pfeil', ['cd ~/w', 'cd /tmp'], ['cd /tmp']]]) await pruefe('A2 ' + name, async () => {
+      const pin = await pinNeu(), glob = '/intel/geospatial/pins/' + pin.slice(0, -1) + '[' + pin.slice(-1) + ']';
+      await heim(); await lauf('cd ' + glob); for (const z of vorher) await lauf(z); await umhaengen(pin, 'P-0001');
+      for (const z of wechsel) assert.deepEqual((await mit(z.replace('PIN', pin)))[1], 0, z);
+      const da = await p.evaluate(() => terminalArbeitsverzeichnis()), gebunden = n => p.evaluate(n => JSON.stringify(terminalOrtDeps(n) || []), n);
+      if (da.includes(pin)) {
+        assert.match(await gebunden('PWD'), /P-0003/); if (/OLDPWD|-/.test(name)) assert.match(await gebunden('PWD'), /P-0001/, 'heutige Zuordnung kommt hinzu'); await mit('echo $PWD'); await sperren(); assert.doesNotMatch(await roh(), new RegExp(pin));
+        assert.deepEqual(await mit('pwd'), ['bash: pwd: Permission denied', 1]); assert.deepEqual(await mit('echo $PWD'), ['bash: echo: Permission denied', 1]);
+      } else if (name === 'verlassen') { assert.match(await gebunden('OLDPWD'), /P-0003/); await sperren(); assert.deepEqual(await mit('cd -'), ['bash: cd: OLDPWD not set', 1]); }
+      else assert.equal(await gebunden('PWD'), '[]');
+    });
+    await pruefe('A2 heutiges Dossier gesperrt', async () => {
+      const pin = await pinNeu(); await heim(); await lauf('cd /intel/geospatial/pins/' + pin.slice(0, -1) + '[' + pin.slice(-1) + ']'); await lauf('cd ~/w'); await umhaengen(pin, 'P-0001'); await lauf('cd -');
+      await p.evaluate(() => { PROFIL.gesperrt = (PROFIL.gesperrt || []).concat('P-0001'); terminalSchutzPruefen(); }); const r = await mit('pwd'); await p.evaluate(() => { PROFIL.gesperrt = PROFIL.gesperrt.filter(x => x !== 'P-0001'); terminalSchutzPruefen(); });
+      assert.deepEqual(r, ['bash: pwd: Permission denied', 1]);
+    });
+    await pruefe('A2 nach unten und über Links', async () => {
+      const kinder = await p.evaluate(async () => (await TERMINAL_FS.readdir(['intel', 'dossiers', 'persons', 'P-0003'])).eintraege.filter(e => e.dir || e.zielDir).map(e => e.name)); assert.ok(kinder.length);
+      for (const k of kinder) { await heim(); await lauf('cd ' + G3); assert.equal((await mit('cd ' + k))[1], 0, k); assert.match(await p.evaluate(() => JSON.stringify(terminalOrtDeps('PWD') || [])), /P-0003/, k); await sperren(); assert.deepEqual(await mit('pwd'), ['bash: pwd: Permission denied', 1], k); await frei(); }
+    });
+    await pruefe('A2 keine Verschleppung', async () => {
+      for (const [z, ziel] of [['cd ..', '/intel/dossiers/persons'], ['cd ../P-0001', P1], ['cd ' + P1, P1], ['cd ../../..', '/intel'], ['cd', '/home/raizo'], ['cd $PWD/..', '/intel/dossiers/persons']]) {
+        await heim(); await lauf('cd ' + G3); assert.equal((await mit(z))[1], 0, z); await sperren(); assert.deepEqual(await mit('pwd'), [ziel, 0], z); await frei();
+      }
+      await heim(); await lauf('cd ' + G3); await lauf('cd ..'); await sperren(); assert.deepEqual(await mit('cd -'), ['bash: cd: OLDPWD not set', 1]); await frei();
+    });
 
     /* ---- B: cd und Umleitung ---- */
+    /* Zweites Review, P1.2: Scheitert die letzte Prüfung, gibt es keinen Wechsel und keinen ungeschützten Ort */
+    for (const [name, vor, z, art] of [['direkt', [], 'cd ' + P3, 'sperre'], ['cd -', ['cd ' + P3, 'cd ~/w'], 'cd -', 'sperre'], ['relativ', ['cd /intel/dossiers/persons'], 'cd P-0003', 'sperre'], ['entfernt', [], 'PIN', 'weg'], ['Zuordnung', [], 'PIN', 'zuordnung']]) for (const nr of [1, 2]) await pruefe('B2 ' + name + ' ' + nr, async () => {
+      const pin = await pinNeu(), zeile = z === 'PIN' ? 'cd /intel/geospatial/pins/' + pin : z, kennung = z === 'PIN' ? pin : 'P-0003';
+      await heim(); for (const v of vor) await lauf(v); const davor = await p.evaluate(() => [terminalArbeitsverzeichnis(), TERMINAL_ZUSTAND.oldpwd]);
+      await p.evaluate(([k, art, nr]) => { const o = TERMINAL_FS.stat; let n = 0; window.zurueck = () => { TERMINAL_FS.stat = o; };
+        TERMINAL_FS.stat = async function (seg, x) { const r = await o(seg, x); if (seg[seg.length - 1] === k && ++n === nr) { if (art === 'weg') PROFIL.pins = PROFIL.pins.filter(y => y.id !== k); else { if (art === 'zuordnung') PROFIL.pins.find(y => y.id === k).dossier = 'P-0003'; PROFIL.gesperrt = (PROFIL.gesperrt || []).concat('P-0003'); } } return r; }; }, [kennung, art, nr]);
+      const [t, s] = await mit(zeile); await p.evaluate(() => window.zurueck()); assert.notEqual(s, 0, 'Status'); assert.equal(await p.evaluate(() => terminalArbeitsverzeichnis()), davor[0], 'Ort unverändert');
+      const alt = await p.evaluate(() => TERMINAL_ZUSTAND.oldpwd); assert.ok(alt === davor[1] || alt === null, 'OLDPWD ' + alt); assert.doesNotMatch(String((await mit('pwd'))[0]), new RegExp(kennung)); assert.doesNotMatch(await lauf('echo $PWD'), new RegExp(kennung)); if (name === 'cd -') assert.doesNotMatch(t, /P-0003/);
+    });
     await pruefe('B cd mit Umleitung', async () => {
       await heim();
       for (const um of ['>', '>>']) for (const ziel of ['ziel.txt', 'neu.txt']) for (const q of [G3, '/intel/dossiers/persons/P-000[13]', '/intel/dossiers/persons/NIX*', P1 + '/not*']) await abgewiesen('cd ' + q + ' ' + um + ' ' + ziel);
