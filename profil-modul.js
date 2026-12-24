@@ -353,11 +353,16 @@ let terminalSperrstandLetzter = null;
 let terminalSperrGeneration = 0;
 /* Herkunft des Arbeitsverzeichnisses und von OLDPWD (T6): Der Pfad eines Orts in /intel oder /exports kann aus einem Platzhalter stammen und
    nennt geschützte Kennungen. Beim Wechsel werden deshalb die gebundenen Abhängigkeiten festgehalten (t.ortSchutz, t.oldpwdSchutz:
-   { pfad, deps, abgeleitet }). terminalOrtDeps liefert sie oder null, wenn der Pfad kein sperrbares Objekt nennt (/home, aber auch /intel selbst). */
+   { pfad, deps, abgeleitet }). Ein weiterer Wechsel, der auf dem alten Ort aufbaut (relativ, "cd -", $PWD, $OLDPWD), behält die ursprünglichen
+   Abhängigkeiten, solange der neue Pfad noch ein sperrbares Objekt nennt; die heutigen kommen hinzu und ersetzen sie nie. terminalOrtDeps liefert sie oder null, wenn der Pfad kein sperrbares Objekt nennt (/home, aber auch /intel selbst). */
 function terminalOrtBinden(pfad, deps) {
   const seg = pfad.split('/').filter(Boolean);
   if (seg[0] !== 'intel' && seg[0] !== 'exports') return null;
-  if (!deps && seg[0] === 'intel') { const st = INTEL.stat(seg.slice(1)); deps = st.fehler ? [] : st.pfadDeps; }
+  if (!deps && seg[0] === 'intel') {
+    const st = INTEL.stat(seg.slice(1));
+    if (st.fehler) return { pfad: pfad, deps: [], unbekannt: true };   /* gesperrt oder entfernt: kein Beleg, dass der Pfad nichts Geschütztes nennt */
+    deps = st.pfadDeps;
+  }
   return { pfad: pfad, deps: rBinden({ bindungen: new Map() }, deps || []) || [] };
 }
 function terminalOrtDeps(name) {
@@ -1017,23 +1022,32 @@ async function terminalBefehlLauf(fn, args, arg, version, fs, schutz) {
   const t = TERMINAL_ZUSTAND;
   const env = t.oldpwd ? { OLDPWD: t.oldpwd } : {};
   const cwdVorher = terminalArbeitsverzeichnis();
+  /* Herkunft vor der Ausführung festhalten: Eine Sperre oder ein Verknüpfungswechsel währenddessen ändert den Beleg nicht. pwd nennt das
+     Arbeitsverzeichnis, "cd -" das vorherige: beide Ausgaben tragen dessen Herkunft */
+  const ortName = fn === terminalBefehlPwd ? 'PWD' : fn === terminalBefehlCd && args.includes('-') ? 'OLDPWD' : null;
+  const relativ = fn === terminalBefehlCd && ortName === null && args.length > 0 && !args.some(function (a) { return /^[/~]/.test(a); });
+  const pwdDeps = terminalOrtDeps('PWD'), oldpwdDeps = ortName === 'OLDPWD' ? terminalOrtDeps('OLDPWD') : null;
   const res = await fn({ args: args, arg: arg || '', cwd: cwdVorher, env: env, fs: fs || TERMINAL_FS });
   if (t.version !== version) return 1;
-  /* pwd nennt das Arbeitsverzeichnis, "cd -" das vorherige: beide Ausgaben tragen dessen Herkunft */
-  const ortName = fn === terminalBefehlPwd ? 'PWD' : fn === terminalBefehlCd && args.includes('-') ? 'OLDPWD' : null;
-  const befehl = rVereinigung(schutz, ortName ? terminalOrtDeps(ortName) : null);
+  const befehl = rVereinigung(schutz, ortName === 'PWD' ? pwdDeps : oldpwdDeps);
   if (befehl && rGesperrt(befehl)) {   /* seit der Erweiterung gesperrt: weder Wechsel noch Ausgabe; pwd im gesperrten Verzeichnis (E9): kein Zugriff */
     if (ortName === 'PWD') terminalAusgabe('bash: pwd: Permission denied');
     return 1;
   }
   if (res.cwd) {
-    const vorher = { pfad: cwdVorher, deps: terminalOrtDeps('PWD') }, neu = '/' + (res.cwd.ort ? [TERMINAL_DB].concat(res.cwd.ort) : res.cwd.virtuellerOrt || TERMINAL_HEIM).join('/');
-    const bindung = neu === cwdVorher ? (vorher.deps ? vorher : null) : terminalOrtBinden(neu, res.cwd.deps);
-    if (bindung && neu !== cwdVorher && rGesperrt(bindung.deps)) return 1;
+    const vorher = { pfad: cwdVorher, deps: pwdDeps }, neu = '/' + (res.cwd.ort ? [TERMINAL_DB].concat(res.cwd.ort) : res.cwd.virtuellerOrt || TERMINAL_HEIM).join('/');
+    let bindung = neu === cwdVorher ? (vorher.deps ? { pfad: neu, deps: pwdDeps } : null) : terminalOrtBinden(neu, res.cwd.deps);
+    if (bindung && neu !== cwdVorher && (bindung.unbekannt || rGesperrt(bindung.deps))) return 1;
+    /* Übernahme der ursprünglichen Herkunft: aus der Erweiterung und von "cd -", solange der neue Pfad ein Objekt nennt; bei relativen Wechseln
+       nur nach unten oder über einen Link (cd .. nach /intel/dossiers/persons oder ../P-0001 lösen sich) */
+    if (bindung && bindung.deps.length) {
+      const erbe = rVereinigung(befehl, relativ && pwdDeps && (res.cwd.link || neu.startsWith(cwdVorher + '/')) ? pwdDeps : null);
+      if (erbe) bindung = { pfad: neu, deps: rVereinigung(erbe, bindung.deps) };
+    }
     /* abgeleitet: der Pfad wurde nicht getippt, sondern erweitert; relative Wechsel und "cd -" übernehmen das von ihrem Ausgangspunkt */
     const altO = t.ortSchutz && t.ortSchutz.pfad === cwdVorher && t.ortSchutz.abgeleitet, altZ = t.oldpwdSchutz && t.oldpwdSchutz.pfad === t.oldpwd && t.oldpwdSchutz.abgeleitet;
     const abgeleitet = !!schutz || (ortName ? altZ : altO && !args.some(function (a) { return /^[/~]/.test(a); }));
-    if (bindung && bindung !== vorher) bindung.abgeleitet = !!abgeleitet;
+    if (bindung) bindung.abgeleitet = !!(neu === cwdVorher ? altO : abgeleitet);
     vorher.abgeleitet = !!altO;
     t.oldpwd = cwdVorher; t.oldpwdSchutz = vorher.deps ? vorher : null;
     t.ort = res.cwd.ort; t.virtuellerOrt = res.cwd.virtuellerOrt; t.ortSchutz = bindung;
@@ -1126,7 +1140,7 @@ async function terminalCdAufloesen(ctx, ziel) {
   if (!roh) return { fehler: 'Permission denied' };
   const absolut = ziel.startsWith('/') || ziel === '~' || ziel.startsWith('~/');
   const heim = ziel === '~' || ziel.startsWith('~/');
-  let seg = heim ? TERMINAL_HEIM.slice() : absolut ? [] : await ctx.fs.resolve('', { cwd: ctx.cwd }), geprueft = null;
+  let seg = heim ? TERMINAL_HEIM.slice() : absolut ? [] : await ctx.fs.resolve('', { cwd: ctx.cwd }), geprueft = null, link = null;
   for (const name of (ziel === '~' || ziel.startsWith('~/') ? ziel.slice(1) : ziel).split('/')) {
     if (!name || name === '.') continue;
     if (name === '..') { seg = seg.slice(0, -1); continue; }
@@ -1134,6 +1148,7 @@ async function terminalCdAufloesen(ctx, ziel) {
     const st = await ctx.fs.stat(seg, { pruefen: true });
     if (st.fehler) return { fehler: st.fehler };
     if (st.typ !== 'dir') return { fehler: 'ENOTDIR' };
+    if (st.kanonisch && st.kanonisch.join('/') !== seg.join('/')) link = rVereinigung(link, st.pfadDeps) || [];   /* der Weg über den Link gehört zur Herkunft */
     if (st.kanonisch) seg = st.kanonisch.slice();   /* /intel: symbolischer Link -> kanonischer Zielpfad (Entscheidung E3) */
     geprueft = seg.join('/');
   }
@@ -1142,7 +1157,7 @@ async function terminalCdAufloesen(ctx, ziel) {
     if (st.fehler) return { fehler: st.fehler };
     if (st.typ !== 'dir') return { fehler: 'ENOTDIR' };
   }
-  return { seg: seg };
+  return { seg: seg, link: link };
 }
 async function terminalBefehlCd(ctx) {
   const args = ctx.args;
@@ -1165,18 +1180,22 @@ async function terminalBefehlCd(ctx) {
   }
   if (ziel === '') return { code: 0, stdout: [], stderr: [], cwd: terminalCdCwd(await ctx.fs.resolve('', { cwd: ctx.cwd })) };
   const r = await terminalCdAufloesen(ctx, ziel);
-  if (r.fehler) {
-    const f = r.fehler === 'Datei oder Ordner nicht gefunden' ? 'ENOENT' : r.fehler;
+  const abweisen = function (fehler) {
+    const f = fehler === 'Datei oder Ordner nicht gefunden' ? 'ENOENT' : fehler;
     if (f === 'ENOENT') return terminalBefehlFehler('bash: cd: ' + ziel + ': No such file or directory');
     if (f === 'ENOTDIR') return terminalBefehlFehler('bash: cd: ' + ziel + ': Not a directory');
     if (f === 'Permission denied' || f === 'EACCES') return terminalBefehlFehler('bash: cd: ' + ziel + ': Permission denied');
     return terminalBefehlFehler('bash: cd: ' + f);
-  }
+  };
+  if (r.fehler) return abweisen(r.fehler);
   /* chdir verlangt das Durchsuchrecht des Ziels (Paket 3: Verzeichnisse von root, etwa /etc/wireguard mit 0700) */
   const zst = await ctx.fs.stat(r.seg, { pruefen: true });
-  if (zst && zst.eintrag && zst.eintrag.uid === 0 && Number.isInteger(zst.eintrag.modus) && !(zst.eintrag.modus & 0o001)) return terminalBefehlFehler('bash: cd: ' + ziel + ': Permission denied');
-  const cwd = terminalCdCwd(r.seg), deps = zst && (zst.pfadDeps || zst.deps);
-  if (deps && deps.length) cwd.deps = deps;   /* Herkunft des Orts (/intel, /exports) */
+  if (!zst || zst.fehler) return abweisen(zst ? zst.fehler : 'EIO');   /* inzwischen gesperrt oder entfernt: kein Wechsel */
+  if (zst.typ === 'file') return abweisen('ENOTDIR');
+  if (zst.eintrag && zst.eintrag.uid === 0 && Number.isInteger(zst.eintrag.modus) && !(zst.eintrag.modus & 0o001)) return terminalBefehlFehler('bash: cd: ' + ziel + ': Permission denied');
+  const cwd = terminalCdCwd(r.seg), deps = rVereinigung(r.link, zst.pfadDeps || zst.deps);
+  if (r.link) cwd.link = true;
+  if (deps && deps.length) cwd.deps = rBinden({ bindungen: new Map() }, deps);   /* im selben Schritt wie die Prüfung gebunden; Herkunft des Orts (/intel, /exports) */
   return { code: 0, stdout: ausgeben ? ['/' + r.seg.join('/')] : [], stderr: [], cwd: cwd };
 }
 /* ls (Phase 6a-3, Referenz GNU coreutils 9.4, Ausgabe ohne TTY): Optionen und Operanden wie getopt_long mit Umstellung (Optionen auch hinter
