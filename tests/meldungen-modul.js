@@ -84,7 +84,7 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
     const profil = () => p.evaluate(() => [localStorage.getItem(PROFIL_KEY), localStorage.getItem(STORAGE_KEY)]);
     assert.deepEqual(await p.evaluate(() => MELDUNGEN.aktualisieren({ erzwingen: true })), { fehler: 'nicht freigegeben' });
     assert.deepEqual(await p.evaluate(async () => [await MELDUNGEN.liste(), await MELDUNGEN.stand(), await MELDUNGEN.protokoll()]), [[], [], []]);
-    assert.equal(anfragen.length, 0, 'ohne Freigabe kein Abruf'); assert.equal(await dbs(), false, 'ohne Freigabe keine Datenbank'); assert.equal(await p.evaluate(() => localStorage.getItem(PROFIL_KEY + '.meldungen')), null);
+    assert.equal(anfragen.length, 0, 'ohne Freigabe kein Abruf'); assert.equal(await dbs(), false, 'ohne Freigabe keine Datenbank'); assert.equal(await p.evaluate(() => localStorage.getItem('fieldterminal.meldungen.freigabe')), null);
     const profilVor = await profil();
 
     /* ---- C: Lauf über die Brücke ---- */
@@ -127,6 +127,15 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
       assert.ok((await lauf({ erzwingen: true })).fehler); await p.evaluate(zurueck);
     }
     assert.deepEqual(await profil(), profilVor, 'Profil und Zustand unverändert');
+
+    /* Freigabe und Datenbank halten weder die Speicherumstellung alter Profile noch die Bereinigung an; Unbekanntes weiterhin schon */
+    const bekannt = await p.evaluate(async () => {
+      const S = PROFIL_BILD_START, k = STORAGE_KEY, mit = extra => { const m = new Map([[k, '{}'], [PROFIL_KEY, '{}'], [k + '.auth', '{}'], ...extra]); return { get length() { return m.size; }, key: i => Array.from(m.keys())[i], getItem: x => m.has(x) ? m.get(x) : null }; };
+      const db = n => ({ databases: async () => [{ name: n, version: 1 }] });
+      return [!!S.autoNebenbestand(mit([['fieldterminal.meldungen.freigabe', localStorage.getItem('fieldterminal.meldungen.freigabe')]]), 1), !!S.autoNebenbestand(mit([['fieldterminal.fremd', 'x']]), 1), await S.autoDatenbanken(db('fieldterminal.meldungen')), await S.autoDatenbanken(db('fieldterminal.fremd'))];
+    });
+    assert.deepEqual(bekannt, [true, false, true, false]); assert.equal(await dbs(), true);
+    /* Der Prüfdialog der Speicherverwaltung (Profilformat 3) ist in geospatial-v5d-live abgesichert. */
 
     /* ---- E: Last ---- */
     antwort = () => rss(Array.from({ length: 1500 }, (_, i) => item('l' + i, 'Titel ' + i, T - i * 1000, '<description>&lt;p&gt;' + 'Text &amp;amp; mehr '.repeat(24) + '&lt;/p&gt;</description>')));
