@@ -69,6 +69,8 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 3. Reihenfolge der nächsten Schritte
 
+**Ergänzung (24.12.2026, Master Wayne):** RSS und Dokumente werden vor T7–T9 vorgezogen; Reihenfolge: T6 nach dem [Review vom 24.12.](https://github.com/hinokop/ShadowTerminal/pull/159#pullrequestreview-6488865109) nachgebessert (#159, Nachreview offen), Taste `T` führt in die Eingabe (#160, offen), dann RSS-Konzept und Umsetzung, danach Zustandsmodell und T7–T9.
+
 **Aktuelle Priorität (22.12.2026, Master Wayne):** Videostrang (#157 mit #158) in `main` (`e32669e`) und pausiert, weil geeignete Livequellen und CAM-Material fehlen. Jetzt Terminal: T6 Shell-Erweiterung ([terminal.md](terminal.md), Abschnitt T6; #159, offen), dann gemeinsames Zustandsmodell der Dienste ohne Verhaltensänderung, darauf `ps`, `systemctl`, `journalctl` und `ip` (T7–T9). Kürzere KESTREL-Wartezeiten (SAT-1, #151) sind unabhängig und dürfen vorgezogen werden.
 
 **Vorherige Priorität (13.12.2026):** Public Video Intelligence V0a [Player-Vertrag](video-v0-vertrag.md) → V0b kleiner GUI-Durchstich nach bestätigtem Gate/Quellenqualifizierung → Windows-GUI-Abnahme. K6b–K6e abgenommen und integriert; B1-Ursache und reale EOX-Lücken separat offen. K6-DE bedarfsorientiert #156, keine Pflicht vor Video. Danach T6–T9, RSS/Dokumente und Analyse gemäß #145; #151 bleibt eigener Entwurf. Keine Branchbereinigung.
