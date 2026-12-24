@@ -15,7 +15,7 @@ Die Anzeige rechts im Kopf des Terminalfensters gehört zu Shadow Terminal. Sie 
 
 ## Öffnen und Schließen
 
-`T` öffnet die Konsole (auch minimiert) und setzt die Schreibmarke in die Eingabezeile; ist sie offen und der Fokus anderswo, etwa in der Karte, führt `T` dorthin zurück (Entscheidung Shadow 24.12.2026, vorher schaltete `T` die Konsole auf und zu). In der Eingabe ist `T` ein Buchstabe. Geschlossen wird mit Escape oder über das Kreuz; bei laufender Einwahl, Live-Überflug, Chat oder offener Auswahlliste beendet Escape zuerst diese. In Textfeldern und bei offenem Dialog bleibt `T` ohne Wirkung auf die Konsole.
+`T` öffnet die Konsole (auch minimiert) und setzt die Schreibmarke in die Eingabezeile; ist sie offen und der Fokus anderswo, etwa in der Karte, führt `T` dorthin zurück (Entscheidung Shadow 24.12.2026, vorher schaltete `T` die Konsole auf und zu). In der Eingabe ist `T` ein Buchstabe. War in tmux ein oberer Bereich aktiv, macht `T` von außen die Shell zum aktiven Bereich; innerhalb der Konsole gehört `T` weiter dem aktiven Bereich. Geschlossen wird mit Escape oder über das Kreuz; bei laufender Einwahl, Live-Überflug, Chat oder offener Auswahlliste beendet Escape zuerst diese. In Textfeldern und bei offenem Dialog bleibt `T` ohne Wirkung auf die Konsole.
 
 ## Navigation: map und open
 
