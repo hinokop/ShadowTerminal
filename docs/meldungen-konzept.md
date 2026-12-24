@@ -8,7 +8,10 @@
 2. Mehrere Quellen von Anfang an statt einer einzelnen Pilotquelle, strukturiert in Karte und Modulen.
 3. **Kartenregel gelockert:** Meldungen dürfen automatisch auf der Karte erscheinen, wenn die Quelle den Ort selbst mitliefert. Orte werden nie aus Text geschätzt. (Bisher: keine automatischen Kartenelemente aus RSS.)
 4. Die lokale Brücke darf dafür um einen Abruf mit fester Quellenliste erweitert werden. Windows-Abnahme durch Shadow auf dem schwächeren Laptop.
-5. Simuliertes wird in der Oberfläche nicht gekennzeichnet (22.12.2026). Meldungen sind echte Daten; Quelle, Veröffentlichungs- und Abrufzeit stehen deshalb immer dabei.
+5. **Abruf:** automatisch nach einmaliger Freigabe.
+6. **Karte:** deutsche Warnflächen anfangs sichtbar, weltweite Ereignisse aus.
+7. **Blaulicht und Regionales:** Schwerpunkt Berlin, Nordrhein-Westfalen und Rheinland-Pfalz, insgesamt so viele Quellen wie möglich.
+8. Simuliertes wird in der Oberfläche nicht gekennzeichnet (22.12.2026). Meldungen sind echte Daten; Quelle, Veröffentlichungs- und Abrufzeit stehen deshalb immer dabei.
 
 ## 2. Messung der Quellen
 
@@ -83,13 +86,13 @@ Beide Wege münden in denselben Prüf- und Leseteil.
 
 **Lesen:** `DOMParser('application/xml')` bzw. `JSON.parse`; `DOCTYPE`/`ENTITY` abweisen; Text ausschließlich über `textContent`; HTML im Anriss zu Text; keine Bilder, keine eingebetteten Medien; Links nur `https:` mit `noopener,noreferrer`; Koordinaten auf Wertebereich prüfen (GeoRSS: Breite, Länge; GeoJSON: Länge, Breite).
 
-**Takt (Vorschlag):** beim Öffnen und danach alle 15 Minuten, Warnungen alle 5 Minuten, nur bei sichtbarem Fenster; nach Fehlern wachsender Abstand bis 2 Stunden. Fehler einer Quelle berühren die anderen nicht; der letzte gute Bestand bleibt mit seiner Abrufzeit stehen.
+**Takt:** beim Öffnen und danach alle 15 Minuten, Warnungen alle 5 Minuten, seltene Quellen stündlich oder alle 3 Stunden, nur bei sichtbarem Fenster; nach Fehlern wachsender Abstand bis 2 Stunden. Fehler einer Quelle berühren die anderen nicht; der letzte gute Bestand bleibt mit seiner Abrufzeit stehen.
 
 ## 5. Speicher und Rechte
 
 - Eigene IndexedDB, **nicht** im Profil, nicht im Fallpaket. Ein Verlust ist unschädlich, das Profilformat bleibt unverändert.
 - Je Meldung: Quelle, Kennung, Titel, Anriss bis 500 Zeichen, Link, Zeiten, Geometrie, Schwere. Kein Volltext, auch wenn der Feed ihn mitliefert (nach der Dateigröße bei Bellingcat, OCCRP und netzpolitik.org zu erwarten).
-- Je Quelle höchstens 200 Meldungen und 14 Tage, insgesamt höchstens 10 MiB; die ältesten entfallen zuerst.
+- Je Quelle höchstens 200 Meldungen und 14 Tage (Blaulicht 7, seltene Quellen bis 90), insgesamt höchstens 8.000; die ältesten entfallen zuerst.
 - Doppelte: GUID, sonst Link, sonst Hash aus Titel und Datum, je Quelle. Eine geänderte Fassung ersetzt die alte im Bestand; am Fall bleibt die damals zugeordnete Angabe.
 - Dauerhaft am Fall: Titel, Link, Herausgeber, Zeiten. Mehr nur bei geklärter Lizenz.
 
@@ -116,11 +119,14 @@ Danach Dokumentenarbeit (I2 bis I4 der Roadmap). Ein Ereignisprotokoll der Abruf
 
 **Pflichttests M1:** fremde Kennung, URL im Auftrag, `http`, private und lokale Adressen, Weiterleitung nach innen, übergroße und entpackt übergroße Antwort, Zeitüberschreitung, HTML statt XML bei Status 200, `ENTITY`, Skript im Titel, `javascript:`-Link, vertauschte und ungültige Koordinaten, doppelte und geänderte Meldungen, Ausfall einer von mehreren Quellen, Abruf ohne Freigabe.
 
-## 8. Offene Entscheidungen
+## 8. Entscheidungen vom 24.12.2026 und Folgen
 
-1. **Automatischer Abruf** nach einmaliger Freigabe (Vorschlag oben) oder nur auf Klick?
-2. **Kartenebene** nach der Freigabe standardmäßig ein- oder ausgeschaltet? Vorschlag: Warnflächen für Deutschland ein, weltweite Ereignisse aus.
-3. **Presseportal:** bundesweit oder nur ausgewählte Dienststellen? Bundesweit fasst der Feed 15 Meldungen und verliert bei seltenem Abruf Einträge; Vorschlag: ausgewählte Dienststellen.
+Die drei zuvor offenen Punkte (Abruf, Kartenebene, Blaulicht) sind entschieden, siehe Abschnitt 1, Punkte 5 bis 7.
+
+- **Quellen:** Die Umsetzung M1 enthält 73 statt der oben gemessenen 24. Maßgeblich ist `meldungen-quellen.js`.
+- **Blaulicht:** Presseportal bietet je Bundesland einen eigenen Feed. Das ersetzt die Auswahl einzelner Dienststellen; die drei Länder sind vorausgewählt, die übrigen wählbar.
+- **Aufbewahrung im Blaulicht 7 statt 14 Tage:** Vermisstenfahndungen nennen Namen, auch von Minderjährigen, und gelten nach Erledigung nicht mehr.
+- **Mindestabstand und Validatoren** liegen in der Brücke; der Browser übergibt keine Kopfzeilen.
 
 ## 9. Grenzen dieses Dokuments
 
