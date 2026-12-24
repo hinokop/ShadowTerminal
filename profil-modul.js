@@ -4981,7 +4981,9 @@ document.addEventListener('keydown', function (ev) {
   /* T öffnet die Konsole oder holt sie zurück und setzt die Schreibmarke in die Eingabezeile (Entscheidung Shadow 24.12.2026). Dort ist T ein
      Buchstabe; geschlossen wird mit Escape oder über das Kreuz. Das verhinderte Standardereignis fügt kein "t" ein. */
   terminalKonsoleOeffnen();
-  if (TERMINAL_ZUSTAND.offen) $('profil-terminal-eingabe')?.focus({ preventScroll: true });
+  if (!TERMINAL_ZUSTAND.offen) return;
+  if (TERMINAL_ZUSTAND.tmux?.fokus === 'oben') terminalTmuxFokusAuf(null);   /* tmux: von außen führt T in die Shell, nicht in den oberen Bereich */
+  $('profil-terminal-eingabe')?.focus({ preventScroll: true });
 }, true);
 
 // Locking the app drops the temporary dialogue even when the window stays open.
