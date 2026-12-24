@@ -33,6 +33,7 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
       await p.goto(APP + fragment);
       await p.fill('#gate-pw', PW); if (await p.isVisible('#gate-pw2')) await p.fill('#gate-pw2', PW); await p.click('#gate-go');
       await p.waitForFunction(() => typeof APP_BEREIT !== 'undefined' && APP_BEREIT && !!STATE && !document.body.classList.contains('locked') && typeof MELDUNGEN !== 'undefined');
+      await p.evaluate(() => MELDUNGEN._takt(false));
       return p;
     };
     const p = await oeffnen('#db=45678.' + 'x'.repeat(43));
@@ -90,19 +91,20 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
     /* ---- C: Lauf über die Brücke ---- */
     const N1 = 'mow.DE-1', N2 = 'dwdmap.2.49.0.X', nina = l => JSON.stringify(l.map(([id, v, mehr]) => ({ id, version: v, startDate: new Date(T - 40 * TAG).toISOString(), severity: 'Severe', type: 'Alert', i18nTitle: { de: 'Warnung ' + id }, ...mehr })));
     let bestand = { DLF: rss([item('a', 'Alpha', T - STD), item('b', 'Beta', T - 2 * STD), item('u', 'Uralt', T - 30 * TAG), item('z', 'Zukunft', T + 9 * STD)]), 'NINA-MOWAS': nina([[N1, 1], [N2, 1]]) };
-    antwort = d => d.detail ? quadrat(d.entry === N1 ? 8 : 9, 49) : bestand[d.id] || { error: 'Server meldet 503' };
+    const cap = JSON.stringify({ info: [{ language: 'en', description: 'EN' }, { language: 'de-DE', description: 'Sturm<br/>über 800 m', instruction: 'Fenster schließen', senderName: 'DWD', area: [{ areaDesc: 'Stadt A' }, { areaDesc: 'Stadt B' }] }] });
+    antwort = d => d.detail === 'text' ? cap : d.detail ? quadrat(d.entry === N1 ? 8 : 9, 49) : bestand[d.id] || { error: 'Server meldet 503' };
     await p.evaluate(() => { for (const q of MELDUNGEN.QUELLEN) MELDUNGEN.waehlen(q.id, ['DLF', 'NINA-MOWAS', 'BBC'].includes(q.id)); MELDUNGEN.freigabeSetzen(true); window.ereignisse = 0; document.addEventListener('meldungen', () => window.ereignisse++); });
     const lauf = o => p.evaluate(o => MELDUNGEN.aktualisieren(o), o), liste = f => p.evaluate(f => MELDUNGEN.liste(f), f || {}), uhr = t => p.evaluate(t => MELDUNGEN._uhr(t ? () => t : null), t);
     await uhr(T); anfragen.length = 0; r = await lauf();
     assert.deepEqual(r.ergebnisse.sort((a, b) => a.quelle < b.quelle ? -1 : 1), [{ quelle: 'BBC', fehler: 'Server meldet 503' }, { quelle: 'DLF', neu: 3, geaendert: 0 }, { quelle: 'NINA-MOWAS', neu: 2, geaendert: 0 }]);
-    assert.deepEqual(anfragen.map(a => JSON.stringify(a)).sort(), [{ op: 'feed', id: 'BBC' }, { op: 'feed', id: 'DLF' }, { op: 'feed', id: 'NINA-MOWAS' }, { op: 'feed', id: 'NINA-MOWAS', detail: 'geo', entry: N1 }, { op: 'feed', id: 'NINA-MOWAS', detail: 'geo', entry: N2 }].map(a => JSON.stringify(a)).sort(), 'nur Kennungen, nie Adressen');
+    assert.deepEqual(anfragen.map(a => JSON.stringify(a)).sort(), [{ op: 'feed', id: 'BBC' }, { op: 'feed', id: 'DLF' }, { op: 'feed', id: 'NINA-MOWAS' }, ...[N1, N2].flatMap(e => ['geo', 'text'].map(d => ({ op: 'feed', id: 'NINA-MOWAS', detail: d, entry: e })))].map(a => JSON.stringify(a)).sort(), 'nur Kennungen, nie Adressen');
     let l = await liste(); assert.equal(l.length, 5);
     assert.deepEqual(l.slice(0, 3).map(m => m.titel), ['Zukunft', 'Alpha', 'Beta']); assert.equal(l[0].zeit, T, 'Zukunft zählt als jetzt'); assert.ok(l[0].veroeffentlicht > T, 'Angabe der Quelle bleibt');
-    assert.deepEqual(l.find(m => m.id === N1).geo.coordinates[0][0][0], [8, 49]); assert.equal(l.find(m => m.id === N1).schwere, 'hoch');
+    assert.deepEqual(l.find(m => m.id === N1).geo.coordinates[0][0][0], [8, 49]); assert.equal(l.find(m => m.id === N1).schwere, 'hoch'); { const { gebiet, anriss, hinweis, herausgeber } = l.find(m => m.id === N1); assert.deepEqual({ gebiet, anriss, hinweis, herausgeber }, { gebiet: 'Stadt A, Stadt B', anriss: 'Sturm über 800 m', hinweis: 'Fenster schließen', herausgeber: 'DWD' }); }
     assert.equal(await p.evaluate(() => window.ereignisse), 1);
     anfragen.length = 0; assert.deepEqual((await lauf()).ergebnisse, [], 'nichts fällig'); assert.equal(anfragen.length, 0);
     /* 6 Minuten später: nur Warnungen (Takt 5) */
-    await uhr(T + 6 * 60000); bestand['NINA-MOWAS'] = nina([[N1, 2]]); r = await lauf(); assert.deepEqual(r.ergebnisse, [{ quelle: 'NINA-MOWAS', neu: 0, geaendert: 1 }]); assert.deepEqual(anfragen.map(a => a.entry || a.id), ['NINA-MOWAS', N1], 'Fläche nur bei neuer Version');
+    await uhr(T + 6 * 60000); bestand['NINA-MOWAS'] = nina([[N1, 2]]); r = await lauf(); assert.deepEqual(r.ergebnisse, [{ quelle: 'NINA-MOWAS', neu: 0, geaendert: 1 }]); assert.deepEqual(anfragen.map(a => a.entry || a.id), ['NINA-MOWAS', N1, N1], 'Fläche und Text nur bei neuer Version'); assert.equal((await liste({ text: 'warnung stadt' })).length, 2, 'Suche im Gebiet, alle Wörter');
     assert.equal((await liste({ aktiv: true, thema: 'warnung' })).length, 1); assert.equal((await liste({ thema: 'warnung' })).find(m => m.id === N2).beendet, T + 6 * 60000);
     /* geänderte und verschwundene Meldung: ersetzt bzw. behalten; Reihenfolge und erste Zeit bleiben */
     await uhr(T + 16 * 60000); bestand.DLF = rss([item('a', 'Alpha berichtigt', T - STD)]); r = await lauf({ quellen: ['DLF'] }); assert.deepEqual(r.ergebnisse, [{ quelle: 'DLF', neu: 0, geaendert: 1 }]);
@@ -117,7 +119,7 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
     await p.evaluate(() => { MELDUNGEN.GRENZE.gesamt = 150; }); await lauf({ quellen: ['BBC'], erzwingen: true }); assert.equal((await liste({ max: 999 })).length, 150); assert.equal((await liste())[0].titel, 'N0', 'älteste zuerst entfernt'); await p.evaluate(() => { MELDUNGEN.GRENZE.gesamt = 8000; });
     assert.ok((await p.evaluate(() => MELDUNGEN.protokoll())).some(e => e.quelle === 'BBC' && e.ergebnis === 'Server meldet 503'));
     /* fehlgeschlagene Fläche: Warnung ist da, Fläche folgt beim nächsten Lauf */
-    let ausfall = true; antwort = d => d.detail ? (ausfall ? { error: 'Keine Verbindung' } : quadrat(7, 50)) : nina([['neu.1', 1]]); await p.evaluate(() => MELDUNGEN.leeren());
+    let ausfall = true; antwort = d => d.detail === 'text' ? '{}' : d.detail ? (ausfall ? { error: 'Keine Verbindung' } : quadrat(7, 50)) : nina([['neu.1', 1]]); await p.evaluate(() => MELDUNGEN.leeren());
     await lauf({ quellen: ['NINA-MOWAS'], erzwingen: true }); assert.equal((await liste())[0].geo, null); ausfall = false; await lauf({ quellen: ['NINA-MOWAS'], erzwingen: true }); assert.ok((await liste())[0].geo);
     anfragen.length = 0; await lauf({ quellen: ['NINA-MOWAS'], erzwingen: true }); assert.equal(anfragen.length, 1, 'bekannte Fläche nicht erneut');
     /* Entzug der Freigabe und Bildschirmsperre während eines Abrufs: nichts wird mehr gespeichert */
