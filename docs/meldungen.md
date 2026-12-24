@@ -34,7 +34,7 @@ Die Länderfeeds unterscheiden sich nur in einer Kennzahl. Für die 12 antwortet
 - **Speicher:** eigene IndexedDB `fieldterminal.meldungen`, nicht im Profil und nicht im Fallpaket. Titel, Anriss bis 500 Zeichen, Link, Zeiten, Ort. Je Quelle 200, insgesamt 8.000 Meldungen; 14 Tage, seltene Quellen bis 90.
 - **Blaulicht 7 Tage:** Vermisstenfahndungen nennen Namen, auch von Minderjährigen, und werden nach Erledigung von der Polizei zurückgenommen. Der Feed meldet das nicht.
 - **Takt:** Warnungen 5, Nachrichten 15, übrige 60 oder 180 Minuten; nur bei sichtbarem Fenster und offener Sitzung. Nach Fehlern doppelter Abstand bis 2 Stunden (seltene Quellen: ihr eigener Takt). Ein Lauf je Zeit über alle Fenster.
-- **Freigabe und Auswahl** stehen in `localStorage` (`…profil.meldungen`), nur für diesen Browser. Entzug oder Bildschirmsperre beendet den Lauf vor dem nächsten Schreiben.
+- **Freigabe und Auswahl** stehen in `localStorage` (`fieldterminal.meldungen.freigabe`), nur für diesen Browser. Dieser Schlüssel und die Datenbank sind bei der Speicherumstellung (`profil-bild-start.js`) und im Nutzlastinventar (`profil-nutzlast-inventar.js`) als bekannt eingetragen; ein unbekannter Eintrag hielte beide an. Entzug oder Bildschirmsperre beendet den Lauf vor dem nächsten Schreiben.
 - **Ohne Brücke** (Linux): nur Quellen mit `direkt`.
 
 ## Messung vom 24.12.2026
