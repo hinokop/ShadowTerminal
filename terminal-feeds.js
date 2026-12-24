@@ -11,7 +11,8 @@ const FEEDS = (function () {
     'kein RSS oder Atom': 'not a feed', 'XML fehlerhaft': 'malformed XML', 'Dokumenttyp abgewiesen': 'document type rejected', 'Aufbau unbekannt': 'unknown format', 'Inhalt nicht lesbar': 'unreadable content', 'Kodierung nicht unterstützt': 'unsupported encoding',
     'Zertifikat oder Verschlüsselung abgewiesen': 'TLS verification failed', 'Adresse des Servers abgewiesen': 'server address rejected', 'Weiterleitung abgewiesen': 'redirect rejected', 'Weiterleitung zu einem anderen Server abgewiesen': 'redirect rejected',
     'Zu viele Weiterleitungen': 'too many redirects', 'Zu viele Abrufe zugleich': 'too many requests', 'nur mit lokaler Brücke': 'local bridge required', 'Speichern fehlgeschlagen': 'storage error', 'Speicher nicht verfügbar': 'storage error',
-    'läuft in einem anderen Fenster': 'update already running in another window', 'keine Sitzung': 'no session' };
+    'läuft in einem anderen Fenster': 'update already running in another window', 'keine Sitzung': 'no session',
+    'widerrufen': 'cancelled', 'Warnliste unvollständig': 'incomplete warning list' };
   function englisch(t) { const m = /^Server meldet (\d{3})$/.exec(t); return m ? 'HTTP ' + m[1] : FEHLER[t] || 'failed'; }
   function kurz(id) { return id.toLowerCase(); }
   function pfad(q) { return ORDNER.get(q.thema) + '/' + kurz(q.id); }
@@ -20,11 +21,12 @@ const FEEDS = (function () {
     for (let i = 0; i < m.id.length; i++) n = (Math.imul(n, 33) ^ m.id.charCodeAt(i)) >>> 0;
     return new Date(m.zeit).toISOString().replace(/^(\d+)-(\d\d)-(\d\d)T(\d\d):(\d\d).*$/, '$1$2$3T$4$5Z') + '-' + n.toString(16).padStart(8, '0');
   }
-  function text(m) {
+  function text(m, stand) {
     const z = ['Title:     ' + m.titel, 'Source:    ' + MELDUNGEN.quelle(m.quelle).vermerk, 'Published: ' + (m.veroeffentlicht ? fmtZ(m.veroeffentlicht) : 'not stated'), 'Fetched:   ' + fmtZ(m.abruf)];
     if (m.schwere) z.push('Level:     ' + STUFE[m.schwere]);
     if (m.bis) z.push('Until:     ' + fmtZ(m.bis));
     if (m.beendet) z.push('Ended:     ' + fmtZ(m.beendet));
+    else if (m.thema === 'warnung') { const s = stand.get(m.quelle); z.push('Confirmed: ' + (s && s.erfolg ? fmtZ(s.erfolg) : 'no') + (s && s.fehler ? ' (' + englisch(s.fehler) + ')' : '')); }   /* letzte vollständige Bestätigung durch die Quelle */
     if (m.gebiet) z.push('Area:      ' + m.gebiet);
     if (m.geo && m.geo.type === 'Point') z.push('Location:  ' + m.geo.coordinates[1] + ', ' + m.geo.coordinates[0]);
     if (m.link) z.push('Link:      ' + m.link);
@@ -45,11 +47,12 @@ const FEEDS = (function () {
       const baum = new Map();
       if (MELDUNGEN.freigegeben()) {
         MELDUNGEN.QUELLEN.forEach(function (q) { if (MELDUNGEN.gewaehlt(q.id)) baum.set(pfad(q), { quelle: q, dateien: new Map() }); });
+        const stand = new Map((await MELDUNGEN.stand()).map(function (x) { return [x.id, x]; }));
         for (const m of await MELDUNGEN.liste({ gewaehlt: true, max: Infinity })) {
           const d = baum.get(pfad(MELDUNGEN.quelle(m.quelle))).dateien, basis = name(m);
           let n = basis, i = 2;
           while (d.has(n)) n = basis + '-' + i++;
-          const inhalt = text(m);
+          const inhalt = text(m, stand);
           d.set(n, { text: inhalt, zeit: m.zeit, zeile: n + '  ' + ((m.schwere ? '[' + STUFE[m.schwere] + (m.beendet ? ', ended' : '') + '] ' : m.beendet ? '[ended] ' : '') + m.titel) });
         }
         baum.forEach(function (k) {

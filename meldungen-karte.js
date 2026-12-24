@@ -65,7 +65,7 @@ const MELDUNGEN_KARTE = (function () {
   function standText() {
     if (!MELDUNGEN.freigegeben()) return 'Abruf ist ausgeschaltet (Profil, Reiter „Meldungen“).';
     if (!an('warnung') && !an('natur')) return '';
-    return (gesamt > MAX ? MAX + ' von ' + gesamt + ' Meldungen dargestellt, höchste Stufe zuerst. ' : '') + (stand === null ? '' : stand ? 'Warnungen vom ' + mldKurz(stand) : 'Warnungen noch nicht vollständig abgerufen.');
+    return (gesamt > MAX ? MAX + ' von ' + gesamt + ' Meldungen dargestellt, höchste Stufe zuerst. ' : '') + (stand === null ? '' : stand ? 'Warnungen vom ' + mldKurz(stand) + (Date.now() - stand > 1800000 ? '; sie können inzwischen geändert oder aufgehoben sein.' : '') : 'Warnungen noch nicht vollständig abgerufen.');
   }
   function schalter() {
     return h('div', { role: 'group', 'aria-label': 'Meldungen', style: 'margin:6px 0;' }, THEMEN.map(function (t) {

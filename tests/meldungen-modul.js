@@ -23,7 +23,7 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
         if (d.op !== 'feed') return d.name === 'anwesend' ? new Promise(ok => setTimeout(() => r.fulfill({ status: 200, headers: cors, json: { ok: true, renew: true } }).then(ok, ok), 20000)) : r.fulfill({ status: 200, headers: cors, json: { ok: true, entries: [], next: null } });
         anfragen.push(d);
         const a = await antwort(d);
-        return r.fulfill({ status: 200, headers: cors, json: typeof a === 'string' ? { ok: true, text: a, fetched: '2026-12-24T00:00:00Z', same: false } : a }).catch(() => {});
+        return r.fulfill({ status: 200, headers: cors, json: typeof a === 'string' ? { ok: true, text: a, fetched: null, same: false } : a }).catch(() => {});
       }
       if (direktAntwort && !u.includes('cartocdn')) { fremd.push([u, q.headers()]); const a = direktAntwort(u); return a ? r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, ...a }) : r.abort(); }
       return r.abort();
@@ -71,8 +71,8 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
     assert.deepEqual(geo.p, { type: 'Point', coordinates: [166.9776, -14.8093] }); assert.deepEqual(geo.w, { type: 'Point', coordinates: [8.13, 49.35] }); assert.deepEqual(geo.f, { type: 'MultiPolygon', coordinates: [[[[2, 1], [4, 3], [6, 5], [2, 1]]]] });
     for (const k of ['v', 'n', 't', 'o']) assert.equal(geo[k], null, k); assert.equal(r.eintraege.find(e => e.id === 'p').schwere, 'mittel'); assert.equal(r.eintraege.find(e => e.id === 'p').zeit, Math.floor((T + 5000) / 1000) * 1000, 'GDACS: Zeit der letzten Fassung');
     const fl = t => p.evaluate(t => { try { return MELDUNGEN.flaeche(t); } catch (e) { return 'fehler'; } }, t);
-    assert.equal((await fl(quadrat(8, 49))).coordinates.length, 1); for (const t of [quadrat(200, 0), '{}', JSON.stringify({ features: [{ geometry: { type: 'Point', coordinates: [1, 2] } }] }), JSON.stringify({ features: [{ geometry: { type: 'Polygon', coordinates: [[[1, 2], [3, 4], [5, 6], ['1', 2]]] } }] })]) assert.equal(await fl(t), null, t);
-    assert.equal(await fl('<html>'), 'fehler');
+    assert.equal((await fl(quadrat(8, 49))).coordinates.length, 1); for (const t of [quadrat(200, 0), '{}', JSON.stringify({ features: [{ geometry: { type: 'Point', coordinates: [1, 2] } }] }), JSON.stringify({ features: [{ geometry: { type: 'Polygon', coordinates: [[[1, 2], [3, 4], [5, 6], ['1', 2]]] } }] })]) assert.equal(await fl(t), 'fehler', t);
+    assert.equal(await fl('<html>'), 'fehler'); assert.equal(await fl('{"error":"temporary"}'), 'fehler'); assert.equal(await fl('{"type":"FeatureCollection","features":[]}'), null, 'nur die leere Liste heißt: keine Fläche');
     assert.deepEqual([(await lesen('USGS', KOPF + '<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>u</id><title>M 6.1 - Ort</title></entry></feed>')).eintraege[0].schwere, (await lesen('CERT-BUND', rss([item('c', '[NEU] [kritisch] X: Lücke', T)]))).eintraege[0].schwere], ['mittel', 'extrem']);
     r = await lesen('SWPC', JSON.stringify([{ product_id: 'K05A', issue_datetime: '2026-12-23 18:37:35.353', message: 'Space Weather Message Code: ALTK05\r\n\r\nCONTINUED ALERT: Geomagnetic K-index of 5 \nThreshold Reached: x\r\nNOAA Scale: G1 - Minor' }]));
     assert.deepEqual([r.eintraege[0].titel, r.eintraege[0].schwere, r.eintraege[0].zeit], ['CONTINUED ALERT: Geomagnetic K-index of 5', 'gering', Date.parse('2026-12-23T18:37:35.353Z')]);
@@ -119,7 +119,7 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
     await p.evaluate(() => { MELDUNGEN.GRENZE.gesamt = 150; }); await lauf({ quellen: ['BBC'], erzwingen: true }); assert.equal((await liste({ max: 999 })).length, 150); assert.equal((await liste())[0].titel, 'N0', 'älteste zuerst entfernt'); await p.evaluate(() => { MELDUNGEN.GRENZE.gesamt = 8000; });
     assert.ok((await p.evaluate(() => MELDUNGEN.protokoll())).some(e => e.quelle === 'BBC' && e.ergebnis === 'Server meldet 503'));
     /* fehlgeschlagene Fläche: Warnung ist da, Fläche folgt beim nächsten Lauf */
-    let ausfall = true; antwort = d => d.detail === 'text' ? '{}' : d.detail ? (ausfall ? { error: 'Keine Verbindung' } : quadrat(7, 50)) : nina([['neu.1', 1]]); await p.evaluate(() => MELDUNGEN.leeren());
+    let ausfall = true; antwort = d => d.detail === 'text' ? cap : d.detail ? (ausfall ? { error: 'Keine Verbindung' } : quadrat(7, 50)) : nina([['neu.1', 1]]); await p.evaluate(() => MELDUNGEN.leeren());
     await lauf({ quellen: ['NINA-MOWAS'], erzwingen: true }); assert.equal((await liste())[0].geo, null); ausfall = false; await lauf({ quellen: ['NINA-MOWAS'], erzwingen: true }); assert.ok((await liste())[0].geo);
     anfragen.length = 0; await lauf({ quellen: ['NINA-MOWAS'], erzwingen: true }); assert.equal(anfragen.length, 1, 'bekannte Fläche nicht erneut');
     /* Entzug der Freigabe und Bildschirmsperre während eines Abrufs: nichts wird mehr gespeichert */

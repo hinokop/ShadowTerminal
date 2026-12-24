@@ -50,11 +50,13 @@ const rss = items => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><
     assert.equal((await lauf('cat /feeds/news/dlf/index'))[0], dateien[1] + '  Haushalt beschlossen\n' + dateien[0] + '  Zweite Lage');
     await lauf('cd /feeds/news/dlf'); assert.equal((await lauf('pwd'))[0], '/feeds/news/dlf');
     const text = (await lauf('cat ' + dateien[1]))[0]; assert.match(text, /^Title: {5}Haushalt beschlossen\nSource: {4}Deutschlandfunk.*\nPublished: .*Z\nFetched: {3}.*Z\nLink: {6}https:\/\/a\.example\/d1\n\nAnriss mit \$\(rm -rf \/\) und `id`$/);
-    assert.match((await lauf('cat /feeds/warnings/nina-dwd/2*'))[0], /./); const w = (await lauf('ls /feeds/warnings/nina-dwd'))[0].split('\n')[0]; assert.match((await lauf('cat /feeds/warnings/nina-dwd/' + w))[0], /Level: {5}severe\nUntil: .*\nArea: {6}Stadt T\n\s*(?:Link: .*\n)?\nBöen\n\nFenster zu$/); assert.match((await lauf('cat /feeds/warnings/nina-dwd/index'))[0], /\[severe\] Sturm/);
+    assert.match((await lauf('cat /feeds/warnings/nina-dwd/2*'))[0], /./); const w = (await lauf('ls /feeds/warnings/nina-dwd'))[0].split('\n')[0]; assert.match((await lauf('cat /feeds/warnings/nina-dwd/' + w))[0], /Level: {5}severe\nUntil: .*\nConfirmed: \d.*Z\nArea: {6}Stadt T\n\s*(?:Link: .*\n)?\nBöen\n\nFenster zu$/); assert.match((await lauf('cat /feeds/warnings/nina-dwd/index'))[0], /\[severe\] Sturm/);
     assert.deepEqual((await lauf('grep -rl Haushalt /feeds'))[0].split('\n').sort(), [`/feeds/news/dlf/${dateien[1]}`, '/feeds/news/dlf/index', ...(await lauf('ls /feeds/regional/rbb'))[0].split('\n').map(x => '/feeds/regional/rbb/' + x)].sort());
     assert.deepEqual(await lauf('grep -rh Haushalt /feeds | grep Title | wc -l'), ['2', 0]); assert.equal((await lauf('find /feeds -name index | wc -l'))[1], 0);
     assert.deepEqual(await lauf('grep -rh Title /feeds/news > ~/lage.txt'), ['', 0]); assert.match((await lauf('cat ~/lage.txt'))[0], /Haushalt beschlossen/); assert.deepEqual(await lauf('cp index ~/i.txt'), ['', 0]);
     assert.equal(anfragen.length, n, 'Lesen löst keinen Abruf aus');
+
+    { const alt = feeds['NINA-DWD']; feeds['NINA-DWD'] = '[{"error":1}]'; assert.deepEqual(await lauf('feeds update nina-dwd'), ['feeds: warnings/nina-dwd: unknown format\n0 of 1 source updated, 0 new, 0 changed', 1]); assert.match((await lauf('cat /feeds/warnings/nina-dwd/' + w))[0], /Confirmed: \d.*Z \(unknown format\)/, 'Störung ist keine Entwarnung'); feeds['NINA-DWD'] = alt; }
 
     /* ---- D ---- */
     for (const [z, re] of [['touch neu', /Read-only file system/], ['rm index', /Read-only file system/], ['echo x > index', /Read-only file system/], ['mv index ~/a', /Read-only|cross-device|Invalid cross/i], ['mkdir /feeds/x', /Read-only file system/], ['cat /feeds/news', /Is a directory/], ['cat index/x', /Not a directory|No such file/], ['cat /feeds/news/dlf/fehlt', /No such file/]]) { const [a, s] = await lauf(z); assert.match(a, re, z); assert.notEqual(s, 0, z); }
@@ -69,7 +71,7 @@ const rss = items => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><
 
     /* ---- F ---- */
     const texte = new Set([...fs.readFileSync(path.join(ROOT, 'terminal_feeds.py'), 'utf8').matchAll(/FeedError\("([^"]+)"/g), ...fs.readFileSync(path.join(ROOT, 'terminal_feeds.py'), 'utf8').matchAll(/FeedError\("[^"]+" if [^)]*? else "([^"]+)"/g), ...fs.readFileSync(path.join(ROOT, 'meldungen-modul.js'), 'utf8').matchAll(/ fehler\('([^']+)'\)/g)].map(m => m[1]));
-    texte.delete('Speicher blockiert'); texte.delete('Speichern abgebrochen'); assert.ok(texte.size >= 15); const bekannt = await p.evaluate(() => Object.keys(FEEDS._FEHLER)); for (const t of texte) assert.ok(bekannt.includes(t), 'ohne englischen Text: ' + t);
+    texte.add('Warnliste unvollständig'); texte.delete('Speicher blockiert'); texte.delete('Speichern abgebrochen'); assert.ok(texte.size >= 15); const bekannt = await p.evaluate(() => Object.keys(FEEDS._FEHLER)); for (const t of texte) assert.ok(bekannt.includes(t), 'ohne englischen Text: ' + t);
     assert.deepEqual(fehler, []); console.log('Meldungen M4: Freigabe, feeds, Lesen ohne Abruf, Schreibschutz, Tab, ^C und Fehlertexte bestätigt');
   } finally { await b.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });
