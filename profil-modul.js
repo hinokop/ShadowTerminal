@@ -518,7 +518,7 @@ async function terminalBrueckeSenden(daten) {
   const bruecke = terminalBrueckenAdresse();
   if (!bruecke) return { error: TERMINAL_BRUECKE_FEHLT };
   const controller = new AbortController();
-  const t = setTimeout(function () { controller.abort(); }, daten.op === 'disconnect' ? 1500 : daten.op === 'home-save' || daten.op === 'home-load' ? 120000 : 7500);   /* Sicherungen bis zum Größenlimit brauchen länger */
+  const t = setTimeout(function () { controller.abort(); }, daten.op === 'disconnect' ? 1500 : daten.op === 'home-save' || daten.op === 'home-load' ? 120000 : daten.op === 'feed' ? 45000 : 7500);   /* Sicherungen bis zum Größenlimit und Feeds (bis 20 s Warten auf einen freien Platz, 10 s Abruf) brauchen länger */
   try {
     const r = await fetch('http://127.0.0.1:' + bruecke[1] + '/db', {
       method: 'POST', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',

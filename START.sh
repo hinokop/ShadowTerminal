@@ -42,6 +42,8 @@ fehler() {
 [ -f "$DIR/recherche-modul.js" ] || fehler "index.html, szenario.js, karte-modul.js, akten-modul.js oder recherche-modul.js fehlt neben dieser Datei."
 
 [ -f "$DIR/fall-modul.js" ] || fehler "fall-modul.js fehlt neben dieser Datei."
+[ -f "$DIR/meldungen-quellen.js" ] || fehler "meldungen-quellen.js fehlt neben dieser Datei."
+[ -f "$DIR/meldungen-modul.js" ] || fehler "meldungen-modul.js fehlt neben dieser Datei."
 [ -f "$DIR/terminal-locale.js" ] || fehler "terminal-locale.js fehlt neben dieser Datei."
 [ -f "$DIR/terminal-vfs.js" ] || fehler "terminal-vfs.js fehlt neben dieser Datei."
 [ -f "$DIR/terminal-intel.js" ] || fehler "terminal-intel.js fehlt neben dieser Datei."
