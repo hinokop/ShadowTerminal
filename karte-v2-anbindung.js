@@ -167,8 +167,8 @@
   function sync(modell){
     const c=kontext;if(!aktiv(c)||!c.a)return;
     const m=modell||karteRenderModell();
-    c.a.setData(m,{mess:VIEW.karte.messPts,entwurf:karteEntwurfVorschau(),messung:karteMessungAktuell(m.marker)?.messung||null});
-    c.a.setSelection(auswahl(m));legendeAktualisieren();werkzeugAnzeige();ui.sucheAktualisieren(m);ui.gruppeAktualisieren(m);
+    c.a.setData(m,{mess:VIEW.karte.messPts,entwurf:karteEntwurfVorschau(),messung:karteMessungAktuell(m.marker)?.messung||null,meldungen:MELDUNGEN_KARTE.daten()});
+    c.a.setSelection(auswahl(m));legendeAktualisieren();werkzeugAnzeige();ui.sucheAktualisieren(m);ui.gruppeAktualisieren(m);MELDUNGEN_KARTE.anzeigen();
   }
   // VIEW.karte owns geographic center and scale; V2 keeps its orientation.
   const normLon=lon=>lon>=-180&&lon<=180?lon:((lon%360+540)%360)-180;
@@ -298,6 +298,7 @@
     if(!werkzeug&&aktiv(c)){
       if(t&&K.auswahl===t.id)karteBezugSetzen(t.id);
       else if(!t&&!K.auswahl)karteBezugSetzen(null);
+      if(!t)MELDUNGEN_KARTE.waehlen(e.meldungen||[]);
     }
     sync();
   }

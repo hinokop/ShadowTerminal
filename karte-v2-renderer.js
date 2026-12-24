@@ -4,7 +4,7 @@
   'use strict';
   const G=typeof module!=='undefined'&&module.exports?require('./karte-geometrie'):root.KARTE_GEOMETRIE;
   const M=typeof module!=='undefined'&&module.exports?require('./karte-messung'):root.KARTE_MESSUNG;
-  const P='shadow-v2-', ids={punkte:P+'punkte',zonen:P+'zonen',kanten:P+'kanten',mess:P+'mess',unsicherheit:P+'unsicherheit',leit:P+'leit',gruppen:P+'gruppen',entwurf:P+'entwurf'};
+  const P='shadow-v2-', ids={punkte:P+'punkte',zonen:P+'zonen',kanten:P+'kanten',mess:P+'mess',unsicherheit:P+'unsicherheit',leit:P+'leit',gruppen:P+'gruppen',entwurf:P+'entwurf',meldungen:P+'meldungen'};
   const farben={pin:'#2e9d4f',sichtung:'#d13b2f',person:'#2f7fd1',org:'#7a4fc9',ort:'#8e5bd6',ausgang:'#2e9d4f',standort:'#0f8a8a',zugriff:'#e08a00'};
   const linienfarben=Object.freeze({zone:'#e08a00',kante:'#879fb6',unsicherheit:farben.sichtung,auswahl:'#ffe66a',mess:'#fff'});
   // K3d-2: shared local symbol vocabulary, independent of provider sprites.
@@ -85,6 +85,7 @@
     while(d[0]-c[0]<-180)d[0]+=360;
     return {type:'LineString',coordinates:[c,d]};
   }
+  const KEINE_MELDUNGEN=fc([]);
   function daten(modell,optionen){
     const m=modell||{}, o=optionen||{}, marker=arr(m.marker), zonen=arr(m.zonen), kanten=arr(m.kanten);
     const counts=new Map();
@@ -129,7 +130,10 @@
       for(const ll of arr(v.punkte).slice(0,G.grenzen.MAXPTS).filter(gueltig))
         entwurf.push({type:'Feature',properties:{},geometry:{type:'Point',coordinates:xy(ll)}});
     }
-    return {quellen:{punkte:fc(punkte),zonen:fc(flaechen),kanten:fc(verbindungen),mess:fc(mess),unsicherheit:fc(unsicherheit),leit:fc([]),gruppen:fc([]),entwurf:fc(entwurf)},treffer};
+    return {quellen:{punkte:fc(punkte),zonen:fc(flaechen),kanten:fc(verbindungen),mess:fc(mess),unsicherheit:fc(unsicherheit),leit:fc([]),gruppen:fc([]),entwurf:fc(entwurf),
+      // Foreign reports: an already checked collection from meldungen-karte.js.
+      // Passed by reference (identity avoids comparing large outlines).
+      meldungen:o.meldungen?.type==='FeatureCollection'&&Array.isArray(o.meldungen.features)?o.meldungen:KEINE_MELDUNGEN},treffer};
   }
   // Fixed local bitmap labels: no glyph service, no dynamic sprite cache.
   // Exact counts are in the accessible member list; large badges use bands.
@@ -303,7 +307,13 @@
     }
     return leit.length?{...quellen,punkte:fc(punkte),leit:fc(leit)}:quellen;
   }
+  // Reports lie below every own object. They are neither pins nor zones and
+  // never enter the hit registry. Property s: 0 no level, 1 minor .. 4 extreme.
+  const meldungsfarbe=['match',['get','s'],4,'#d13b2f',3,'#e0a030',2,'#5b8fc0','#8a98a5'];
   const layer=[
+    {id:P+'meldung-flaeche',type:'fill',source:ids.meldungen,filter:['!=',['geometry-type'],'Point'],paint:{'fill-color':meldungsfarbe,'fill-opacity':.13}},
+    {id:P+'meldung-rand',type:'line',source:ids.meldungen,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':meldungsfarbe,'line-width':1.2,'line-opacity':.8}},
+    {id:P+'meldung-punkt',type:'circle',source:ids.meldungen,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':['+',5,['get','s']],'circle-color':meldungsfarbe,'circle-opacity':['case',['get','alt'],.12,.35],'circle-stroke-width':1.5,'circle-stroke-color':meldungsfarbe,'circle-stroke-opacity':['case',['get','alt'],.5,1]}},
     {id:P+'zone-fill',type:'fill',source:ids.zonen,paint:{'fill-color':linienfarben.zone,'fill-opacity':0.18}},
     {id:P+'zone-line',type:'line',source:ids.zonen,paint:{'line-color':linienfarben.zone,'line-width':2,'line-dasharray':[3,2]}},
     {id:P+'unsicherheit-line',type:'line',source:ids.unsicherheit,paint:{'line-color':linienfarben.unsicherheit,'line-width':2,'line-dasharray':[2,2]}},
@@ -346,7 +356,7 @@
   }
   function adapter(map,optionen){
     const o=optionen||{};let aktiv=true, snapshot=daten(null), anzeige=snapshot.quellen, auswahl=null, installiert=false, markiert=undefined;
-    let letzteBewegung=-Infinity,fehlerhaft=false,punktBasis=snapshot.quellen.punkte;
+    let letzteBewegung=-Infinity,fehlerhaft=false,meldungenDefekt=null,punktBasis=snapshot.quellen.punkte;
     const eigeneQuellen=new Set(Object.values(ids));
     const bildIds=Object.keys(formen).map(symbolId).concat(gruppenLabels.map(l=>P+'gruppe-'+l));
     let gruppenIndex=new Map(),gruppenSignaturen=new Map(),gruppenSeq=0,punktIndex=new Set();
@@ -392,7 +402,16 @@
     };
     function quellFehler(e){
       // Exact local IDs, not the shared shadow-v2 prefix of imagery/hybrid.
-      if(aktiv&&installiert&&eigeneQuellen.has(e?.sourceId))fehler('source',e.error);
+      if(!aktiv||!installiert||!eigeneQuellen.has(e?.sourceId))return;
+      // A defect in foreign report data only drops that layer's content;
+      // it must never take down the map with the user's own objects.
+      if(e.sourceId===ids.meldungen){
+        if(meldungenDefekt===anzeige.meldungen||anzeige.meldungen===KEINE_MELDUNGEN)return;
+        meldungenDefekt=anzeige.meldungen;anzeige.meldungen=KEINE_MELDUNGEN;
+        try{map.getSource(ids.meldungen)?.setData(KEINE_MELDUNGEN);}catch(x){}
+        return;
+      }
+      fehler('source',e.error);
     }
     function markieren(){
       if(!installiert||markiert===auswahl)return;
@@ -412,7 +431,7 @@
         for(const label of gruppenLabels)map.addImage(P+'gruppe-'+label,gruppenBild(label),{pixelRatio:2});
         const v=vorbereiten(entflechten(snapshot.quellen,map));
         anzeige=v.quellen;punktBasis=snapshot.quellen.punkte;indexieren(v);
-        for(const [k,id] of Object.entries(ids))map.addSource(id,{type:'geojson',data:anzeige[k]});
+        for(const [k,id] of Object.entries(ids))map.addSource(id,{type:'geojson',data:anzeige[k],...(k==='meldungen'?{tolerance:1.5}:{})}); // coarser display outline for foreign areas only
         for(const l of layer)map.addLayer(JSON.parse(JSON.stringify(l)));
         installiert=true;markieren();
         if(aktiv&&!fehlerhaft&&installiert&&typeof o.onReadinessChange==='function')o.onReadinessChange(true);
@@ -421,6 +440,7 @@
     function setData(modell,opts){
       if(!aktiv||fehlerhaft)return;
       snapshot=daten(modell,opts);
+      if(meldungenDefekt&&snapshot.quellen.meldungen===meldungenDefekt)snapshot.quellen.meldungen=KEINE_MELDUNGEN;
       // The hit registry always reflects the new authorized model immediately.
       // Only changed GeoJSON sources need a worker update; selection and tool
       // changes must not invalidate unchanged rendered symbols.
@@ -477,11 +497,19 @@
       return {treffer:null};
     }
     function hitTest(p){return trefferauskunft(p).treffer;}
+    // Reports at a position, points first; own objects always take precedence.
+    function meldungenBei(p){
+      if(!aktiv||!installiert||!anzeige.meldungen.features.length)return [];
+      const f=map.queryRenderedFeatures([[p.x-5,p.y-5],[p.x+5,p.y+5]],{layers:[P+'meldung-punkt']})
+        .concat(map.queryRenderedFeatures(p,{layers:[P+'meldung-flaeche']}));
+      return [...new Set(f.map(x=>x.properties.k))];
+    }
     function click(e){
       if(!aktiv||!installiert||typeof o.onClick!=='function')return;
       const ev=e.originalEvent,t=trefferauskunft(e.point);
       if(t.blockiert)return;
-      o.onClick({ll:[e.lngLat.lat,e.lngLat.lng],treffer:t.treffer,mehr:!!(ev&&(ev.shiftKey||ev.ctrlKey||ev.metaKey))});
+      const m=t.treffer?[]:meldungenBei(e.point);
+      o.onClick({ll:[e.lngLat.lat,e.lngLat.lng],treffer:t.treffer,mehr:!!(ev&&(ev.shiftKey||ev.ctrlKey||ev.metaKey)),...(m.length?{meldungen:m}:{})});
     }
     function stilwechsel(stil){
       if(!aktiv||fehlerhaft)return;installiert=false;

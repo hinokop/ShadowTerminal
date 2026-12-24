@@ -20,6 +20,7 @@ if not exist "%SHADOW_ROOT%fall-modul.js" goto fehlt
 if not exist "%SHADOW_ROOT%meldungen-quellen.js" goto fehlt
 if not exist "%SHADOW_ROOT%meldungen-modul.js" goto fehlt
 if not exist "%SHADOW_ROOT%meldungen-ansicht.js" goto fehlt
+if not exist "%SHADOW_ROOT%meldungen-karte.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-locale.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-vfs.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-intel.js" goto fehlt
