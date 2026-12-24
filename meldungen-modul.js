@@ -5,7 +5,9 @@
    Ein Ort stammt ausschließlich aus der Quelle, nie aus dem Text. Der Bestand ist ein Zwischenspeicher in eigener IndexedDB: nicht im Profil,
    nicht im Fallpaket, jederzeit neu beschaffbar. */
 const MELDUNGEN = (function () {
-  const DBNAME = 'fieldterminal.meldungen', EINSTELLUNG = PROFIL_KEY + '.meldungen', SPERRE = 'shadow-terminal.' + EINSTELLUNG;
+  const DBNAME = 'fieldterminal.meldungen', EINSTELLUNG = DBNAME + '.freigabe', SPERRE = 'shadow-terminal.' + EINSTELLUNG;
+  /* Beide Namen stehen in den Listen bekannter Speicherorte (profil-bild-start.js, profil-nutzlast-inventar.js); Unbekanntes hält die
+     Speicherumstellung und die Bereinigung des Profils an. */
   const GRENZE = { quelle: 200, gesamt: 8000, tage: 14, takt: 15, bytes: 1048576, titel: 300, anriss: 500, punkte: 20000, details: 60, protokoll: 500, parallel: 3 };
   const MIN = 60000, TAG = 86400000;
   const QUELLEN = MELDUNGEN_QUELLEN.map(function (q) { return Object.freeze(Object.assign({ takt: GRENZE.takt, tage: GRENZE.tage, vermerk: q.name, rechte: 'ungeprüft' }, q)); });

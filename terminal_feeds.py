@@ -275,6 +275,8 @@ class FeedFetcher:
             return {"raw": self._body(response), "type": response.getheader("Content-Type"),
                     "etag": _validator(response.getheader("ETag")), "modified": _validator(response.getheader("Last-Modified"))}
         except FeedError:
+            if expired.is_set():   # the cut connection may look like a short or damaged answer
+                raise FeedError("Zeitüberschreitung")
             raise
         except (OSError, http.client.HTTPException, zlib.error, ValueError):
             raise FeedError("Zeitüberschreitung" if expired.is_set() or time.monotonic() >= end else "Übertragung abgebrochen")
