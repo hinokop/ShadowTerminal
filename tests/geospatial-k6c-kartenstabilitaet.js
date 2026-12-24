@@ -252,9 +252,14 @@ async function main(){
   assert.equal(uebersicht.raster.length,2,'current plus one dormant source');
   assert.equal(grund(uebersicht).length,0,'no duplicate EOX in overview');
   assert.ok(!uebersicht.raster.some(r=>r.source===brandenburg.source),'oldest dormant source released');
+  // MapLibre can finish loading without a final "idle" (seen under load):
+  // the complete source must still be confirmed, not dropped after 25 s.
   vor=detail();
+  await p.evaluate(()=>{const m=__k6cAktuell(),f=m.fire;window.__k6cIdle=0;m.fire=function(e){if((e?.type||e)==='idle'){window.__k6cIdle++;return this;}return f.apply(this,arguments);};window.__k6cFire=()=>{delete m.fire;if(m.fire!==f)m.fire=f;};});
   await sprung(13.40,52.52,16);
   await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin detail return");
+  assert.ok(!(await p.locator('#k-v2-status').textContent()).includes('Quellenrückfall'));
+  await p.evaluate(()=>window.__k6cFire());
   assert.equal(sichtbar(await karte())[0].source,berlin.source);
   assert.equal(detail()-vor,0,'detail tiles of the dormant source reused');
   assert.equal(grund(await karte()).length,1,'underlay restored beneath detail');

@@ -146,9 +146,23 @@
       if(aktiv(c)&&!Q.bildKachelAbdeckung(c.map,c.bildSourceId).voll)c.kachelWarnung=true;
       uebergangBeenden(c);if(aktiv(c))bildStatus(c);
     },UEBERGANG_MS);
+    // MapLibre sends "idle" only at the end of a rendered frame. If the last
+    // texture arrives without a further frame, a complete map stays silent and
+    // the deadline above would discard a fully loaded source. Check directly.
+    alt.takt=setInterval(()=>{
+      if(c.uebergang!==alt){clearInterval(alt.takt);return;}
+      if(aktiv(c)&&!c.map.isMoving()&&c.map.areTilesLoaded())uebergangPruefen(c);
+    },500);
     c.uebergang=alt;
     grundAbgleichen(c);
     sync();bildStatus(c);
+  }
+  // Confirmation by real textures of the current viewport, never by requests.
+  function uebergangPruefen(c){
+    if(!aktiv(c)||!c.uebergang||!c.bildSourceId)return;
+    const abdeckung=KARTE_V2_QUELLEN.bildKachelAbdeckung(c.map,c.bildSourceId);
+    if(abdeckung.geladen>0&&!c.kachelGeladen){c.kachelGeladen=true;bildStatus(c);}
+    if(abdeckung.voll&&!c.ressourcenWarnung){uebergangBeenden(c);bildStatus(c);}
   }
   function onlineHinweis(c){
     hinweis(c,namen[c.modus]+' bereit · '+(c.objektWarnung?'Fehler in lokalen Objektlayern.':'lokale Objektlayer aktiv.')+
@@ -533,11 +547,7 @@
           const g=c.grund,abdeckung=KARTE_V2_QUELLEN.bildKachelAbdeckung(c.map,g.sourceId);
           if(abdeckung.geladen>0&&!g.geladen){g.geladen=true;bildStatus(c);}
         }
-        if(aktiv(c)&&c.uebergang&&c.bildSourceId){
-          const abdeckung=KARTE_V2_QUELLEN.bildKachelAbdeckung(c.map,c.bildSourceId);
-          if(abdeckung.geladen>0){c.kachelGeladen=true;bildStatus(c);}
-          if(abdeckung.voll&&!c.ressourcenWarnung)uebergangBeenden(c);
-        }
+        uebergangPruefen(c);
         lokalBereit(c);kachelAuswerten(c);
       });
   }
