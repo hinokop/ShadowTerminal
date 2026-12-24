@@ -362,6 +362,7 @@ async function terminalUmgeleitet(woerter, um, status) {
   }
   const zielSeg = ziel ? terminalShellPfad(ziel) : null;
   if (zielSeg && zielSeg[0] === 'intel' && um.art === '>>') return terminalIntelNotizUmleitung(woerter, um, zielSeg);
+  if (woerter[0] === 'pwd' && terminalOrtDeps('PWD')) { terminalAusgabe('bash: pwd: Operation not permitted'); return 1; }   /* T6: der Pfad nennt ein sperrbares Objekt */
   const pctx = { fs: TERMINAL_FS }, uopt = { fehltVerzeichnis: 'EISDIR' }, seg = await terminalSegPruefen(pctx, terminalShellPfad(ziel), uopt);
   const f = function (kuerzel) { return 'bash: ' + ziel + ': ' + terminalDateiFehlerText(kuerzel); };
   if (!ziel) { terminalAusgabe('bash: : No such file or directory'); return 1; }

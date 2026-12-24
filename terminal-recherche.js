@@ -158,7 +158,7 @@ async function rDatei(op, seg, pfadDeps) {
 async function rAufloesen(op, pfad, opt) {
   opt = opt || {};
   const roh = terminalShellPfad(pfad);
-  if (!roh) return { fehler: 'ENOENT' };
+  if (!roh || pfad === '') return { fehler: 'ENOENT' };
   const heim = pfad === '~' || pfad.startsWith('~/'), absolut = heim || pfad.startsWith('/');
   let seg = heim ? TERMINAL_HEIM.slice() : absolut ? [] : terminalShellPfad('').slice(), fest = seg.length, datei = false;
   const zwischen = [], deps = [];
@@ -962,7 +962,52 @@ function rCutListe(text, felder) {
     if (bis < von) return { fehler: 'invalid decreasing range' };
     bereiche.push([von, bis]);
   }
-  return { hat: function (n) { return bereiche.some(function (b) { return n >= b[0] && n <= b[1]; }); } };
+  /* sortiert, Überschneidungen verschmolzen (angrenzende Bereiche bleiben getrennt wie bei GNU, --output-delimiter steht dazwischen): die Auswahl läuft mit einem Zeiger über die Liste statt je Zeichen über alle Bereiche */
+  bereiche.sort(function (a, b) { return a[0] - b[0]; });
+  const norm = [];
+  for (const b of bereiche) { const l = norm[norm.length - 1]; if (l && b[0] <= l[1]) l[1] = Math.max(l[1], b[1]); else norm.push(b); }
+  return { bereiche: norm };
+}
+/* Gegenstück für --complement */
+function rCutKehr(bereiche) {
+  const aus = [];
+  let n = 1;
+  for (const b of bereiche) { if (b[0] > n) aus.push([n, b[0] - 1]); n = b[1] + 1; }
+  if (n !== Infinity) aus.push([n, Infinity]);
+  return aus;
+}
+/* Eine Zeile schneiden. frei: verbleibende Bytes der Ausgabegrenze, geprüft vor jedem Anhängen; große Zeilen geben zwischendurch die Schleife frei. */
+async function rCutZeile(op, text, bereiche, trenn, einsatz, frei) {
+  const teile = [], einsatzBytes = einsatz ? rUtf8(einsatz) : 0;
+  let bytes = 0, r = 0, nr = 1, i = 0, schritte = 0;
+  const nimm = function (s, mitTrenn) {
+    bytes += rUtf8(s) + (mitTrenn ? einsatzBytes : 0);
+    if (bytes > frei) throw new RechercheAbbruch('output limit reached (4 MiB); no result');
+    if (mitTrenn && einsatz) teile.push(einsatz);
+    teile.push(s);
+  };
+  if (trenn === null) {   /* -c: zusammenhängende Bereiche als Ausschnitte; ein Ersatzpaar ist ein Zeichen */
+    let von = -1;
+    for (; i < text.length && r < bereiche.length; nr++) {
+      if (nr === bereiche[r][0]) von = i;
+      const c = text.charCodeAt(i), d = text.charCodeAt(i + 1);
+      i += c >= 0xd800 && c <= 0xdbff && d >= 0xdc00 && d <= 0xdfff ? 2 : 1;
+      if (nr === bereiche[r][1]) { nimm(text.slice(von, i), teile.length > 0); von = -1; r++; }
+      if (!(++schritte & 0xffff)) await rTakt(op);
+    }
+    if (von >= 0) nimm(text.slice(von, i), teile.length > 0);
+    return teile.join('');
+  }
+  let erstes = true;
+  while (r < bereiche.length) {   /* -f */
+    const e = text.indexOf(trenn, i), stop = e < 0 ? text.length : e;
+    if (nr >= bereiche[r][0]) { nimm(text.slice(i, stop), !erstes); erstes = false; }
+    if (nr >= bereiche[r][1]) r++;
+    if (e < 0) break;
+    i = e + trenn.length; nr++;
+    if (!(++schritte & 0xfff)) await rTakt(op);
+  }
+  return teile.join('');
 }
 async function rCut(op, args, stdin, ctx) {
   const p = rOptionen('cut', args, { d: 'wert', f: 'wert', c: 'wert', s: 'flag', b: 'nicht', n: 'nicht', z: 'nicht' },
@@ -978,20 +1023,19 @@ async function rCut(op, args, stdin, ctx) {
   if (!felder && p.hat('s')) return nein('suppressing non-delimited lines makes sense\n\tonly when operating on fields');
   const l = rCutListe(listen[0][1], felder);
   if (l.fehler) return nein(l.fehler);
-  const kehr = p.hat('K'), nimm = function (n) { return l.hat(n) !== kehr; }, zeichenTrenn = wert('O'), t0 = trenn === '' ? '\0' : trenn;
+  const bereiche = p.hat('K') ? rCutKehr(l.bereiche) : l.bereiche, O = wert('O') === '' ? '\0' : wert('O'), t0 = trenn === '' ? '\0' : trenn;   /* leeres --output-delimiter ist wie bei GNU ein NUL */
   const e = await rEingaben(op, 'cut', p.operanden, stdin, ctx), aus = [];
+  let frei = RECHERCHE_GRENZE.puffer;
   for (const x of e.ein) {
     if (x.fehlt) continue;
     for (const z of x.strom.zeilen) {
       await rTakt(op);
-      if (felder) {
-        if (!z.t.includes(t0)) { if (!p.hat('s')) aus.push(z); continue; }
-        aus.push({ t: z.t.split(t0).filter(function (_, i) { return nimm(i + 1); }).join(zeichenTrenn === undefined ? t0 : zeichenTrenn), d: z.d });
-      } else {
-        let text = '', vor = 0;
-        Array.from(z.t).forEach(function (c, i) { if (!nimm(i + 1)) return; if (zeichenTrenn && vor && vor !== i) text += zeichenTrenn; text += c; vor = i + 1; });
-        aus.push({ t: text, d: z.d });
-      }
+      const ohne = felder && !z.t.includes(t0);
+      if (ohne && p.hat('s')) continue;
+      const text = ohne ? z.t : await rCutZeile(op, z.t, bereiche, felder ? t0 : null, felder ? (O === undefined ? t0 : O) : O || '', frei);
+      frei -= rUtf8(text) + 1;
+      if (frei < 0) throw new RechercheAbbruch('output limit reached (4 MiB); no result');
+      aus.push({ t: text, d: z.d });
     }
   }
   return { code: e.code, aus: rStrom(aus), err: e.err };
@@ -1014,20 +1058,31 @@ async function rMetadaten(op, seg, pfadDeps, istLink) {
   if (seg[0] === TERMINAL_DB && terminalArchivNameZiel(e.name)) { ad = [{ art: 'archivname', name: e.name }]; op.archivSchutz = true; }
   const deps = rBinden(op, rVereinigung(pfadDeps, e.deps, ad));
   op.alles.add(deps);
-  const aus = { typ: istLink && e.link ? 'link' : e.dir ? 'dir' : 'file', ziel: e.ziel, bytes: typeof e.bytes === 'number' ? e.bytes : null, mtime: e.mtime ? Number(e.mtime) : null, deps: deps };
+  const aus = { typ: istLink && e.link ? 'link' : e.dir ? 'dir' : 'file', ziel: e.ziel, bytes: typeof e.bytes === 'number' ? e.bytes : null, mtime: e.mtime !== null && Number.isFinite(Number(e.mtime)) ? Number(e.mtime) : null, deps: deps };
   if (aus.typ === 'file' && aus.bytes === null) { const d = await rDatei(op, seg, deps); if (!d.fehler) aus.bytes = rBytes(d.text); }
   return aus;
 }
 function rZeitGnu(sek) { return sek === null ? '-' : new Date(sek * 1000).toISOString().replace('T', ' ').replace(/\.\d+Z$/, '.000000000 +0000'); }
 
 /* ---------- T6: stat ---------- */
-/* Zeigt nur Angaben, die der jeweilige Anbieter führt. Blöcke, Inode, Rechte und Eigentümer wären erfunden und fehlen deshalb. */
+/* Bewusst kleiner Umfang: Name, Größe, Art und Änderungszeit führen alle Anbieter. Rechte und Eigentümer kennt nur das VFS (ls -l zeigt sie),
+   Blöcke und Inode führt keiner; sie werden nicht erfunden. */
+/* Format Zeichen für Zeichen von links ("%%" ist immer ein Prozentzeichen, ein einzelnes "%" am Ende bleibt wie bei GNU); w fehlt: nur prüfen */
+function rStatFormat(format, w) {
+  let fremd = null;
+  const text = format.replace(/%([^]?)/gu, function (_, k) {
+    if (k === '' || k === '%') return '%';
+    if (!'nsFyY'.includes(k)) { fremd = fremd === null ? k : fremd; return ''; }
+    return w ? w[k] : '';
+  });
+  return { text: text, fremd: fremd };
+}
 async function rStat(op, args) {
   const p = rOptionen('stat', args, { c: 'wert', L: 'nicht', f: 'nicht', t: 'nicht' }, { format: { k: 'c', wert: true } }, 1);
   if (p.fehler) { p.fehler.aus = rStrom([]); return p.fehler; }
   if (!p.operanden.length) return rFehler(1, ['stat: missing operand', terminalGnuTry('stat')]);
-  const f = p.opt.filter(function (o) { return o[0] === 'c'; }).pop(), fremd = f && /%(?![nsFyY%])(.?)/.exec(f[1]);
-  if (fremd) return rFehler(1, ['stat: %' + fremd[1] + ': not supported in Shadow Terminal']);
+  const f = p.opt.filter(function (o) { return o[0] === 'c'; }).pop(), fremd = f ? rStatFormat(f[1]).fremd : null;
+  if (fremd !== null) return rFehler(1, ['stat: %' + fremd + ': not supported in Shadow Terminal']);
   const aus = rListe(op), err = rListe(op);
   let code = 0;
   for (const roh of p.operanden) {
@@ -1038,8 +1093,8 @@ async function rStat(op, args) {
     if (m.fehler) { err.push({ t: "stat: cannot statx '" + name + "': " + rFehlerText(m.fehler), d: null }); code = 1; continue; }
     const art = m.typ === 'dir' ? 'directory' : m.typ === 'link' ? 'symbolic link' : m.bytes === 0 ? 'regular empty file' : 'regular file', groesse = m.bytes === null ? '-' : String(m.bytes);
     if (f) {
-      const w = { n: name, s: groesse, F: art, y: rZeitGnu(m.mtime), Y: m.mtime === null ? '-' : String(m.mtime), '%': '%' };
-      aus.push({ t: f[1].replace(/%([nsFyY%])/g, function (_, k) { return w[k]; }), d: m.deps });
+      const w = { n: name, s: groesse, F: art, y: rZeitGnu(m.mtime), Y: m.mtime === null ? '-' : String(m.mtime) };
+      aus.push({ t: rStatFormat(f[1], w).text, d: m.deps });
     } else aus.push({ t: '  File: ' + name + (m.typ === 'link' ? ' -> ' + m.ziel : ''), d: m.deps }, { t: '  Size: ' + groesse.padEnd(10) + '\t' + art, d: m.deps }, { t: 'Modify: ' + rZeitGnu(m.mtime), d: m.deps });
   }
   return { code: code, aus: rStrom(aus), err: err };
@@ -1100,20 +1155,25 @@ async function rDiff(op, args, stdin, ctx) {
   if (binaer && !p.hat('q')) return { code: 2, aus: rStrom([zeile('Binary files ' + x.name + ' and ' + y.name + ' differ')]), err: [] };
   /* Zeilen als Zahlen; eine letzte Zeile ohne Zeilenende unterscheidet sich von derselben mit (nicht bei -w und -b) */
   const nr = new Map(), leer = p.hat('w') || p.hat('b');
-  const schluessel = function (s) {
-    return s.strom.zeilen.map(function (z, i) {
-      let t = z.t;
+  const schluessel = async function (s) {
+    const liste = [], n = s.strom.zeilen.length;
+    for (let i = 0; i < n; i++) {
+      await rTakt(op);
+      let t = s.strom.zeilen[i].t;
       if (p.hat('i')) t = t.toLowerCase();
       if (p.hat('w')) t = t.replace(/\s+/g, ''); else if (p.hat('b')) t = t.replace(/\s+/g, ' ').replace(/ $/, '');
-      if (!leer && s.strom.offen && i === s.strom.zeilen.length - 1) t += '\0';
+      if (!leer && s.strom.offen && i === n - 1) t += '\0';
       if (!nr.has(t)) nr.set(t, nr.size);
-      return nr.get(t);
-    });
+      liste.push(nr.get(t));
+    }
+    return liste;
   };
-  const a = schluessel(x), b = schluessel(y), bl = await rDiffBloecke(op, a, b);
+  const a = await schluessel(x), b = await schluessel(y), bl = await rDiffBloecke(op, a, b);
   if (!bl.length) return gleich();
   if (p.hat('q')) return { code: 1, aus: rStrom([zeile('Files ' + x.name + ' and ' + y.name + ' differ')]), err: [] };
-  const aus = [], raus = function (kopf, s, i) {
+  /* rListe bricht an der Ausgabegrenze ab, bevor eine weitere Zeile entsteht; lange Blöcke geben die Schleife frei */
+  const aus = rListe(op), raus = async function (kopf, s, i) {
+    await rTakt(op);
     aus.push(zeile(kopf + s.strom.zeilen[i].t));
     if (s.strom.offen && i === s.strom.zeilen.length - 1) aus.push(zeile('\\ No newline at end of file'));
   };
@@ -1122,9 +1182,9 @@ async function rDiff(op, args, stdin, ctx) {
     for (const s of bl) {
       const weg = s[1] > s[0], neu = s[3] > s[2];
       aus.push(zeile(spanne(s[0], s[1]) + (weg && neu ? 'c' : weg ? 'd' : 'a') + spanne(s[2], s[3])));
-      for (let i = s[0]; i < s[1]; i++) raus('< ', x, i);
+      for (let i = s[0]; i < s[1]; i++) await raus('< ', x, i);
       if (weg && neu) aus.push(zeile('---'));
-      for (let i = s[2]; i < s[3]; i++) raus('> ', y, i);
+      for (let i = s[2]; i < s[3]; i++) await raus('> ', y, i);
     }
     return { code: 1, aus: rStrom(aus), err: [] };
   }
@@ -1138,11 +1198,11 @@ async function rDiff(op, args, stdin, ctx) {
     aus.push(zeile('@@ -' + spanne(a0, a1) + ' +' + spanne(b0, b1) + ' @@'));
     let pos = a0;
     for (; i <= j; i++) {
-      for (; pos < bl[i][0]; pos++) raus(' ', x, pos);
-      for (; pos < bl[i][1]; pos++) raus('-', x, pos);
-      for (let q = bl[i][2]; q < bl[i][3]; q++) raus('+', y, q);
+      for (; pos < bl[i][0]; pos++) await raus(' ', x, pos);
+      for (; pos < bl[i][1]; pos++) await raus('-', x, pos);
+      for (let q = bl[i][2]; q < bl[i][3]; q++) await raus('+', y, q);
     }
-    for (; pos < a1; pos++) raus(' ', x, pos);
+    for (; pos < a1; pos++) await raus(' ', x, pos);
   }
   return { code: 1, aus: rStrom(aus), err: [] };
 }
@@ -1151,6 +1211,7 @@ async function rDiff(op, args, stdin, ctx) {
 /* Verlauf dieser Sitzung (terminalVerlaufNehmen); Zeilen mit Namen von Exportobjekten bleiben an deren Sperre gebunden */
 async function rHistory(op, args) {
   const t = TERMINAL_ZUSTAND;
+  /* ändert den Zustand der Sitzung: nur allein und ohne Umleitung (in terminalRechercheAusfuehren vor jeder Ausführung geprüft) */
   if (args[0] === '-c' && args.length === 1) { terminalVerlaufLeeren(); return { code: 0, aus: rStrom([]), err: [] }; }
   if (args.length > 1) return rFehler(1, ['bash: history: too many arguments']);
   if (args.length && args[0][0] === '-') return rFehler(2, ['bash: history: ' + args[0] + ': option not supported in Shadow Terminal']);
@@ -1187,7 +1248,12 @@ function rAusAlt(res) {
 }
 async function rAltStufe(op, befehl, args, stdin, ctx) {
   if (befehl === 'echo') return { code: 0, aus: rStrom([{ t: args.join(' '), d: null }]), err: [] };
-  if (befehl === 'pwd') { const r = terminalBefehlPwd(rCtx(op, args)); return { code: r.code, aus: rStrom(rAusAlt(r)), err: (r.stderr || []).map(function (t) { return { t: t, d: null }; }) }; }
+  if (befehl === 'pwd') {
+    const r = terminalBefehlPwd(rCtx(op, args)), ort = terminalOrtDeps('PWD'), aus = rAusAlt(r);
+    if (ort && rGesperrt(ort)) return rFehler(1, ['bash: pwd: Permission denied']);
+    if (ort) { op.herkunft.add('intel'); op.alles.add(ort); aus.forEach(function (z) { z.d = ort; }); }   /* der Pfad trägt die Herkunft des Orts */
+    return { code: r.code, aus: rStrom(aus), err: (r.stderr || []).map(function (t) { return { t: t, d: null }; }) };
+  }
   if (befehl === 'ls') {
     const r = await terminalBefehlLs(rCtx(op, args));
     rPruefen(op);
@@ -1229,12 +1295,17 @@ const R_STUFEN = { grep: rGrep, find: rFind, wc: rWc, sort: rSort, uniq: rUniq, 
 /* ---------- Ausführung ---------- */
 /* Eine Pipeline (oder ein einzelner eigener Befehl) mit optionaler abschließender Umleitung. stdin der ersten Stufe ist leer (wie </dev/null):
    das Terminal kennt keine interaktive Standardeingabe. Rückgabewert der letzten Stufe (kein pipefail); Grenze oder Abbruch: keine Ausgabe. */
-/* schutz (T6): Herkunft und Abhängigkeiten zuvor erweiterter Platzhalter; Zeilen ohne eigene Abhängigkeit (echo, Köpfe, Meldungen) erben sie */
+/* schutz (T6): Herkunft und Abhängigkeiten zuvor erweiterter Platzhalter und Ortsvariablen. Ein erweiterter Name kann als Datei, Option, Format oder
+   Muster in jede Zeile eingehen; deshalb gelten sie für alle Zeilen des Befehls (auch Meldungen) zusätzlich zu deren eigenen Abhängigkeiten:
+   wird eine davon gesperrt, verfällt die ganze Ausgabe. Mit Umleitung wird ein solcher Befehl schon vorher abgewiesen. */
 async function terminalRechercheAusfuehren(stufen, um, schutz) {
   const t = TERMINAL_ZUSTAND;
   if (stufen.length > RECHERCHE_GRENZE.stufen) { terminalAusgabe('terminal: pipelines are limited to ' + RECHERCHE_GRENZE.stufen + ' commands'); return 2; }
   for (const w of stufen) {
     if (stufen.length > 1 && !RECHERCHE_PIPE.has(w[0])) { terminalAusgabe('terminal: ' + w[0] + ': not supported in a pipeline'); return 2; }
+  }
+  if (stufen.some(function (w) { return w[0] === 'history' && w[1] === '-c'; }) && (stufen.length > 1 || um)) {
+    terminalAusgabe('bash: history: -c: not supported in a pipeline or with a redirection'); return 1;
   }
   if (t.dateiLaeuft) { terminalAusgabe('Datenbankanfrage läuft bereits'); return 1; }
   /* Ziel der Umleitung vor jeder Ausführung prüfen (kein Anlegen, keine Änderung) */
@@ -1248,6 +1319,7 @@ async function terminalRechercheAusfuehren(stufen, um, schutz) {
   t.dateiLaeuft = true;
   const op = rOperation(zielSeg, um && um.art);
   if (schutz) { schutz.herkunft.forEach(function (h) { op.herkunft.add(h); }); op.archivSchutz = schutz.archivSchutz; op.alles.add(schutz.deps); }
+  const befehlDeps = schutz && schutz.deps.length ? schutz.deps : null;
   let strom = rStrom([]), code = 0;
   const fehler = [];
   try {
@@ -1256,7 +1328,7 @@ async function terminalRechercheAusfuehren(stufen, um, schutz) {
       const befehl = w[0], args = w.slice(1), ctx = { cwd: terminalArbeitsverzeichnis() };
       const r = R_STUFEN[befehl] ? await R_STUFEN[befehl](op, args, strom, ctx) : await rAltStufe(op, befehl, args, strom, ctx);
       rPruefen(op);
-      if (schutz && schutz.deps.length) for (const z of r.err.concat(r.aus.zeilen)) if (!z.d) z.d = schutz.deps;
+      if (befehlDeps && rGesperrt(befehlDeps)) { t.dateiLaeuft = false; return 1; }
       const letzte = w === stufen[stufen.length - 1];
       r.err.forEach(function (z) { z.letzte = letzte; });
       for (const z of r.err) fehler.push(z);
@@ -1277,9 +1349,10 @@ async function terminalRechercheAusfuehren(stufen, um, schutz) {
   if (t.version !== op.version) return 1;
   /* Letzte Prüfung unmittelbar vor der Ausgabe bzw. dem Schreiben */
   const sichtbar = function (z) { return !rGesperrt(z.d); };
+  if (befehlDeps && rGesperrt(befehlDeps)) return 1;
   const err = fehler.filter(sichtbar), aus = strom.zeilen.filter(sichtbar);
   const zeigen = function (liste) {
-    if (liste.length) terminalAusgabe(liste.map(function (z) { return z.t; }), { jeEintrag: liste.map(function (z) { return z.d ? { intel: z.d } : null; }) });
+    if (liste.length) terminalAusgabe(liste.map(function (z) { return z.t; }), { jeEintrag: liste.map(function (z) { return z.d || befehlDeps ? Object.assign(z.d ? { intel: z.d } : {}, befehlDeps ? { befehl: befehlDeps } : {}) : null; }) });
   };
   if (!um) {
     /* Meldungen früherer Stufen zuerst; die der letzten Stufe mit ihrer Ausgabe in Entstehungsreihenfolge, soweit nummeriert */
