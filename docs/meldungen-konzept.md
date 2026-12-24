@@ -1,0 +1,127 @@
+# Meldungen: RSS, Atom und amtliche Warndaten (Konzept)
+
+**Stand:** 24.12.2026, Entwurf zur Abstimmung. Noch kein Produktionscode. Baut auf der Roadmap (#145, Phase 5) und dem Umsetzungsleitfaden (Abschnitt 6) auf und ersetzt deren Angaben dort, wo Abschnitt 1 etwas anderes festlegt.
+
+## 1. Entschieden (Shadow, 24.12.2026)
+
+1. RSS und Dokumente kommen **vor** T7 bis T9.
+2. Mehrere Quellen von Anfang an statt einer einzelnen Pilotquelle, strukturiert in Karte und Modulen.
+3. **Kartenregel gelockert:** Meldungen dürfen automatisch auf der Karte erscheinen, wenn die Quelle den Ort selbst mitliefert. Orte werden nie aus Text geschätzt. (Bisher: keine automatischen Kartenelemente aus RSS.)
+4. Die lokale Brücke darf dafür um einen Abruf mit fester Quellenliste erweitert werden. Windows-Abnahme durch Shadow auf dem schwächeren Laptop.
+5. Simuliertes wird in der Oberfläche nicht gekennzeichnet (22.12.2026). Meldungen sind echte Daten; Quelle, Veröffentlichungs- und Abrufzeit stehen deshalb immer dabei.
+
+## 2. Messung der Quellen
+
+Abruf am 24.12.2026 aus der Cloud-Umgebung mit `curl` und `Origin: null` (so meldet sich eine über `file://` geöffnete Seite). **Direkt** heißt: Der Server erlaubt diesen Ursprung, der Browser könnte ohne Brücke lesen. Unter Windows und Edge ist noch nichts geprüft.
+
+| Kennung | Quelle | Thema | Format | Einträge | KiB | Direkt | Ort |
+|---|---|---|---|---|---|---|---|
+| NINA | BBK Warnung: MoWaS 5, DWD 20, Hochwasser 18; KATWARN, BIWAPP, Polizei zurzeit leer | Warnungen | JSON | 43 | 23 | nein | Fläche |
+| USGS | Erdbeben ab 4,5, Woche | Natur | Atom | 96 | 78 | ja | Punkt |
+| GDACS | Katastrophen weltweit, 24 h | Natur | RSS | 26 | 82 | nein | Punkt |
+| SWPC | NOAA Weltraumwetter | Natur | JSON | – | 29 | ja | – |
+| AA | Auswärtiges Amt, Reise- und Sicherheitshinweise | Welt | JSON | rund 200 | 75 | nein | Land |
+| UN | UN News, Frieden und Sicherheit | Welt | RSS | 30 | 35 | nein | – |
+| BBC | BBC World | Welt | RSS | 28 | 21 | nein | – |
+| TS | tagesschau (alle, Ausland, Investigativ) | Nachrichten | RSS | 65–88 | 79–114 | ja | – |
+| DLF | Deutschlandfunk Nachrichten | Nachrichten | RSS | 16 | 22 | nein | – |
+| BT | Bundestag, aktuelle Themen | Nachrichten | RSS | 15 | 86 | nein | – |
+| RBB | rbb24 | Regional | RSS | 50 | 21 | ja | – |
+| WDR | WDR Rheinland | Regional | RSS | 35 | 48 | nein | – |
+| NDR | NDR Hamburg | Regional | RSS | 63 | 82 | nein | – |
+| SWR | SWR Aktuell Rheinland-Pfalz | Regional | RSS | 45 | 51 | ja | – |
+| LTNRW | Landtag NRW | Regional | RSS | 21 | 11 | ja | – |
+| PP | Presseportal Blaulicht (bundesweit, auch je Dienststelle) | Blaulicht | RSS | 15 | 21 | nein | – |
+| POLB | Polizei Berlin (nur Titel, kein Anriss) | Blaulicht | RSS | 50 | 20 | nein | – |
+| CSW | BSI Cyber-Sicherheitswarnungen | Cyber | RSS | 50 | 21 | nein | – |
+| WID | CERT-Bund Schwachstellen | Cyber | RSS | 250 | 133 | nein | – |
+| CERTAT | CERT.at Warnungen | Cyber | RSS | 50 | 318 | ja | – |
+| HEISE | heise Security Alerts | Cyber | Atom | 20 | 23 | nein | – |
+| BELL | Bellingcat | Recherche | RSS | 10 | 293 | nein | – |
+| OCCRP | OCCRP | Recherche | RSS | 60 | 416 | nein | – |
+| NETZ | netzpolitik.org | Recherche | RSS | 25 | 450 | nein | – |
+
+**Befunde daraus**
+
+- **NINA ist der ergiebigste Baustein.** Ein Format für sechs Warnsysteme, jede geprüfte Meldung (29 von 29) mit eigener Flächengeometrie unter `/warnings/<id>.geojson`, größte 17 KiB. Der getrennte DWD-Feed entfällt damit zunächst; er bleibt Rückfall, weil er direkt lesbar ist.
+- **GDACS weist Anfragen mit der Kennung `Mozilla/5.0` ab** (244 Byte „Request Rejected“) und antwortet auf eine eigene Programmkennung normal. Die Brücke meldet sich deshalb als `ShadowTerminal`. Ein Status 200 allein ist kein Erfolg; Format und Einträge entscheiden.
+- **Nicht übernommen:** NATO und EMSC (404), CISA Advisories und ISW (403), BMVg (444), BKA und Verfassungsschutz (Verbindung zurückgesetzt). Das kann an der Cloud-Adresse oder an veralteten Pfaden liegen und lässt sich am Laptop nachprüfen. NASA EONET lieferte 6 MiB und braucht vorher eine Eingrenzung.
+- Keine der geprüften Feeddateien enthielt `DOCTYPE` oder `ENTITY`. Beides kann ohne Verlust abgewiesen werden.
+
+## 3. Aufbau der Oberfläche
+
+**Ablage** erhält neben dem Eingang den Bereich **Meldungen**: Liste (Zeit UTC, Thema, Quelle, Titel) mit Filtern nach Thema, Quelle, Zeitraum und Text. Der Detailbereich zeigt Anriss, Veröffentlichungs- und Abrufzeit, Quellenvermerk und die Aktionen *Original öffnen*, *Fall zuordnen*, *Auf Karte zeigen*. Kein Lauftext, kein Zähler in der Navigation.
+
+**Karte:** eigene, abschaltbare Ebene „Meldungen“.
+- Punkte (USGS, GDACS) und Warnflächen (NINA), nach Schwere und Alter unterscheidbar; abgelaufene Warnungen verschwinden.
+- Es sind weder Pins noch Zonen: keine Speicherung im Profil, keine Dossiersperre, kein Export mit Pins. *Als Pin übernehmen* ist eine ausdrückliche Aktion und legt einen gewöhnlichen Pin mit Quellenangabe an.
+- Quellen ohne Ort erscheinen nur in der Liste. Auch ein Regionalfeed bekommt keinen Punkt in der Stadtmitte.
+- Höchstens 300 Objekte zugleich, neueste zuerst; die Ebene nennt, wenn mehr vorhanden sind.
+
+**Fall (X):** Zuordnen legt eine Quelle der vorhandenen Art `Link` an (Titel, URL, Herausgeber, Veröffentlichung, Abruf). Der Weg ins Dossier läuft über die bestehenden Unterlagen. Eine Meldung belegt damit nur, was gemeldet wurde; die Güte bleibt `unbewertet`.
+
+**Terminal** (englisch): `/feeds/<topic>/<source>/index` und `/feeds/<topic>/<source>/<id>`, schreibgeschützt.
+- `ls`, `cat`, `grep` und Pipelines lesen nur den lokalen Bestand und lösen **nie** einen Abruf aus.
+- `feeds update [source]` ruft ab, `feeds status` zeigt Zeit und Ergebnis je Quelle.
+- Der Inhalt ist öffentlich, Umleitungen in Dateien sind erlaubt (anders als bei `/intel`, E6).
+
+**Profil:** Schalter „Meldungen online“ und Auswahl der Quellen, getrennt von der Kartenfreigabe.
+
+## 4. Abruf
+
+Beide Wege münden in denselben Prüf- und Leseteil.
+
+1. **Brücke** (Regelfall unter Windows): `{"op":"feed","id":"USGS"}`, für NINA-Flächen zusätzlich `"entry"` mit `^[A-Za-z0-9._-]{1,120}$`.
+2. **Direkt** nur ohne Brücke (Linux) und nur für Quellen, die es zulassen. Die übrigen heißen dann „nur mit lokaler Brücke“, nicht „leer“.
+
+**Vertrag der Brückenoperation**
+- Die Adressen stehen als feste Liste im Programm. **Keine URL vom Browser**, kein allgemeiner Proxy. Eigene Feeds folgen erst in M5 mit gesondertem Entwurf.
+- Nur nach erfolgter Anmeldung in der Sitzung und mit dem vorhandenen Sitzungsschlüssel.
+- Nur `https`, Zertifikatsprüfung an. Namensauflösung prüfen, nur öffentliche Adressen, Verbindung zur **geprüften** Adresse (Schutz vor Rebinding). Höchstens zwei Weiterleitungen, jede erneut geprüft und nur zu Hosts der Liste.
+- Höchstens 1 MiB **nach** dem Entpacken, 10 s insgesamt, höchstens drei Abrufe zugleich, keine Cookies, keine Anmeldedaten, kein Referer.
+- `ETag` und `Last-Modified` nutzen, sofern vorhanden; Mindestabstand je Quelle auch in der Brücke.
+
+**Lesen:** `DOMParser('application/xml')` bzw. `JSON.parse`; `DOCTYPE`/`ENTITY` abweisen; Text ausschließlich über `textContent`; HTML im Anriss zu Text; keine Bilder, keine eingebetteten Medien; Links nur `https:` mit `noopener,noreferrer`; Koordinaten auf Wertebereich prüfen (GeoRSS: Breite, Länge; GeoJSON: Länge, Breite).
+
+**Takt (Vorschlag):** beim Öffnen und danach alle 15 Minuten, Warnungen alle 5 Minuten, nur bei sichtbarem Fenster; nach Fehlern wachsender Abstand bis 2 Stunden. Fehler einer Quelle berühren die anderen nicht; der letzte gute Bestand bleibt mit seiner Abrufzeit stehen.
+
+## 5. Speicher und Rechte
+
+- Eigene IndexedDB, **nicht** im Profil, nicht im Fallpaket. Ein Verlust ist unschädlich, das Profilformat bleibt unverändert.
+- Je Meldung: Quelle, Kennung, Titel, Anriss bis 500 Zeichen, Link, Zeiten, Geometrie, Schwere. Kein Volltext, auch wenn der Feed ihn mitliefert (nach der Dateigröße bei Bellingcat, OCCRP und netzpolitik.org zu erwarten).
+- Je Quelle höchstens 200 Meldungen und 14 Tage, insgesamt höchstens 10 MiB; die ältesten entfallen zuerst.
+- Doppelte: GUID, sonst Link, sonst Hash aus Titel und Datum, je Quelle. Eine geänderte Fassung ersetzt die alte im Bestand; am Fall bleibt die damals zugeordnete Angabe.
+- Dauerhaft am Fall: Titel, Link, Herausgeber, Zeiten. Mehr nur bei geklärter Lizenz.
+
+**Rechtestand (keine Rechtsberatung):** DWD CC BY 4.0 mit Quellenvermerk. GDACS nennt im Feed „public domain“. Presseportal: persönliche Information und redaktionelle Verwendung, darüber hinaus nur mit Genehmigung; RSS wird dort nicht eigens geregelt. Bei WDR und NDR weist die frühere Sichtung auf Einschränkungen der Archivierung hin. Die übrigen sind **nicht geprüft** und erhalten vor ihrer Aufnahme ein Quellenblatt nach `docs/quellen/`.
+
+## 6. Leistung auf dem Laptop
+
+Vorschlagswerte, zu messen in M1 und M3:
+- Verarbeitung quellenweise nacheinander mit Rückgabe an die Ereignisschleife; kein Block über 50 ms.
+- Liste höchstens 100 Zeilen auf einmal; Ebene mit einer einzigen GeoJSON-Quelle statt einzelner Marker.
+- Ausgeschaltete Ebene und geschlossener Bereich verursachen keine Rechenlast. Der Start der Anwendung wartet nie auf Meldungen.
+
+## 7. Umsetzung in Schritten
+
+| Schritt | Inhalt | Windows |
+|---|---|---|
+| **M1** | Brückenoperation `feed`, Quellenliste, Lese- und Prüfteil, Speicher; Tests gegen lokale Ersatzserver mit aufgezeichneten Beispielen, keine Tests gegen echte Server | Abrufprobe je Quelle |
+| **M2** | Ablage: Bereich Meldungen, Filter, Detail, Zuordnung zum Fall, Schalter im Profil | ja |
+| **M3** | Kartenebene mit NINA, USGS, GDACS | ja, mit M2 |
+| **M4** | `/feeds` und `feeds` im Terminal | mit M2 und M3 |
+| **M5** | eigene Feeds, weitere Quellen, Eingrenzung EONET | später |
+
+Danach Dokumentenarbeit (I2 bis I4 der Roadmap). Ein Ereignisprotokoll der Abrufe entsteht in M1 so, dass T8 es als Dienst `shadow-feed` lesen kann.
+
+**Pflichttests M1:** fremde Kennung, URL im Auftrag, `http`, private und lokale Adressen, Weiterleitung nach innen, übergroße und entpackt übergroße Antwort, Zeitüberschreitung, HTML statt XML bei Status 200, `ENTITY`, Skript im Titel, `javascript:`-Link, vertauschte und ungültige Koordinaten, doppelte und geänderte Meldungen, Ausfall einer von mehreren Quellen, Abruf ohne Freigabe.
+
+## 8. Offene Entscheidungen
+
+1. **Automatischer Abruf** nach einmaliger Freigabe (Vorschlag oben) oder nur auf Klick?
+2. **Kartenebene** nach der Freigabe standardmäßig ein- oder ausgeschaltet? Vorschlag: Warnflächen für Deutschland ein, weltweite Ereignisse aus.
+3. **Presseportal:** bundesweit oder nur ausgewählte Dienststellen? Bundesweit fasst der Feed 15 Meldungen und verliert bei seltenem Abruf Einträge; Vorschlag: ausgewählte Dienststellen.
+
+## 9. Grenzen dieses Dokuments
+
+Die Messung ist eine Momentaufnahme von einem Rechenzentrum aus. Sie belegt weder dauerhafte Verfügbarkeit noch das Verhalten unter Edge oder Python für Windows. Die Schnittstelle von NINA ist öffentlich erreichbar, eine offizielle Zusage für diese Nutzung wurde nicht gefunden.
