@@ -103,6 +103,7 @@ function mldDetail(m) {
     m.text || m.anriss ? h('p', { class: 'mld-text' }, m.text || m.anriss) : warnung && m.geoVersion !== m.version ? h('p', { class: 'note' }, 'Der Warntext wird noch abgerufen.') : null,
     m.hinweis ? h('p', { class: 'mld-text' }, m.hinweis) : null,
     h('div', { class: 'row top' }, m.link ? h('a', { class: 'mld-knopf', id: 'mld-original', href: m.link, target: '_blank', rel: 'noopener noreferrer', title: m.link }, 'Original öffnen') : null,
+      m.geo && (!warnung || mldGilt(m)) && MELDUNGEN_KARTE.moeglich() ? h('button', { type: 'button', id: 'mld-karte', onclick: function () { MELDUNGEN_KARTE.zeigen(m); } }, 'Auf Karte zeigen') : null,
       h('button', { type: 'button', id: 'mld-zuordnen', 'aria-expanded': MLD_UI.zuordnen ? 'true' : 'false', onclick: function (ev) { MLD_UI.zuordnen = !MLD_UI.zuordnen; ev.currentTarget.setAttribute('aria-expanded', String(MLD_UI.zuordnen)); form.replaceChildren.apply(form, MLD_UI.zuordnen ? [mldForm(m)] : []); if (MLD_UI.zuordnen) form.scrollIntoView({ block: 'nearest' }); } }, 'Fall zuordnen')),
     warnung && mldGilt(m) ? h('p', { class: 'note', id: 'mld-bestaetigt' }, '') : null, form, da.length ? h('p', { class: 'note', id: 'mld-zugeordnet' }, 'Bereits zugeordnet: ' + da.join(', ')) : null,
     h('p', { class: 'note' }, 'Quelle: ' + q.vermerk));
@@ -159,6 +160,14 @@ async function mldZuordnen(m, form) {
 function akEingangFrei(anhang) { try { return !akEingangSichtbar(akEingangLesen()).some(function (x) { return x.anhang === anhang; }); } catch (e) { return false; } }
 
 /* ---------- Ablage ---------- */
+/* Eine bestimmte Meldung in der Ablage öffnen (von der Karte); Filter, die sie verbergen könnten, werden zurückgesetzt */
+function mldOeffnen(m) {
+  Object.assign(MLD_UI, { thema: m.thema, quelle: '', region: '', stunden: '', text: '', max: 500, wahl: m.k, zuordnen: false, liste: null });
+  AK_BEREICH = 'meldungen';
+  const los = function () { renderModule(); void mldLaden().then(function () { const b = $('mld-' + m.k); if (b) b.scrollIntoView({ block: 'nearest' }); }); return true; };
+  if (PROFIL.v === 3) return v3ModulDanach('akten', function () { return true; }, los);
+  dispatch({ type: 'NAVIGATION', modul: 'akten' }); los();
+}
 function mldFreigabeText() {
   return [h('p', { class: 'pad' }, 'Nach dem Einschalten ruft die Anwendung die ausgewählten Quellen selbsttätig ab, solange das Fenster sichtbar ist: Warnungen alle 5 Minuten, Nachrichten alle 15 Minuten, übrige seltener.'),
     h('p', { class: 'note' }, 'Die Anbieter sehen dabei die Netzadresse dieses Anschlusses, wie beim Öffnen ihrer Seiten. Inhalte aus Dossiers, Fällen oder Karte werden nicht übertragen. Die Meldungen liegen nur in diesem Browser und nicht im Profil.')];

@@ -198,8 +198,8 @@ const MELDUNGEN = (function () {
   function einstellung() {
     try {
       const x = JSON.parse(localStorage.getItem(EINSTELLUNG) || 'null');
-      return { freigabe: !!x && x.freigabe === true, wahl: x && x.wahl && typeof x.wahl === 'object' ? x.wahl : {}, nr: x && Number.isSafeInteger(x.nr) ? x.nr : 0 };
-    } catch (e) { return { freigabe: false, wahl: {}, nr: 0 }; }
+      return { freigabe: !!x && x.freigabe === true, wahl: x && x.wahl && typeof x.wahl === 'object' ? x.wahl : {}, karte: x && x.karte && typeof x.karte === 'object' ? x.karte : {}, nr: x && Number.isSafeInteger(x.nr) ? x.nr : 0 };
+    } catch (e) { return { freigabe: false, wahl: {}, karte: {}, nr: 0 }; }
   }
   function einstellungSichern(x) { localStorage.setItem(EINSTELLUNG, JSON.stringify(x)); }
   function freigegeben() { return einstellung().freigabe; }
@@ -454,10 +454,13 @@ const MELDUNGEN = (function () {
     /* false beendet einen laufenden Abruf vor dem nächsten Schreiben; der Bestand bleibt lesbar */
     freigabeSetzen: function (an) { const e = einstellung(); e.freigabe = an === true; if (!e.freigabe) e.nr++; einstellungSichern(e); widerrufPruefen(); },
     waehlen: function (id, an) { const q = NACH_ID.get(id); if (!q) return; const e = einstellung(); e.wahl[id] = !!an; einstellungSichern(e); },
+    /* Kartenebenen: Warnungen anfangs an, weltweite Naturereignisse aus (Entscheidung Shadow 24.12.2026) */
+    karte: function (thema) { const w = einstellung().karte[thema]; return typeof w === 'boolean' ? w : thema === 'warnung'; },
+    karteSetzen: function (thema, an) { const e = einstellung(); e.karte[thema] = !!an; einstellungSichern(e); },
     laeuft: function () { return !!lauf; },
     hole: async function (k) { return await vorhanden() ? tx('readonly', ['meldungen'], function (s) { return anf(s('meldungen').get(k)); }) : undefined; },
     /* filter: thema, quelle, region (der Quelle), seit (ms), text, aktiv (nur geltende Warnungen), gewaehlt (nur ausgewählte
-       Quellen), max; neueste zuerst. zusammen: dieselbe Adresse
+       Quellen), ort (nur mit Ort), max; neueste zuerst. zusammen: dieselbe Adresse
        aus mehreren Quellen als ein Eintrag, die übrigen Quellen in auch */
     liste: async function (filter) {
       const f = filter || {}, such = String(f.text || '').toLowerCase().split(/\s+/).filter(Boolean), t = jetzt(), aus = [], nachLink = new Map(), e = einstellung();
@@ -471,7 +474,7 @@ const MELDUNGEN = (function () {
             if (!z || aus.length >= (f.max || 100)) { ok(); return; }
             const m = z.value;
             const heu = such.length ? (m.titel + ' ' + m.anriss + ' ' + (m.gebiet || '')).toLowerCase() : '';
-            if (haltbar(m, t) && (!f.gewaehlt || (NACH_ID.has(m.quelle) && gewaehlt(NACH_ID.get(m.quelle), e))) && (!f.thema || m.thema === f.thema) && (!f.quelle || m.quelle === f.quelle) && (!f.region || (NACH_ID.get(m.quelle) || {}).region === f.region) && (!f.aktiv || (!m.beendet && (!m.bis || m.bis > t))) && such.every(function (w) { return heu.includes(w); })) {
+            if (haltbar(m, t) && (!f.ort || m.geo) && (!f.gewaehlt || (NACH_ID.has(m.quelle) && gewaehlt(NACH_ID.get(m.quelle), e))) && (!f.thema || m.thema === f.thema) && (!f.quelle || m.quelle === f.quelle) && (!f.region || (NACH_ID.get(m.quelle) || {}).region === f.region) && (!f.aktiv || (!m.beendet && (!m.bis || m.bis > t))) && such.every(function (w) { return heu.includes(w); })) {
               const gleich = f.zusammen && m.link ? nachLink.get(m.link) : null;
               if (gleich && gleich.quelle !== m.quelle) { if (!gleich.auch.includes(m.quelle)) gleich.auch.push(m.quelle); }
               else { m.auch = []; if (m.link) nachLink.set(m.link, m); aus.push(m); }
