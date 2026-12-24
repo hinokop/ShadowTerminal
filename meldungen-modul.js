@@ -1,6 +1,6 @@
 'use strict';
-/* Meldungen (docs/meldungen.md, Schritt M1): Abruf, Lesen und Zwischenspeicher der Quellen aus meldungen-quellen.js. Noch ohne eigene
-   Oberfläche. Ohne ausdrückliche Freigabe (freigabeSetzen) findet kein Abruf statt und es entsteht keine Datenbank.
+/* Meldungen (docs/meldungen.md): Abruf, Lesen und Zwischenspeicher der Quellen aus meldungen-quellen.js; Oberfläche: meldungen-ansicht.js.
+   Ohne ausdrückliche Freigabe (freigabeSetzen) findet kein Abruf statt und es entsteht keine Datenbank.
    Grundsätze: Meldungen sind fremde, nicht vertrauenswürdige Texte und werden nur als Text übernommen, nie als HTML; kein Volltext, keine Bilder.
    Ein Ort stammt ausschließlich aus der Quelle, nie aus dem Text. Der Bestand ist ein Zwischenspeicher in eigener IndexedDB: nicht im Profil,
    nicht im Fallpaket, jederzeit neu beschaffbar. */
@@ -8,7 +8,7 @@ const MELDUNGEN = (function () {
   const DBNAME = 'fieldterminal.meldungen', EINSTELLUNG = DBNAME + '.freigabe', SPERRE = 'shadow-terminal.' + EINSTELLUNG;
   /* Beide Namen stehen in den Listen bekannter Speicherorte (profil-bild-start.js, profil-nutzlast-inventar.js); Unbekanntes hält die
      Speicherumstellung und die Bereinigung des Profils an. */
-  const GRENZE = { quelle: 200, gesamt: 8000, tage: 14, takt: 15, bytes: 1048576, titel: 300, anriss: 500, punkte: 20000, details: 60, protokoll: 500, parallel: 3 };
+  const GRENZE = { quelle: 200, gesamt: 8000, tage: 14, takt: 15, bytes: 1048576, titel: 300, anriss: 500, punkte: 20000, details: 60, gebiet: 300, warntext: 3000, hinweis: 1500, protokoll: 500, parallel: 3 };
   const MIN = 60000, TAG = 86400000;
   const QUELLEN = MELDUNGEN_QUELLEN.map(function (q) { return Object.freeze(Object.assign({ takt: GRENZE.takt, tage: GRENZE.tage, vermerk: q.name, rechte: 'ungeprüft' }, q)); });
   const NACH_ID = new Map(QUELLEN.map(function (q) { return [q.id, q]; }));
@@ -81,6 +81,15 @@ const MELDUNGEN = (function () {
       }
     }
     return aus.length ? { type: 'MultiPolygon', coordinates: aus } : null;
+  }
+
+  /* Amtlicher Warntext (CAP als JSON): Gebiet, Beschreibung und Verhaltenshinweis der deutschen Fassung */
+  function warntext(text) {
+    const d = JSON.parse(text), alle = Array.isArray(d.info) ? d.info.filter(function (x) { return x && typeof x === 'object'; }) : [];
+    const i = alle.find(function (x) { return /^de(-DE)?$/i.test(x.language); }) || alle[0];
+    if (!i) throw fehler('Aufbau unbekannt');
+    const gebiete = Array.isArray(i.area) ? i.area.map(function (a) { return a && a.areaDesc; }).filter(Boolean).join(', ') : '';
+    return { gebiet: klar(gebiete, GRENZE.gebiet), anriss: klar(i.description, GRENZE.anriss), text: klar(i.description, GRENZE.warntext), hinweis: klar(i.instruction, GRENZE.hinweis), herausgeber: klar(i.senderName, 120) };
   }
 
   /* ---------- Lesen je Format ---------- */
@@ -215,7 +224,7 @@ const MELDUNGEN = (function () {
       if (zuviel > 0) s.openCursor().onsuccess = function (ev) { const c = ev.target.result; if (c && zuviel-- > 0) { c.delete(); c.continue(); } };
     };
   }
-  const INHALT = ['titel', 'anriss', 'link', 'bis', 'schwere', 'version', 'land'];
+  const INHALT = ['titel', 'link', 'bis', 'schwere', 'version', 'land'];
   /* Abrufergebnis einer Quelle in einem Zug übernehmen: neue und geänderte Einträge, beendete Warnungen, Aufbewahrung, Zustand, Protokoll */
   function uebernehmen(q, gelesen, abruf, ms) {
     return tx('readwrite', ['meldungen', 'quellen', 'protokoll'], async function (s) {
@@ -226,9 +235,10 @@ const MELDUNGEN = (function () {
         const alt = bestand.get(e.id), zeitpunkt = Math.min(e.zeit || (alt ? alt.zeit : abruf), abruf);   /* Zukunftsdaten stehen nicht dauerhaft oben */
         if (!warnung && zeitpunkt < grenze) continue;
         drin.add(e.id);
-        const anders = !alt || alt.beendet || (e.zeit && e.zeit !== alt.veroeffentlicht) || INHALT.some(function (k) { return (alt[k] || null) !== (e[k] || null); }) || (!warnung && JSON.stringify(alt.geo) !== JSON.stringify(e.geo));
-        const m = anders ? { k: q.id + '|' + e.id, quelle: q.id, thema: q.thema, id: e.id, titel: e.titel, anriss: e.anriss, link: e.link, veroeffentlicht: e.zeit, zeit: zeitpunkt, erst: alt ? alt.erst : abruf, abruf: abruf, geo: warnung ? (alt ? alt.geo : null) : e.geo,
-          schwere: e.schwere || null, bis: e.bis || null, beendet: null, version: e.version || null, land: e.land || null, geoVersion: alt ? alt.geoVersion : null } : alt;
+        const anders = !alt || alt.beendet || (e.zeit && e.zeit !== alt.veroeffentlicht) || INHALT.some(function (k) { return (alt[k] || null) !== (e[k] || null); }) || (!warnung && alt.anriss !== e.anriss) || (!warnung && JSON.stringify(alt.geo) !== JSON.stringify(e.geo));
+        const m = anders ? { k: q.id + '|' + e.id, quelle: q.id, thema: q.thema, id: e.id, titel: e.titel, anriss: warnung && alt ? alt.anriss : e.anriss, link: e.link, veroeffentlicht: e.zeit, zeit: zeitpunkt, erst: alt ? alt.erst : abruf, abruf: abruf, geo: warnung ? (alt ? alt.geo : null) : e.geo,
+          schwere: e.schwere || null, bis: e.bis || null, beendet: null, version: e.version || null, land: e.land || null, geoVersion: alt ? alt.geoVersion : null,
+          gebiet: alt ? alt.gebiet || '' : '', text: alt ? alt.text || '' : '', hinweis: alt ? alt.hinweis || '' : '', herausgeber: alt ? alt.herausgeber || '' : '' } : alt;
         if (anders) { M.put(m); if (alt) geaendert++; else neu++; }
         bestand.set(e.id, m);
         if (warnung && q.details && m.geoVersion !== m.version) offen.push(m.id);
@@ -296,15 +306,19 @@ const MELDUNGEN = (function () {
   }
   const pause = function () { return new Promise(function (ok) { setTimeout(ok, 0); }); };
   let lauf = null;
-  /* Flächen neuer oder geänderter Warnungen; was nicht mehr in diesen Lauf passt oder scheitert, folgt beim nächsten */
-  async function flaechen(q, ids, gilt) {
+  /* Fläche und Text neuer oder geänderter Warnungen; was nicht mehr in diesen Lauf passt oder scheitert, folgt beim nächsten */
+  async function einzelheiten(q, ids, gilt) {
+    const teil = async function (art, id, lese) {   /* unlesbar gilt als erledigt (leer), ein Ausfall nicht */
+      try { return { da: true, x: lese(await holen(q, art, id)) }; } catch (e) { return { da: e instanceof SyntaxError || e instanceof TypeError || e.message === 'Aufbau unbekannt', x: null }; }
+    };
     for (const id of ids.slice(0, GRENZE.details)) {
-      let geo, da = true;
-      try { geo = flaeche(await holen(q, 'geo', id)); } catch (e) { if (!(e instanceof SyntaxError || e instanceof TypeError)) da = false; geo = null; }
+      const g = await teil('geo', id, flaeche);
       if (!gilt()) return;
-      if (da) await tx('readwrite', ['meldungen'], async function (s) {
+      const t = await teil('text', id, warntext);
+      if (!gilt()) return;
+      await tx('readwrite', ['meldungen'], async function (s) {
         const m = await anf(s('meldungen').get(q.id + '|' + id));
-        if (m) s('meldungen').put(Object.assign(m, { geo: geo, geoVersion: m.version }));
+        if (m) s('meldungen').put(Object.assign(m, g.da ? { geo: g.x } : {}, t.x || {}, g.da && t.da ? { geoVersion: m.version } : {}));
       });
       await pause();
     }
@@ -317,7 +331,7 @@ const MELDUNGEN = (function () {
       if (!gilt()) return null;
       await pause();
       const r = await uebernehmen(q, lesen(q, text), jetzt(), ms());
-      if (r.offen.length) await flaechen(q, r.offen, gilt);
+      if (r.offen.length) await einzelheiten(q, r.offen, gilt);
       return { quelle: q.id, neu: r.neu, geaendert: r.geaendert };
     } catch (e) {
       if (!gilt()) return null;
@@ -345,22 +359,34 @@ const MELDUNGEN = (function () {
     }).catch(function (e) { return { fehler: e instanceof MeldungFehler ? e.message : 'Speicher nicht verfügbar' }; }).finally(function () { if (lauf === l) lauf = null; });
     return l.ende;
   }
-  /* Takt: jede Minute prüfen, was fällig ist; nur mit Freigabe, sichtbarem Fenster und offener Sitzung */
-  function takten() { if (freigegeben() && sitzung() && document.visibilityState === 'visible') void aktualisieren(); }
-  setInterval(takten, MIN);
+  /* Takt: kurz nach der Anmeldung und danach jede Minute prüfen, was fällig ist; nur mit Freigabe, sichtbarem Fenster und offener Sitzung */
+  let takt = true, geprueft = 0, offen = false;
+  function takten() {
+    const s = takt && sitzung();
+    if (s && !offen) geprueft = 0;
+    offen = s;
+    if (!s || document.visibilityState !== 'visible' || Date.now() - geprueft < MIN || !freigegeben()) return;
+    geprueft = Date.now();
+    void aktualisieren();
+  }
+  setInterval(takten, 3000);
   document.addEventListener('visibilitychange', takten);
 
   return {
-    GRENZE: GRENZE, QUELLEN: QUELLEN, lesen: lesen, flaeche: flaeche, aktualisieren: aktualisieren, freigegeben: freigegeben,
+    GRENZE: GRENZE, QUELLEN: QUELLEN, lesen: lesen, flaeche: flaeche, warntext: warntext, aktualisieren: aktualisieren, freigegeben: freigegeben,
     quelle: function (id) { return NACH_ID.get(id) || null; },
     gewaehlt: function (id) { const q = NACH_ID.get(id); return !!q && gewaehlt(q); },
     erreichbar: function (id) { const q = NACH_ID.get(id); return !!q && erreichbar(q); },
     /* false beendet einen laufenden Abruf vor dem nächsten Schreiben; der Bestand bleibt lesbar */
     freigabeSetzen: function (an) { const e = einstellung(); e.freigabe = an === true; einstellungSichern(e); if (!e.freigabe && lauf) lauf.gilt = false; },
     waehlen: function (id, an) { const q = NACH_ID.get(id); if (!q) return; const e = einstellung(); e.wahl[id] = !!an; einstellungSichern(e); },
-    /* filter: thema, quelle, seit (ms), text, aktiv (nur geltende Warnungen), max; neueste zuerst */
+    laeuft: function () { return !!lauf; },
+    hole: async function (k) { return await vorhanden() ? tx('readonly', ['meldungen'], function (s) { return anf(s('meldungen').get(k)); }) : undefined; },
+    /* filter: thema, quelle, region (der Quelle), seit (ms), text, aktiv (nur geltende Warnungen), gewaehlt (nur ausgewählte
+       Quellen), max; neueste zuerst. zusammen: dieselbe Adresse
+       aus mehreren Quellen als ein Eintrag, die übrigen Quellen in auch */
     liste: async function (filter) {
-      const f = filter || {}, such = String(f.text || '').toLowerCase(), t = jetzt(), aus = [];
+      const f = filter || {}, such = String(f.text || '').toLowerCase().split(/\s+/).filter(Boolean), t = jetzt(), aus = [], nachLink = new Map(), e = einstellung();
       if (!(await vorhanden())) return aus;
       await tx('readonly', ['meldungen'], function (s) {
         return new Promise(function (ok, nein) {
@@ -370,7 +396,12 @@ const MELDUNGEN = (function () {
             const z = c.result;
             if (!z || aus.length >= (f.max || 100)) { ok(); return; }
             const m = z.value;
-            if ((!f.thema || m.thema === f.thema) && (!f.quelle || m.quelle === f.quelle) && (!f.aktiv || (!m.beendet && (!m.bis || m.bis > t))) && (!such || (m.titel + ' ' + m.anriss).toLowerCase().includes(such))) aus.push(m);
+            const heu = such.length ? (m.titel + ' ' + m.anriss + ' ' + (m.gebiet || '')).toLowerCase() : '';
+            if ((!f.gewaehlt || (NACH_ID.has(m.quelle) && gewaehlt(NACH_ID.get(m.quelle), e))) && (!f.thema || m.thema === f.thema) && (!f.quelle || m.quelle === f.quelle) && (!f.region || (NACH_ID.get(m.quelle) || {}).region === f.region) && (!f.aktiv || (!m.beendet && (!m.bis || m.bis > t))) && such.every(function (w) { return heu.includes(w); })) {
+              const gleich = f.zusammen && m.link ? nachLink.get(m.link) : null;
+              if (gleich && gleich.quelle !== m.quelle) { if (!gleich.auch.includes(m.quelle)) gleich.auch.push(m.quelle); }
+              else { m.auch = []; if (m.link) nachLink.set(m.link, m); aus.push(m); }
+            }
             z.continue();
           };
         });
@@ -380,6 +411,7 @@ const MELDUNGEN = (function () {
     stand: async function () { return await vorhanden() ? tx('readonly', ['quellen'], function (s) { return anf(s('quellen').getAll()); }) : []; },
     protokoll: async function () { return await vorhanden() ? tx('readonly', ['protokoll'], function (s) { return anf(s('protokoll').getAll()); }) : []; },
     leeren: async function () { if (lauf) { lauf.gilt = false; await lauf.ende; } if (await vorhanden()) await tx('readwrite', ['meldungen', 'quellen', 'protokoll'], function (s) { s('meldungen').clear(); s('quellen').clear(); s('protokoll').clear(); }); },
+    _takt: function (an) { takt = an; },   /* nur für Tests */
     _uhr: function (fn) { jetzt = fn || function () { return Date.now(); }; }   /* nur für Tests */
   };
 })();

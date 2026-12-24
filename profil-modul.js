@@ -5132,6 +5132,7 @@ function renderArbeitsprofil(m) {
     h('span', { class: 'mono dim' }, 'Modul ' + m.key)), reiterLeiste()];
   if (VIEW.profilReiter === 'wartung') return kopf.concat(profilPanel());
   if (VIEW.profilReiter === 'orte') return kopf.concat(ausgangPanel());
+  if (VIEW.profilReiter === 'meldungen') return kopf.concat(mldProfil());
   if (VIEW.profilReiter === 'tarn') return kopf.concat(
     h('p', { class: 'note pad' }, 'Auf eine Anlagennummer klicken, um eine eigene Datei hinzuzufügen oder zu ersetzen. Die Dateien bleiben in diesem Browser.'),
     h('div', { class: 'profil-identitaeten' }, Object.keys(ARBEITS_IDENTITAETEN).map(arbeitsIdentitaetKarte)));
