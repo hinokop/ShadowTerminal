@@ -697,7 +697,7 @@ async function terminalDateiBefehl(befehl, arg, version) {
    der virtuelle Baum (TERMINAL_TLE_DIRS, TERMINAL_VIRT_DATEIEN, Wurzel) und die Archivbrücke (TERMINAL_DB, nur lesend).
    Fehler sind Objekte { fehler: 'ENOENT' | 'EROFS' | 'ENOSYS' | <Text der Brücke> }, keine Ausnahmen.
    Bewusst noch NICHT auf dieser Schnittstelle: cat, head, tail, wget (terminalDateiBefehl) und die Tab-Ergänzung. */
-const TERMINAL_WURZEL_LISTE = ['etc/', 'exports/', 'home/', 'intel/', 'tmp/', 'usr/', 'var/', TERMINAL_DB + '/'];
+const TERMINAL_WURZEL_LISTE = ['etc/', 'exports/', 'feeds/', 'home/', 'intel/', 'tmp/', 'usr/', 'var/', TERMINAL_DB + '/'];
 /* Einhängepunkte (Anbieter-Tabelle, Review #137 / Paket 2): längster passender Präfix entscheidet. Jeder Anbieter liefert stat, readdir,
    readFile (alle mit voller Segmentliste ab der Wurzel), optional readlink; schreibbar ist nur das VFS. schreibFehler ist die Abweisung für
    schreibende Operationen (EROFS für den schreibgeschützten Einhängepunkt /intel, EACCES für Wurzel und Archiv). Über Einhängepunkte
@@ -738,6 +738,8 @@ const TERMINAL_ANBIETER = {
   paket: SYS_USR_ANBIETER,
   /* /exports: verwaltete Exporte (terminal-exporte.js, Paket 4 M4), schreibgeschützt; rm einzelner Dateien über die gemeinsame Löschaktion */
   exporte: EXPORTE_ANBIETER,
+  /* /feeds: Meldungen aus dem lokalen Bestand (terminal-feeds.js), schreibgeschützt, ohne Netzabruf */
+  feeds: FEEDS.ANBIETER,
   /* /intel (terminal-intel.js): synchron gerendert, jede Antwort prüft die aktuellen Sperren */
   intel: {
     name: 'intel', schreibFehler: 'EROFS',
@@ -785,7 +787,7 @@ const TERMINAL_ANBIETER = {
   }
 };
 const TERMINAL_EINHAENGEPUNKTE = [{ pfad: ['intel'], anbieter: 'intel' }, { pfad: ['exports'], anbieter: 'exporte' }, { pfad: ['home'], anbieter: 'vfs' }, { pfad: ['tmp'], anbieter: 'vfs' },
-  { pfad: ['etc'], anbieter: 'vfs' }, { pfad: ['usr'], anbieter: 'paket' }];
+  { pfad: ['etc'], anbieter: 'vfs' }, { pfad: ['usr'], anbieter: 'paket' }, { pfad: ['feeds'], anbieter: 'feeds' }];
 /* Nur die Kennzeichnung der Systemverwaltung wird an das VFS durchgereicht */
 function terminalFsPriv(opt) { return opt && opt.privilegiert ? { privilegiert: true } : undefined; }
 function terminalAnbieter(seg) {
@@ -1247,7 +1249,7 @@ async function terminalBefehlLs(ctx) {
   /* Langformat: vorhandene Spalten; /intel ergänzt nur Modus (schreibgeschützt, Link) und das Linkziel */
   const modus = function (adapter, dir, e) {
     /* gespeicherte Rechte (VFS, /usr): Typzeichen und drei rwx-Gruppen wie ls -l */
-    if ((adapter === 'vfs' || adapter === 'paket') && Number.isInteger(e.modus)) return (dir ? 'd' : '-') + [6, 3, 0].map(function (s) { const m = e.modus >> s; return (m & 4 ? 'r' : '-') + (m & 2 ? 'w' : '-') + (m & 1 ? 'x' : '-'); }).join('');
+    if ((adapter === 'vfs' || adapter === 'paket' || adapter === 'feeds') && Number.isInteger(e.modus)) return (dir ? 'd' : '-') + [6, 3, 0].map(function (s) { const m = e.modus >> s; return (m & 4 ? 'r' : '-') + (m & 2 ? 'w' : '-') + (m & 1 ? 'x' : '-'); }).join('');
     if (adapter === 'vfs') return dir ? 'drwxr-xr-x' : '-rw-r--r--';
     if (adapter === 'intel') return e.link ? 'lrwxrwxrwx' : dir ? 'dr-xr-xr-x' : '-r--r--r--';
     if (adapter === 'exporte') return dir ? 'dr-xr-xr-x' : '-r--r--r--';
@@ -3395,7 +3397,7 @@ function terminalLeserNurVfs(befehl, args) {
   return op.length > 0 && op.every(terminalVfsPfad);
 }
 /* Pfad auf einem Anbieter mit eigenem Leser über die ctx-Schnittstelle (VFS und /intel); das Archiv behält seinen alten Pfad */
-function terminalVfsPfad(name) { const seg = terminalShellPfad(name); return !!seg && (TERMINAL_VFS.zugehoerig(seg) || seg[0] === 'intel' || seg[0] === 'usr' || seg[0] === 'exports'); }
+function terminalVfsPfad(name) { const seg = terminalShellPfad(name); return !!seg && (TERMINAL_VFS.zugehoerig(seg) || seg[0] === 'intel' || seg[0] === 'usr' || seg[0] === 'feeds' || seg[0] === 'exports'); }
 function terminalUsage(text) { terminalAusgabe('usage: ' + text); return 2; }
 async function terminalDateiAusfuehren(befehl, arg, args, admin) {
   const t = TERMINAL_ZUSTAND;
@@ -4105,6 +4107,7 @@ const TERMINAL_TABELLE = [
   { name: 'plog', hilfe: [[1, 3.5, 'plog [-n N] [-f]']], tab: { art: 'optionen', werte: ['-f', '-n'] }, aus: function (args) { return terminalPlog(args); } },
   { name: 'nmap', hilfe: [[0, 6.5, 'nmap <options> <target>']], aus: function (args) { return terminalNmap(args); } },
   { name: 'exports', hilfe: [[0, 6.55, 'exports [query]']], tab: { art: 'vault' }, aus: function (args) { return terminalVaultListe(args); } },
+  { name: 'feeds', hilfe: [[0, 6.57, 'feeds status | feeds update [source]...']], tab: { art: 'fest', werte: ['status', 'update'] }, aus: function (args) { return FEEDS.befehl(args); } },
   { name: 'map', hilfe: [[0, 6.6, 'map [pins [query]|zones [query]|PIN-nnn|ZO-nnn|name]']], tab: { art: 'navigation' }, aus: function (args) { return terminalNavigation('map', args); } },
   { name: 'open', hilfe: [[0, 6.7, 'open <id|name|export name>']], tab: { art: 'navigation' }, aus: function (args) { return terminalNavigation('open', args); } },
   { name: 'sudo', hilfe: [[0, 6.8, 'sudo <command>']], tab: { art: 'navigation' }, aus: function (args) { return terminalSudo(args); } },
@@ -4446,7 +4449,7 @@ async function terminalTabPfad(lauf, kopfB, arg, nurDir, fertig, opt) {
     fertig(kopfB + anfang, pfad, dateien, function (x) { return x + anfang; }, deps);
     return;
   }
-  if (TERMINAL_VFS.zugehoerig(teile) || teile[0] === 'usr' || teile[0] === 'exports') {
+  if (TERMINAL_VFS.zugehoerig(teile) || teile[0] === 'usr' || teile[0] === 'feeds' || teile[0] === 'exports') {
     await terminalVfsBereit();
     const r = await TERMINAL_FS.readdir(teile);   /* VFS mit Rechten des Benutzers, /usr als Anbieter "paket" (Paket 3) */
     if (lauf.nurVorschlag ? !terminalVorschlagGueltig(lauf) : !terminalTabGueltig(lauf)) return;
