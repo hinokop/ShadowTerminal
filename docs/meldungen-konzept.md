@@ -128,6 +128,14 @@ Die drei zuvor offenen Punkte (Abruf, Kartenebene, Blaulicht) sind entschieden, 
 - **Aufbewahrung im Blaulicht 7 statt 14 Tage:** Vermisstenfahndungen nennen Namen, auch von Minderjährigen, und gelten nach Erledigung nicht mehr.
 - **Mindestabstand und Validatoren** liegen in der Brücke; der Browser übergibt keine Kopfzeilen.
 
+### Präzisierungen nach dem Konzeptreview vom selben Tag
+- **Ende einer Warnung nur mit Beleg:** ausschließlich durch eine vollständig lesbare Liste, eine ausdrückliche Aufhebung oder Ablauf. Störung und unvollständige Listen sind keine Entwarnung; Ablage, Karte und `/feeds` nennen die letzte Bestätigung.
+- **Widerruf** (Entzug, Leeren, Sperre) beendet einen Lauf in allen Fenstern endgültig. Eine manuelle Aktualisierung überstimmt die Abwahl nicht.
+- **Aufbewahrung** hängt nur am Alter, nicht am Erfolg eines Abrufs.
+- **Fall:** abweichend von Abschnitt 3 ein Textblatt über den Eingang statt der Art `Link` (hält Abrufzeit und Angaben fest).
+- **Anzeigegrenzen** (100 Zeilen, 300 Kartenobjekte) sagen nichts über das Ende von Meldungen. Maßgeblicher Vertrag: `docs/meldungen.md` in der Umsetzung.
+- **Offen, Entscheidung Shadow:** Abschnitt 5 verlangt ein Quellenblatt vor der Aufnahme, die Umsetzung wählt aber 60 Quellen vor, die meisten mit ungeprüften Rechten. Entweder gilt die breite Vorauswahl für den privaten Gebrauch ausdrücklich, oder ungeprüfte Quellen sind anfangs abgewählt.
+
 ## 9. Grenzen dieses Dokuments
 
 Die Messung ist eine Momentaufnahme von einem Rechenzentrum aus. Sie belegt weder dauerhafte Verfügbarkeit noch das Verhalten unter Edge oder Python für Windows. Die Schnittstelle von NINA ist öffentlich erreichbar, eine offizielle Zusage für diese Nutzung wurde nicht gefunden.
