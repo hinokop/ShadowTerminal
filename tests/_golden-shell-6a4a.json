@@ -295,33 +295,33 @@
   },
   {
     "befehl": "echo $HOME",
-    "ausgabe": "$HOME",
+    "ausgabe": "/home/raizo",
     "status": "0",
     "promptDanach": "raizo@terminal:/$"
   },
   {
     "befehl": "echo $PWD",
-    "ausgabe": "$PWD",
+    "ausgabe": "/",
     "status": "0",
     "promptDanach": "raizo@terminal:/$"
   },
   {
     "befehl": "echo $OLDPWD",
-    "ausgabe": "$OLDPWD",
+    "ausgabe": "/",
     "status": "0",
     "promptDanach": "raizo@terminal:/$"
   },
   {
     "befehl": "cd $HOME",
-    "ausgabe": "bash: cd: $HOME: No such file or directory",
-    "status": "1",
-    "promptDanach": "raizo@terminal:/$"
+    "ausgabe": "",
+    "status": "0",
+    "promptDanach": "raizo@terminal:~$"
   },
   {
     "befehl": "cd /var/log/syslog",
     "ausgabe": "bash: cd: /var/log/syslog: Not a directory",
     "status": "1",
-    "promptDanach": "raizo@terminal:/$"
+    "promptDanach": "raizo@terminal:~$"
   },
   {
     "befehl": "cd /pgcl-eu3.arch07",
