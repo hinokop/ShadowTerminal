@@ -26,10 +26,13 @@ MAX_BYTES = 1024 * 1024      # after decompression
 MAX_SECONDS = 10.0           # one fetch including redirects
 MAX_REDIRECTS = 2
 MAX_PARALLEL = 3
-MIN_INTERVAL = 60.0          # per source or entry; earlier requests get the previous answer
+MIN_INTERVAL = 60.0          # per source or entry, failures included; earlier requests get the previous answer
+MAX_WAITING = 24             # requests of the page that may wait at the same time
+MAX_KEYS = 5000              # remembered attempts; each is a few bytes
 CACHE_BYTES = 24 * 1024 * 1024
 SOURCE_ID = re.compile(r"[A-Z0-9][A-Z0-9-]{1,23}")
 ENTRY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,159}")
+CHARSETS = re.compile(r"utf-?8|utf-?16(?:le|be)?|us-ascii|ascii|iso-?8859-?(?:[1-9]|1[013-6])|latin-?1|windows-125[0-8]|cp125[0-8]", re.I)
 FORMATS = ("xml", "nina", "swpc", "aa")
 
 
@@ -112,10 +115,8 @@ def _decode(raw, content_type):
     match = re.search(r"charset=[\"']?([A-Za-z0-9._-]+)", content_type or "", re.I)
     declared = re.match(rb"\s*<\?xml[^>]*encoding=[\"']([A-Za-z0-9._-]+)", raw[:300])
     name = match.group(1) if match else declared.group(1).decode("ascii") if declared else "utf-8"
-    try:
-        return raw.decode(name, "replace")
-    except LookupError:
-        return raw.decode("utf-8", "replace")
+    # Python knows many codecs that are no text encodings of a web page; anything unknown is read as UTF-8.
+    return raw.decode(name if CHARSETS.fullmatch(name) else "utf-8", "replace")
 
 
 def _plausible(text, form):
@@ -135,7 +136,8 @@ class FeedFetcher:
         self._context.set_alpn_protocols(["http/1.1"])   # like the standard library; some servers answer 403 without it
         self._slots = threading.BoundedSemaphore(MAX_PARALLEL)
         self._lock = threading.Lock()
-        self._key_locks, self._cache = {}, {}
+        self._key_locks, self._cache, self._failed = {}, {}, {}
+        self._waiting = 0
 
     # ---- request of the browser -------------------------------------------------
     def op(self, request):
@@ -159,22 +161,47 @@ class FeedFetcher:
 
     def fetch(self, key, url, form):
         with self._lock:
-            key_lock = self._key_locks.setdefault(key, threading.Lock())
-        with key_lock:
-            old = self._cache.get(key)
-            if old and self._clock() - old["at"] < MIN_INTERVAL:
-                return self._answer(old, True)
-            if not self._slots.acquire(timeout=2 * MAX_SECONDS):
+            if self._waiting >= MAX_WAITING:
                 raise FeedError("Zu viele Abrufe zugleich")
-            try:
-                new = self._load(url, form, old)
-            finally:
-                self._slots.release()
-            same = new is None
-            if same:   # 304
-                new = dict(old, at=self._clock(), fetched=_now())
-            self._store(key, new)
-            return self._answer(new, same)
+            self._waiting += 1
+            key_lock = self._key_locks.setdefault(key, threading.Lock())
+        try:
+            with key_lock:
+                return self._fetch(key, url, form)
+        finally:
+            with self._lock:
+                self._waiting -= 1
+                self._prune()
+
+    def _fetch(self, key, url, form):
+        now, old, failed = self._clock(), self._cache.get(key), self._failed.get(key)
+        if failed and now - failed[0] < MIN_INTERVAL:
+            raise FeedError(failed[1])
+        if old and now - old["at"] < MIN_INTERVAL:
+            return self._answer(old, True)
+        if not self._slots.acquire(timeout=2 * MAX_SECONDS):
+            raise FeedError("Zu viele Abrufe zugleich")   # nothing was sent: no attempt of this source
+        try:
+            new = self._load(url, form, old)
+        except FeedError as exc:
+            with self._lock:
+                self._failed[key] = (self._clock(), str(exc))
+            raise
+        finally:
+            self._slots.release()
+        same = new is None
+        if same:   # 304
+            new = dict(old, at=self._clock(), fetched=_now())
+        self._store(key, new)
+        return self._answer(new, same)
+
+    def _prune(self):
+        """Called with the lock held: bounded memory, no matter how many entries the page asks for."""
+        if len(self._key_locks) > MAX_KEYS:
+            self._key_locks = {k: v for k, v in self._key_locks.items() if v.locked()}
+        if len(self._failed) > MAX_KEYS:
+            now = self._clock()
+            self._failed = {k: v for k, v in self._failed.items() if now - v[0] < MIN_INTERVAL}
 
     @staticmethod
     def _answer(entry, same):
@@ -184,11 +211,10 @@ class FeedFetcher:
         with self._lock:
             self._cache.pop(key, None)
             self._cache[key] = entry
+            self._failed.pop(key, None)
             total = sum(len(x["text"]) for x in self._cache.values())
             while total > CACHE_BYTES and len(self._cache) > 1:
                 total -= len(self._cache.pop(next(iter(self._cache)))["text"])
-            if len(self._key_locks) > 5000:
-                self._key_locks = {k: v for k, v in self._key_locks.items() if v.locked()}
 
     # ---- network ----------------------------------------------------------------
     def _load(self, url, form, old):
@@ -304,7 +330,7 @@ class FeedFetcher:
             if size > MAX_BYTES or (unpack and unpack.unconsumed_tail):
                 raise FeedError("Antwort zu groß")
             parts.append(chunk)
-        if unpack and not unpack.eof:
+        if unpack and (not unpack.eof or unpack.unused_data.strip(b"\0")):   # cut short, or more data after the end
             raise FeedError("Übertragung abgebrochen")
         if response.length:   # announced but not delivered
             raise FeedError("Übertragung abgebrochen")

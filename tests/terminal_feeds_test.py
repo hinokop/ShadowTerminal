@@ -56,6 +56,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
             return self.send(BOMB, headers={"Content-Encoding": "gzip"})
         if name == "gzip-kurz":
             return self.send(gzip.compress(RSS.encode())[:-12], headers={"Content-Encoding": "gzip"})
+        if name == "gzip-mehr":
+            return self.send(gzip.compress(RSS.encode()) + gzip.compress(b"<!-- -->"), headers={"Content-Encoding": "gzip"})
         if name == "gross":
             return self.send(b"<rss>" + b" " * feeds.MAX_BYTES)
         if name == "grenze":
@@ -164,9 +166,50 @@ class FeedTest(unittest.TestCase):
 
     def test_failure_keeps_last_answer_out_of_cache(self):
         f = self.fetcher("fehler")
-        f.op({"op": "feed", "id": "T1"})
-        f.op({"op": "feed", "id": "T1"})
+        first = f.op({"op": "feed", "id": "T1"})
+        self.assertEqual(f.op({"op": "feed", "id": "T1"}), first)
+        self.assertEqual(len(HITS), 1, "the interval also holds after a failure")
+        self.now += feeds.MIN_INTERVAL + 1
+        self.assertIn("503", f.op({"op": "feed", "id": "T1"})["error"])
         self.assertEqual(len(HITS), 2)
+
+    def test_failure_after_success_is_reported_and_recovers(self):
+        f = self.fetcher("gut")
+        self.assertTrue(f.op({"op": "feed", "id": "T1"})["ok"])
+        good, f.sources["T1"]["url"] = f.sources["T1"]["url"], f.sources["T1"]["url"].replace("gut", "fehler")
+        self.now += feeds.MIN_INTERVAL + 1
+        self.assertIn("503", f.op({"op": "feed", "id": "T1"})["error"])
+        self.assertIn("503", f.op({"op": "feed", "id": "T1"})["error"], "no old answer posing as a current one")
+        f.sources["T1"]["url"] = good
+        self.now += feeds.MIN_INTERVAL + 1
+        self.assertTrue(f.op({"op": "feed", "id": "T1"})["ok"])
+
+    def test_memory_and_queue_are_bounded(self):
+        old = feeds.MAX_KEYS, feeds.MAX_WAITING
+        feeds.MAX_KEYS = 20
+        try:
+            f = self.fetcher("fehler")
+            for n in range(60):
+                self.now += 10
+                with self.assertRaises(feeds.FeedError):
+                    f.fetch(("T1", "geo", str(n)), f.sources["T1"]["url"], "json")
+            self.assertLessEqual(len(f._key_locks), 21)
+            self.assertLessEqual(len(f._failed), 21)
+            self.assertEqual(f._waiting, 0)
+            feeds.MAX_WAITING, before = 0, len(HITS)
+            self.assertIn("Zu viele", f.op({"op": "feed", "id": "T1"})["error"])
+            self.assertEqual(len(HITS), before)
+        finally:
+            feeds.MAX_KEYS, feeds.MAX_WAITING = old
+
+    def test_only_text_charsets(self):
+        for name in ("idna", "punycode", "unicode_escape", "utf-7", "hex", "rot13", "undefined", "mbcs", "nix"):
+            self.assertEqual(feeds._decode("Größe".encode(), "text/xml; charset=" + name), "Größe", name)
+        self.assertEqual(feeds._decode("Größe €".encode("cp1252"), "text/xml; charset=Windows-1252"), "Größe €")
+        self.assertEqual(feeds._decode("Größe".encode("iso-8859-15"), 'text/xml; charset="ISO-8859-15"'), "Größe")
+
+    def test_data_after_the_end_is_refused(self):
+        self.assertIn("abgebrochen", self.get("gzip-mehr")["error"])
 
     def test_redirects(self):
         for path in ("weiter-fremd", "weiter-http", "weiter-ip", "weiter-port", "weiter-datei"):

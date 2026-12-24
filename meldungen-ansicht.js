@@ -44,17 +44,27 @@ function mldZeichnen() {
 function mldDetailZeichnen() {
   const ziel = $('mld-detail'), m = (MLD_UI.liste || []).find(function (x) { return x.k === MLD_UI.wahl; });
   const vorher = ziel.dataset.k || '', stand = m ? m.k + '|' + m.abruf + '|' + (m.beendet || '') + '|' + (m.geoVersion || '') : '';
+  mldBestaetigung(m);
   if (vorher === stand && ziel.firstChild) return;   /* ein begonnenes Zuordnungsformular bleibt beim Nachladen stehen */
   if (m === undefined && MLD_UI.zuordnen && ziel.firstChild) return;
   ziel.dataset.k = stand;
   ziel.replaceChildren(m ? mldDetail(m) : h('p', { class: 'note' }, MLD_UI.liste && MLD_UI.liste.length ? 'Meldung aus der Liste wählen.' : ''));
+  mldBestaetigung(m);
+}
+/* Geltende Warnung: wann ihre Quelle den Stand zuletzt vollständig bestätigt hat; getrennt gezeichnet, damit ein begonnenes Formular bleibt */
+function mldBestaetigung(m) {
+  const el = $('mld-bestaetigt');
+  if (!el || !m) return;
+  const s = MLD_UI.stand.find(function (x) { return x.id === m.quelle; }), t = s && s.erfolg;
+  const text = (t ? 'Zuletzt von der Quelle bestätigt: ' + fmtZ(t) + '.' : 'Von der Quelle noch nicht vollständig bestätigt.') + (!s || s.fehler || !t || Date.now() - t > 1800000 ? ' Die Warnung kann inzwischen geändert oder aufgehoben sein.' : '');
+  if (el.textContent !== text) el.textContent = text;
 }
 function mldStandText() {
   if (MELDUNGEN.laeuft()) return 'Abruf läuft …';
   const an = MELDUNGEN.QUELLEN.filter(function (q) { return MELDUNGEN.gewaehlt(q.id); }), s = MLD_UI.stand.filter(function (x) { return MELDUNGEN.gewaehlt(x.id); });
-  const letzter = Math.max.apply(null, s.map(function (x) { return x.erfolg || 0; }).concat(0)), aus = s.filter(function (x) { return x.fehler; });
+  const letzter = Math.max.apply(null, s.map(function (x) { return x.erfolg || 0; }).concat(0)), rang = function (x) { return MELDUNGEN.quelle(x.id).thema === 'warnung' ? 0 : 1; }, aus = s.filter(function (x) { return x.fehler; }).sort(function (a, b) { return rang(a) - rang(b); });   /* Warnquellen zuerst */
   const ohne = an.filter(function (q) { return !MELDUNGEN.erreichbar(q.id); }).length;
-  return (letzter ? 'Letzter Abruf ' + fmtZ(letzter) : 'Noch kein Abruf') + (aus.length ? ' · Nicht erreichbar: ' + aus.slice(0, 3).map(function (x) { return mldName(x.id); }).join(', ') + (aus.length > 3 ? ' und weitere' : '') : '') + (ohne ? ' · Ohne lokale Brücke fehlt ein Teil der Quellen' : '');
+  return (letzter ? 'Letzter Abruf ' + fmtZ(letzter) : 'Noch kein Abruf') + (aus.length ? ' · Ohne aktuellen Stand: ' + aus.slice(0, 3).map(function (x) { return mldName(x.id); }).join(', ') + (aus.length > 3 ? ' und weitere' : '') : '') + (ohne ? ' · Ohne lokale Brücke fehlt ein Teil der Quellen' : '');
 }
 function mldZeilen() {
   const l = MLD_UI.liste;
@@ -94,7 +104,7 @@ function mldDetail(m) {
     m.hinweis ? h('p', { class: 'mld-text' }, m.hinweis) : null,
     h('div', { class: 'row top' }, m.link ? h('a', { class: 'mld-knopf', id: 'mld-original', href: m.link, target: '_blank', rel: 'noopener noreferrer', title: m.link }, 'Original öffnen') : null,
       h('button', { type: 'button', id: 'mld-zuordnen', 'aria-expanded': MLD_UI.zuordnen ? 'true' : 'false', onclick: function (ev) { MLD_UI.zuordnen = !MLD_UI.zuordnen; ev.currentTarget.setAttribute('aria-expanded', String(MLD_UI.zuordnen)); form.replaceChildren.apply(form, MLD_UI.zuordnen ? [mldForm(m)] : []); if (MLD_UI.zuordnen) form.scrollIntoView({ block: 'nearest' }); } }, 'Fall zuordnen')),
-    form, da.length ? h('p', { class: 'note', id: 'mld-zugeordnet' }, 'Bereits zugeordnet: ' + da.join(', ')) : null,
+    warnung && mldGilt(m) ? h('p', { class: 'note', id: 'mld-bestaetigt' }, '') : null, form, da.length ? h('p', { class: 'note', id: 'mld-zugeordnet' }, 'Bereits zugeordnet: ' + da.join(', ')) : null,
     h('p', { class: 'note' }, 'Quelle: ' + q.vermerk));
 }
 
