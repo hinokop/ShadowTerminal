@@ -1,6 +1,6 @@
-# Meldungen: Vertrag (Schritte M1 und M2)
+# Meldungen: Vertrag (Schritte M1 bis M3)
 
-**Stand:** 24.12.2026. Entscheidungen von Shadow vom selben Tag; Konzept und weitere Schritte in #161 (`meldungen-konzept.md`). M1 liefert Abruf, Lesen und Zwischenspeicher, M2 den Bereich „Meldungen“ der Ablage und den Schalter im Profil. **Ohne Freigabe findet kein Abruf statt.** Die Karte folgt in M3, `/feeds` in M4.
+**Stand:** 24.12.2026. Entscheidungen von Shadow vom selben Tag; Konzept und weitere Schritte in #161 (`meldungen-konzept.md`). M1 liefert Abruf, Lesen und Zwischenspeicher, M2 den Bereich „Meldungen“ der Ablage und den Schalter im Profil. **Ohne Freigabe findet kein Abruf statt.** M3 die Kartenebene. `/feeds` folgt in M4.
 
 ## Quellen
 `meldungen-quellen.js` ist die einzige Liste, gelesen vom Browser und von der Brücke: 73 Quellen, 60 vorausgewählt.
@@ -44,6 +44,16 @@ Die Länderfeeds unterscheiden sich nur in einer Kennzahl. Für die 12 antwortet
 - **Fall zuordnen:** Aus der Meldung entsteht ein Textblatt `meldung-<quelle>-<Datum>-<Kennung>.txt` mit Titel, Quelle, Zeiten, Adresse, Kennung und gegebenenfalls Stufe, Gebiet und Ort. Es läuft über den vorhandenen Eingang (`akEingangAblegen`, `akEingangZuordnen`) und ist danach eine gewöhnliche Unterlage mit Prüfsumme, enthalten in Fallpaket und Rücknahme. Der Anriss kommt wegen der Rechte nicht hinein. Scheitert die Zuordnung, bleibt das Blatt im Eingang und wird beim nächsten Versuch weiterverwendet.
 - Abweichung vom Konzept: Dort war die Belegart `Link` vorgesehen. Sie hielte nur die Adresse fest; das Blatt hält auch fest, was wann abgerufen wurde. Ein Dossier ist Pflicht, weil jeder Beleg eines verlangt.
 - **Profil, Reiter „Meldungen“:** Schalter, Auswahl je Quelle und Thema mit Takt, letztem Erfolg oder Fehler, „Zwischenspeicher leeren“ und die letzten 30 Abrufe.
+
+## Karte (`meldungen-karte.js`)
+- Zwei Schalter unter „Rechercheebenen und Legende“: amtliche Warnungen (anfangs an), Erdbeben und Katastrophen (anfangs aus). Die Wahl steht bei der Freigabe in `localStorage`, nicht im Profil und nicht in `VIEW.karte.ebenen`; „Gesamt“ und „Netzwerk“ ändern sie nicht.
+- Die Karte liest nur den lokalen Bestand und ruft nie etwas ab. Die Freigabe der Online-Karte ist davon unabhängig. Ohne Freigabe der Meldungen bleibt die Ebene leer.
+- **Meldungen sind weder Pins noch Zonen:** kein Eintrag im Profil, keine Treffer in Suche, Messung, Sammelmarkern oder Export. Sie liegen unter allen eigenen Objekten. Trifft ein Klick ein eigenes Objekt, gilt nur dieses; bei aktivem Werkzeug öffnet keine Meldung. Eine Warnung unter einer großen eigenen Zone ist daher nur über die Ablage erreichbar.
+- Gezeigt werden geltende Warnungen und Naturereignisse der letzten drei Tage, höchstens 300: Warnungen vor Naturereignissen, höhere Stufe zuerst. Die Legende nennt die Kürzung und den ältesten letzten Erfolg der gewählten Warnquellen; ohne Verbindung kann eine Warnung bereits aufgehoben sein.
+- Umrisse sind zur Darstellung vereinfacht (`tolerance` 1,5). Zur Frage, ob ein Ort nahe der Grenze im Warngebiet liegt, gilt das Original.
+- Ein Fehler in dieser Quelle leert nur die Ebene und löst keinen Rückfall der Karte aus.
+- Die SVG-Rückfallkarte zeigt keine Meldungen. „Als Pin übernehmen“ aus dem Konzept ist nicht enthalten.
+- Messung ohne Grafikkarte, 2 Kerne, Schwenk: ohne Ebene 67 bis 100 ms je Bild, mit 40 Flächen zu 1.000 Punkten 100 ms, mit 300 solcher Flächen 367 ms.
 
 ## Messung vom 24.12.2026
 Über das Brückenmodul aus der Cloud-Umgebung: 70 von 70 abgerufenen Quellen lieferten lesbare Inhalte, 21 von 21 Warnflächen waren gültig. Die drei Adressen von tagesschau.de wurden mit diesem Modul nicht abgerufen, weil die Seite für Claudes Werkzeuge gesperrt ist. Erster Lauf rund 5 MiB, danach höchstens rund 9 MiB je Stunde, beides unkomprimiert gerechnet.
