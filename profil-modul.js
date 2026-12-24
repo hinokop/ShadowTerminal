@@ -4978,8 +4978,10 @@ document.addEventListener('keydown', function (ev) {
   const ziel = ev.target;
   if (ziel.isContentEditable || ziel.closest?.('input, textarea, select, [role="textbox"]')) return;
   ev.preventDefault();
-  if (TERMINAL_ZUSTAND.offen) terminalKonsoleSchliessen();
-  else terminalKonsoleOeffnen();
+  /* T öffnet die Konsole oder holt sie zurück und setzt die Schreibmarke in die Eingabezeile (Entscheidung Shadow 24.12.2026). Dort ist T ein
+     Buchstabe; geschlossen wird mit Escape oder über das Kreuz. Das verhinderte Standardereignis fügt kein "t" ein. */
+  terminalKonsoleOeffnen();
+  if (TERMINAL_ZUSTAND.offen) $('profil-terminal-eingabe')?.focus({ preventScroll: true });
 }, true);
 
 // Locking the app drops the temporary dialogue even when the window stays open.
