@@ -47,7 +47,7 @@ const warnung = [{ id: W1, version: 1, startDate: new Date(T - 100 * STD).toISOS
     assert.equal(await p.locator('#mld-liste').count(), 0); assert.match(await p.locator('.panel').first().innerText(), /Netzadresse dieses Anschlusses/);
     await p.waitForTimeout(200); assert.equal(anfragen.length, 0, 'Öffnen des Bereichs ruft nichts ab'); assert.equal(await p.evaluate(async () => (await indexedDB.databases()).some(d => d.name === 'fieldterminal.meldungen')), false);
     await p.click('#mld-einschalten'); await p.waitForFunction(() => !MELDUNGEN.laeuft() && document.querySelectorAll('#mld-liste .mld-titel').length > 20);
-    assert.ok(anfragen.length > 50); assert.match(await p.locator('#mld-stand').innerText(), /^Letzter Abruf .*Nicht erreichbar: /);
+    assert.ok(anfragen.length > 50); assert.match(await p.locator('#mld-stand').innerText(), /^Letzter Abruf .*Ohne aktuellen Stand: /);
 
     /* ---- B: Filter und Suche ---- */
     await ruhe();
@@ -58,6 +58,8 @@ const warnung = [{ id: W1, version: 1, startDate: new Date(T - 100 * STD).toISOS
     assert.ok(!(await p.locator('#mld-quelle option').allTextContents()).includes('heise Security Alerts'), 'Quellen passend zum Thema');
     await waehle('mld-zeitraum', '72'); await waehle('mld-quelle', 'DLF'); await waehle('mld-thema', 'warnung'); assert.equal(await p.locator('#mld-quelle').inputValue(), '', 'unpassende Quelle entfällt');
     assert.deepEqual(await titel(), ['Warnung vor Sturm'], 'geltende Warnung trotz Beginn vor vier Tagen'); assert.equal(await p.locator('#mld-zeitraum').count(), 0);
+    await p.click('#mld-liste button:has-text("Warnung vor Sturm")'); assert.match(await p.locator('#mld-bestaetigt').innerText(), /^Zuletzt von der Quelle bestätigt: [\d.]+ [\d:]+Z\.$/);
+    { const alt = feeds['NINA-DWD']; feeds['NINA-DWD'] = JSON.stringify([{ error: 'x' }]); await p.evaluate(() => mldAbrufen()); assert.match(await p.locator('#mld-bestaetigt').innerText(), /bestätigt: .*kann inzwischen geändert oder aufgehoben sein/); assert.deepEqual(await titel(), ['Warnung vor Sturm'], 'Störung ist keine Entwarnung'); assert.match(await p.locator('#mld-stand').innerText(), /Ohne aktuellen Stand: [^·]*\((?:DWD|MoWaS|LHP|NINA)\)/); feeds['NINA-DWD'] = alt; await p.evaluate(() => mldAbrufen()); }
     await waehle('mld-thema', ''); await p.fill('#mld-text', 'haushalt anriss'); await p.waitForFunction(() => document.querySelectorAll('#mld-liste .mld-titel').length === 1);
     assert.equal(await p.evaluate(() => document.activeElement.id), 'mld-text'); assert.deepEqual(await titel(), ['Haushalt beschlossen']);
     await p.fill('#mld-text', 'gibtesnicht'); await p.waitForFunction(() => /Keine Meldungen für diese Auswahl/.test(document.querySelector('#mld-liste').textContent)); await p.fill('#mld-text', ''); await ruhe();
