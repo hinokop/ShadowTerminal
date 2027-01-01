@@ -13,6 +13,10 @@ Die Anzeige rechts im Kopf des Terminalfensters gehört zu Shadow Terminal. Sie 
 
 `EST. LINK END` ist geschätzt aus Bahn und Funkmaske (Wahl ab 5°, Ende unter 3°). Endet der Link erst mit dem geometrischen Untergang, steht dort `EST. LOS`. PREDICT zeigt unabhängig davon immer den geometrischen LOS.
 
+## Öffnen und Schließen
+
+`T` öffnet die Konsole (auch minimiert) und setzt die Schreibmarke in die Eingabezeile; ist sie offen und der Fokus anderswo, etwa in der Karte, führt `T` dorthin zurück (Entscheidung Shadow 24.12.2026, vorher schaltete `T` die Konsole auf und zu). In der Eingabe ist `T` ein Buchstabe. War in tmux ein oberer Bereich aktiv, macht `T` von außen die Shell zum aktiven Bereich; innerhalb der Konsole gehört `T` weiter dem aktiven Bereich. Geschlossen wird mit Escape oder über das Kreuz; bei laufender Einwahl, Live-Überflug, Chat oder offener Auswahlliste beendet Escape zuerst diese. In Textfeldern und bei offenem Dialog bleibt `T` ohne Wirkung auf die Konsole.
+
 ## Navigation: map und open
 
 `map` öffnet die Lagekarte. `map PIN-nnn` navigiert zu einem Pin, `map ZO-nnn` zu einer **eigenen Profilzone** (nicht zu Missionszonen). Die Befehle `map pins [Suchbegriff]` und `map zones [Suchbegriff]` durchsuchen ihre jeweiligen Objektarten unabhängig von der Kartenansicht. Eine Zone erscheint niemals unter `map pins`. Kennungen, sichtbare Namen und eindeutige Namensanfänge sind für die direkte Navigation zugelassen; Tab bietet `PIN-`- und `ZO-`-Kennungen sowie deren sichtbare Namen an und übernimmt stets die stabile Kennung.

@@ -20,9 +20,16 @@ const PF = require('./_pfad'), { chatBereit } = require('./_kestrel');
     await p.keyboard.press('1');
     await p.locator('#profil-terminal-oeffnen').click();
     await p.waitForFunction(() => document.activeElement === $('profil-terminal'));
-    await p.keyboard.press('t'); assert.equal(await panel.isVisible(), false);
-    await p.keyboard.press('t'); assert.equal(await panel.isVisible(), true);
-    assert.equal(await p.locator(':focus').getAttribute('id'), 'profil-terminal');
+    /* T setzt die Schreibmarke in die Eingabe, ohne ein "t" zu schreiben; dort ist T ein Buchstabe, Escape schließt */
+    const inEingabe = () => p.evaluate(() => document.activeElement === $('profil-terminal-eingabe'));
+    await p.keyboard.press('t'); assert.equal(await panel.isVisible(), true); assert.equal(await inEingabe(), true); assert.equal(await input.inputValue(), '');
+    await p.keyboard.type('T t'); assert.equal(await input.inputValue(), 'T t'); assert.equal(await panel.isVisible(), true);
+    await input.fill(''); await p.keyboard.press('Escape'); assert.equal(await panel.isVisible(), false);
+    await p.keyboard.press('Shift+T'); assert.equal(await panel.isVisible(), true); assert.equal(await inEingabe(), true); assert.equal(await input.inputValue(), '');
+    await p.locator('#mod-title').focus(); await p.keyboard.press('t');   /* offen, Fokus anderswo: zurück in die Eingabe */
+    assert.equal(await panel.isVisible(), true); assert.equal(await inEingabe(), true); assert.equal(await input.inputValue(), '');
+    await p.locator('#profil-terminal-minimieren').click(); await p.locator('#mod-title').focus(); await p.keyboard.press('t');
+    assert.equal(await input.isVisible(), true, 'minimiert: T klappt auf'); assert.equal(await inEingabe(), true);
     await p.evaluate(() => { window.konsoleImTest = $('profil-terminal'); });
     const drag = async (locator, dx, dy) => {
       const b = await locator.boundingBox();
@@ -70,7 +77,7 @@ const PF = require('./_pfad'), { chatBereit } = require('./_kestrel');
     await p.evaluate(() => $('dlg').close());
     await p.locator('#k-svg').focus();
     await p.keyboard.press('t');
-    await p.waitForFunction(() => document.activeElement === $('profil-terminal'));
+    await p.waitForFunction(() => document.activeElement === $('profil-terminal-eingabe'));
     assert.equal(await panel.count(), 1);
     assert.equal(await input.inputValue(), 't');
     assert.match(await p.locator('#profil-terminal-ausgabe').textContent(), /\$ pwd/);
