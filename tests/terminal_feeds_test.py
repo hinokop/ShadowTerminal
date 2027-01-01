@@ -5,6 +5,7 @@ import http.server
 import json
 from pathlib import Path
 import socket
+import re
 import ssl
 import subprocess
 import sys
@@ -253,6 +254,40 @@ class FeedTest(unittest.TestCase):
         self.assertIn("Zertifikat", self.get("gut", context=ssl.create_default_context())["error"])
         self.assertIn("Zertifikat", self.get("gut", host="other.example")["error"])
         self.assertEqual(HITS, [])
+
+    def test_unknown_issuer_is_named(self):
+        folder = Path(self.folder.name)
+        def openssl(*args):
+            subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True)
+        (folder / "ext").write_text("subjectAltName=DNS:feed.example\nauthorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\n")
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", folder / "ca.key", "-out", folder / "ca.pem", "-days", "2", "-subj", "/CN=Test Root")
+        openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", folder / "leaf.key", "-out", folder / "leaf.csr", "-subj", "/CN=feed.example")
+        openssl("x509", "-req", "-in", folder / "leaf.csr", "-CA", folder / "ca.pem", "-CAkey", folder / "ca.key", "-CAcreateserial", "-days", "2", "-extfile", folder / "ext", "-out", folder / "leaf.pem")
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(folder / "leaf.pem", folder / "leaf.key")
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            self.assertIn("Aussteller auf diesem Rechner unbekannt", self.get("gut", context=feeds.default_context(), port=server.server_port)["error"])
+            self.assertEqual(HITS, [])
+            self.assertTrue(self.get("gut", context=ssl.create_default_context(cafile=str(folder / "ca.pem")), port=server.server_port)["ok"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_added_roots(self):
+        """Exactly the two documented public roots, and verification stays on."""
+        import hashlib
+        blocks = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", feeds.ROOTS, re.S)
+        prints = {hashlib.sha256(ssl.PEM_cert_to_DER_cert(b)).hexdigest().upper() for b in blocks}
+        self.assertEqual(prints, {"CBB9C44D84B8043E1050EA31A69F514955D7BFD2E2C6B49301019AD61D9F5058", "69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470"})
+        context = feeds.default_context()
+        self.assertEqual((context.verify_mode, context.check_hostname), (ssl.CERT_REQUIRED, True))
+        loaded = {hashlib.sha256(c).hexdigest().upper() for c in context.get_ca_certs(binary_form=True)}
+        self.assertLessEqual(prints, loaded)
+        self.assertIsNotNone(feeds.FeedFetcher({})._context)
 
     def test_requests(self):
         f = self.fetcher()
