@@ -23,7 +23,7 @@ const rss = items => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><
       if (d.op !== 'feed') return d.name === 'anwesend' ? undefined : r.fulfill({ status: 200, headers: cors, json: { ok: true, entries: [], next: null } });
       anfragen.push(d.id); if (bremse) await bremse;
       const a = d.detail === 'geo' ? '{"features":[]}' : d.detail ? JSON.stringify({ info: [{ language: 'de', description: 'Böen', instruction: 'Fenster zu', area: [{ areaDesc: 'Stadt T' }] }] }) : feeds[d.id];
-      return r.fulfill({ status: 200, headers: cors, json: a ? { ok: true, text: a } : { error: 'Server meldet 503' } }).catch(() => {});
+      return r.fulfill({ status: 200, headers: cors, json: a ? { ok: true, text: a, fetched: new Date().toISOString() } : { error: 'Server meldet 503' } }).catch(() => {});
     });
     await p.goto(APP + '#db=45678.' + 'x'.repeat(43)); await p.fill('#gate-pw', PW); await p.fill('#gate-pw2', PW); await p.click('#gate-go');
     await p.waitForFunction(() => typeof APP_BEREIT !== 'undefined' && APP_BEREIT && !!STATE && !document.body.classList.contains('locked')); await p.evaluate(() => MELDUNGEN._takt(false)); await p.click('#profil-terminal-oeffnen');
@@ -79,6 +79,10 @@ const rss = items => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><
     assert.equal(await p.evaluate(async () => { MELDUNGEN.waehlen('RBB', false); const a = MELDUNGEN.stand; let erst = true; MELDUNGEN.stand = async () => { const s = await a(); if (erst) { erst = false; MELDUNGEN.waehlen('RBB', true); } return s; }; try { return (await FEEDS.ANBIETER.readdir(['feeds', 'regional', 'rbb'])).eintraege.length; } finally { MELDUNGEN.stand = a; } }), 2);
     /* Änderung des Bestands aus einem anderen Fenster: gemeinsamer Stempel genügt, ohne Ereignis */
     assert.deepEqual(await p.evaluate(async () => { const z = async () => (await FEEDS.ANBIETER.readdir(['feeds', 'news', 'dlf'])).eintraege.length, a = MELDUNGEN.liste, v = await z(); MELDUNGEN.liste = async () => []; const halt = await z(); localStorage.setItem('fieldterminal.meldungen.rev', 'fremd'); const neu = await z(); MELDUNGEN.liste = a; localStorage.setItem('fieldterminal.meldungen.rev', 'fremd2'); return [v, halt, neu, await z()]; }), [3, 3, 1, 3]);
+    /* fortlaufende Änderungen und währenddessen abgelaufene Warnung: nie als geltend ausgegeben */
+    assert.doesNotMatch(await p.evaluate(async ab => { const a = MELDUNGEN.liste, d = Date.now; let n = 0, plus = ab - d() - 5000; Date.now = () => d() + plus; localStorage.setItem('fieldterminal.meldungen.rev', 'vor2'); MELDUNGEN.liste = async f => { const l = await a(f); localStorage.setItem('fieldterminal.meldungen.rev', 'y' + n++); if (n === 6) plus += 6000; return l; }; try { const r = await FEEDS.ANBIETER.readFile(['feeds', 'warnings', 'nina-dwd', 'index']); return (r.fehler || r.text) + n; } finally { MELDUNGEN.liste = a; Date.now = d; } }, T + STD), /\[severe(?:, unconfirmed)?\]/);
+    /* Brücke getrennt: frisch bestätigt genügt nicht */
+    await lauf('feeds update nina-dwd'); assert.match((await lauf('cat /feeds/warnings/nina-dwd/index'))[0], /\[severe\] Sturm/); await p.evaluate(() => { window.__b = window.terminalBrueckenAdresse; window.terminalBrueckenAdresse = () => null; }); assert.match((await lauf('cat /feeds/warnings/nina-dwd/index'))[0], /\[severe, unconfirmed\] Sturm/); await p.evaluate(() => { window.terminalBrueckenAdresse = window.__b; });
     /* fortlaufende Änderungen: Lesen endet, ohne Fehler */
     assert.equal(await p.evaluate(async () => { const a = MELDUNGEN.liste; let n = 0; localStorage.setItem('fieldterminal.meldungen.rev', 'vor'); MELDUNGEN.liste = async f => { localStorage.setItem('fieldterminal.meldungen.rev', 'x' + n++); return a(f); }; try { return (await FEEDS.ANBIETER.readdir(['feeds', 'news', 'dlf'])).eintraege.length + ':' + n; } finally { MELDUNGEN.liste = a; } }), '3:6');
 

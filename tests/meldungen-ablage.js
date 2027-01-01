@@ -29,7 +29,7 @@ const warnung = [{ id: W1, version: 1, startDate: new Date(T - 100 * STD).toISOS
         if (d.op !== 'feed') return d.name === 'anwesend' ? undefined : r.fulfill({ status: 200, headers: cors, json: { ok: true, entries: [], next: null } });
         anfragen.push(d);
         const a = d.detail === 'geo' ? geo : d.detail === 'text' ? cap : feeds[d.id];
-        return r.fulfill({ status: 200, headers: cors, json: a ? { ok: true, text: a } : { error: 'Server meldet 503' } }).catch(() => {});
+        return r.fulfill({ status: 200, headers: cors, json: a ? { ok: true, text: a, fetched: new Date().toISOString() } : { error: 'Server meldet 503' } }).catch(() => {});
       });
       const p = await cx.newPage(); p.setDefaultTimeout(20000); p.fehler = []; p.on('pageerror', e => p.fehler.push(e.message));
       await p.goto(app + '#db=45678.' + 'x'.repeat(43));
@@ -60,6 +60,15 @@ const warnung = [{ id: W1, version: 1, startDate: new Date(T - 100 * STD).toISOS
     assert.deepEqual(await titel(), ['Warnung vor Sturm'], 'geltende Warnung trotz Beginn vor vier Tagen'); assert.equal(await p.locator('#mld-zeitraum').count(), 0);
     await p.click('#mld-liste button:has-text("Warnung vor Sturm")'); assert.match(await p.locator('#mld-bestaetigt').innerText(), /^Zuletzt von der Quelle bestätigt: [\d.]+ [\d:]+Z\.$/);
     { const alt = feeds['NINA-DWD']; feeds['NINA-DWD'] = JSON.stringify([{ error: 'x' }]); await p.evaluate(() => mldAbrufen()); assert.match(await p.locator('#mld-bestaetigt').innerText(), /bestätigt: .*kann inzwischen geändert oder aufgehoben sein/); assert.deepEqual(await titel(), ['Warnung vor Sturm'], 'Störung ist keine Entwarnung'); assert.match(await p.locator('#mld-stand').innerText(), /Ohne aktuellen Stand: [^·]*\((?:DWD|MoWaS|LHP|NINA)\)/); feeds['NINA-DWD'] = alt; await p.evaluate(() => mldAbrufen()); }
+    /* vier Zustände: Brücke getrennt, Ablauf ohne Aufhebung, Ende; Zeile und Detail gleich */
+    { const zu = async () => { await ruhe(); return [(await p.locator('#mld-liste .mld-neben').first().innerText()).replace(/\s+/g, ' '), /Zustand\s+([^\n]+)/i.exec(await p.locator('#mld-detail').innerText())[1]]; };
+      let z = await zu(); assert.doesNotMatch(z[0], /bestätigt|beendet|abgelaufen/); assert.equal(z[1], 'gilt');
+      await p.evaluate(() => { window.__b = window.terminalBrueckenAdresse; window.terminalBrueckenAdresse = () => null; }); z = await zu(); assert.match(z[0], /nicht aktuell bestätigt · /); assert.equal(z[1], 'nicht aktuell bestätigt'); assert.match(await p.locator('#mld-bestaetigt').innerText(), /kann inzwischen geändert/); await p.evaluate(() => { window.terminalBrueckenAdresse = window.__b; });
+      await waehle('mld-thema', ''); await waehle('mld-zeitraum', ''); await p.fill('#mld-text', 'Sturm'); await p.evaluate(s => { window.__d = Date.now; Date.now = () => window.__d() + s; }, 6 * STD); z = await zu(); assert.match(z[0], /abgelaufen · /); assert.equal(z[1], 'abgelaufen'); await p.evaluate(() => { Date.now = window.__d; }); await p.fill('#mld-text', ''); await waehle('mld-zeitraum', '72'); await waehle('mld-thema', 'warnung'); }
+    /* nachgeholter Text derselben Fassung erscheint im offenen Detail, begonnene Eingaben bleiben */
+    await p.click('#mld-liste button:has-text("Warnung vor Sturm")'); await p.click('#mld-zuordnen'); await p.selectOption('#mld-fall', '__neu'); await p.fill('#mld-titel', 'Halb fertig'); await p.fill('#mld-notiz', 'begonnen');
+    await p.evaluate(async () => { const db = await new Promise(ok => { const r = indexedDB.open('fieldterminal.meldungen'); r.onsuccess = () => ok(r.result); }), tx = db.transaction('meldungen', 'readwrite'), s = tx.objectStore('meldungen'), r = s.openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return; if (c.value.quelle === 'NINA-DWD') c.update(Object.assign(c.value, { geoVersion: null, geoFolge: 3, text: 'Berichtigter Warntext' })); c.continue(); }; await new Promise(ok => { tx.oncomplete = ok; }); db.close(); }); await ruhe();
+    assert.match(await p.locator('#mld-detail').innerText(), /Berichtigter Warntext/); assert.deepEqual([await p.inputValue('#mld-fall'), await p.inputValue('#mld-titel'), await p.isDisabled('#mld-titel'), await p.inputValue('#mld-notiz')], ['__neu', 'Halb fertig', false, 'begonnen']); await p.click('#mld-zuordnen');
     await waehle('mld-thema', ''); await p.fill('#mld-text', 'haushalt anriss'); await p.waitForFunction(() => document.querySelectorAll('#mld-liste .mld-titel').length === 1);
     assert.equal(await p.evaluate(() => document.activeElement.id), 'mld-text'); assert.deepEqual(await titel(), ['Haushalt beschlossen']);
     await p.fill('#mld-text', 'gibtesnicht'); await p.waitForFunction(() => /Keine Meldungen für diese Auswahl/.test(document.querySelector('#mld-liste').textContent)); await p.fill('#mld-text', ''); await ruhe();

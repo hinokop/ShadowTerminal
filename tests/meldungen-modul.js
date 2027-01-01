@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const { APP } = require('./_pfad');
+let uhrzeit = null;   /* Uhr der Seite; die Brücke nennt immer einen Abrufzeitpunkt */
 const PW = 'pw-test-123', KOPF = '<?xml version="1.0" encoding="UTF-8"?>';
 const rfc = t => new Date(t).toUTCString();
 const rss = (items, ns = '') => KOPF + '<rss version="2.0" ' + ns + '><channel><title>Kanal</title><link>https://k.example/</link>' + items.join('') + '</channel></rss>';
@@ -23,7 +24,7 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
         if (d.op !== 'feed') return d.name === 'anwesend' ? new Promise(ok => setTimeout(() => r.fulfill({ status: 200, headers: cors, json: { ok: true, renew: true } }).then(ok, ok), 20000)) : r.fulfill({ status: 200, headers: cors, json: { ok: true, entries: [], next: null } });
         anfragen.push(d);
         const a = await antwort(d);
-        return r.fulfill({ status: 200, headers: cors, json: typeof a === 'string' ? { ok: true, text: a, fetched: null, same: false } : a }).catch(() => {});
+        return r.fulfill({ status: 200, headers: cors, json: typeof a === 'string' ? { ok: true, text: a, fetched: new Date(uhrzeit || Date.now()).toISOString(), same: false } : a }).catch(() => {});
       }
       if (direktAntwort && !u.includes('cartocdn')) { fremd.push([u, q.headers()]); const a = direktAntwort(u); return a ? r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, ...a }) : r.abort(); }
       return r.abort();
@@ -94,7 +95,7 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
     const cap = JSON.stringify({ info: [{ language: 'en', description: 'EN' }, { language: 'de-DE', description: 'Sturm<br/>über 800 m', instruction: 'Fenster schließen', senderName: 'DWD', area: [{ areaDesc: 'Stadt A' }, { areaDesc: 'Stadt B' }] }] });
     antwort = d => d.detail === 'text' ? cap : d.detail ? quadrat(d.entry === N1 ? 8 : 9, 49) : bestand[d.id] || { error: 'Server meldet 503' };
     await p.evaluate(() => { for (const q of MELDUNGEN.QUELLEN) MELDUNGEN.waehlen(q.id, ['DLF', 'NINA-MOWAS', 'BBC'].includes(q.id)); MELDUNGEN.freigabeSetzen(true); window.ereignisse = 0; document.addEventListener('meldungen', () => window.ereignisse++); });
-    const lauf = o => p.evaluate(o => MELDUNGEN.aktualisieren(o), o), liste = f => p.evaluate(f => MELDUNGEN.liste(f), f || {}), uhr = t => p.evaluate(t => MELDUNGEN._uhr(t ? () => t : null), t);
+    const lauf = o => p.evaluate(o => MELDUNGEN.aktualisieren(o), o), liste = f => p.evaluate(f => MELDUNGEN.liste(f), f || {}), uhr = t => (uhrzeit = t, p).evaluate(t => MELDUNGEN._uhr(t ? () => t : null), t);
     await uhr(T); anfragen.length = 0; r = await lauf();
     assert.deepEqual(r.ergebnisse.sort((a, b) => a.quelle < b.quelle ? -1 : 1), [{ quelle: 'BBC', fehler: 'Server meldet 503' }, { quelle: 'DLF', neu: 3, geaendert: 0 }, { quelle: 'NINA-MOWAS', neu: 2, geaendert: 0 }]);
     assert.deepEqual(anfragen.map(a => JSON.stringify(a)).sort(), [{ op: 'feed', id: 'BBC' }, { op: 'feed', id: 'DLF' }, { op: 'feed', id: 'NINA-MOWAS' }, ...[N1, N2].flatMap(e => ['geo', 'text'].map(d => ({ op: 'feed', id: 'NINA-MOWAS', detail: d, entry: e })))].map(a => JSON.stringify(a)).sort(), 'nur Kennungen, nie Adressen');
