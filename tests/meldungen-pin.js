@@ -23,7 +23,7 @@ const item = (id, titel, marke) => `<item><guid isPermaLink="false">${id}</guid>
       const d = q.postDataJSON();
       if (d.op !== 'feed') return d.name === 'anwesend' ? undefined : r.fulfill({ status: 200, headers: cors, json: { ok: true, entries: [], next: null } });
       auftraege.push(d.id);
-      return r.fulfill({ status: 200, headers: cors, json: (a => a ? { ok: true, text: a } : { error: 'Server meldet 503' })(d.detail === 'geo' ? geo : d.detail ? cap : { 'PP-RP': blau, USGS: beben, 'NINA-DWD': warn }[d.id]) }).catch(() => {});
+      return r.fulfill({ status: 200, headers: cors, json: (a => a ? { ok: true, text: a, fetched: new Date().toISOString() } : { error: 'Server meldet 503' })(d.detail === 'geo' ? geo : d.detail ? cap : { 'PP-RP': blau, USGS: beben, 'NINA-DWD': warn }[d.id]) }).catch(() => {});
     });
     const p = await cx.newPage(); p.setDefaultTimeout(30000); const fehler = []; p.on('pageerror', e => fehler.push(e.message));
     await p.goto(APP_PRODUCTION + '#db=45678.' + 'x'.repeat(43)); await p.fill('#gate-pw', PW); await p.fill('#gate-pw2', PW); await p.click('#gate-go');
@@ -37,13 +37,13 @@ const item = (id, titel, marke) => `<item><guid isPermaLink="false">${id}</guid>
     /* ---- A ---- */
     await ablage('blaulicht', 'Lage Kreis'); assert.equal(await p.locator('#mld-pin').count(), 0, 'ohne Ort kein Pin'); assert.deepEqual(await pins(), []);
     await p.click('#mld-liste button:has-text("Lage Mainz")'); await p.click('#mld-pin'); { const x = await angelegt(1);
-      assert.deepEqual([x.name, x.ll, x.dossier], ['Lage Mainz', [49.984, 8.279], null]); assert.match(x.notiz, /^Lage: Ortsmitte Mainz \(Rheinland-Pfalz\) laut Meldung, nicht der Einsatzort\nTitel: +Lage Mainz\nQuelle: .*\nVeröffentlicht: .*\nAbgerufen: .*\nAdresse: +https:\/\/a\.example\/m1\nKennung: +m1\nMeldung PP-RP\|m1$/);
+      assert.deepEqual([x.name, x.ll, x.dossier], ['Lage Mainz', [49.984, 8.279], null]); assert.match(x.notiz, /^Lage: Ortsmitte Mainz \(Rheinland-Pfalz\) laut Meldung, nicht der Einsatzort\nOrtspunkt: GeoNames, CC BY 4\.0, bearbeitet\nTitel: +Lage Mainz\nQuelle: .*\nVeröffentlicht: .*\nAbgerufen: .*\nAdresse: +https:\/\/a\.example\/m1\nKennung: +m1\nÜbernommen: .*Z\nMeldung PP-RP\|m1$/);
       assert.ok(!x.notiz.includes('Erfundener Text'), 'kein Text der Quelle'); assert.match(await p.locator('#sys-msg').textContent(), /PIN-\d+ angelegt\. Der Pin bleibt im Profil/); assert.equal(await p.locator('#k-auswahl').isVisible(), true); }
     await ablage('blaulicht', 'Lage Landau'); await p.click('#mld-pin'); { const x = await angelegt(2); assert.equal(x.name.length, 60); assert.ok(x.notiz.length <= 1500 && x.notiz.endsWith('\nMeldung PP-RP|m3')); }
 
     /* ---- B ---- */
     await ablage('natur', 'Testgebiet'); await p.click('#mld-pin'); { const x = await angelegt(3); assert.deepEqual(x.ll, [36.5, 140.25]); assert.match(x.notiz, /^Lage: Koordinaten der Quelle\n/); }
-    await ablage('warnung', 'Warnung vor Sturm'); await p.click('#mld-pin'); { const x = await angelegt(4); assert.match(x.notiz, /^Lage: ein Punkt im Warngebiet, nicht der Ort eines Ereignisses\n[\s\S]*Stufe: +hoch\nGebiet: +Gebiet A\n/); assert.ok(x.ll[1] >= 8 && x.ll[1] <= 8.1 || x.ll[1] >= 8.9 && x.ll[1] <= 9, 'innerhalb der U-Form: ' + x.ll); assert.ok(!x.notiz.includes('Warntext')); }
+    await ablage('warnung', 'Warnung vor Sturm'); await p.click('#mld-pin'); { const x = await angelegt(4); assert.match(x.notiz, /^Lage: ein Punkt im Warngebiet, nicht der Ort eines Ereignisses\n[\s\S]*Stufe: +hoch\nGebiet: +Gebiet A\nGültig bis: +.*Z\nZustand: +gilt \(bei Übernahme\)\nBestätigt: +.*Z \(letzte vollständige Bestätigung der Quelle\)\nÜbernommen: .*Z\nMeldung NINA-DWD\|dwd\.a$/); assert.ok(x.ll[1] >= 8 && x.ll[1] <= 8.1 || x.ll[1] >= 8.9 && x.ll[1] <= 9, 'innerhalb der U-Form: ' + x.ll); assert.ok(!x.notiz.includes('Warntext')); }
     assert.deepEqual(await p.evaluate(() => { const ring = (x, y, b) => [[x, y], [x + b, y], [x + b, y + b], [x, y + b], [x, y]], f = (c, t = 'Polygon') => MELDUNGEN_KARTE.innenpunkt({ type: t, coordinates: c }); return [f([ring(0, 0, 10)]), f([ring(0, 0, 10), ring(1, 1, 8)]), f([[ring(0, 0, 1)], [ring(20, 20, 4)]], 'MultiPolygon')]; }), [[5, 5], [5, .5], [22, 22]]);
 
     /* ---- C ---- */
@@ -52,8 +52,31 @@ const item = (id, titel, marke) => `<item><guid isPermaLink="false">${id}</guid>
     /* Pin in gesperrtem Dossier: weder gezeigt noch genannt */
     await p.evaluate(async () => { await dispatch({ type: 'PIN_GEAENDERT', id: PROFIL.pins[0].id, dossier: 'P-0004' }); window.__g = dossierGesperrt; window.dossierGesperrt = x => (x && x.id === 'P-0004') || window.__g(x); }); const geheim = (await pins())[0].id;
     await ablage('blaulicht', 'Lage Mainz'); await p.click('#mld-pin'); await angelegt(5); assert.ok(!(await p.locator('#sys-msg').textContent()).includes(geheim)); await p.evaluate(() => { window.dossierGesperrt = window.__g; });
-    await ablage('blaulicht', 'Lage Mainz'); await p.evaluate(() => { const h = MELDUNGEN.hole; MELDUNGEN.hole = async () => undefined; void mldAlsPin('PP-RP|m1').finally(() => { MELDUNGEN.hole = h; }); }); await p.waitForFunction(() => !MLD_UI.pin && /nicht mehr im Bestand/.test(document.querySelector('#sys-msg').textContent)); assert.equal((await pins()).length, 5);
-    await leerNotiz('|m1'); await p.evaluate(() => { void mldAlsPin('PP-RP|m1'); void mldAlsPin('PP-RP|m1'); }); await angelegt(6); await p.waitForTimeout(300); assert.equal((await pins()).length, 6, 'Doppelklick legt einen Pin an');
+    await ablage('blaulicht', 'Lage Mainz'); await p.evaluate(() => { const h = MELDUNGEN.hole; MELDUNGEN.hole = async () => undefined; void mldAlsPin(MLD_UI.liste.find(m => m.k === 'PP-RP|m1')).finally(() => { MELDUNGEN.hole = h; }); }); await p.waitForFunction(() => !MLD_UI.pin && /nicht mehr im Bestand/.test(document.querySelector('#sys-msg').textContent)); assert.equal((await pins()).length, 5);
+    await leerNotiz('|m1'); await p.evaluate(() => { const m = MLD_UI.liste.find(m => m.k === 'PP-RP|m1'); void mldAlsPin(m); void mldAlsPin(m); }); await angelegt(6); await p.waitForTimeout(300); assert.equal((await pins()).length, 6, 'Doppelklick legt einen Pin an');
+
+    /* Review 01.01.2027: nur die gezeigte, noch geltende Fassung; alles andere ohne Pin und mit Grund */
+    { const zahl = (await pins()).length, versuch = async (k, fn) => p.evaluate(async ([k, fn]) => { const h = MELDUNGEN.hole, s = MELDUNGEN.stand, m = Object.assign({ auch: [] }, await h(k)); eval(fn); try { await mldAlsPin(m); } finally { MELDUNGEN.hole = h; MELDUNGEN.stand = s; } return document.querySelector('#sys-msg').textContent; }, [k, fn]);
+      await ablage('warnung', 'Warnung vor Sturm'); const W = 'NINA-DWD|dwd.a';
+      assert.match(await versuch(W, 'MELDUNGEN.hole = async k => Object.assign(await h(k), { beendet: Date.now() })'), /inzwischen geändert/, 'endet währenddessen');
+      assert.match(await versuch(W, 'MELDUNGEN.hole = async k => Object.assign(await h(k), { geoFolge: 9, geo: { type: "Polygon", coordinates: [[[1, 1], [2, 1], [2, 2], [1, 1]]] } })'), /inzwischen geändert/, 'andere Fläche');
+      assert.match(await versuch(W, 'm.bis = Date.now() - 1; MELDUNGEN.hole = async k => Object.assign(await h(k), { bis: m.bis })'), /gilt nicht mehr/, 'abgelaufen');
+      assert.match(await versuch(W, 'MELDUNGEN.stand = async () => { MELDUNGEN.stand = s; MELDUNGEN.waehlen("NINA-DWD", false); return s(); }'), /kein Pin angelegt/, 'Abwahl währenddessen'); await p.evaluate(() => MELDUNGEN.waehlen('NINA-DWD', true));
+      assert.match(await versuch(W, 'm.geo = { type: "Polygon", coordinates: [[[1, 1], [2, 1], [3, 1], [1, 1]]] }; MELDUNGEN.hole = async k => Object.assign(await h(k), { geo: m.geo })'), /keinen verwendbaren Ort/, 'entartete Fläche'); assert.equal((await pins()).length, zahl);
+      /* gestörte Quelle: Pin möglich, der Zustand steht dabei */
+      assert.match(await p.evaluate(async () => { const m = await MELDUNGEN.hole('NINA-DWD|dwd.a'), s = (await MELDUNGEN.stand()).map(x => Object.assign(x, { fehler: 'Warnliste unvollständig' })); return mldPinNotiz(m, mldPinLage(m), s, Date.now()); }), /\nZustand: +nicht aktuell bestätigt \(bei Übernahme\)\nBestätigt: .*\nÜbernommen: /);
+      /* überlange Angaben und Zeilenumbruch in der Kennung: Herkunft, Zustand und eine einzeilige Marke bleiben */
+      const lang = await p.evaluate(async () => { const m = Object.assign({}, await MELDUNGEN.hole('NINA-DWD|dwd.a'), { titel: 'T'.repeat(300), gebiet: 'G'.repeat(300), link: 'https://a.example/' + 'x'.repeat(1900), id: 'a\nb%0A', k: 'NINA-DWD|a\nb%0A' }); return [mldPinNotiz(m, mldPinLage(m), await MELDUNGEN.stand(), Date.now()), mldMarke(m)]; });
+      assert.ok(lang[0].length <= 1500); assert.ok(lang[0].startsWith('Lage: ein Punkt im Warngebiet')); assert.equal(lang[1], 'Meldung NINA-DWD|a%0Ab%250A'); assert.equal(lang[0].split('\n').at(-1), lang[1]); assert.match(lang[0], /\nZustand: +gilt/); assert.match(lang[0], /\nKennung: +a b%0A\n/); }
+    /* Sperre während des Modulwechsels: weder Lage noch Kennung des vorhandenen Pins */
+    { const id = (await pins()).find(x => x.notiz.endsWith('|dwd.a')).id; await p.evaluate(() => karteBezugSetzen(null)); await p.evaluate(() => { VIEW.karte.auswahl = null; }); await ablage('warnung', 'Warnung vor Sturm');
+      const r = await p.evaluate(async id => { const d = window.v3ModulDanach, l = window.__l = xPinLesbar; window.v3ModulDanach = (a, b, c) => d(a, () => { window.xPinLesbar = x => x.id !== id && l(x); return b(); }, c); try { await mldAlsPin(MLD_UI.liste.find(m => m.k === 'NINA-DWD|dwd.a')); } finally { window.v3ModulDanach = d; window.xPinLesbar = window.__l; } return [VIEW.karte.auswahl, document.querySelector('#sys-msg').textContent]; }, id); assert.equal(r[0], null); assert.ok(!r[1].includes(id)); }
+    /* ausgeschaltete Pinebene und offenes Werkzeug: der Pin wird gezeigt */
+    await ablage('warnung', 'Warnung vor Sturm'); await p.evaluate(() => { VIEW.karte.ebenen.pins = false; VIEW.karte.pinSetzen = true; }); await p.click('#mld-pin'); await p.waitForFunction(() => STATE.ui.modul === 'karte' && /^PIN-/.test(VIEW.karte.auswahl || '') && !MLD_UI.pin); assert.deepEqual(await p.evaluate(() => [VIEW.karte.ebenen.pins, VIEW.karte.pinSetzen]), [true, false]);
+    assert.deepEqual(await p.evaluate(() => { const ring = (x, y, b, h = b) => [[x, y], [x + b, y], [x + b, y + h], [x, y + h], [x, y]], f = (c, t = 'Polygon') => MELDUNGEN_KARTE.innenpunkt({ type: t, coordinates: c }); return {
+      lochAussen: f([ring(8, 49, .1), ring(9, 49, 1, .1)]), lochDeckt: f([ring(0, 0, 1), ring(-1, -1, 3)]), strich: f([[[0, 0], [1, 0], [2, 0], [0, 0]]]), punkt: f([[[1, 1], [1, 1], [1, 1], [1, 1]]]), schmal: f([ring(8, 49, 4e-7, 1)]), schmalGenug: f([ring(8, 49, 4e-6, 1)]),
+      zweiter: f([[ring(0, 0, 1), ring(-1, -1, 3)], [ring(5, 5, 1)]], 'MultiPolygon'), schleife: (x => x && x[1] !== .5)(f([[[0, 0], [1, 1], [1, 0], [0, 1], [0, 0]]])) }; }),
+      { lochAussen: [49.05, 8.05], lochDeckt: null, strich: null, punkt: null, schmal: null, schmalGenug: [49.5, 8.000002], zweiter: [5.5, 5.5], schleife: true });
 
     /* ---- D ---- */
     await leerNotiz('|m3'); await ablage('blaulicht', 'Lage Landau'); await p.click('#mld-karte'); await p.waitForFunction(() => STATE.ui.modul === 'karte' && KARTE_V2_DEV.adapter()?.ready() && !document.querySelector('#k-v2-meldung').hidden);
