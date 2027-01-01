@@ -28,7 +28,7 @@ MAX_REDIRECTS = 2
 MAX_PARALLEL = 3
 MIN_INTERVAL = 60.0          # per source or entry, failures included; earlier requests get the previous answer
 MAX_WAITING = 24             # requests of the page that may wait at the same time
-MAX_KEYS = 5000              # remembered attempts; each is a few bytes
+MAX_KEYS = 1000              # different requests within one interval; more are refused, never sent
 CACHE_BYTES = 24 * 1024 * 1024
 SOURCE_ID = re.compile(r"[A-Z0-9][A-Z0-9-]{1,23}")
 ENTRY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,159}")
@@ -136,7 +136,7 @@ class FeedFetcher:
         self._context.set_alpn_protocols(["http/1.1"])   # like the standard library; some servers answer 403 without it
         self._slots = threading.BoundedSemaphore(MAX_PARALLEL)
         self._lock = threading.Lock()
-        self._key_locks, self._cache, self._failed = {}, {}, {}
+        self._key_locks, self._cache, self._tries = {}, {}, {}   # [lock, users], answers, (time, error or None)
         self._waiting = 0
 
     # ---- request of the browser -------------------------------------------------
@@ -164,28 +164,38 @@ class FeedFetcher:
             if self._waiting >= MAX_WAITING:
                 raise FeedError("Zu viele Abrufe zugleich")
             self._waiting += 1
-            key_lock = self._key_locks.setdefault(key, threading.Lock())
+            entry = self._key_locks.setdefault(key, [threading.Lock(), 0])
+            entry[1] += 1
         try:
-            with key_lock:
+            with entry[0]:
                 return self._fetch(key, url, form)
         finally:
             with self._lock:
                 self._waiting -= 1
-                self._prune()
+                entry[1] -= 1
+                if not entry[1]:   # nobody holds or waits for it any more
+                    del self._key_locks[key]
 
     def _fetch(self, key, url, form):
-        now, old, failed = self._clock(), self._cache.get(key), self._failed.get(key)
-        if failed and now - failed[0] < MIN_INTERVAL:
-            raise FeedError(failed[1])
-        if old and now - old["at"] < MIN_INTERVAL:
-            return self._answer(old, True)
+        now = self._clock()
+        with self._lock:
+            old, tried = self._cache.get(key), self._tries.get(key)
+            if tried and now - tried[0] < MIN_INTERVAL:
+                if tried[1]:
+                    raise FeedError(tried[1])
+                if old:
+                    return self._answer(old, True)
+                raise FeedError("Zu viele Abrufe zugleich")   # the answer had to make room; the interval still holds
+            self._tries = {k: v for k, v in self._tries.items() if now - v[0] < MIN_INTERVAL}
+            if len(self._tries) >= MAX_KEYS:
+                raise FeedError("Zu viele Abrufe zugleich")
         if not self._slots.acquire(timeout=2 * MAX_SECONDS):
             raise FeedError("Zu viele Abrufe zugleich")   # nothing was sent: no attempt of this source
         try:
             new = self._load(url, form, old)
         except FeedError as exc:
             with self._lock:
-                self._failed[key] = (self._clock(), str(exc))
+                self._tries[key] = (self._clock(), str(exc))
             raise
         finally:
             self._slots.release()
@@ -195,26 +205,19 @@ class FeedFetcher:
         self._store(key, new)
         return self._answer(new, same)
 
-    def _prune(self):
-        """Called with the lock held: bounded memory, no matter how many entries the page asks for."""
-        if len(self._key_locks) > MAX_KEYS:
-            self._key_locks = {k: v for k, v in self._key_locks.items() if v.locked()}
-        if len(self._failed) > MAX_KEYS:
-            now = self._clock()
-            self._failed = {k: v for k, v in self._failed.items() if now - v[0] < MIN_INTERVAL}
-
     @staticmethod
     def _answer(entry, same):
         return {"ok": True, "text": entry["text"], "fetched": entry["fetched"], "same": same}
 
     def _store(self, key, entry):
+        entry["size"] = len(entry["text"].encode("utf-8", "replace"))
         with self._lock:
+            self._tries[key] = (entry["at"], None)
             self._cache.pop(key, None)
             self._cache[key] = entry
-            self._failed.pop(key, None)
-            total = sum(len(x["text"]) for x in self._cache.values())
+            total = sum(x["size"] for x in self._cache.values())
             while total > CACHE_BYTES and len(self._cache) > 1:
-                total -= len(self._cache.pop(next(iter(self._cache)))["text"])
+                total -= self._cache.pop(next(iter(self._cache)))["size"]
 
     # ---- network ----------------------------------------------------------------
     def _load(self, url, form, old):

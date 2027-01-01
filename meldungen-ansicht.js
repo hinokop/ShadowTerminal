@@ -7,7 +7,7 @@ const MLD_REGIONEN = [['BE', 'Berlin'], ['NW', 'Nordrhein-Westfalen'], ['RP', 'R
 const MLD_ZEITRAUM = [['24', '24 Stunden'], ['72', '3 Tage'], ['168', '7 Tage'], ['', 'Alle']];
 const MLD_STUFE = { extrem: 's-crit', hoch: 's-warn', mittel: 's-accent', gering: 's-dim' };
 /* Nur im Speicher: Filter, Auswahl und letzter Stand der Liste */
-const MLD_UI = { thema: '', quelle: '', region: '', stunden: '72', text: '', max: 100, wahl: null, liste: null, mehr: false, stand: [], lauf: 0, zuordnen: false, arbeit: false, scroll: 0 };
+const MLD_UI = { thema: '', quelle: '', region: '', stunden: '72', text: '', max: 100, wahl: null, liste: null, mehr: false, stand: [], lauf: 0, zuordnen: false, offen: null, arbeit: false, scroll: 0 };
 function mldName(id) { const q = MELDUNGEN.quelle(id); return q ? q.name : id; }
 function mldKurz(t) { const z = fmtZ(t); return z === '–' ? z : z.slice(0, 6) + ' ' + z.slice(11, 16) + 'Z'; }
 function mldGilt(m) { return !m.beendet && (!m.bis || m.bis > Date.now()); }
@@ -25,11 +25,11 @@ function mldFilter() {
 /* Bestand lesen und nur Liste, Zustandszeile und Detail neu zeichnen; ein älterer Lauf überschreibt keinen neueren */
 async function mldLaden() {
   const nr = ++MLD_UI.lauf;
-  let liste = null, stand = [];
-  try { [liste, stand] = await Promise.all([MELDUNGEN.liste(mldFilter()), MELDUNGEN.stand()]); } catch (e) { liste = null; }
+  let liste = null, stand = [], offen = null;
+  try { [liste, stand, offen] = await Promise.all([MELDUNGEN.liste(mldFilter()), MELDUNGEN.stand(), MLD_UI.zuordnen && MLD_UI.wahl ? MELDUNGEN.hole(MLD_UI.wahl) : null]); } catch (e) { liste = null; }
   if (nr !== MLD_UI.lauf) return;
   MLD_UI.mehr = !!liste && liste.length > MLD_UI.max;
-  MLD_UI.liste = liste ? liste.slice(0, MLD_UI.max) : null; MLD_UI.stand = stand;
+  MLD_UI.liste = liste ? liste.slice(0, MLD_UI.max) : null; MLD_UI.stand = stand; MLD_UI.offen = offen ? Object.assign({ auch: [] }, offen) : null;
   if (mldSichtbar()) mldZeichnen();
 }
 function mldZeichnen() {
@@ -42,14 +42,24 @@ function mldZeichnen() {
   mldDetailZeichnen();
 }
 function mldDetailZeichnen() {
-  const ziel = $('mld-detail'), m = (MLD_UI.liste || []).find(function (x) { return x.k === MLD_UI.wahl; });
+  const ziel = $('mld-detail');
+  let m = (MLD_UI.liste || []).find(function (x) { return x.k === MLD_UI.wahl; });
+  if (!m && MLD_UI.zuordnen) {   /* ein begonnenes Formular bleibt, solange die Meldung noch im Bestand steht, auch wenn der Filter sie ausblendet */
+    if (MLD_UI.offen && MLD_UI.offen.k === MLD_UI.wahl) m = MLD_UI.offen;
+    else if (MLD_UI.liste) { MLD_UI.zuordnen = false; meldung('Die Meldung steht nicht mehr im Bestand. Die Zuordnung wurde nicht gespeichert.'); }
+  }
   const vorher = ziel.dataset.k || '', stand = m ? m.k + '|' + m.abruf + '|' + (m.beendet || '') + '|' + (m.geoVersion || '') : '';
-  mldBestaetigung(m);
+  mldBestaetigung(m); mldZugeordnetZeigen(m);
   if (vorher === stand && ziel.firstChild) return;   /* ein begonnenes Zuordnungsformular bleibt beim Nachladen stehen */
-  if (m === undefined && MLD_UI.zuordnen && ziel.firstChild) return;
   ziel.dataset.k = stand;
   ziel.replaceChildren(m ? mldDetail(m) : h('p', { class: 'note' }, MLD_UI.liste && MLD_UI.liste.length ? 'Meldung aus der Liste wählen.' : ''));
-  mldBestaetigung(m);
+  mldBestaetigung(m); mldZugeordnetZeigen(m);
+}
+/* ebenso getrennt: hängt am Profil und an den Dossiersperren, nicht an der Meldung */
+function mldZugeordnetZeigen(m) {
+  const el = $('mld-zugeordnet'), da = el && m ? mldZugeordnet(m) : [];
+  if (!el) return;
+  el.hidden = !da.length; el.textContent = da.length ? 'Bereits zugeordnet: ' + da.join(', ') : '';
 }
 /* Geltende Warnung: wann ihre Quelle den Stand zuletzt vollständig bestätigt hat; getrennt gezeichnet, damit ein begonnenes Formular bleibt */
 function mldBestaetigung(m) {
@@ -80,7 +90,8 @@ function mldZeilen() {
   return z;
 }
 function mldWaehlen(k) {
-  MLD_UI.wahl = k; MLD_UI.zuordnen = false;
+  if (k !== MLD_UI.wahl) MLD_UI.zuordnen = false;   /* erneute Wahl derselben Meldung lässt ein begonnenes Formular stehen */
+  MLD_UI.wahl = k;
   $('mld-liste').querySelectorAll('button[aria-current]').forEach(function (b) { b.removeAttribute('aria-current'); });
   const b = $('mld-' + k); if (b) b.setAttribute('aria-current', 'true');
   mldDetailZeichnen(); $('mld-detail').scrollTop = 0;
@@ -95,7 +106,7 @@ function mldTaste(ev) {
   z.focus(); if (z.id !== 'mld-weitere') mldWaehlen(z.id.slice(4));
 }
 function mldDetail(m) {
-  const q = MELDUNGEN.quelle(m.quelle), warnung = m.thema === 'warnung', da = mldZugeordnet(m), ort = m.geo && m.geo.type === 'Point' ? m.geo.coordinates[1] + ', ' + m.geo.coordinates[0] : null;
+  const q = MELDUNGEN.quelle(m.quelle), warnung = m.thema === 'warnung', ort = m.geo && m.geo.type === 'Point' ? m.geo.coordinates[1] + ', ' + m.geo.coordinates[0] : null;
   const form = h('div', { id: 'mld-form' }); if (MLD_UI.zuordnen) form.append(mldForm(m));
   return h('div', null, h('h3', null, m.titel),
     h('dl', { class: 'fields' }, feld('Quelle', mldName(m.quelle) + (m.herausgeber && m.herausgeber !== mldName(m.quelle) ? ' · ' + m.herausgeber : '')), feld(warnung ? 'Beginn' : 'Veröffentlicht', m.veroeffentlicht ? fmtZ(m.veroeffentlicht) : 'nicht angegeben'), feld('Abgerufen', fmtZ(m.abruf)),
@@ -105,7 +116,7 @@ function mldDetail(m) {
     h('div', { class: 'row top' }, m.link ? h('a', { class: 'mld-knopf', id: 'mld-original', href: m.link, target: '_blank', rel: 'noopener noreferrer', title: m.link }, 'Original öffnen') : null,
       m.geo && (!warnung || mldGilt(m)) && MELDUNGEN_KARTE.moeglich() ? h('button', { type: 'button', id: 'mld-karte', onclick: function () { MELDUNGEN_KARTE.zeigen(m); } }, 'Auf Karte zeigen') : null,
       h('button', { type: 'button', id: 'mld-zuordnen', 'aria-expanded': MLD_UI.zuordnen ? 'true' : 'false', onclick: function (ev) { MLD_UI.zuordnen = !MLD_UI.zuordnen; ev.currentTarget.setAttribute('aria-expanded', String(MLD_UI.zuordnen)); form.replaceChildren.apply(form, MLD_UI.zuordnen ? [mldForm(m)] : []); if (MLD_UI.zuordnen) form.scrollIntoView({ block: 'nearest' }); } }, 'Fall zuordnen')),
-    warnung && mldGilt(m) ? h('p', { class: 'note', id: 'mld-bestaetigt' }, '') : null, form, da.length ? h('p', { class: 'note', id: 'mld-zugeordnet' }, 'Bereits zugeordnet: ' + da.join(', ')) : null,
+    warnung && mldGilt(m) ? h('p', { class: 'note', id: 'mld-bestaetigt' }, '') : null, form, h('p', { class: 'note', id: 'mld-zugeordnet', hidden: true }, ''),
     h('p', { class: 'note' }, 'Quelle: ' + q.vermerk));
 }
 
@@ -125,10 +136,12 @@ function mldBlatt(m) {
   if (m.beendet) z.push('Beendet:        ' + fmtZ(m.beendet));
   return 'MELDUNG\n\n' + z.join('\n') + '\n';
 }
+/* Fälle mit dem Blatt dieser Meldung; nur über Unterlagen, die X selbst lesbar zeigt (kein gesperrtes Dossier), sonst kein Hinweis */
 function mldZugeordnet(m) {
-  const R = PROFIL.recherche, name = mldDateiname(m), titel = R.fassungen.filter(function (f) { return f.dateiname === name; })
-    .map(function (f) { const q = R.quellen.find(function (x) { return x.id === f.quelle; }), fall = q && R.faelle.find(function (x) { return x.id === q.fall; }); return fall ? fall.titel : null; });
-  return Array.from(new Set(titel.filter(Boolean)));
+  const name = mldDateiname(m);
+  return PROFIL.recherche.faelle.filter(function (fall) {
+    return xFallMaterial(fall).unterlagen.some(function (b) { return rchZuBeobachtung(b.id).f.dateiname === name && (b.dossiers || []).every(function (id) { return xDossierLesbar(entitaet(id)); }); });
+  }).map(function (fall) { return fall.titel; });
 }
 function mldForm(m) {
   return h('form', { onsubmit: function (ev) { ev.preventDefault(); void mldZuordnen(m, ev.currentTarget); } }, h('div', { class: 'pad' }, akZuordnungsfelder('mld'),
@@ -143,10 +156,15 @@ async function mldZuordnen(m, form) {
   MLD_UI.arbeit = true;
   const vorher = AK_EINGANG.auswahl;
   try {
-    const name = mldDateiname(m), rest = akEingangSichtbar(akEingangLesen()).find(function (x) { return x.dateiname === name; });
-    if (!rest) await akEingangAblegen(new File([mldBlatt(m)], name, { type: 'text/plain', lastModified: Date.now() }));   /* sonst: Blatt eines gescheiterten Versuchs weiterverwenden */
-    const neu = rest ? rest.anhang : AK_EINGANG.auswahl;
-    if (!neu || (!rest && neu === vorher)) return;   /* nicht abgelegt; akEingangAblegen hat den Grund gemeldet */
+    /* zugeordnet wird nur, was noch im Bestand steht und was das Formular zeigte */
+    const jetzt = await MELDUNGEN.hole(m.k);
+    if (!jetzt) { void mldLaden(); return; }   /* schließt das Formular und nennt den Grund */
+    if (mldBlatt(jetzt) !== mldBlatt(m)) { meldung('Die Meldung wurde inzwischen geändert. Bitte prüfen und erneut zuordnen.'); void mldLaden(); return; }
+    /* Das Blatt eines gescheiterten Versuchs wird nur bei gleichem Inhalt weiterverwendet */
+    const name = mldDateiname(m), datei = new File([mldBlatt(m)], name, { type: 'text/plain', lastModified: Date.now() }), hash = await rchHash(datei);
+    const rest = akEingangSichtbar(akEingangLesen()).find(function (x) { return x.dateiname === name && x.hash === hash; });
+    const neu = rest ? rest.anhang : await akEingangAblegen(datei);
+    if (!neu) return;   /* nicht abgelegt; akEingangAblegen hat den Grund gemeldet */
     const eintrag = akEingangLesen().find(function (x) { return x.anhang === neu; });
     if (eintrag) await akEingangZuordnen(eintrag, w);
     if (akEingangVergeben().has(neu)) { MLD_UI.zuordnen = false; meldung('Meldung dem Fall zugeordnet.'); }   /* sonst bleibt das Blatt im Eingang, die Meldung darüber steht bereits */
@@ -205,7 +223,7 @@ function mldProfil() {
   const an = MELDUNGEN.freigegeben();
   const thema = function (t) {
     const q = MELDUNGEN.QUELLEN.filter(function (x) { return x.thema === t[0]; });
-    const alle = function (wert) { return function () { q.forEach(function (x) { MELDUNGEN.waehlen(x.id, wert); }); MLD_UI.liste = null; renderModule(); }; };
+    const alle = function (wert) { return function () { MELDUNGEN.waehlen(q.map(function (x) { return x.id; }), wert); MLD_UI.liste = null; renderModule(); }; };
     return h('section', { class: 'top' }, h('div', { class: 'row' }, h('h3', { style: 'padding:0;flex:1 1 auto' }, t[1]), h('button', { type: 'button', id: 'mld-alle-' + t[0], onclick: alle(true) }, 'Alle'), h('button', { type: 'button', id: 'mld-keine-' + t[0], onclick: alle(false) }, 'Keine')),
       h('div', { class: 'pad mld-quellen' }, q.map(function (x) {
         return h('label', null, h('input', { type: 'checkbox', id: 'mld-q-' + x.id, checked: MELDUNGEN.gewaehlt(x.id), onchange: function (ev) { MELDUNGEN.waehlen(x.id, ev.target.checked); MLD_UI.liste = null; } }), h('span', null, x.name), h('small', { 'data-mld': x.id }, ''));
@@ -231,4 +249,6 @@ async function mldProfilStand() {
   const ziel = $('mld-protokoll');
   if (ziel) ziel.replaceChildren(tabelle(['Zeit', 'Quelle', 'Ergebnis', 'Neu', 'Geändert'], prot.slice(-30).reverse().map(function (e) { return [td('nw', fmtZ(e.t)), mldName(e.quelle), e.ergebnis, String(e.neu), String(e.geaendert)]; }), 'Noch keine Abrufe.'));
 }
+/* Fristen laufen auch ohne Abruf ab: sichtbare Liste und offenes Formular jede Minute neu bewerten */
+setInterval(function () { if (typeof STATE !== 'undefined' && STATE && document.visibilityState === 'visible' && mldSichtbar()) void mldLaden(); }, 60000);
 document.addEventListener('meldungen', function () { if (mldSichtbar()) void mldLaden(); else if (STATE && STATE.ui.modul === 'profil' && VIEW.profilReiter === 'meldungen') void mldProfilStand(); });

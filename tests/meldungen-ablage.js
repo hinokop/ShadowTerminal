@@ -8,7 +8,7 @@ const PW = 'pw-test-123', KOPF = '<?xml version="1.0" encoding="UTF-8"?>', STD =
 const item = (id, titel, t, mehr = '', link = 'https://a.example/' + id) => `<item><guid isPermaLink="false">${id}</guid><title>${titel}</title><link>${link}</link><pubDate>${new Date(t).toUTCString()}</pubDate>${mehr}</item>`;
 const rss = items => KOPF + '<rss version="2.0"><channel><title>K</title><link>https://k.example/</link>' + items.join('') + '</channel></rss>';
 const W1 = 'dwd.2.49.0.0.276.0.DWD.PVW.1.a', cap = JSON.stringify({ info: [{ language: 'de-DE', description: 'Sturmböen über 800 m', instruction: 'Fenster schließen', senderName: 'DWD', area: [{ areaDesc: 'Stadt Testheim' }] }] });
-const geo = JSON.stringify({ features: [{ geometry: { type: 'Polygon', coordinates: [[[8, 49], [9, 49], [9, 50], [8, 49]]] } }] });
+const geo = JSON.stringify({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Polygon', coordinates: [[[8, 49], [9, 49], [9, 50], [8, 49]]] } }] });
 const warnung = [{ id: W1, version: 1, startDate: new Date(T - 100 * STD).toISOString(), expiresDate: new Date(T + 5 * STD).toISOString(), severity: 'Severe', type: 'Alert', i18nTitle: { de: 'Warnung vor Sturm' } }];
 (async () => {
   const b = await chromium.launch();
@@ -89,7 +89,26 @@ const warnung = [{ id: W1, version: 1, startDate: new Date(T - 100 * STD).toISOS
     const blatt = await p.evaluate(async () => { const f = PROFIL.recherche.fassungen[0]; return { name: f.dateiname, text: await (await RIDB.get(f.anhang)).text(), notiz: PROFIL.recherche.quellen[0].notiz, dossier: PROFIL.recherche.beobachtungen[0].dossiers[0], hash: f.hash === await rchHash(await RIDB.get(f.anhang)) }; });
     assert.match(blatt.name, /^meldung-dlf-\d{4}-\d\d-\d\d-[0-9a-f]{8}\.txt$/); assert.deepEqual([blatt.notiz, blatt.dossier, blatt.hash], ['Notiz M2', 'P-0004', true]);
     for (const t of ['Haushalt beschlossen', 'Deutschlandfunk', 'https://a.example/d1', 'Kennung:        d1']) assert.ok(blatt.text.includes(t), t); assert.ok(!blatt.text.includes('Anriss'), 'kein Text der Quelle im Fall');
-    await p.waitForSelector('#mld-zugeordnet'); assert.match(await p.locator('#mld-zugeordnet').innerText(), /Haushaltsfall/); assert.match(await p.locator('#sys-msg').textContent(), /Meldung dem Fall zugeordnet/);
+    await p.waitForSelector('#mld-zugeordnet:not([hidden])'); assert.match(await p.locator('#mld-zugeordnet').innerText(), /Haushaltsfall/); assert.match(await p.locator('#sys-msg').textContent(), /Meldung dem Fall zugeordnet/);
+    /* Der Hinweis auf den Fall folgt der Lesbarkeit der Unterlage: gesperrtes Dossier, weder Titel noch Andeutung; auch bei offenem Detail */
+    const hinweis = () => p.evaluate(() => { mldZeichnen(); const e = document.querySelector('#mld-zugeordnet'); return e.hidden ? '' : e.textContent; });
+    await p.evaluate(() => { window.__gesperrt = dossierGesperrt; window.dossierGesperrt = x => (x && x.id === 'P-0004') || window.__gesperrt(x); }); assert.equal(await hinweis(), ''); assert.ok(!(await p.locator('#mld-detail').textContent()).includes('Haushaltsfall'));
+    await p.evaluate(() => { const b = PROFIL.recherche.beobachtungen[0]; b.dossiers.unshift('P-0001'); }); assert.equal(await hinweis(), '', 'ein gesperrtes von zwei Dossiers genügt');
+    await p.evaluate(() => { PROFIL.recherche.beobachtungen[0].dossiers.shift(); window.dossierGesperrt = window.__gesperrt; }); assert.match(await hinweis(), /Haushaltsfall/);
+    await p.evaluate(() => { window.__b = PROFIL.recherche.beobachtungen; PROFIL.recherche.beobachtungen = []; }); assert.equal(await hinweis(), '', 'Fassung ohne Unterlage'); await p.evaluate(() => { PROFIL.recherche.beobachtungen = window.__b; });
+    /* Formular: bleibt bei ausgeblendeter Meldung, schließt bei verlorener; Zuordnung nur des gezeigten, noch vorhandenen Stands */
+    const auf = async () => { await ruhe(); await p.click('#mld-liste button:has-text("Gemeinsame Lage")'); if (!(await p.locator('#mld-notiz').count())) await p.click('#mld-zuordnen'); await p.fill('#mld-notiz', 'zweite'); }, zweiter = async vor => { await p.selectOption('#mld-fall', '__neu'); await p.fill('#mld-titel', 'Zweiter'); await p.selectOption('#mld-dossier', 'P-0004'); if (vor) await p.evaluate(vor); else await p.click('#mld-speichern'); await p.waitForFunction(() => !MLD_UI.arbeit && !AK_EINGANG.arbeit); };
+    await auf(); await p.fill('#mld-text', 'gibtesnicht'); await p.waitForFunction(() => /Keine Meldungen/.test(document.querySelector('#mld-liste').textContent)); assert.equal(await p.inputValue('#mld-notiz'), 'zweite'); await p.fill('#mld-text', '');
+    await ruhe(); const bestand = await n();
+    await p.evaluate(() => { window.__hole = MELDUNGEN.hole; MELDUNGEN.hole = async k => Object.assign(await window.__hole(k), { titel: 'Berichtigte Lage' }); }); await zweiter(); assert.match(await p.locator('#sys-msg').textContent(), /inzwischen geändert/); assert.deepEqual(await n(), bestand); await p.evaluate(() => { MELDUNGEN.hole = window.__hole; });
+    await auf(); await zweiter(() => { MELDUNGEN._uhr(() => Date.now() + 40 * 86400000); document.querySelector('#mld-form form').requestSubmit(); }); await p.waitForFunction(() => /nicht mehr im Bestand/.test(document.querySelector('#sys-msg').textContent) && !document.querySelector('#mld-form form')); assert.deepEqual(await n(), bestand, 'abgelaufene Meldung wird nicht zugeordnet'); await p.evaluate(() => MELDUNGEN._uhr());
+    await auf(); await p.evaluate(() => { MELDUNGEN.waehlen(['DLF', 'BUNDESPOLIZEI'], false); }); await p.waitForFunction(() => !document.querySelector('#mld-form form')); assert.equal(await p.evaluate(() => MLD_UI.zuordnen), false); await p.evaluate(() => MELDUNGEN.waehlen(['DLF', 'BUNDESPOLIZEI'], true)); await ruhe();
+    /* Blatt eines gescheiterten Versuchs mit anderem Inhalt wird nicht untergeschoben */
+    await p.evaluate(async () => { const m = (await MELDUNGEN.liste({ gewaehlt: true })).find(x => x.titel === 'Gemeinsame Lage'); m.titel = 'Alter Titel'; window.__schluessel = await akEingangAblegen(new File([mldBlatt(m)], mldDateiname(m), { type: 'text/plain' })); });
+    assert.equal(await p.evaluate(() => akEingangLesen().some(x => x.anhang === window.__schluessel)), true, 'Schlüssel des erzeugten Eintrags'); await auf(); await zweiter();
+    assert.equal(await p.evaluate(async () => { const f = PROFIL.recherche.fassungen.at(-1); return f.anhang !== window.__schluessel && (await (await RIDB.get(f.anhang)).text()).includes('Titel:          Gemeinsame Lage'); }), true);
+    await p.evaluate(async () => { await akEingangLoeschen(akEingangLesen().find(x => x.anhang === window.__schluessel)); }); assert.deepEqual(await n(), { faelle: 2, fassungen: 2, eingang: 0 });
+    await p.click('#mld-liste button:has-text("Haushalt beschlossen")');
     /* gesperrte Dossiers stehen nicht zur Auswahl */
     assert.equal(await p.evaluate(() => { const e = entitaet('P-0004'), alt = window.dossierGesperrt; try { window.dossierGesperrt = x => x === e || alt(x); return akZuordnungsfelder('t')[2].querySelectorAll('option[value="P-0004"]').length; } finally { window.dossierGesperrt = alt; } }), 0);
     await p.click('#ak-reiter-eingang'); assert.equal(await p.locator('#ak-eingang-datei').count(), 1);
@@ -104,7 +123,7 @@ const warnung = [{ id: W1, version: 1, startDate: new Date(T - 100 * STD).toISOS
     await p.click('#mld-schalter'); const vorher = anfragen.length; assert.equal(await p.evaluate(() => MELDUNGEN.freigegeben()), false); assert.equal(await p.locator('#mld-profil-abrufen').isDisabled(), true);
     await p.click('#nav-akten'); assert.equal(await p.locator('#mld-einschalten').count(), 1); await p.waitForTimeout(200); assert.equal(anfragen.length, vorher, 'nach dem Ausschalten kein Abruf');
     await p.click('#mld-auswahl'); await p.click('#mld-leeren'); await p.getByRole('button', { name: 'Leeren', exact: true }).click(); await p.waitForFunction(() => /geleert/.test(document.querySelector('#sys-msg').textContent));
-    assert.equal(await p.evaluate(async () => (await MELDUNGEN.liste({})).length), 0); assert.equal((await n()).fassungen, 1, 'zugeordnete Blätter bleiben');
+    assert.equal(await p.evaluate(async () => (await MELDUNGEN.liste({})).length), 0); assert.equal((await n()).fassungen, 2, 'zugeordnete Blätter bleiben');
     /* keine Kennzeichnung nach außen und schmale Fenster ohne Querlauf */
     assert.doesNotMatch(await p.locator('main, body').first().innerText(), /Simulation|inszeniert|Fiktion/i); await p.click('#mld-schalter'); await p.click('#nav-akten'); await p.waitForFunction(() => !MELDUNGEN.laeuft() && document.querySelector('#mld-liste button'));
     for (const width of [1366, 1024, 760, 390]) { await p.setViewportSize({ width, height: 768 }); assert.ok(await p.locator('#mld-liste').evaluate(e => e.closest('.panel').scrollWidth <= e.closest('.panel').clientWidth + 1), 'Querlauf bei ' + width); }
@@ -114,7 +133,8 @@ const warnung = [{ id: W1, version: 1, startDate: new Date(T - 100 * STD).toISOS
     const c2 = await b.newContext({ reducedMotion: 'reduce' }), q = await oeffnen(c2, APP_PRODUCTION, []);
     await q.click('#nav-akten'); await q.click('#ak-reiter-meldungen'); await q.click('#mld-einschalten'); await q.waitForFunction(() => !MELDUNGEN.laeuft() && document.querySelectorAll('#mld-liste .mld-titel').length > 20);
     assert.equal(await q.evaluate(() => PROFIL.v), 3); await q.click('#mld-liste button:has-text("Haushalt beschlossen")'); await q.click('#mld-zuordnen'); await q.selectOption('#mld-fall', '__neu'); await q.fill('#mld-titel', 'Fall G'); await q.selectOption('#mld-dossier', 'P-0004'); await q.click('#mld-speichern');
-    await q.waitForSelector('#mld-zugeordnet'); assert.match(await q.locator('#mld-zugeordnet').innerText(), /Fall G/);
+    await q.waitForSelector('#mld-zugeordnet:not([hidden])'); assert.match(await q.locator('#mld-zugeordnet').innerText(), /Fall G/);
+    await q.evaluate(() => { window.__g = dossierGesperrt; window.dossierGesperrt = x => (x && x.id === 'P-0004') || window.__g(x); mldZeichnen(); }); assert.equal(await q.locator('#mld-zugeordnet').textContent(), ''); await q.evaluate(() => { window.dossierGesperrt = window.__g; });
     assert.equal(await q.evaluate(async () => (await (await RIDB.get(PROFIL.recherche.fassungen[0].anhang)).text()).includes('https://a.example/d1')), true);
     await q.reload(); await q.fill('#gate-pw', PW); await q.click('#gate-go'); await q.waitForFunction(() => APP_BEREIT && !document.body.classList.contains('locked')); assert.equal(await q.evaluate(() => PROFIL.recherche.fassungen.length), 1, 'nach Neustart erhalten');
     assert.deepEqual(q.fehler, []);
