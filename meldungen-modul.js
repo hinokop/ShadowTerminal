@@ -131,7 +131,8 @@ const MELDUNGEN = (function () {
   };
   /* Video- oder Tondatei eines Beitrags. Abspielbar ist nur, was der Anbieter im Feed ausdrücklich als Anlage mit Medientyp nennt (RSS enclosure,
      Atom rel="enclosure", Media RSS) und was auf einem seiner in der Quellenliste genannten Medienserver liegt; von mehreren die kleinste bekannte.
-     Sonst höchstens ein Hinweis ohne Adresse: Anlage auf fremdem Server, oder der Beitrag ist nach seiner Adresse eine Videoseite. */
+     Bei Quellen mit youtube zählt stattdessen die Kennung des Videos, wenn es vom genannten Kanal stammt.
+     Sonst höchstens ein Hinweis, der nur den Server nennt: Anlage auf fremdem Server, oder der Beitrag ist nach seiner Adresse eine Videoseite. */
   const MEDIENTYP = { 'video/mp4': 'video', 'video/webm': 'video', 'audio/mpeg': 'audio', 'audio/mp4': 'audio', 'audio/aac': 'audio', 'audio/ogg': 'audio' };
   const MRSS = 'http://search.yahoo.com/mrss/';
   function medienUrl(q, s) {
@@ -140,23 +141,26 @@ const MELDUNGEN = (function () {
     x.hash = '';
     return x.href;
   }
+  const YT = 'http://www.youtube.com/xml/schemas/2015', YTKENNUNG = /^[A-Za-z0-9_-]{11}$/;
   function mediumXml(el, q, ziel) {
+    if (q.youtube) { const v = wert(el, 'videoId', YT); return YTKENNUNG.test(v) && wert(el, 'channelId', YT) === q.youtube ? { art: 'video', yt: v } : null; }
     const anlagen = Array.from(el.children).filter(function (c) { return KERN.includes(c.namespaceURI) && (c.localName === 'enclosure' || (c.localName === 'link' && c.getAttribute('rel') === 'enclosure')); })
       .concat(Array.from(el.getElementsByTagNameNS(MRSS, 'content'))).slice(0, 20).map(function (c) {
         const mime = String(c.getAttribute('type') || '').split(';')[0].trim().toLowerCase(), b = Number(c.getAttribute('length') || c.getAttribute('fileSize'));
-        return { mime: mime, art: MEDIENTYP[mime] || null, grob: (/^(video|audio)\//.exec(mime) || [])[1], url: medienUrl(q, c.getAttribute('url') || c.getAttribute('href')), bytes: Number.isSafeInteger(b) && b > 0 && b < 2e10 ? b : null };
+        return { mime: mime, art: MEDIENTYP[mime] || null, grob: (/^(video|audio)\//.exec(mime) || [])[1], url: medienUrl(q, c.getAttribute('url') || c.getAttribute('href')), ort: link(c.getAttribute('url') || c.getAttribute('href')), bytes: Number.isSafeInteger(b) && b > 0 && b < 2e10 ? b : null };
       });
     const gut = anlagen.filter(function (a) { return a.art && a.url; }).sort(function (a, b) { return (a.bytes || Infinity) - (b.bytes || Infinity) || 0; })[0];
     if (gut) return { art: gut.art, url: gut.url, mime: gut.mime, bytes: gut.bytes };
     const fremd = anlagen.find(function (a) { return a.grob; }), z = ziel && new URL(ziel);
-    return fremd ? { art: fremd.grob } : z && (q.videoseiten || []).includes(z.hostname) && /\/videos?\/|\/video-\d+\.html$/.test(z.pathname) ? { art: 'video' } : null;
+    return fremd ? { art: fremd.grob, host: fremd.ort ? new URL(fremd.ort).host.slice(0, 200) : null } : z && (q.videoseiten || []).includes(z.hostname) && /\/videos?\/|\/video-\d+\.html$/.test(z.pathname) ? { art: 'video' } : null;
   }
-  /* Für die Anzeige, aus dem Bestand erneut gegen die heutige Quellenliste geprüft: { art, url, host, mime, bytes } oder { art, hinweis } */
+  /* Für die Anzeige, aus dem Bestand erneut gegen die heutige Quellenliste geprüft: { art, url, host, mime, bytes }, { art, yt } oder { art, hinweis, host } */
   function medium(m) {
     const q = m && NACH_ID.get(m.quelle), x = q && m.medium;
     if (!x || !['video', 'audio'].includes(x.art)) return null;
+    if (x.yt) return q.youtube && x.art === 'video' && typeof x.yt === 'string' && YTKENNUNG.test(x.yt) ? { art: 'video', yt: x.yt } : null;
     const url = x.url ? medienUrl(q, x.url) : null;
-    return url && MEDIENTYP[x.mime] === x.art ? { art: x.art, url: url, host: new URL(url).hostname, mime: x.mime, bytes: Number.isSafeInteger(x.bytes) ? x.bytes : null } : { art: x.art, hinweis: true };
+    return url && MEDIENTYP[x.mime] === x.art ? { art: x.art, url: url, host: new URL(url).hostname, mime: x.mime, bytes: Number.isSafeInteger(x.bytes) ? x.bytes : null } : { art: x.art, hinweis: true, host: typeof x.host === 'string' && /^[a-z0-9.-]+(:\d+)?$/.test(x.host) ? x.host : null };
   }
   function lesenXml(q, text) {
     const erstes = text.search(/<[A-Za-z]/), kopf = erstes < 0 ? text : text.slice(0, erstes);

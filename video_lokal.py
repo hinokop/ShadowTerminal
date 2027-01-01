@@ -1,6 +1,11 @@
-"""Isolated, fixed environmental player catalog. No archive access or proxy."""
+"""Isolated player pages: a fixed environmental catalog, plus one page per YouTube video ID named by a
+news item (docs/meldungen.md). The page never accepts an address. No archive access or proxy."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import re
 import secrets
+
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+CLIP_URL = "https://www.youtube-nocookie.com/embed/{}?autoplay=1&amp;rel=0"
 
 PLAYER_URL = "https://www.youtube-nocookie.com/embed/1NnJYU17ulc?autoplay=1"
 PLAYER_URLS = {"nasa": PLAYER_URL,
@@ -22,6 +27,7 @@ def make_player_server():
     paths = {key: "/player/" + secrets.token_urlsafe(24) for key in PLAYER_URLS}
     pages = {paths[key]: TEMPLATE.replace("__PLAYER_URL__", url).encode("utf-8")
              for key, url in PLAYER_URLS.items()}
+    clips = "/player/" + secrets.token_urlsafe(24) + "/"
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -32,6 +38,8 @@ def make_player_server():
                 self.send_error(403)
                 return
             page = pages.get(self.path)
+            if page is None and self.path.startswith(clips) and VIDEO_ID.fullmatch(self.path[len(clips):]):
+                page = TEMPLATE.replace("__PLAYER_URL__", CLIP_URL.format(self.path[len(clips):])).encode("utf-8")
             if page is None:
                 self.send_error(404)
                 return
@@ -47,5 +55,6 @@ def make_player_server():
             self.wfile.write(page)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.clip_base = f"http://127.0.0.1:{server.server_port}{clips}"
     return server, {key: f"http://127.0.0.1:{server.server_port}{path}"
                     for key, path in paths.items()}
