@@ -49,8 +49,9 @@
      storage is involved, and hidden sources request nothing. */
   const RUHEND_MAX=1,UEBERGANG_MS=25000;
   function rasterLayerId(c){return c.bildLayerId||KARTE_V2_QUELLEN.BILD_LAYER;}
+  function uhrenStoppen(e){clearTimeout(e.timer);e.timer=null;clearInterval(e.takt);e.takt=null;}
   function rasterEntfernen(c,e){
-    clearTimeout(e.timer);e.timer=null;
+    uhrenStoppen(e);
     try{if(c.map.getLayer(e.layerId))c.map.removeLayer(e.layerId);}catch(err){}
     try{if(c.map.getSource(e.sourceId))c.map.removeSource(e.sourceId);}catch(err){}
   }
@@ -64,7 +65,7 @@
   }
   function uebergangBeenden(c){
     const u=c.uebergang;if(!u)return;
-    c.uebergang=null;clearTimeout(u.timer);u.timer=null;
+    c.uebergang=null;uhrenStoppen(u);
     try{if(c.map.getLayer(u.layerId))c.map.setLayoutProperty(u.layerId,'visibility','none');else u.gesund=false;}
     catch(e){u.gesund=false;}
     // HH 2026 is now an application-library exception, not an HTTP
@@ -106,8 +107,8 @@
   }
   // A full style replacement removes every provider source.
   function rasterZuruecksetzen(c){
-    if(c.uebergang)clearTimeout(c.uebergang.timer);
-    for(const r of c.ruhend||[])clearTimeout(r.timer);
+    if(c.uebergang)uhrenStoppen(c.uebergang);
+    for(const r of c.ruhend||[])uhrenStoppen(r);
     c.uebergang=null;c.ruhend=[];c.bildLayerId=null;
     c.grund?.abort.abort();c.grund=null;c.grundFehler=false;
   }
