@@ -61,6 +61,18 @@ const ORTE = (function () {
     return l.length === 1 ? l[0] : null;
   }
   const BERLIN = new Set(['Mitte', 'Friedrichshain-Kreuzberg', 'Pankow', 'Charlottenburg-Wilmersdorf', 'Spandau', 'Steglitz-Zehlendorf', 'Tempelhof-Schöneberg', 'Neukölln', 'Treptow-Köpenick', 'Marzahn-Hellersdorf', 'Lichtenberg', 'Reinickendorf'].map(norm));
+  /* Flussname als Unterscheidung ("Birkenfeld/Nahe", "Hattersheim am Main"): kein zweiter Ort. Flüsse, die zugleich eine Gegend bezeichnen
+     (Lippe), fehlen; heißt im Land auch ein Ort so (Fulda in Hessen), gilt der Name nicht als Fluss. */
+  const FLUSS = new Set(['Ahr', 'Aller', 'Blies', 'Donau', 'Eder', 'Eider', 'Elbe', 'Ems', 'Fulda', 'Glan', 'Havel', 'Ilm', 'Inn', 'Isar', 'Kinzig', 'Lahn', 'Lech', 'Leine', 'Main', 'Mosel', 'Mulde', 'Naab', 'Nahe', 'Neckar', 'Neiße', 'Nidda', 'Oder', 'Oker', 'Peene', 'Regen', 'Rhein', 'Ruhr', 'Saale', 'Saar', 'Sieg', 'Spree', 'Trave', 'Unstrut', 'Warnow', 'Werra', 'Weser', 'Wied'].map(norm));
+  /* Ort mit unterscheidendem Zusatz: der amtliche Name mit genau diesem Zusatz ("Sohland an der Spree"), sonst der im Land eindeutige Ort neben
+     einem Flussnamen. Alles andere, auch zwei Orte ("Kiel / Plön"), ergibt null. */
+  function mitZusatz(name, teil, laender) {
+    const n = norm(name), z = norm(teil), im = function (o) { return laender.includes(o.land); };
+    if (!n || !z) return null;
+    const voll = ['', 'an der ', 'am ', 'an dem ', 'im ', 'in der '].flatMap(function (w) { return nach.get(n + ' ' + w + z) || []; }).filter(im);
+    if (voll.length) return voll.length === 1 ? voll[0] : null;
+    return FLUSS.has(z) && !(nach.get(z) || []).some(im) ? eindeutig(name, laender) : null;
+  }
   /* Ortsmarke am Anfang einer Pressemeldung: "Ort (ots)". Jeder Zusatz muss verstanden sein und passen, sonst null: Kreis ("Gotha - Landkreis
      Gotha", "Arnstadt (Ilm-Kreis)"), Straße ("Ludwigshafen - L523"), belegter Ortsteil ("Berlin - Pankow"), ausdrücklich "OT" (dann gilt der
      Ort). Regionen, Strecken, Aufzählungen und zwei Orte ergeben null. */
@@ -68,9 +80,14 @@ const ORTE = (function () {
     const m = /^\s*(.{2,80}?)\s*\(ots\)/.exec(String(text || ''));
     if (!m || !laender || !laender.length) return null;
     let t = m[1].replace(/^(?:PD|PI|PP|POL|FW|BPOL|HBF|Hbf|Hauptbahnhof|Polizei|Feuerwehr)\s+(?=\S)/, '').trim(), kreis = '';
-    if (/[\/,;&]|\s(?:I|und|bis)\s/.test(t) || /^(?:Kreis|Landkreis|LK|Bahnstrecke|Bundesautobahn|Autobahn|BAB|Region)\b|kreis$/i.test(t)) return null;
+    if (/[,;&]|\/.*\/|\s(?:I|und|bis)\s/.test(t) || /^(?:Kreis|Landkreis|LK|Bahnstrecke|Bundesautobahn|Autobahn|BAB|Region)\b|kreis$/i.test(t)) return null;
     laden();
     if ((nach.get(norm(t)) || []).some(function (o) { return laender.includes(o.land); })) return ergebnis(eindeutig(t, laender));
+    /* "Stadt Aurich", "Gemeinde Wadgassen": nur die Art des Orts; Orte, die selbst so heißen, sind schon gefunden */
+    t = t.replace(/^(?:Stadt|Hansestadt|Kreisstadt|Universitätsstadt|Gemeinde)\s+(?=\S)/, '');
+    const fluss = /^([^\/]+?)\s*\/\s*([^\/]+)$/.exec(t) || /^(.+?)\s+(?:an der|am)\s+(\S+)$/.exec(t) || /^([^()]+?)\s*\(([^()]+)\)$/.exec(t);
+    if (t.includes('/')) return fluss ? ergebnis(mitZusatz(fluss[1], fluss[2], laender)) : null;
+    if (fluss && !nenntKreis(fluss[2])) return ergebnis(mitZusatz(fluss[1], fluss[2], laender));
     const klammer = /^(.*\S)\s*\(([^()]*)\)$/.exec(t);
     if (klammer) { if (!nenntKreis(klammer[2])) return null; t = klammer[1]; kreis = klammer[2]; }
     const ot = /^(.+?)\s+(?:OT|Ortsteil)\s+\S/.exec(t);
