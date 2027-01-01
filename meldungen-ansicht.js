@@ -182,7 +182,7 @@ function mldPinZeigen(pin) {
   MELDUNGEN_KARTE.loslassen();
   const zoom = Math.max(VIEW.karte.zoom || 0, 11), los = function () {
     Object.assign(VIEW.karte, { reiter: 'karte', pick: null, init: true, lat: pin.ll[0], lon: pin.ll[1], zoom: zoom, auswahl: pin.id, popupVersatz: null });
-    renderModule(); return true;
+    karteBezugSetzen(pin.id); renderModule(); return true;
   };
   if (STATE.ui.modul === 'karte') { karteWaehlen(pin.id, false); karteFlug(pin.ll[0], pin.ll[1], zoom, null, pin.id); return; }
   if (PROFIL.v === 3) return v3ModulDanach('karte', function () { return true; }, los);

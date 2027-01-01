@@ -157,6 +157,7 @@ const MELDUNGEN_KARTE = (function () {
     const los = function () {
       ziel = k; geladen = 0;   /* erst hier: Der Modulwechsel zeichnet die Karte noch mit der bisherigen Auswahl, und die geht vor */
       Object.assign(VIEW.karte, { reiter: 'karte', pick: null, init: true, lat: z.lat, lon: z.lon, zoom: z.zoom, auswahl: null, popupVersatz: null });
+      karteBezugSetzen(null);   /* die Lage-Box zeigt die Kartenmitte, nicht das zuvor gewählte Objekt */
       renderModule(); return true;
     };
     if (PROFIL.v === 3) return v3ModulDanach('karte', function () { return true; }, los);
