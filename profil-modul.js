@@ -1043,6 +1043,8 @@ async function terminalBefehlLauf(fn, args, arg, version, fs, schutz) {
     if (bindung && bindung.deps.length) {
       const erbe = rVereinigung(befehl, relativ && pwdDeps && (res.cwd.link || neu.startsWith(cwdVorher + '/')) ? pwdDeps : null);
       if (erbe) bindung = { pfad: neu, deps: rVereinigung(erbe, bindung.deps) };
+      /* auch das Erbe kann während der Ausführung gesperrt worden sein (Pin umgehängt, ursprüngliches Dossier gesperrt): kein Wechsel */
+      if (neu !== cwdVorher && rGesperrt(bindung.deps)) return 1;
     }
     /* abgeleitet: der Pfad wurde nicht getippt, sondern erweitert; relative Wechsel und "cd -" übernehmen das von ihrem Ausgangspunkt */
     const altO = t.ortSchutz && t.ortSchutz.pfad === cwdVorher && t.ortSchutz.abgeleitet, altZ = t.oldpwdSchutz && t.oldpwdSchutz.pfad === t.oldpwd && t.oldpwdSchutz.abgeleitet;
