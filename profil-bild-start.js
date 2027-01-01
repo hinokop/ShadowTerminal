@@ -325,7 +325,7 @@
  // UX3d-3: automatic admission is narrower than deliberate migration.
  const autoGrund=grund=>({ok:false,status:'ausnahme',grund});
  const autoFelder=new Set(['v','eigene','eigeneKanten','ausgeblendeteKanten','daten','seq','bilder','galerie','koord','ausgang','pins','zonen','idv','idmap','karteBlanko','gesperrt','aenderungen','dossierDaten','tausch','identitaet','dokFristen','xmpp','profiltexte','recherche','kartenProtokoll','arbeitsstand','agentPsycho','agentRadar','arbeitsstatus','assessmentRotation','exporte']);
- const autoNebenKeys=new Set([authKey,k.zustand+'.erkennung',k.zustand+'.dienste',k.zustand+'.kartenwahl','fieldterminal.vfs.sysStand','fieldterminal.meldungen.freigabe']);
+ const autoNebenKeys=new Set([authKey,k.zustand+'.erkennung',k.zustand+'.dienste',k.zustand+'.kartenwahl','fieldterminal.vfs.sysStand','fieldterminal.meldungen.freigabe','fieldterminal.meldungen.rev']);
  function autoVorbereiten(vor,auth,scenario,zielPruefen){
   try{
    const st=JSON.parse(vor.zustand),pr=JSON.parse(vor.profil),a=JSON.parse(auth);

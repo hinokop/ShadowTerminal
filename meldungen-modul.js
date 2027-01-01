@@ -5,8 +5,8 @@
    Ein Ort stammt ausschließlich aus der Quelle, nie aus dem Text. Der Bestand ist ein Zwischenspeicher in eigener IndexedDB: nicht im Profil,
    nicht im Fallpaket, jederzeit neu beschaffbar. */
 const MELDUNGEN = (function () {
-  const DBNAME = 'fieldterminal.meldungen', EINSTELLUNG = DBNAME + '.freigabe', SPERRE = 'shadow-terminal.' + EINSTELLUNG;
-  /* Beide Namen stehen in den Listen bekannter Speicherorte (profil-bild-start.js, profil-nutzlast-inventar.js); Unbekanntes hält die
+  const DBNAME = 'fieldterminal.meldungen', EINSTELLUNG = DBNAME + '.freigabe', REV = DBNAME + '.rev', SPERRE = 'shadow-terminal.' + EINSTELLUNG;
+  /* DBNAME, EINSTELLUNG und REV stehen in den Listen bekannter Speicherorte (profil-bild-start.js, profil-nutzlast-inventar.js); Unbekanntes hält die
      Speicherumstellung und die Bereinigung des Profils an. */
   const GRENZE = { quelle: 200, gesamt: 8000, tage: 14, takt: 15, bytes: 1048576, titel: 300, anriss: 500, punkte: 20000, warnungen: 2000, details: 60, protokoll: 500, parallel: 3 };
   const MIN = 60000, TAG = 86400000;
@@ -64,15 +64,16 @@ const MELDUNGEN = (function () {
     const a = r[0], z = r[r.length - 1];
     return a[0] === z[0] && a[1] === z[1] ? r : null;
   }
-  /* GeoJSON (Länge, Breite) einer Warnung: alle Flächen als ein MultiPolygon; null nur bei ausdrücklich leerer Liste. Alles Unerwartete ist
+  /* GeoJSON (Länge, Breite) einer Warnung: alle Flächen als ein MultiPolygon; null nur bei ausdrücklich leerer Liste oder geometry: null. Alles Unerwartete ist
      ein Fehler und keine Aussage "ohne Fläche"; nichts wird geraten */
   function flaeche(text) {
     const g = JSON.parse(text), aus = [];
     if (!g || !Array.isArray(g.features)) throw fehler('Aufbau unbekannt');
     let n = 0;
     for (const f of g.features) {
-      const x = f && f.geometry;
-      if (!x) continue;
+      if (!f || f.type !== 'Feature' || f.geometry === undefined) throw fehler('Aufbau unbekannt');
+      const x = f.geometry;
+      if (x === null) continue;   /* GeoJSON: ausdrücklich ohne Ort */
       const teile = x.type === 'Polygon' ? [x.coordinates] : x.type === 'MultiPolygon' ? x.coordinates : null;
       if (!Array.isArray(teile)) throw fehler('Aufbau unbekannt');
       for (const p of teile) {
@@ -132,20 +133,40 @@ const MELDUNGEN = (function () {
   function liste(text) { const x = JSON.parse(text); if (!Array.isArray(x)) throw fehler('Aufbau unbekannt'); return x.filter(function (e) { return e && typeof e === 'object'; }); }
   /* Warnliste von NINA. Nur eine lückenlos lesbare Liste belegt durch Fehlen, dass eine Warnung nicht mehr gilt. Unlesbare Einträge zählen als
      Lücke (die lesbaren gelten trotzdem, damit eine neue Warnung nicht an einer fremden Störung scheitert); ohne einen einzigen lesbaren
-     Eintrag ist es keine Warnliste. */
+     Eintrag ist es keine Warnliste. Dieselbe Kennung zweimal mit verschiedenem Inhalt (auch Warnung und Aufhebung) ist ein Widerspruch und damit
+     eine Lücke; die Warnung gilt weiter, in der höchsten genannten Stufe. Eine eindeutige Aufhebung beendet nur die Warnung mit genau ihrer Kennung. */
   const WARNKENNUNG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
   function lesenNina(q, text) {
     const roh = JSON.parse(text);
     if (!Array.isArray(roh)) throw fehler('Aufbau unbekannt');
-    const art = function (e) { return String(e.type).toLowerCase(); }, titel = function (e) { return klar(e.i18nTitle && (e.i18nTitle.de || e.i18nTitle.en), GRENZE.titel); };
-    const gut = roh.filter(function (e) {
-      return e && typeof e === 'object' && typeof e.id === 'string' && WARNKENNUNG.test(e.id) && zeit(e.startDate) && (!e.expiresDate || zeit(e.expiresDate)) && (art(e) === 'cancel' || (['alert', 'update'].includes(art(e)) && titel(e)));
+    const leer = function (x) { return x === undefined || x === null; }, wort = function (x) { return typeof x === 'string' && !!x.trim(); };
+    const art = function (e) { return e.type.toLowerCase(); }, titel = function (e) { return klar(wort(e.i18nTitle.de) ? e.i18nTitle.de : e.i18nTitle.en, GRENZE.titel); };
+    const gueltig = function (e) {
+      if (!e || typeof e !== 'object' || !wort(e.id) || !WARNKENNUNG.test(e.id) || !wort(e.type) || !wort(e.startDate) || !zeit(e.startDate)) return false;
+      if (!leer(e.expiresDate) && !(wort(e.expiresDate) && zeit(e.expiresDate))) return false;
+      if (!(leer(e.version) || Number.isFinite(e.version) || typeof e.version === 'string') || !(leer(e.severity) || typeof e.severity === 'string')) return false;
+      if (art(e) === 'cancel') return true;
+      const t = e.i18nTitle;
+      return ['alert', 'update'].includes(art(e)) && !!t && typeof t === 'object' && [t.de, t.en].every(function (x) { return leer(x) || typeof x === 'string'; }) && !!titel(e);
+    };
+    const nach = new Map();
+    let luecke = 0;
+    for (const e of roh) {
+      if (!gueltig(e)) { luecke++; continue; }
+      const gruppe = nach.get(e.id), form = JSON.stringify(e);
+      if (!gruppe) nach.set(e.id, [e]);
+      else if (!gruppe.some(function (x) { return JSON.stringify(x) === form; })) { gruppe.push(e); luecke++; }
+    }
+    if (roh.length && !nach.size) throw fehler('Aufbau unbekannt');
+    const rang = ['gering', 'mittel', 'hoch', 'extrem'], aufgehoben = [], aus = [];
+    nach.forEach(function (gruppe, id) {
+      const w = gruppe.filter(function (e) { return art(e) !== 'cancel'; }).sort(function (x, y) { return rang.indexOf(stufe(y.severity)) - rang.indexOf(stufe(x.severity)) || zeit(y.startDate) - zeit(x.startDate); });
+      if (!w.length) { if (gruppe.length === 1) aufgehoben.push(id); return; }
+      const e = w[0];
+      aus.push({ id: id, titel: titel(e), anriss: '', link: link('https://warnung.bund.de/meldungen/' + encodeURIComponent(id)), zeit: zeit(e.startDate), bis: zeit(e.expiresDate),
+        schwere: stufe(e.severity), version: leer(e.version) || e.version === '' ? 'ohne ' + e.startDate : String(e.version), geo: null });
     });
-    if (roh.length && !gut.length) throw fehler('Aufbau unbekannt');
-    return { luecke: roh.length - gut.length, liste: gut.filter(function (e) { return art(e) !== 'cancel'; }).map(function (e) {
-      return { id: e.id, titel: titel(e), anriss: '', link: link('https://warnung.bund.de/meldungen/' + encodeURIComponent(e.id)), zeit: zeit(e.startDate), bis: zeit(e.expiresDate),
-        schwere: stufe(e.severity), version: e.version === undefined || e.version === null || e.version === '' ? 'ohne ' + e.startDate : String(e.version), geo: null };
-    }) };
+    return { luecke: luecke, aufgehoben: aufgehoben, liste: aus };
   }
   function lesenSwpc(q, text) {
     return liste(text).map(function (e) {
@@ -170,6 +191,7 @@ const MELDUNGEN = (function () {
     let roh;
     try { roh = LESER[q.format](q, text); } catch (e) { throw e instanceof MeldungFehler ? e : fehler('Inhalt nicht lesbar'); }
     const gut = new Map(), warnung = q.format === 'nina', max = warnung ? GRENZE.warnungen : GRENZE.quelle;
+    const aufgehoben = warnung ? roh.aufgehoben : [];
     let verworfen = warnung ? roh.luecke : 0;
     if (warnung) roh = roh.liste;
     for (const m of roh) {
@@ -181,18 +203,36 @@ const MELDUNGEN = (function () {
     }
     const eintraege = Array.from(gut.values()).sort(function (a, b) { return (b.zeit || Infinity) - (a.zeit || Infinity) || 0; }).slice(0, max);
     eintraege.forEach(function (m) { m.anriss = klar(m.anriss, GRENZE.anriss); });
-    return { eintraege: eintraege, verworfen: verworfen, vollstaendig: warnung && !verworfen && gut.size <= max };
+    return { eintraege: eintraege, verworfen: verworfen, vollstaendig: warnung && !verworfen && gut.size <= max, aufgehoben: aufgehoben };
   }
 
   /* ---------- Freigabe und Auswahl (nur dieser Browser, wie der Eingang der Ablage) ---------- */
-  /* nr steigt bei jedem Entzug und beim Leeren: Ein Lauf gilt nur für seine Nummer, auch in anderen Fenstern und nach erneuter Freigabe */
+  /* nr wechselt bei jedem Entzug und beim Leeren, qnr je Quelle bei jeder Abwahl: Ein Lauf gilt nur für die Marken seines Beginns, auch in anderen
+     Fenstern und nach erneuter Freigabe oder Wahl. Zufällige Marken statt Zähler, damit zwei Fenster nie dieselbe vergeben. */
+  function marke() { return Array.from(crypto.getRandomValues(new Uint32Array(3)), function (x) { return x.toString(36); }).join(''); }
   function einstellung() {
     try {
       const x = JSON.parse(localStorage.getItem(EINSTELLUNG) || 'null');
-      return { freigabe: !!x && x.freigabe === true, wahl: x && x.wahl && typeof x.wahl === 'object' ? x.wahl : {}, nr: x && Number.isSafeInteger(x.nr) ? x.nr : 0 };
-    } catch (e) { return { freigabe: false, wahl: {}, nr: 0 }; }
+      return { freigabe: !!x && x.freigabe === true, wahl: x && x.wahl && typeof x.wahl === 'object' ? x.wahl : {}, nr: x && x.nr || 0, qnr: x && x.qnr && typeof x.qnr === 'object' ? x.qnr : {} };
+    } catch (e) { return { freigabe: false, wahl: {}, nr: 0, qnr: {} }; }
   }
-  function einstellungSichern(x) { localStorage.setItem(EINSTELLUNG, JSON.stringify(x)); }
+  function einstellungSichern(x) { localStorage.setItem(EINSTELLUNG, JSON.stringify(x)); widerrufPruefen(); melden(); }
+  /* Gemeinsamer Stand aller Leser. rechte(): Freigabe, Auswahl und Widerrufsmarken; stempel(): zusätzlich jede Änderung des Bestands, auch aus einem
+     anderen Fenster. Wer über ein await hinweg liest, vergleicht rechte() vorher und nachher; wer behält, was er las, behält stempel() dazu. */
+  function rechte() { try { return localStorage.getItem(EINSTELLUNG) || ''; } catch (e) { return ''; } }
+  function stempel() { try { return rechte() + '|' + (localStorage.getItem(REV) || ''); } catch (e) { return ''; } }
+  function bestandNeu() { try { localStorage.setItem(REV, marke()); } catch (e) { /* Speicher voll: Leser prüfen zusätzlich die Zeit */ } }
+  function melden() { document.dispatchEvent(new CustomEvent('meldungen')); }
+  /* Lesen für die Anzeige: nur mit Freigabe, nur ausgewählte Quellen; ändert sich daran während des Lesens etwas, zählt das Ergebnis nicht */
+  async function stabil(fn, leer) {
+    for (let i = 0; i < 5; i++) {
+      const r = rechte();
+      if (!freigegeben()) return leer;
+      const x = await fn();
+      if (rechte() === r) return x;
+    }
+    return leer;
+  }
   function freigegeben() { return einstellung().freigabe; }
   function gewaehlt(q, e) { const w = (e || einstellung()).wahl; return typeof w[q.id] === 'boolean' ? w[q.id] : !q.aus; }
 
@@ -224,6 +264,7 @@ const MELDUNGEN = (function () {
     let x;
     try { x = await fn(function (n) { return t.objectStore(n); }); pruefen(); } catch (e) { try { t.abort(); } catch (y) { /* bereits beendet */ } throw e; }
     await ende;
+    if (modus === 'readwrite') bestandNeu();
     return x;
   }
   async function vorhanden() { return !indexedDB.databases || (await indexedDB.databases()).some(function (d) { return d.name === DBNAME; }); }
@@ -250,14 +291,15 @@ const MELDUNGEN = (function () {
         drin.add(e.id);
         const anders = !alt || alt.beendet || (e.zeit && e.zeit !== alt.veroeffentlicht) || INHALT.some(function (k) { return (alt[k] || null) !== (e[k] || null); }) || (!warnung && JSON.stringify(alt.geo) !== JSON.stringify(e.geo));
         const gleich = alt && alt.version === (e.version || null);   /* Fläche einer anderen Fassung nie als aktuelle ausgeben */
-        const m = anders ? { k: q.id + '|' + e.id, quelle: q.id, thema: q.thema, id: e.id, titel: e.titel, anriss: e.anriss, link: e.link, veroeffentlicht: e.zeit, zeit: zeitpunkt, erst: alt ? alt.erst : abruf, abruf: abruf, geo: warnung ? (gleich ? alt.geo : null) : e.geo,
+        const m = anders ? { gesehen: abruf, k: q.id + '|' + e.id, quelle: q.id, thema: q.thema, id: e.id, titel: e.titel, anriss: e.anriss, link: e.link, veroeffentlicht: e.zeit, zeit: zeitpunkt, erst: alt ? alt.erst : abruf, abruf: abruf, geo: warnung ? (gleich ? alt.geo : null) : e.geo,
           schwere: e.schwere || null, bis: e.bis || null, beendet: null, version: e.version || null, land: e.land || null, geoVersion: gleich ? alt.geoVersion : null, geoFolge: gleich ? alt.geoFolge || 0 : 0, geoNaechst: gleich ? alt.geoNaechst || 0 : 0 } : alt;
         if (anders) { M.put(m); if (alt) geaendert++; else neu++; }
+        else if (warnung && !(abruf - (m.gesehen || 0) < GESEHEN)) { m.gesehen = abruf; M.put(m); }
         bestand.set(e.id, m);
         if (warnung && q.details && m.geoVersion !== m.version && (l.erzwingen || !(m.geoNaechst > t))) offen.push({ id: m.id, version: m.version });
       }
       for (const m of bestand.values()) {
-        if (warnung && voll && !drin.has(m.id) && !m.beendet) { m.beendet = abruf; M.put(m); }   /* nur die vollständige Liste belegt das Ende */
+        if (warnung && !m.beendet && (voll ? !drin.has(m.id) : gelesen.aufgehoben.includes(m.id))) { m.beendet = abruf; M.put(m); }   /* nur die vollständige Liste oder eine ausdrückliche Aufhebung belegt das Ende */
         if (!haltbar(m, t)) { M.delete(m.k); bestand.delete(m.id); }
       }
       const rest = Array.from(bestand.values()).sort(function (a, b) { return (a.beendet ? 1 : 0) - (b.beendet ? 1 : 0) || b.zeit - a.zeit; });
@@ -275,33 +317,33 @@ const MELDUNGEN = (function () {
       ereignis(s('protokoll'), { t: t, quelle: q.id, ergebnis: text, neu: 0, geaendert: 0, verworfen: 0, ms: ms });
     }, function () { return l.gilt(q); });
   }
-  /* Aufbewahrung hängt nur am Alter, nie am Erfolg eines Abrufs: dieselbe Regel beim Lesen (liste) und beim Aufräumen */
+  /* Aufbewahrung hängt nur am Alter, nie am Erfolg eines Abrufs: dieselbe Regel beim Lesen (liste) und beim Aufräumen. Eine geltende Warnung zählt ab
+     dem letzten Mal, da sie selbst in der Liste stand (gesehen, auf GESEHEN genau), auch wenn diese Liste unvollständig war. */
+  const GESEHEN = 6 * 60 * MIN;
   function haltbar(m, t) {
     const q = NACH_ID.get(m.quelle);
     if (!q) return false;
     const g = t - q.tage * TAG;
-    return q.format !== 'nina' ? m.zeit >= g : m.beendet ? m.beendet >= g : !m.bis || m.bis >= g;
+    return q.format !== 'nina' ? m.zeit >= g : m.beendet ? m.beendet >= g : (!m.bis || m.bis >= g) && (m.gesehen || m.abruf) >= g;
   }
   /* Physisches Aufräumen über alle Quellen, auch abgewählte und ohne Freigabe; legt keine Datenbank an und ruft nichts ab */
   async function aufraeumen() {
     if (!indexedDB.databases || !(await vorhanden())) return;
-    await tx('readwrite', ['meldungen', 'quellen'], async function (s) {
-      const t = jetzt(), stand = new Map((await anf(s('quellen').getAll())).map(function (x) { return [x.id, x]; }));
+    await tx('readwrite', ['meldungen'], async function (s) {
+      const t = jetzt();
       await new Promise(function (ok, nein) {
         const c = s('meldungen').openCursor();
         c.onerror = function () { nein(c.error); };
         c.onsuccess = function () {
           const z = c.result;
           if (!z) { ok(); return; }
-          const m = z.value, q = NACH_ID.get(m.quelle), x = stand.get(m.quelle);
-          /* eine Warnung, die ihre Quelle seit Ablauf der Frist nicht mehr bestätigt hat, sagt nichts mehr aus */
-          if (!haltbar(m, t) || (q.format === 'nina' && (x && x.erfolg || m.abruf) < t - q.tage * TAG)) z.delete();
+          if (!haltbar(z.value, t)) z.delete();
           z.continue();
         };
       });
     });
   }
-  function gesamtgrenze() {
+  function gesamtgrenze(l) {
     return tx('readwrite', ['meldungen'], async function (s) {
       let zuviel = await anf(s('meldungen').count()) - GRENZE.gesamt;
       if (zuviel <= 0) return;
@@ -315,7 +357,26 @@ const MELDUNGEN = (function () {
           z.continue();
         };
       });
+    }, function () { return l.gilt(); });
+  }
+
+  async function bestandLesen(f) {
+    const such = String(f.text || '').toLowerCase(), t = jetzt(), aus = [], e = einstellung();
+    if (!(await vorhanden())) return aus;
+    await tx('readonly', ['meldungen'], function (s) {
+      return new Promise(function (ok, nein) {
+        const c = s('meldungen').index('zeit').openCursor(f.seit ? IDBKeyRange.lowerBound(f.seit) : null, 'prev');
+        c.onerror = function () { nein(c.error); };
+        c.onsuccess = function () {
+          const z = c.result;
+          if (!z || aus.length >= (f.max || 100)) { ok(); return; }
+          const m = z.value;
+          if (haltbar(m, t) && (!f.gewaehlt || gewaehlt(NACH_ID.get(m.quelle), e)) && (!f.thema || m.thema === f.thema) && (!f.quelle || m.quelle === f.quelle) && (!f.aktiv || (!m.beendet && (!m.bis || m.bis > t))) && (!such || (m.titel + ' ' + m.anriss).toLowerCase().includes(such))) aus.push(m);
+          z.continue();
+        };
+      });
     });
+    return aus;
   }
 
   /* ---------- Abruf ---------- */
@@ -348,27 +409,32 @@ const MELDUNGEN = (function () {
   /* Ergebnis { text, zeit }; ein Widerruf beendet das Warten sofort, eine schon laufende Anfrage der Brücke wird nur noch verworfen */
   async function holen(q, l, detail, eintrag) {
     if (!l.gilt(q)) throw fehler('widerrufen');
-    if (!terminalBrueckenAdresse()) { if (!q.direkt || detail) throw fehler('nur mit lokaler Brücke'); const text = await direkt(q, l.ab.signal); return { text: text, zeit: jetzt() }; }
-    let weg;
-    const ende = new Promise(function (_, nein) { weg = function () { nein(fehler('widerrufen')); }; l.ab.signal.addEventListener('abort', weg); });
+    if (!terminalBrueckenAdresse() && (!q.direkt || detail)) throw fehler('nur mit lokaler Brücke');
+    const ab = new AbortController(), eintragen = { q: q, ab: ab };
+    l.warten.add(eintragen);   /* widerrufPruefen bricht genau die Anfragen ab, deren Quelle nicht mehr gilt */
     try {
+      if (!terminalBrueckenAdresse()) { const text = await direkt(q, ab.signal); return { text: text, zeit: jetzt() }; }
+      const ende = new Promise(function (_, nein) { ab.signal.addEventListener('abort', function () { nein(fehler('widerrufen')); }); });
       const a = await Promise.race([terminalBrueckeSenden(detail ? { op: 'feed', id: q.id, detail: detail, entry: eintrag } : { op: 'feed', id: q.id }), ende]);
       if (!a || a.error || typeof a.text !== 'string') throw fehler(a && a.error || 'Keine Antwort');
-      /* Eine Antwort aus dem Zwischenspeicher der Brücke ist höchstens eine Minute alt; gezeigt wird, wann die Quelle sie bestätigt hat */
-      const t = jetzt(), f = Date.parse(a.fetched);
-      return { text: a.text, zeit: f <= t && t - f < 10 * MIN ? f : t };
-    } finally { l.ab.signal.removeEventListener('abort', weg); }
+      /* Eine Antwort aus dem Zwischenspeicher der Brücke ist höchstens eine Minute alt; gezeigt wird, wann die Quelle sie bestätigt hat. Eine
+         unbrauchbare Zeitangabe wird nicht durch "jetzt" ersetzt. */
+      const t = jetzt(), f = a.fetched === null || a.fetched === undefined ? t : Date.parse(a.fetched);
+      if (!(f <= t + 2000 && t - f < 10 * MIN)) throw fehler('Zeitangabe ungültig');
+      return { text: a.text, zeit: Math.min(f, t) };
+    } finally { l.warten.delete(eintragen); }
   }
   const pause = function () { return new Promise(function (ok) { setTimeout(ok, 0); }); };
   let lauf = null;
   /* Flächen neuer oder geänderter Warnungen, höchstens GRENZE.details je Lauf über alle Quellen; der Rest folgt beim nächsten. Das Ergebnis gilt
      nur für die angefragte Fassung. Nach einem Fehlschlag wächst der Abstand (5 Minuten bis 6 Stunden). */
-  async function flaechen(q, offen, l) {
+  async function flaechen(q, offen, l, ab) {
     for (const x of offen) {
       if (l.details <= 0 || !l.gilt(q)) return;
       l.details--;
       let geo = null, da = true;
-      try { geo = flaeche((await holen(q, l, 'geo', x.id)).text); } catch (e) { da = false; }
+      /* eine ältere Antwort aus dem Zwischenspeicher der Brücke könnte zur vorigen Fassung gehören */
+      try { const a = await holen(q, l, 'geo', x.id); if (a.zeit < ab) throw fehler('veraltet'); geo = flaeche(a.text); } catch (e) { da = false; }
       if (!l.gilt(q)) return;
       await tx('readwrite', ['meldungen'], async function (s) {
         const m = await anf(s('meldungen').get(q.id + '|' + x.id));
@@ -386,7 +452,7 @@ const MELDUNGEN = (function () {
       await pause();
       if (!l.gilt(q)) return null;
       const r = await uebernehmen(q, lesen(q, a.text), a.zeit, ms(), l);
-      if (r.offen.length) await flaechen(q, r.offen, l);
+      if (r.offen.length) await flaechen(q, r.offen, l, a.zeit);
       return Object.assign({ quelle: q.id, neu: r.neu, geaendert: r.geaendert }, r.mangel ? { fehler: r.mangel } : {});
     } catch (e) {
       if (!l.gilt(q)) return null;
@@ -402,24 +468,44 @@ const MELDUNGEN = (function () {
     if (!freigegeben()) return { fehler: 'nicht freigegeben' };
     if (!sitzung()) return { fehler: 'keine Sitzung' };
     if (lauf && lauf.aus) await lauf.ende;   /* widerrufen: nicht dessen leeres Ergebnis zurückgeben */
-    if (lauf) return lauf.ende;
-    const nr = einstellung().nr;
-    const l = lauf = { aus: false, ab: new AbortController(), erzwingen: !!opt.erzwingen, details: GRENZE.details,
-      gilt: function (q) { const e = einstellung(); return !l.aus && e.freigabe && e.nr === nr && (!q || gewaehlt(q, e)) && sitzung(); } };
+    if (lauf) {
+      const r = await lauf.ende;
+      if (!opt.quellen || r.fehler) return r;
+      /* ausdrücklich genannte Quellen: nur deren Ergebnisse; was der laufende Abruf nicht enthielt, wird danach eigens geholt */
+      const da = r.ergebnisse.filter(function (x) { return opt.quellen.includes(x.quelle); }), fehlt = opt.quellen.filter(function (id) { return !da.some(function (x) { return x.quelle === id; }); });
+      if (!fehlt.length) return { ergebnisse: da };
+      const n = await aktualisieren(Object.assign({}, opt, { quellen: fehlt }));
+      return n.fehler ? n : { ergebnisse: da.concat(n.ergebnisse) };
+    }
+    const beginn = einstellung();
+    const l = lauf = { aus: false, warten: new Set(), erzwingen: !!opt.erzwingen, details: GRENZE.details,
+      gilt: function (q) { const e = einstellung(); return !l.aus && e.freigabe && e.nr === beginn.nr && (!q || (gewaehlt(q, e) && e.qnr[q.id] === beginn.qnr[q.id])) && sitzung(); } };
     l.ende = navigator.locks.request(SPERRE, { ifAvailable: true }, async function (sperre) {
       if (!sperre) return { fehler: 'läuft in einem anderen Fenster' };
       const stand = new Map((await tx('readonly', ['quellen'], function (s) { return anf(s('quellen').getAll()); }, function () { return l.gilt(); })).map(function (x) { return [x.id, x]; })), t = jetzt();
       const dran = QUELLEN.filter(function (q) { return gewaehlt(q) && (!opt.quellen || opt.quellen.includes(q.id)) && erreichbar(q) && (opt.erzwingen || !(stand.get(q.id) && stand.get(q.id).naechst > t && stand.get(q.id).versuch <= t)); });
       const aus = [], arbeiter = async function () { while (dran.length && l.gilt()) { const r = await eine(dran.shift(), l); if (r) aus.push(r); await pause(); } };
       await Promise.all(Array.from({ length: GRENZE.parallel }, arbeiter));
-      if (aus.length) { if (l.gilt()) await gesamtgrenze(); document.dispatchEvent(new CustomEvent('meldungen')); }
+      if (l.gilt()) await gesamtgrenze(l).catch(function (e) { if (l.gilt()) throw e; });
+      if (aus.length) melden();
       return { ergebnisse: aus };
     }).catch(function (e) { return { fehler: e instanceof MeldungFehler ? e.message : 'Speicher nicht verfügbar' }; }).finally(function () { if (lauf === l) lauf = null; });
     return l.ende;
   }
-  /* Entzug, Leeren oder Sperre, auch in einem anderen Fenster: Der Lauf endet endgültig, eine spätere Freigabe belebt ihn nicht wieder */
-  function widerrufPruefen() { if (lauf && !lauf.gilt()) { lauf.aus = true; lauf.ab.abort(); } }
-  window.addEventListener('storage', function (ev) { if (ev.key === EINSTELLUNG || ev.key === null) widerrufPruefen(); });
+  /* Entzug, Leeren oder Sperre, auch in einem anderen Fenster: Der Lauf endet endgültig, eine spätere Freigabe belebt ihn nicht wieder. Eine
+     Abwahl beendet ebenso die Arbeit an dieser Quelle. */
+  function widerrufPruefen() {
+    if (!lauf) return;
+    if (!lauf.gilt()) lauf.aus = true;
+    lauf.warten.forEach(function (w) { if (!lauf.gilt(w.q)) w.ab.abort(); });
+  }
+  let fremd = null;
+  window.addEventListener('storage', function (ev) {
+    if (ev.key !== null && ev.key !== EINSTELLUNG && ev.key !== REV) return;
+    widerrufPruefen();
+    if (ev.key !== REV) melden();
+    else if (!fremd) fremd = setTimeout(function () { fremd = null; melden(); }, 500);   /* ein Lauf im anderen Fenster schreibt je Quelle */
+  });
   new MutationObserver(widerrufPruefen).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   /* Takt: jede Minute prüfen, was fällig ist; nur mit Freigabe, sichtbarem Fenster und offener Sitzung. Ein begonnener Lauf endet auch im
      verdeckten Fenster. Aufgeräumt wird je Sitzung und danach stündlich, auch ohne Freigabe. */
@@ -438,35 +524,20 @@ const MELDUNGEN = (function () {
     gewaehlt: function (id) { const q = NACH_ID.get(id); return !!q && gewaehlt(q); },
     erreichbar: function (id) { const q = NACH_ID.get(id); return !!q && erreichbar(q); },
     /* false beendet einen laufenden Abruf vor dem nächsten Schreiben; der Bestand bleibt lesbar */
-    freigabeSetzen: function (an) { const e = einstellung(); e.freigabe = an === true; if (!e.freigabe) e.nr++; einstellungSichern(e); widerrufPruefen(); },
-    waehlen: function (id, an) { const q = NACH_ID.get(id); if (!q) return; const e = einstellung(); e.wahl[id] = !!an; einstellungSichern(e); },
-    /* filter: thema, quelle, seit (ms), text, aktiv (nur geltende Warnungen), max; neueste zuerst */
-    liste: async function (filter) {
-      const f = filter || {}, such = String(f.text || '').toLowerCase(), t = jetzt(), aus = [];
-      if (!(await vorhanden())) return aus;
-      await tx('readonly', ['meldungen'], function (s) {
-        return new Promise(function (ok, nein) {
-          const c = s('meldungen').index('zeit').openCursor(f.seit ? IDBKeyRange.lowerBound(f.seit) : null, 'prev');
-          c.onerror = function () { nein(c.error); };
-          c.onsuccess = function () {
-            const z = c.result;
-            if (!z || aus.length >= (f.max || 100)) { ok(); return; }
-            const m = z.value;
-            if (haltbar(m, t) && (!f.thema || m.thema === f.thema) && (!f.quelle || m.quelle === f.quelle) && (!f.aktiv || (!m.beendet && (!m.bis || m.bis > t))) && (!such || (m.titel + ' ' + m.anriss).toLowerCase().includes(such))) aus.push(m);
-            z.continue();
-          };
-        });
-      });
-      return aus;
-    },
+    freigabeSetzen: function (an) { const e = einstellung(); e.freigabe = an === true; if (!e.freigabe) e.nr = marke(); einstellungSichern(e); },
+    waehlen: function (id, an) { const q = NACH_ID.get(id); if (!q) return; const e = einstellung(); if (!an) e.qnr[id] = marke(); e.wahl[id] = !!an; einstellungSichern(e); },
+    rechte: rechte, stempel: stempel,
+    /* filter: thema, quelle, seit (ms), text, aktiv (nur geltende Warnungen), gewaehlt (für die Anzeige: nur mit Freigabe und nur
+       ausgewählte Quellen), max; neueste zuerst */
+    liste: function (filter) { const f = filter || {}; return f.gewaehlt ? stabil(function () { return bestandLesen(f); }, []) : bestandLesen(f); },
     stand: async function () { return await vorhanden() ? tx('readonly', ['quellen'], function (s) { return anf(s('quellen').getAll()); }) : []; },
     protokoll: async function () { return await vorhanden() ? tx('readonly', ['protokoll'], function (s) { return anf(s('protokoll').getAll()); }) : []; },
     aufraeumen: aufraeumen,
     /* wartet auf die gemeinsame Sperre: Kein Lauf eines anderen Fensters kann den geleerten Bestand nachträglich füllen */
     leeren: async function () {
-      if (!(await vorhanden())) return;
-      const e = einstellung(); e.nr++; einstellungSichern(e); widerrufPruefen();
-      await navigator.locks.request(SPERRE, function () { return tx('readwrite', ['meldungen', 'quellen', 'protokoll'], function (s) { s('meldungen').clear(); s('quellen').clear(); s('protokoll').clear(); }); });
+      if (lauf || rechte()) { const e = einstellung(); e.nr = marke(); einstellungSichern(e); }   /* zuerst widerrufen: Ein Lauf kann die Datenbank gerade erst anlegen */
+      await navigator.locks.request(SPERRE, async function () { if (await vorhanden()) await tx('readwrite', ['meldungen', 'quellen', 'protokoll'], function (s) { s('meldungen').clear(); s('quellen').clear(); s('protokoll').clear(); }); });
+      melden();
     },
     laeuft: function () { return !!lauf; },
     _uhr: function (fn) { jetzt = fn || function () { return Date.now(); }; }   /* nur für Tests */
