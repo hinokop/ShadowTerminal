@@ -1,0 +1,74 @@
+'use strict';
+/* Ortsverzeichnis (docs/meldungen.md): A Verzeichnis und Suche, B Ortsmarken (Form wie in Pressemeldungen, Inhalte erfunden), C Ortssuche der
+   Karte, D Blaulichtmeldung an der Ortsmitte, E Entzug und Frist. Kein Anbieter wird abgerufen. */
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const { APP_PRODUCTION } = require('./_pfad');
+const PW = 'pw-test-123', T = Date.now(), STD = 3600000;
+const item = (id, titel, marke) => `<item><guid isPermaLink="false">${id}</guid><title>${titel}</title><link>https://a.example/${id}</link><pubDate>${new Date(T - STD).toUTCString()}</pubDate><description>${marke}Erfundener Text.</description></item>`;
+(async () => {
+  const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
+  try {
+    const cx = await b.newContext({ reducedMotion: 'reduce', viewport: { width: 1366, height: 900 } }), extern = [], auftraege = [];
+    const cors = { 'Access-Control-Allow-Origin': 'null', 'Access-Control-Allow-Headers': 'Content-Type, X-Shadow-Token' };
+    const feed = '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>K</title><link>https://k.example/</link>' + [item('m1', 'Lage Mainz', 'Mainz (ots) - '), item('m2', 'Lage Kreis', 'Kreis Ahrweiler (ots) - '), item('m3', 'Lage zwei Orte', 'Mainz/Worms (ots) - '), item('m4', 'Lage ohne Marke', ''), item('m5', 'Lage Landau', 'Landau (ots) - ')].join('') + '</channel></rss>';
+    await cx.route(/^https?:/, async r => {
+      const q = r.request();
+      if (!/^http:\/\/127\.0\.0\.1:\d+\/db$/.test(q.url())) { extern.push(q.url()); return r.abort(); }
+      if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+      const d = q.postDataJSON();
+      if (d.op !== 'feed') return d.name === 'anwesend' ? undefined : r.fulfill({ status: 200, headers: cors, json: { ok: true, entries: [], next: null } });
+      auftraege.push(d.id);
+      return r.fulfill({ status: 200, headers: cors, json: ['PP-RP', 'BUNDESPOLIZEI'].includes(d.id) ? { ok: true, text: feed } : { error: 'Server meldet 503' } }).catch(() => {});
+    });
+    const p = await cx.newPage(); p.setDefaultTimeout(30000); const fehler = []; p.on('pageerror', e => fehler.push(e.message));
+    await p.goto(APP_PRODUCTION + '#db=45678.' + 'x'.repeat(43)); await p.fill('#gate-pw', PW); await p.fill('#gate-pw2', PW); await p.click('#gate-go');
+    await p.waitForFunction(() => typeof APP_BEREIT !== 'undefined' && APP_BEREIT && !!STATE && !document.body.classList.contains('locked') && typeof ORTE === 'object'); await p.evaluate(() => MELDUNGEN._takt(false));
+
+    /* ---- A ---- */
+    const suche = (t, n) => p.evaluate(([t, n]) => ORTE.suche(t, n).map(o => o.name + '|' + o.land), [t, n || 3]);
+    assert.ok(await p.evaluate(() => ORTE.anzahl()) > 14000); assert.equal(await p.evaluate(() => ORTE_DE.text.split('\n').every(z => /^[^|]+\|[A-Z]{2}\|\d+\|4[6-9]\d{3}\|\d{4,5}\|\d*$|^[^|]+\|[A-Z]{2}\|\d+\|5[0-5]\d{3}\|\d{4,5}\|\d*$/.test(z))), true, 'Koordinaten in Deutschland');
+    for (const [t, erster] of [['krefeld', 'Krefeld|NW'], ['Neustadt Pfalz', 'Neustadt an der Weinstraße|RP'], ['muenchen', 'München|BY'], ['MÜNCHEN', 'München|BY'], ['St. Ingbert', 'Sankt Ingbert|SL'], ['giessen', 'Gießen|HE'], ['Berlin', 'Berlin|BE'], ['köln', 'Köln|NW'], ['Jork', 'Jork|NI'], ['landau', 'Landau in der Pfalz|RP']]) assert.equal((await suche(t))[0], erster, t);
+    assert.ok((await suche('neustadt')).includes('Neustadt an der Weinstraße|RP'));
+    for (const t of ['', ' ', 'x', '(((', 'gibtesnichtort', '\u0000']) assert.deepEqual(await suche(t), [], JSON.stringify(t));
+    for (const [n, ll] of [['Berlin', [52.52, 13.4]], ['Köln', [50.94, 6.96]], ['Hamburg', [53.55, 10]], ['Neustadt an der Weinstraße', [49.35, 8.14]]]) { const o = (await p.evaluate(n => ORTE.suche(n, 1)[0].ll, n)); assert.ok(Math.abs(o[0] - ll[0]) < .05 && Math.abs(o[1] - ll[1]) < .08, n + ' ' + o); }
+
+    /* ---- B ---- */
+    const marke = (t, l) => p.evaluate(([t, l]) => { const r = ORTE.ausMarke(t, l); return r && r.name; }, [t, l]);
+    for (const [t, l, soll] of [['Mainz (ots) - x', ['RP'], 'Mainz'], ['Landau (ots)', ['RP'], 'Landau in der Pfalz'], ['Frankfurt (ots)', ['HE'], 'Frankfurt am Main'], ['Frankfurt (Oder) (ots)', ['BE', 'BB'], 'Frankfurt (Oder)'], ['Berlin - Pankow (ots)', ['BE', 'BB'], 'Berlin-Pankow'], ['Ludwigshafen - L523 (ots)', ['RP'], 'Ludwigshafen am Rhein'],
+      ['Gotha - Landkreis Gotha (ots)', ['TH'], 'Gotha'], ['Arnstadt (Ilm-Kreis) (ots)', ['TH'], 'Arnstadt'], ['FW Bocholt (ots)', ['NW'], 'Bocholt'], ['St. Ingbert (ots)', ['SL'], 'Sankt Ingbert'], ['Halle (Saale) (ots)', ['ST'], 'Halle (Saale)'], ['Kirkel-Limbach (ots)', ['SL'], 'Kirkel'],
+      ['Kreis Segeberg (ots)', ['SH'], null], ['Rheinisch-Bergischer Kreis (ots)', ['NW'], null], ['Limburg-Weilburg (ots)', ['HE'], null], ['Südhessen (ots)', ['HE'], null], ['Mittelfranken (ots)', ['BY'], null], ['Lindau/Füssen (ots)', ['BY'], null], ['Görlitz, Bad Muskau (ots)', ['SN'], null], ['Bremen I Hamburg (ots)', ['HB'], null],
+      ['Bahnstrecke Leipzig - Grimma (ots)', ['SN'], null], ['Mainz (ots)', ['BY'], null], ['Mainz', ['RP'], null], ['Text mit Mainz (ots)', ['RP'], null], ['Neustadt (ots)', ['HE', 'RP', 'TH', 'NI'], null], ['', ['RP'], null], ['Mainz (ots)', [], null]]) assert.equal(await marke(t, l), soll, t + ' ' + l);
+
+    /* ---- C ---- */
+    const karte = async () => { await p.click('#nav-karte'); await p.waitForFunction(() => KARTE_V2_DEV.adapter()?.ready()); }; await karte();
+    const treffer = p.locator('#k-v2-suchergebnisse button'), mitte = () => p.evaluate(() => KARTE_V2_DEV.adapter().camera()), vorher = await p.evaluate(() => JSON.stringify([PROFIL.pins, PROFIL.zonen]));
+    await p.fill('#k-v2-suche', 'neustadt pfalz'); assert.equal(await treffer.first().getAttribute('data-ort'), 'Neustadt an der Weinstraße'); assert.match(await p.locator('#k-v2-suchstatus').textContent(), /Treffer · Ortsverzeichnis: GeoNames, CC BY 4\.0$/);
+    await p.locator('#k-v2-suche').press('Enter'); await p.waitForTimeout(900); { const c = await mitte(); assert.ok(Math.abs(c.center[0] - 8.139) < .01 && Math.abs(c.center[1] - 49.35) < .01 && c.zoom > 11, JSON.stringify(c)); } assert.equal(await p.inputValue('#k-v2-suche'), ''); assert.equal(await p.locator('#k-auswahl').isVisible(), false);
+    await p.selectOption('#k-v2-suchtyp', 'pin'); await p.fill('#k-v2-suche', 'mainz'); assert.equal(await treffer.count(), 0, 'nur Pins gesucht'); await p.selectOption('#k-v2-suchtyp', 'ort'); assert.equal(await treffer.first().getAttribute('data-ort'), 'Mainz'); await p.fill('#k-v2-suche', ''); await p.selectOption('#k-v2-suchtyp', 'alle');
+    assert.equal(await p.evaluate(() => JSON.stringify([PROFIL.pins, PROFIL.zonen])), vorher, 'Suche ändert nichts');
+
+    /* ---- D ---- */
+    await p.evaluate(async () => { MELDUNGEN.freigabeSetzen(true); await MELDUNGEN.aktualisieren({ erzwingen: true }); }); const n = auftraege.length;
+    const ablage = async () => { await p.click('#nav-akten'); await p.click('#ak-reiter-meldungen'); await p.selectOption('#mld-thema', 'blaulicht'); await p.selectOption('#mld-quelle', 'PP-RP'); await p.waitForSelector('#mld-liste button:has-text("Lage Mainz")'); }; await ablage();
+    for (const t of ['Lage Kreis', 'Lage zwei Orte', 'Lage ohne Marke']) { await p.click(`#mld-liste button:has-text("${t}")`); assert.equal(await p.locator('#mld-karte').count(), 0, t); assert.doesNotMatch(await p.locator('#mld-detail').innerText(), /Ort laut Meldung|GeoNames/i); }
+    await p.click('#mld-liste button:has-text("Lage Landau")'); assert.match(await p.locator('#mld-detail').innerText(), /Landau in der Pfalz \(Rheinland-Pfalz\); die Karte zeigt die Ortsmitte, nicht den Einsatzort/); assert.match(await p.locator('#mld-detail').innerText(), /GeoNames, CC BY 4\.0/);
+    await p.selectOption('#mld-quelle', 'BUNDESPOLIZEI'); await p.click('#mld-liste button:has-text("Lage Mainz")'); assert.equal(await p.locator('#mld-karte').count(), 0, 'bundesweiter Feed: Sitz der Pressestelle');
+    await p.selectOption('#mld-quelle', 'PP-RP'); await p.click('#mld-liste button:has-text("Lage Mainz")'); await p.click('#mld-karte');
+    const fenster = () => p.waitForFunction(() => STATE.ui.modul === 'karte' && KARTE_V2_DEV.adapter()?.ready() && !document.querySelector('#k-v2-meldung').hidden); await fenster();
+    assert.match(await p.locator('#k-v2-meldung').innerText(), /Lage Mainz[\s\S]*Ortsmitte Mainz \(Rheinland-Pfalz\)\. Ort laut Meldung, nicht der Einsatzort\./); { const c = await mitte(); assert.ok(Math.abs(c.center[0] - 8.279) < .01 && Math.abs(c.center[1] - 49.984) < .01, JSON.stringify(c)); }
+    const gast = () => p.evaluate(() => MELDUNGEN_KARTE.daten().features.filter(f => f.properties.k.startsWith('ort|')).map(f => f.properties.k)); assert.deepEqual(await gast(), ['ort|PP-RP|m1']);
+    await p.evaluate(async () => { await MELDUNGEN_KARTE.laden(); }); assert.deepEqual(await gast(), ['ort|PP-RP|m1'], 'bleibt beim Nachladen');
+    await p.click('#k-v2-meldung .mld-karte button'); await p.waitForFunction(() => STATE.ui.modul === 'akten' && /Lage Mainz/.test(document.querySelector('#mld-detail h3')?.textContent || ''));
+    await p.click('#mld-liste button:has-text("Lage Landau")'); await p.click('#mld-karte'); await fenster(); assert.deepEqual(await gast(), ['ort|PP-RP|m5'], 'höchstens ein Punkt'); await p.click('#k-v2-meldung-zu'); assert.deepEqual(await gast(), [], 'Schließen entfernt den Punkt');
+    assert.equal(await p.evaluate(() => JSON.stringify([PROFIL.pins, PROFIL.zonen])), vorher, 'nichts gespeichert'); assert.equal(auftraege.length, n, 'kein Abruf'); assert.deepEqual(extern, []);
+
+    /* ---- E ---- */
+    const zeige = async () => { await ablage(); await p.click('#mld-liste button:has-text("Lage Mainz")'); await p.click('#mld-karte'); await fenster(); assert.equal((await gast()).length, 1); };
+    await zeige(); await p.evaluate(() => MELDUNGEN.waehlen('PP-RP', false)); assert.deepEqual(await gast(), [], 'Abwahl'); await p.evaluate(() => MELDUNGEN.waehlen('PP-RP', true));
+    await zeige(); await p.evaluate(() => MELDUNGEN._uhr(() => Date.now() + 8 * 86400000)); await p.evaluate(() => MELDUNGEN_KARTE.laden()); assert.deepEqual(await gast(), [], 'Frist von sieben Tagen'); await p.evaluate(() => MELDUNGEN._uhr());
+    await zeige(); await p.evaluate(() => MELDUNGEN.freigabeSetzen(false)); assert.deepEqual(await gast(), [], 'Entzug'); await p.waitForFunction(() => document.querySelector('#k-v2-meldung').hidden);
+    assert.equal(await p.evaluate(() => KARTE_V2_DEV.rueckfall), false); assert.deepEqual(fehler, []);
+    console.log('Ortsverzeichnis: Suche, Ortsmarken, Kartensuche, Ortsmitte im Blaulicht, Entzug und Frist bestätigt');
+  } finally { await b.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });
