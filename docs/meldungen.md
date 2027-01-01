@@ -61,7 +61,7 @@ Die Länderfeeds unterscheiden sich nur in einer Kennzahl. Für die 12 antwortet
 - **Aktualität:** Entzug, Leeren, Abwahl, Schalter und der Ablauf einer Warnung wirken sofort, ohne auf das Lesen des Bestands zu warten, auch aus einem anderen Fenster; ein älteres Lesen überschreibt kein neueres. Nachgeholte Flächen und Texte derselben Fassung werden übernommen.
 - Umrisse sind zur Darstellung vereinfacht (`tolerance` 1,5). Zur Frage, ob ein Ort nahe der Grenze im Warngebiet liegt, gilt das Original.
 - Ein Fehler in dieser Quelle, auch beim Aufbau, leert nur die Ebene, wird in der Legende gemeldet und löst keinen Rückfall der Karte aus. Der nächste geänderte Stand wird wieder dargestellt.
-- Die SVG-Rückfallkarte zeigt keine Meldungen. „Als Pin übernehmen“ aus dem Konzept ist nicht enthalten.
+- Die SVG-Rückfallkarte zeigt keine Meldungen. „Als Pin übernehmen“: eigener Abschnitt.
 - Messung ohne Grafikkarte, 2 Kerne, Schwenk: ohne Ebene 67 bis 100 ms je Bild, mit 40 Flächen zu 1.000 Punkten 100 ms, mit 300 solcher Flächen 367 ms.
 
 ## Terminal (`terminal-feeds.js`)
@@ -83,6 +83,15 @@ Entscheidung Shadow vom 01.01.2027. Rund 15.100 Orte in Deutschland mit Land, Kr
 - **Ohne Ort:** Polizei Berlin (nur Titel) und der bundesweite Feed der Bundespolizei (die Marke nennt dort den Sitz der Pressestelle).
 - **Messung** mit den am 01.01.2027 abgerufenen 225 Meldungen der 15 Landesfeeds: 184 mit Ort; die übrigen 41 nennen Regionen, Kreise, Strecken, mehrere Orte, kein Muster oder einen nicht verzeichneten Ort. Falsche Zuordnungen bei Durchsicht aller Ergebnisse: keine.
 - **Grenze:** Kreispolizeibehörden setzen mitunter den Sitz der Behörde als Ortsmarke. Auch deshalb heißt die Angabe „laut Meldung“.
+
+## Als Pin übernehmen
+Entscheidung Shadow vom 01.01.2027. Knopf im Detail der Ablage und im Meldungsfenster der Karte, nur bei Meldungen mit Ort.
+
+- Es entsteht ein **gewöhnlicher Pin** im Profil (`PIN_ANGELEGT`), ohne Dossier und ohne Verbindung zur Meldung: Name aus dem Titel (60 Zeichen), Notiz mit Herkunft der Lage und den Angaben des Meldungsblatts (Quelle, Zeiten, Stufe, Gebiet, Adresse, Kennung). Kein Text der Quelle.
+- **Lage**, jeweils am Anfang der Notiz benannt: Koordinaten der Quelle; Ortsmitte bei Blaulicht, „nicht der Einsatzort“; bei Warnflächen ein Punkt sicher innerhalb der Fläche, „nicht der Ort eines Ereignisses“.
+- Der Pin bleibt, auch wenn die Meldung abläuft oder der Bestand geleert wird. Spätere Fassungen und Aufhebungen ändern ihn nicht.
+- Besteht schon ein zugänglicher Pin derselben Meldung (Kennung am Ende der Notiz), wird er gezeigt statt verdoppelt. Ein Pin in einem gesperrten Dossier wird weder gezeigt noch genannt.
+- Nichts geschieht selbsttätig. Steht die Meldung nicht mehr im Bestand, entsteht kein Pin.
 
 ## Messung vom 24.12.2026
 Über das Brückenmodul aus der Cloud-Umgebung: 70 von 70 abgerufenen Quellen lieferten lesbare Inhalte (zuletzt 02:40 UTC mit der strengeren Prüfung), 41 von 41 Warnflächen waren gültig, alle Warnlisten vollständig. Die drei Adressen von tagesschau.de wurden mit diesem Modul nicht abgerufen, weil die Seite für Claudes Werkzeuge gesperrt ist. Erster Lauf rund 5 MiB, danach höchstens rund 9 MiB je Stunde, beides unkomprimiert gerechnet.

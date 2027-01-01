@@ -7,7 +7,7 @@ const MLD_REGIONEN = [['BE', 'Berlin'], ['NW', 'Nordrhein-Westfalen'], ['RP', 'R
 const MLD_ZEITRAUM = [['24', '24 Stunden'], ['72', '3 Tage'], ['168', '7 Tage'], ['', 'Alle']];
 const MLD_STUFE = { extrem: 's-crit', hoch: 's-warn', mittel: 's-accent', gering: 's-dim' };
 /* Nur im Speicher: Filter, Auswahl und letzter Stand der Liste */
-const MLD_UI = { thema: '', quelle: '', region: '', stunden: '72', text: '', max: 100, wahl: null, liste: null, mehr: false, stand: [], lauf: 0, zuordnen: false, offen: null, arbeit: false, scroll: 0 };
+const MLD_UI = { thema: '', quelle: '', region: '', stunden: '72', text: '', max: 100, wahl: null, liste: null, mehr: false, stand: [], lauf: 0, zuordnen: false, offen: null, arbeit: false, pin: false, scroll: 0 };
 function mldName(id) { const q = MELDUNGEN.quelle(id); return q ? q.name : id; }
 function mldKurz(t) { const z = fmtZ(t); return z === '–' ? z : z.slice(0, 6) + ' ' + z.slice(11, 16) + 'Z'; }
 function mldGilt(m) { return !m.beendet && (!m.bis || m.bis > Date.now()); }
@@ -122,6 +122,7 @@ function mldDetail(m) {
     h('div', { class: 'row top' }, m.link ? h('a', { class: 'mld-knopf', id: 'mld-original', href: m.link, target: '_blank', rel: 'noopener noreferrer', title: m.link }, 'Original öffnen') : null,
       m.geo && (!warnung || mldGilt(m)) && MELDUNGEN_KARTE.moeglich() ? h('button', { type: 'button', id: 'mld-karte', onclick: function () { MELDUNGEN_KARTE.zeigen(m); } }, 'Auf Karte zeigen') : null,
       mitte && MELDUNGEN_KARTE.moeglich() ? h('button', { type: 'button', id: 'mld-karte', onclick: function () { MELDUNGEN_KARTE.zeigenOrt(m, mitte); } }, 'Ort auf Karte zeigen') : null,
+      (mitte || (m.geo && (!warnung || mldGilt(m)))) && MELDUNGEN_KARTE.moeglich() ? h('button', { type: 'button', id: 'mld-pin', onclick: function () { void mldAlsPin(m.k); } }, 'Als Pin übernehmen') : null,
       h('button', { type: 'button', id: 'mld-zuordnen', 'aria-expanded': MLD_UI.zuordnen ? 'true' : 'false', onclick: function (ev) { MLD_UI.zuordnen = !MLD_UI.zuordnen; ev.currentTarget.setAttribute('aria-expanded', String(MLD_UI.zuordnen)); form.replaceChildren.apply(form, MLD_UI.zuordnen ? [mldForm(m)] : []); if (MLD_UI.zuordnen) form.scrollIntoView({ block: 'nearest' }); } }, 'Fall zuordnen')),
     warnung && mldGilt(m) ? h('p', { class: 'note', id: 'mld-bestaetigt' }, '') : null, form, h('p', { class: 'note', id: 'mld-zugeordnet', hidden: true }, ''),
     h('p', { class: 'note' }, 'Quelle: ' + q.vermerk + (mitte ? ' · ' + ORTE.VERMERK : '')));
@@ -149,6 +150,43 @@ function mldZugeordnet(m) {
   return PROFIL.recherche.faelle.filter(function (fall) {
     return xFallMaterial(fall).unterlagen.some(function (b) { return rchZuBeobachtung(b.id).f.dateiname === name && (b.dossiers || []).every(function (id) { return xDossierLesbar(entitaet(id)); }); });
   }).map(function (fall) { return fall.titel; });
+}
+/* Gewöhnlicher Pin im Profil, nur auf ausdrücklichen Klick: Titel der Meldung als Name, Angaben des Meldungsblatts als Notiz, dazu woher die Lage
+   stammt. Wie das Blatt am Fall bleibt er, auch wenn die Meldung abläuft. Ein vorhandener Pin derselben Meldung wird gezeigt statt verdoppelt. */
+function mldPinLage(m) {
+  const mitte = m.geo ? null : mldOrt(m), ll = m.geo ? MELDUNGEN_KARTE.innenpunkt(m.geo) : mitte && mitte.ll;
+  if (!ll || Math.abs(ll[0]) > 85) return null;
+  return { ll: ll.map(function (x) { return Math.round(x * 1e6) / 1e6; }), text: mitte ? 'Ortsmitte ' + mitte.name + (mitte.zusatz ? ' (' + mitte.zusatz + ')' : '') + ' laut Meldung, nicht der Einsatzort' : m.geo.type === 'Point' ? 'Koordinaten der Quelle' : 'ein Punkt im Warngebiet, nicht der Ort eines Ereignisses' };
+}
+async function mldAlsPin(k) {
+  if (MLD_UI.pin) return;
+  MLD_UI.pin = true;
+  try {
+    const m = await MELDUNGEN.hole(k), lage = m && mldPinLage(m);
+    if (!m) { meldung('Die Meldung steht nicht mehr im Bestand. Es wurde kein Pin angelegt.'); void mldLaden(); return; }
+    if (!lage) { meldung('Die Meldung hat keinen darstellbaren Ort.'); return; }
+    const marke = 'Meldung ' + m.k, notiz = ['Lage: ' + lage.text, mldBlatt(m).replace(/^MELDUNG\n\n/, '').trim(), marke].join('\n');
+    const da = (PROFIL.pins || []).find(function (p) { return xPinLesbar(p) && String(p.notiz || '').split('\n').includes(marke); });
+    if (da) { mldPinZeigen(da); meldung('Zu dieser Meldung besteht bereits ' + da.id + '.'); return; }
+    /* die Kennung am Ende erkennt den Pin wieder; zu lange Angaben kürzen deshalb nie sie */
+    const kurz = notiz.length <= 1500 ? notiz : notiz.slice(0, 1500 - marke.length - 3) + '…\n' + marke;
+    const vorher = new Set((PROFIL.pins || []).map(function (p) { return p.id; }));
+    const r = await dispatch({ type: 'PIN_ANGELEGT', ll: lage.ll, name: m.titel, notiz: kurz }, { karteAnlage: true });
+    const neu = (PROFIL.pins || []).find(function (p) { return !vorher.has(p.id) && p.notiz === kurz; });
+    if (!neu) { meldung(r && r.grund || 'Pin wurde nicht angelegt.'); return; }
+    mldPinZeigen(neu); meldung(neu.id + ' angelegt. Der Pin bleibt im Profil, auch wenn die Meldung abläuft.');
+  } catch (e) { meldung('Pin konnte nicht angelegt werden.'); }
+  finally { MLD_UI.pin = false; }
+}
+function mldPinZeigen(pin) {
+  MELDUNGEN_KARTE.loslassen();
+  const zoom = Math.max(VIEW.karte.zoom || 0, 11), los = function () {
+    Object.assign(VIEW.karte, { reiter: 'karte', pick: null, init: true, lat: pin.ll[0], lon: pin.ll[1], zoom: zoom, auswahl: pin.id, popupVersatz: null });
+    renderModule(); return true;
+  };
+  if (STATE.ui.modul === 'karte') { karteWaehlen(pin.id, false); karteFlug(pin.ll[0], pin.ll[1], zoom, null, pin.id); return; }
+  if (PROFIL.v === 3) return v3ModulDanach('karte', function () { return true; }, los);
+  dispatch({ type: 'NAVIGATION', modul: 'karte' }); los();
 }
 function mldForm(m) {
   return h('form', { onsubmit: function (ev) { ev.preventDefault(); void mldZuordnen(m, ev.currentTarget); } }, h('div', { class: 'pad' }, akZuordnungsfelder('mld'),
