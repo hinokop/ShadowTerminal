@@ -74,6 +74,10 @@ const {APP_STANDARD}=require('./_pfad');
   await p.evaluate(()=>{delete VIEW.draft['v5-test'];});
   await p.evaluate(()=>{TERMINAL_ZUSTAND.offen=true;});await button.click();
   assert.equal(await modal.count(),0);await p.evaluate(()=>{TERMINAL_ZUSTAND.offen=false;});
+  // The feed cache and its local permission are known stores without any
+  // reference to profile payloads: they never block the inventory.
+  await p.evaluate(()=>new Promise((ok,no)=>{localStorage.setItem('fieldterminal.meldungen.freigabe','{"freigabe":false}');const q=indexedDB.open('fieldterminal.meldungen',1);q.onupgradeneeded=()=>q.result.createObjectStore('meldungen',{keyPath:'k'});q.onsuccess=()=>{q.result.close();ok();};q.onerror=()=>no(q.error);}));
+  await open();assert.doesNotMatch(await p.locator('#nutzlast-inventar').innerText(),/Unbekannt/);assert.ok((await options()).length>0);await close();
   // Unknown root keeps the whole actual UI protected, with explanation.
   await p.evaluate(()=>localStorage.setItem(STORAGE_KEY+'.v5-fixture-unknown','{}'));
   await open();assert.deepEqual(await options(),[]);assert.match(await p.locator('#nutzlast-inventar').innerText(),/Unbekannter Anwendungsspeicherschlüssel/);

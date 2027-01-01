@@ -341,7 +341,7 @@ const TERMINAL_ARCHIV_NAME_SUCHE = /(?:lageblatt-PIN-\d{3,15}(?:-v\d{1,2})?|zone
 function terminalZeileMitGesperrtemName(zeile, sicht) {
   sicht = sicht || terminalArchivSichtbarkeit();
   const roh = String(zeile), texte = [roh], z = terminalZerlegen(roh);
-  if (!z.fehler) z.folge.forEach(function (f) { (f.stufen ? [].concat.apply([], f.stufen) : f.woerter).forEach(function (w) { texte.push(w); }); if (f.umleit && f.umleit.ziel) texte.push(f.umleit.ziel); });
+  if (!z.fehler) z.folge.forEach(function (f) { (f.stufen ? [].concat.apply([], f.stufen) : f.woerter).forEach(function (w) { texte.push(terminalMarkenKlar(w)); }); if (f.umleit && f.umleit.ziel) texte.push(terminalMarkenKlar(f.umleit.ziel)); });
   return texte.some(function (text) { return (text.match(TERMINAL_ARCHIV_NAME_SUCHE) || []).some(function (m) { return !sicht(m); }); });
 }
 /* Sperrstand als Zeichenkette; ändert er sich (Sperren, Entsperren, Verknüpfung von Pin oder Zone), verfallen alle abgeleiteten Zustände
@@ -351,6 +351,38 @@ let terminalSperrstandLetzter = null;
 /* Sperrgeneration: steigt bei jeder Änderung des Sperrstands; Ergänzung und Vorschlag gelten nur in der Generation, in der sie begannen
    (ein neu gestarteter gleicher Vorschlag übernimmt kein Ergebnis aus einer früheren Generation, Review #138) */
 let terminalSperrGeneration = 0;
+/* Herkunft des Arbeitsverzeichnisses und von OLDPWD (T6): Der Pfad eines Orts in /intel oder /exports kann aus einem Platzhalter stammen und
+   nennt geschützte Kennungen. Beim Wechsel werden deshalb die gebundenen Abhängigkeiten festgehalten (t.ortSchutz, t.oldpwdSchutz:
+   { pfad, deps, abgeleitet }). Ein weiterer Wechsel, der auf dem alten Ort aufbaut (relativ, "cd -", $PWD, $OLDPWD), behält die ursprünglichen
+   Abhängigkeiten, solange der neue Pfad noch ein sperrbares Objekt nennt; die heutigen kommen hinzu und ersetzen sie nie. terminalOrtDeps liefert sie oder null, wenn der Pfad kein sperrbares Objekt nennt (/home, aber auch /intel selbst). */
+function terminalOrtBinden(pfad, deps) {
+  const seg = pfad.split('/').filter(Boolean);
+  if (seg[0] !== 'intel' && seg[0] !== 'exports') return null;
+  if (!deps && seg[0] === 'intel') {
+    const st = INTEL.stat(seg.slice(1));
+    if (st.fehler) return { pfad: pfad, deps: [], unbekannt: true };   /* gesperrt oder entfernt: kein Beleg, dass der Pfad nichts Geschütztes nennt */
+    deps = st.pfadDeps;
+  }
+  return { pfad: pfad, deps: rBinden({ bindungen: new Map() }, deps || []) || [] };
+}
+function terminalOrtDeps(name) {
+  const t = TERMINAL_ZUSTAND, alt = name === 'OLDPWD', pfad = alt ? t.oldpwd : terminalArbeitsverzeichnis();
+  if (!pfad) return null;
+  const s = alt ? t.oldpwdSchutz : t.ortSchutz, x = s && s.pfad === pfad ? s : terminalOrtBinden(pfad);
+  return x && x.deps.length ? x.deps : null;
+}
+/* Sperre oder Identitätswechsel: OLDPWD verfällt. Das Arbeitsverzeichnis bleibt stehen und der Prompt nennt seine Kennung (E9); sein Wert wird
+   dann weder ausgegeben noch eingesetzt (Permission denied). */
+function terminalOrtPruefen() {
+  const t = TERMINAL_ZUSTAND;
+  if (typeof PROFIL !== 'undefined' && PROFIL && t.oldpwdSchutz && t.oldpwd === t.oldpwdSchutz.pfad && rGesperrt(t.oldpwdSchutz.deps)) t.oldpwd = t.oldpwdSchutz = null;
+}
+/* Eingabezeile mit Prompt. Nennt er einen Ort, der aus einem Platzhalter oder einer Variablen stammt (nie getippt), ist die Zeile an ihn gebunden. */
+function terminalPromptZeile(text) {
+  const t = TERMINAL_ZUSTAND, s = t.ortSchutz;
+  const deps = !t.kanal && s && s.abgeleitet && s.pfad === terminalArbeitsverzeichnis() && s.deps.length ? s.deps : null;
+  terminalAusgabe(terminalPrompt() + ' ' + text, deps ? { befehl: deps } : null);
+}
 function terminalSperrstandPruefen() {
   if (typeof PROFIL === 'undefined' || !PROFIL) return;
   const stand = terminalVaultObjekte().filter(function (o) { return o.gesperrt; }).map(function (o) { return o.art + ':' + o.id; }).sort().join(',') +
@@ -460,9 +492,13 @@ function terminalSchutzBereinigen() {
   if (!t || !t.ausgabe || !t.ausgabe.length || !PROFIL) return false;
   const meta = t.ausgabeMeta || [], ausgabe = [], neueMeta = [];
   let geaendert = false;
-  const sicht = terminalArchivSichtbarkeit();
+  const sicht = terminalArchivSichtbarkeit(), gemerkt = new Map();
   t.ausgabe.forEach(function (zeile, i) {
     let ziel = meta[i] || null;
+    if (ziel && ziel.befehl) {   /* dieselbe Liste an allen Zeilen eines Befehls: je Durchlauf einmal prüfen */
+      if (!gemerkt.has(ziel.befehl)) gemerkt.set(ziel.befehl, ziel.befehl.some(INTEL.gesperrt));
+      if (gemerkt.get(ziel.befehl)) { geaendert = true; return; }
+    }
     if (ziel && (ziel.intel || ziel.intelZeilen || ziel.liste)) {
       /* /intel-Abhängigkeiten und Archivlistung (auch kombiniert): nur Zeilen mit nun gesperrter Abhängigkeit bzw. gesperrtem Namen entfernen */
       const m = terminalSchutzFiltern(zeile, ziel, sicht);
@@ -483,8 +519,10 @@ function terminalSchutzBereinigen() {
 /* Ein Ausgabeeintrag gegen die aktuellen Sperren: null (ganz entfernen) oder { zeile, meta } mit den verbliebenen Zeilen. Beide Schutzarten
    wirken je Zeile zusammen: /intel-Abhängigkeiten (intel für den ganzen Eintrag, intelZeilen je Zeile) und Archivlistung (liste: Exportname
    am Zeilenende, sicht aus terminalArchivSichtbarkeit). */
+/* befehl (T6): Herkunft erweiterter Platzhalter und Ortsvariablen, gilt für jede Zeile des Befehls zusätzlich zu ihren eigenen Abhängigkeiten. */
 function terminalSchutzFiltern(zeile, meta, sicht) {
   if (!meta) return { zeile: zeile, meta: null };
+  if (meta.befehl && meta.befehl.some(INTEL.gesperrt)) return null;
   if (meta.intel && meta.intel.some(INTEL.gesperrt)) return null;
   if (!meta.intelZeilen && !meta.liste) return { zeile: zeile, meta: meta };
   sicht = sicht || terminalArchivSichtbarkeit();
@@ -508,7 +546,7 @@ function terminalBildWiderrufen(){
   TERMINAL_BILD_GENERATION++;
   if(terminalSchutzBereinigen())terminalAusgabe([]);
 }
-function terminalSchutzPruefen() { terminalSperrstandPruefen(); terminalPppSchutzBereinigen(); terminalTabSchutzPruefen(); if (terminalSchutzBereinigen()) terminalAusgabe([]); }
+function terminalSchutzPruefen() { terminalOrtPruefen(); terminalSperrstandPruefen(); terminalPppSchutzBereinigen(); terminalTabSchutzPruefen(); if (terminalSchutzBereinigen()) terminalAusgabe([]); }
 /* Name am Zeilenende einer ls-Ausgabe (kurz: ganze Zeile; lang: letztes Feld nach zwei oder mehr Leerzeichen), ohne Ordnerzeichen und
    ohne Pfad: Dateioperanden erscheinen so, wie sie eingegeben wurden (absolut, relativ, mit ./ oder ../), geprüft wird der Basisname.
    Fehlerzeilen (ls: cannot access '<Pfad>': ...) enthalten keinen Basisnamen am Ende und werden nicht als Listeneintrag gewertet;
@@ -518,7 +556,7 @@ async function terminalBrueckeSenden(daten) {
   const bruecke = terminalBrueckenAdresse();
   if (!bruecke) return { error: TERMINAL_BRUECKE_FEHLT };
   const controller = new AbortController();
-  const t = setTimeout(function () { controller.abort(); }, daten.op === 'disconnect' ? 1500 : daten.op === 'home-save' || daten.op === 'home-load' ? 120000 : 7500);   /* Sicherungen bis zum Größenlimit brauchen länger */
+  const t = setTimeout(function () { controller.abort(); }, daten.op === 'disconnect' ? 1500 : daten.op === 'home-save' || daten.op === 'home-load' ? 120000 : daten.op === 'feed' ? 45000 : 7500);   /* Sicherungen bis zum Größenlimit und Feeds (bis 20 s Warten auf einen freien Platz, 10 s Abruf) brauchen länger */
   try {
     const r = await fetch('http://127.0.0.1:' + bruecke[1] + '/db', {
       method: 'POST', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
@@ -558,6 +596,7 @@ async function terminalSitzungTrennen() {
   t.ort = null;
   t.virtuellerOrt = null;
   t.oldpwd = null;
+  t.ortSchutz = t.oldpwdSchutz = null;
   if (!terminalBrueckenAdresse()) return;
   t.version++;
   terminalTransferStop();
@@ -658,7 +697,7 @@ async function terminalDateiBefehl(befehl, arg, version) {
   }
   if (voll === '/var/log/syslog' || TERMINAL_VIRT_DATEIEN.has(voll)) {
     if (befehl === 'wget') { terminalAusgabe('wget: ' + name + ': unsupported source'); return 1; }
-    if (voll === '/var/log/syslog') terminalSyslog(befehl === 'cat' ? 60 : 10);
+    if (voll === '/var/log/syslog') terminalSyslog(befehl === 'cat' ? TERMINAL_SYSLOG_MAX : 10, befehl === 'head');
     else {
       const zeilen = TERMINAL_VIRT_DATEIEN.get(voll)().split('\n');
       terminalAusgabe(befehl === 'head' ? zeilen.slice(0, 10) : befehl === 'tail' ? zeilen.slice(-10) : zeilen);
@@ -697,7 +736,7 @@ async function terminalDateiBefehl(befehl, arg, version) {
    der virtuelle Baum (TERMINAL_TLE_DIRS, TERMINAL_VIRT_DATEIEN, Wurzel) und die Archivbrücke (TERMINAL_DB, nur lesend).
    Fehler sind Objekte { fehler: 'ENOENT' | 'EROFS' | 'ENOSYS' | <Text der Brücke> }, keine Ausnahmen.
    Bewusst noch NICHT auf dieser Schnittstelle: cat, head, tail, wget (terminalDateiBefehl) und die Tab-Ergänzung. */
-const TERMINAL_WURZEL_LISTE = ['etc/', 'exports/', 'home/', 'intel/', 'tmp/', 'usr/', 'var/', TERMINAL_DB + '/'];
+const TERMINAL_WURZEL_LISTE = ['etc/', 'exports/', 'feeds/', 'home/', 'intel/', 'tmp/', 'usr/', 'var/', TERMINAL_DB + '/'];
 /* Einhängepunkte (Anbieter-Tabelle, Review #137 / Paket 2): längster passender Präfix entscheidet. Jeder Anbieter liefert stat, readdir,
    readFile (alle mit voller Segmentliste ab der Wurzel), optional readlink; schreibbar ist nur das VFS. schreibFehler ist die Abweisung für
    schreibende Operationen (EROFS für den schreibgeschützten Einhängepunkt /intel, EACCES für Wurzel und Archiv). Über Einhängepunkte
@@ -723,7 +762,7 @@ const TERMINAL_ANBIETER = {
       const voll = '/' + seg.join('/');
       if (TERMINAL_VIRT_DATEIEN.has(voll)) return { text: TERMINAL_VIRT_DATEIEN.get(voll)() };
       if (!seg.length || TERMINAL_TLE_DIRS.has(voll)) return { fehler: 'EISDIR' };
-      if (voll === '/var/log/syslog') return { fehler: 'ENOSYS' };
+      if (voll === '/var/log/syslog') { const log = TERMINAL_ZUSTAND.syslog; return { text: log.length ? log.join('\n') + '\n' : '' }; }
       return { fehler: 'ENOENT' };
     }
   },
@@ -738,6 +777,8 @@ const TERMINAL_ANBIETER = {
   paket: SYS_USR_ANBIETER,
   /* /exports: verwaltete Exporte (terminal-exporte.js, Paket 4 M4), schreibgeschützt; rm einzelner Dateien über die gemeinsame Löschaktion */
   exporte: EXPORTE_ANBIETER,
+  /* /feeds: Meldungen aus dem lokalen Bestand (terminal-feeds.js), schreibgeschützt, ohne Netzabruf */
+  feeds: FEEDS.ANBIETER,
   /* /intel (terminal-intel.js): synchron gerendert, jede Antwort prüft die aktuellen Sperren */
   intel: {
     name: 'intel', schreibFehler: 'EROFS',
@@ -785,7 +826,7 @@ const TERMINAL_ANBIETER = {
   }
 };
 const TERMINAL_EINHAENGEPUNKTE = [{ pfad: ['intel'], anbieter: 'intel' }, { pfad: ['exports'], anbieter: 'exporte' }, { pfad: ['home'], anbieter: 'vfs' }, { pfad: ['tmp'], anbieter: 'vfs' },
-  { pfad: ['etc'], anbieter: 'vfs' }, { pfad: ['usr'], anbieter: 'paket' }];
+  { pfad: ['etc'], anbieter: 'vfs' }, { pfad: ['usr'], anbieter: 'paket' }, { pfad: ['feeds'], anbieter: 'feeds' }];
 /* Nur die Kennzeichnung der Systemverwaltung wird an das VFS durchgereicht */
 function terminalFsPriv(opt) { return opt && opt.privilegiert ? { privilegiert: true } : undefined; }
 function terminalAnbieter(seg) {
@@ -978,20 +1019,52 @@ function terminalFsFehlerText(befehl, name, fehler) {
 /* Befehlskontext und Ergebnis: eine Befehlsfunktion erhält { args, arg, cwd, env, fs } und liefert
    { code, stdout: [...], stderr: [...], cwd?: { ort, virtuellerOrt } }. Der Aufrufer setzt das Arbeitsverzeichnis und schreibt die
    Ausgabe. Keine Pipes, Ströme oder Prozesse. */
-async function terminalBefehlLauf(fn, args, arg, version, fs) {
+/* schutz (T6): Abhängigkeiten erweiterter Platzhalter und Ortsvariablen, gelten für jede Ausgabe- und Fehlerzeile und für den Wechsel selbst */
+async function terminalBefehlLauf(fn, args, arg, version, fs, schutz) {
   const t = TERMINAL_ZUSTAND;
   const env = t.oldpwd ? { OLDPWD: t.oldpwd } : {};
   const cwdVorher = terminalArbeitsverzeichnis();
+  /* Herkunft vor der Ausführung festhalten: Eine Sperre oder ein Verknüpfungswechsel währenddessen ändert den Beleg nicht. pwd nennt das
+     Arbeitsverzeichnis, "cd -" das vorherige: beide Ausgaben tragen dessen Herkunft */
+  const ortName = fn === terminalBefehlPwd ? 'PWD' : fn === terminalBefehlCd && args.includes('-') ? 'OLDPWD' : null;
+  const relativ = fn === terminalBefehlCd && ortName === null && args.length > 0 && !args.some(function (a) { return /^[/~]/.test(a); });
+  const pwdDeps = terminalOrtDeps('PWD'), oldpwdDeps = ortName === 'OLDPWD' ? terminalOrtDeps('OLDPWD') : null;
   const res = await fn({ args: args, arg: arg || '', cwd: cwdVorher, env: env, fs: fs || TERMINAL_FS });
   if (t.version !== version) return 1;
-  if (res.cwd) { t.oldpwd = cwdVorher; t.ort = res.cwd.ort; t.virtuellerOrt = res.cwd.virtuellerOrt; terminalKanalPromptSync(); }
+  const befehl = rVereinigung(schutz, ortName === 'PWD' ? pwdDeps : oldpwdDeps);
+  if (befehl && rGesperrt(befehl)) {   /* seit der Erweiterung gesperrt: weder Wechsel noch Ausgabe; pwd im gesperrten Verzeichnis (E9): kein Zugriff */
+    if (ortName === 'PWD') terminalAusgabe('bash: pwd: Permission denied');
+    return 1;
+  }
+  if (res.cwd) {
+    const vorher = { pfad: cwdVorher, deps: pwdDeps }, neu = '/' + (res.cwd.ort ? [TERMINAL_DB].concat(res.cwd.ort) : res.cwd.virtuellerOrt || TERMINAL_HEIM).join('/');
+    let bindung = neu === cwdVorher ? (vorher.deps ? { pfad: neu, deps: pwdDeps } : null) : terminalOrtBinden(neu, res.cwd.deps);
+    if (bindung && neu !== cwdVorher && (bindung.unbekannt || rGesperrt(bindung.deps))) return 1;
+    /* Übernahme der ursprünglichen Herkunft: aus der Erweiterung und von "cd -", solange der neue Pfad ein Objekt nennt; bei relativen Wechseln
+       nur nach unten oder über einen Link (cd .. nach /intel/dossiers/persons oder ../P-0001 lösen sich) */
+    if (bindung && bindung.deps.length) {
+      const erbe = rVereinigung(befehl, relativ && pwdDeps && (res.cwd.link || neu.startsWith(cwdVorher + '/')) ? pwdDeps : null);
+      if (erbe) bindung = { pfad: neu, deps: rVereinigung(erbe, bindung.deps) };
+      /* auch das Erbe kann während der Ausführung gesperrt worden sein (Pin umgehängt, ursprüngliches Dossier gesperrt): kein Wechsel */
+      if (neu !== cwdVorher && rGesperrt(bindung.deps)) return 1;
+    }
+    /* abgeleitet: der Pfad wurde nicht getippt, sondern erweitert; relative Wechsel und "cd -" übernehmen das von ihrem Ausgangspunkt */
+    const altO = t.ortSchutz && t.ortSchutz.pfad === cwdVorher && t.ortSchutz.abgeleitet, altZ = t.oldpwdSchutz && t.oldpwdSchutz.pfad === t.oldpwd && t.oldpwdSchutz.abgeleitet;
+    const abgeleitet = !!schutz || (ortName ? altZ : altO && !args.some(function (a) { return /^[/~]/.test(a); }));
+    if (bindung) bindung.abgeleitet = !!(neu === cwdVorher ? altO : abgeleitet);
+    vorher.abgeleitet = !!altO;
+    t.oldpwd = cwdVorher; t.oldpwdSchutz = vorher.deps ? vorher : null;
+    t.ort = res.cwd.ort; t.virtuellerOrt = res.cwd.virtuellerOrt; t.ortSchutz = bindung;
+    terminalKanalPromptSync();
+  }
   /* Schutzmetadaten je Ausgabeeintrag, beide Arten kombinierbar (gemischte Operanden): /intel-Abhängigkeiten (schutzBloecke zeilenweise je
      Block, schutzZeilen je Eintrag) und Archivlistung (liste: Exportnamen). Letzte Prüfung unmittelbar vor der Ausgabe. */
   const out = res.stdout || [], err = res.stderr || [];
   const intelMeta = out.map(function (_, i) { return res.schutzBloecke ? (res.schutzBloecke[i] || null) : res.schutzZeilen && res.schutzZeilen[i] ? { intel: res.schutzZeilen[i] } : null; });
   const alle = res.stderrZuerst ? err.concat(out) : out.concat(err);
   const metas = (res.stderrZuerst ? err.map(function () { return null; }).concat(intelMeta) : intelMeta.concat(err.map(function () { return null; })))
-    .map(function (m) { return res.archivListe ? Object.assign({}, m || {}, { liste: true }) : m; });
+    .map(function (m) { return res.archivListe ? Object.assign({}, m || {}, { liste: true }) : m; })
+    .map(function (m) { return befehl ? Object.assign({}, m || {}, { befehl: befehl }) : m; });
   const sicht = terminalArchivSichtbarkeit(), rein = [], reinMeta = [];
   alle.forEach(function (z, i) {
     const m = terminalSchutzFiltern(z, metas[i], sicht);
@@ -1071,7 +1144,7 @@ async function terminalCdAufloesen(ctx, ziel) {
   if (!roh) return { fehler: 'Permission denied' };
   const absolut = ziel.startsWith('/') || ziel === '~' || ziel.startsWith('~/');
   const heim = ziel === '~' || ziel.startsWith('~/');
-  let seg = heim ? TERMINAL_HEIM.slice() : absolut ? [] : await ctx.fs.resolve('', { cwd: ctx.cwd }), geprueft = null;
+  let seg = heim ? TERMINAL_HEIM.slice() : absolut ? [] : await ctx.fs.resolve('', { cwd: ctx.cwd }), geprueft = null, link = null;
   for (const name of (ziel === '~' || ziel.startsWith('~/') ? ziel.slice(1) : ziel).split('/')) {
     if (!name || name === '.') continue;
     if (name === '..') { seg = seg.slice(0, -1); continue; }
@@ -1079,6 +1152,7 @@ async function terminalCdAufloesen(ctx, ziel) {
     const st = await ctx.fs.stat(seg, { pruefen: true });
     if (st.fehler) return { fehler: st.fehler };
     if (st.typ !== 'dir') return { fehler: 'ENOTDIR' };
+    if (st.kanonisch && st.kanonisch.join('/') !== seg.join('/')) link = rVereinigung(link, st.pfadDeps) || [];   /* der Weg über den Link gehört zur Herkunft */
     if (st.kanonisch) seg = st.kanonisch.slice();   /* /intel: symbolischer Link -> kanonischer Zielpfad (Entscheidung E3) */
     geprueft = seg.join('/');
   }
@@ -1087,7 +1161,7 @@ async function terminalCdAufloesen(ctx, ziel) {
     if (st.fehler) return { fehler: st.fehler };
     if (st.typ !== 'dir') return { fehler: 'ENOTDIR' };
   }
-  return { seg: seg };
+  return { seg: seg, link: link };
 }
 async function terminalBefehlCd(ctx) {
   const args = ctx.args;
@@ -1110,17 +1184,23 @@ async function terminalBefehlCd(ctx) {
   }
   if (ziel === '') return { code: 0, stdout: [], stderr: [], cwd: terminalCdCwd(await ctx.fs.resolve('', { cwd: ctx.cwd })) };
   const r = await terminalCdAufloesen(ctx, ziel);
-  if (r.fehler) {
-    const f = r.fehler === 'Datei oder Ordner nicht gefunden' ? 'ENOENT' : r.fehler;
+  const abweisen = function (fehler) {
+    const f = fehler === 'Datei oder Ordner nicht gefunden' ? 'ENOENT' : fehler;
     if (f === 'ENOENT') return terminalBefehlFehler('bash: cd: ' + ziel + ': No such file or directory');
     if (f === 'ENOTDIR') return terminalBefehlFehler('bash: cd: ' + ziel + ': Not a directory');
     if (f === 'Permission denied' || f === 'EACCES') return terminalBefehlFehler('bash: cd: ' + ziel + ': Permission denied');
     return terminalBefehlFehler('bash: cd: ' + f);
-  }
+  };
+  if (r.fehler) return abweisen(r.fehler);
   /* chdir verlangt das Durchsuchrecht des Ziels (Paket 3: Verzeichnisse von root, etwa /etc/wireguard mit 0700) */
   const zst = await ctx.fs.stat(r.seg, { pruefen: true });
-  if (zst && zst.eintrag && zst.eintrag.uid === 0 && Number.isInteger(zst.eintrag.modus) && !(zst.eintrag.modus & 0o001)) return terminalBefehlFehler('bash: cd: ' + ziel + ': Permission denied');
-  return { code: 0, stdout: ausgeben ? ['/' + r.seg.join('/')] : [], stderr: [], cwd: terminalCdCwd(r.seg) };
+  if (!zst || zst.fehler) return abweisen(zst ? zst.fehler : 'EIO');   /* inzwischen gesperrt oder entfernt: kein Wechsel */
+  if (zst.typ === 'file') return abweisen('ENOTDIR');
+  if (zst.eintrag && zst.eintrag.uid === 0 && Number.isInteger(zst.eintrag.modus) && !(zst.eintrag.modus & 0o001)) return terminalBefehlFehler('bash: cd: ' + ziel + ': Permission denied');
+  const cwd = terminalCdCwd(r.seg), deps = rVereinigung(r.link, zst.pfadDeps || zst.deps);
+  if (r.link) cwd.link = true;
+  if (deps && deps.length) cwd.deps = rBinden({ bindungen: new Map() }, deps);   /* im selben Schritt wie die Prüfung gebunden; Herkunft des Orts (/intel, /exports) */
+  return { code: 0, stdout: ausgeben ? ['/' + r.seg.join('/')] : [], stderr: [], cwd: cwd };
 }
 /* ls (Phase 6a-3, Referenz GNU coreutils 9.4, Ausgabe ohne TTY): Optionen und Operanden wie getopt_long mit Umstellung (Optionen auch hinter
    Operanden, "--" beendet sie, "-" ist Operand), zusammengesetzte Kurzoptionen, eindeutig abgekürzte Langoptionen. Umgesetzt: -a, -A, -d, -F,
@@ -1247,7 +1327,7 @@ async function terminalBefehlLs(ctx) {
   /* Langformat: vorhandene Spalten; /intel ergänzt nur Modus (schreibgeschützt, Link) und das Linkziel */
   const modus = function (adapter, dir, e) {
     /* gespeicherte Rechte (VFS, /usr): Typzeichen und drei rwx-Gruppen wie ls -l */
-    if ((adapter === 'vfs' || adapter === 'paket') && Number.isInteger(e.modus)) return (dir ? 'd' : '-') + [6, 3, 0].map(function (s) { const m = e.modus >> s; return (m & 4 ? 'r' : '-') + (m & 2 ? 'w' : '-') + (m & 1 ? 'x' : '-'); }).join('');
+    if ((adapter === 'vfs' || adapter === 'paket' || adapter === 'feeds') && Number.isInteger(e.modus)) return (dir ? 'd' : '-') + [6, 3, 0].map(function (s) { const m = e.modus >> s; return (m & 4 ? 'r' : '-') + (m & 2 ? 'w' : '-') + (m & 1 ? 'x' : '-'); }).join('');
     if (adapter === 'vfs') return dir ? 'drwxr-xr-x' : '-rw-r--r--';
     if (adapter === 'intel') return e.link ? 'lrwxrwxrwx' : dir ? 'dr-xr-xr-x' : '-r--r--r--';
     if (adapter === 'exporte') return dir ? 'dr-xr-xr-x' : '-r--r--r--';
@@ -1850,11 +1930,12 @@ function terminalPppFensterWechsel(chat, i) {
   chat.kontakt = f.kontakt || null;
   terminalPppAnzeige();
 }
+const TERMINAL_SYSLOG_MAX = 500;   /* Systemprotokoll der Sitzung, nur im Speicher */
 function terminalPppLog(text) {
   const t = TERMINAL_ZUSTAND, jetzt = new Date();
   const tag = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(jetzt);
   const zeile = tag + ' ' + terminalPppZeit(+jetzt) + ' ' + TERMINAL_SYS.hostname + ' ' + text;   /* aktiver Hostname (Paket 3) */
-  t.syslog = t.syslog.concat(zeile).slice(-60);
+  t.syslog = t.syslog.concat(zeile).slice(-TERMINAL_SYSLOG_MAX);
   terminalPlogZeile(zeile);
 }
 function terminalPppChatAus() {
@@ -2410,9 +2491,9 @@ function terminalPlogEnde(code) {
   t.plogFolgen = null;
   terminalVordergrundEnde(folgen, code);
 }
-function terminalSyslog(n) {
+function terminalSyslog(n, anfang) {
   const log = TERMINAL_ZUSTAND.syslog;
-  terminalAusgabe(n ? log.slice(-n) : '');
+  terminalAusgabe(n ? (anfang ? log.slice(0, n) : log.slice(-n)) : '');
 }
 const TERMINAL_PPP_ALNUM = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 /* SHA-256 (FIPS 180-4), synchron, für UTF-8-Text; Ergebnis als Hex. crypto.subtle wäre asynchron, die Ableitungen
@@ -3078,11 +3159,48 @@ function terminalNmapEnde(code) {
    und führt nacheinander aus. Jeder Befehl liefert einen Rückgabewert; die Befehle selbst kennen keine Verkettung.
    Einfache Pipes "|" und eine abschließende Umleitung (Paket 5, terminal-recherche.js); Befehlsersetzung, "<", "2>" und "|&" sind nicht vorhanden. */
 const TERMINAL_STATUS_MARKE = '\u0001';
+/* T6: Marken des Zerlegers, aufgelöst unmittelbar vor der Ausführung: $NAME ohne (\u0002) und in doppelten Anführungszeichen (\u0003),
+   Platzhalter * ? [ außerhalb von Anführungszeichen (\u0004 bis \u0006), Wort mit Anführungszeichen neben einer Variablen (\u0007). Variablen sind nur lesbar; unbekannte Namen sind leer wie in bash.
+   Abweichungen: keine Worttrennung im Ergebnis (Pfade mit Leerzeichen bleiben ganz) und "$5" bleibt Text (Beträge in Notizen). */
+const TERMINAL_VARIABLEN = {
+  HOME: function () { return '/' + TERMINAL_HEIM.join('/'); }, USER: function () { return TERMINAL_BENUTZER; }, LOGNAME: function () { return TERMINAL_BENUTZER; },
+  UID: function () { return String(TERMINAL_UID); }, PWD: function () { return terminalArbeitsverzeichnis(); }, OLDPWD: function () { return TERMINAL_ZUSTAND.oldpwd || ''; },
+  HOSTNAME: function () { return TERMINAL_SYS.hostname; }, LANG: function () { return 'en_US.UTF-8'; }
+};
+function terminalVariable(name) { return Object.hasOwn(TERMINAL_VARIABLEN, name) ? TERMINAL_VARIABLEN[name]() : ''; }
+/* Ortsvariablen nennen Pfade; in /intel und /exports sind sie geschützt wie Platzhaltertreffer (terminalOrtDeps) */
+const TERMINAL_ORTSVARIABLEN = new Set(['PWD', 'OLDPWD']);
+/* Marken zurück in den getippten Text (Platzhalter ohne Treffer, Prüfung des Verlaufs) */
+function terminalMarkenKlar(wort) {
+  return wort.replace(/\u0007/g, '').replace(/[\u0002\u0003]([A-Za-z_][A-Za-z0-9_]*)[\u0002\u0003]/g, '$$$1').replace(/\u0004/g, '*').replace(/\u0005/g, '?').replace(/\u0006/g, '[');
+}
+/* Wortliste mit $? und Variablen; ein Wort, das nur aus leeren, nicht gequoteten Variablen besteht, entfällt wie in bash (\u0007: das Wort enthält
+   Anführungszeichen und bleibt). Platzhalter bleiben markiert. merken(name, stelle) meldet jede eingesetzte Ortsvariable mit ihrer Wortstelle. */
+function terminalWoerterErweitern(woerter, status, merken) {
+  const aus = [];
+  for (const w of woerter) {
+    const x = w.split(TERMINAL_STATUS_MARKE).join(String(status)).replace(/([\u0002\u0003])([A-Za-z_][A-Za-z0-9_]*)\1/g, function (_, m, name) {
+      if (merken && TERMINAL_ORTSVARIABLEN.has(name)) merken(name, aus.length);
+      return terminalVariable(name);
+    }).replace(/\u0007/g, '');
+    if (x === '' && w.includes('\u0002') && !/[\u0003\u0007]/.test(w)) continue;
+    aus.push(x);
+  }
+  return aus;
+}
 function terminalZerlegen(zeile) {
+  /* Die Markenzeichen kommen in einer Eingabe nicht vor: eingefügte werden überall abgewiesen, auch gequotet oder maskiert */
+  if (/[\u0001-\u0007]/.test(zeile)) return { fehler: 'terminal: control characters are not supported' };
   const folge = [];
-  let woerter = [], wort = null, quote = null, umleit = null, offen = null, syntax = null, stufen = [];
+  let gequotet = false, woerter = [], wort = null, quote = null, umleit = null, offen = null, syntax = null, stufen = [];
+  /* Variable ab Stelle i ("$"): { text, laenge } oder { fehler } oder null (kein Name: das Zeichen bleibt Text) */
+  const variable = function (i, marke) {
+    const m = /^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})/.exec(zeile.slice(i, i + 256));
+    if (m) return { text: marke + (m[1] || m[2]) + marke, laenge: m[0].length };
+    return zeile[i + 1] === '{' ? { fehler: 'terminal: ${: only ${NAME} is supported' } : null;
+  };
   /* Umleitung ">" und ">>" (Paket 1): das nächste Wort ist das Ziel und gehört nicht zu den Argumenten */
-  const wortEnde = function () { if (wort !== null) { if (offen) { offen.ziel = wort; offen = null; } else woerter.push(wort); wort = null; } };
+  const wortEnde = function () { if (wort !== null) { if (gequotet && wort.includes('\u0002')) wort += '\u0007'; gequotet = false; if (offen) { offen.ziel = wort; offen = null; } else woerter.push(wort); wort = null; } };
   /* Pipeline (Paket 5): stufen sammelt die Wortlisten vor jedem "|"; woerter bleibt die erste Stufe (bisherige Verwender) */
   const befehlEnde = function (op) {
     wortEnde(); if (offen && !syntax) syntax = op || 'newline';
@@ -3098,10 +3216,11 @@ function terminalZerlegen(zeile) {
       if (c === '"') quote = null;
       else if (c === '\\' && n !== undefined && '"\\$'.includes(n)) { wort += n; i++; }
       else if (c === '$' && n === '?') { wort += TERMINAL_STATUS_MARKE; i++; }
+      else if (c === '$') { const v = variable(i, '\u0003'); if (v && v.fehler) return v; if (v) { wort += v.text; i += v.laenge - 1; } else wort += c; }
       else wort += c;
       continue;
     }
-    if (c === "'" || c === '"') { quote = c; wort = wort ?? ''; continue; }
+    if (c === "'" || c === '"') { quote = c; gequotet = true; wort = wort ?? ''; continue; }
     if (/\s/.test(c)) { wortEnde(); continue; }
     if (c === '\\') { if (n !== undefined) { wort = (wort ?? '') + n; i++; } continue; }
     if (c === '&' && n === '&') { befehlEnde('&&'); i++; continue; }
@@ -3128,7 +3247,8 @@ function terminalZerlegen(zeile) {
     }
     if ('&<>`'.includes(c) || (c === '$' && n === '(')) return { fehler: 'terminal: ' + (c === '$' ? '$(' : c) + ': pipes, redirections and substitutions are not supported' };
     if (c === '$' && n === '?') { wort = (wort ?? '') + TERMINAL_STATUS_MARKE; i++; continue; }
-    wort = (wort ?? '') + c;
+    if (c === '$') { const v = variable(i, '\u0002'); if (v && v.fehler) return v; if (v) { wort = (wort ?? '') + v.text; i += v.laenge - 1; continue; } }
+    wort = (wort ?? '') + (c === '*' ? '\u0004' : c === '?' ? '\u0005' : c === '[' ? '\u0006' : c);
   }
   if (quote) return { fehler: 'terminal: unexpected EOF while looking for matching `' + quote + "'" };
   befehlEnde(null);
@@ -3191,7 +3311,7 @@ function terminalStrgC() {
     return true;
   }
   terminalTabReset();
-  terminalAusgabe(terminalPrompt() + ' ' + (input?.value || '').replace(/\n/g, ' ') + '^C');
+  terminalPromptZeile((input?.value || '').replace(/\n/g, ' ') + '^C');
   if (input) terminalEingabeSetzen(input, '');
   t.vpos = -1;
   t.status = 130;
@@ -3395,9 +3515,9 @@ function terminalLeserNurVfs(befehl, args) {
   return op.length > 0 && op.every(terminalVfsPfad);
 }
 /* Pfad auf einem Anbieter mit eigenem Leser über die ctx-Schnittstelle (VFS und /intel); das Archiv behält seinen alten Pfad */
-function terminalVfsPfad(name) { const seg = terminalShellPfad(name); return !!seg && (TERMINAL_VFS.zugehoerig(seg) || seg[0] === 'intel' || seg[0] === 'usr' || seg[0] === 'exports'); }
+function terminalVfsPfad(name) { const seg = terminalShellPfad(name); return !!seg && (TERMINAL_VFS.zugehoerig(seg) || seg[0] === 'intel' || seg[0] === 'usr' || seg[0] === 'feeds' || seg[0] === 'exports'); }
 function terminalUsage(text) { terminalAusgabe('usage: ' + text); return 2; }
-async function terminalDateiAusfuehren(befehl, arg, args, admin) {
+async function terminalDateiAusfuehren(befehl, arg, args, admin, schutz) {
   const t = TERMINAL_ZUSTAND;
   if (t.dateiLaeuft) { terminalAusgabe('Datenbankanfrage läuft bereits'); return 1; }
   t.dateiLaeuft = true;
@@ -3407,7 +3527,7 @@ async function terminalDateiAusfuehren(befehl, arg, args, admin) {
       (befehl === 'cat' || befehl === 'head' || befehl === 'tail') && terminalLeserNurVfs(befehl, args) ? terminalLeser(befehl) :
       terminalBefehlDirekt(befehl);
     if (admin && (!fn || befehl === 'cd')) { terminalAusgabe('sudo: ' + befehl + ': not supported in Shadow Terminal'); return 1; }
-    return fn ? await terminalBefehlLauf(fn, args || [], arg, version, admin ? TERMINAL_FS_ADMIN : null) : await terminalDateiBefehl(befehl, arg, version);
+    return fn ? await terminalBefehlLauf(fn, args || [], arg, version, admin ? TERMINAL_FS_ADMIN : null, schutz) : await terminalDateiBefehl(befehl, arg, version);
   } catch (e) {
     if (t.version === version) terminalAusgabe('Dateioperation fehlgeschlagen');
     return 1;
@@ -4043,6 +4163,10 @@ const TERMINAL_TABELLE = [
   { name: 'sort', hilfe: [[0, 5.4, 'sort [-rnu] [FILE]...']], tab: { art: 'pfad', optionen: ['-r', '-n', '-u'] }, aus: function (args) { return terminalRechercheAusfuehren([['sort'].concat(args)], null); } },
   { name: 'uniq', hilfe: [[0, 5.5, 'uniq [-cdui] [FILE]']], tab: { art: 'pfad', optionen: ['-c', '-d', '-u', '-i'] }, aus: function (args) { return terminalRechercheAusfuehren([['uniq'].concat(args)], null); } },
   { name: 'sha256sum', hilfe: [[0, 5.6, 'sha256sum [FILE]...']], tab: { art: 'pfad' }, aus: function (args) { return terminalRechercheAusfuehren([['sha256sum'].concat(args)], null); } },
+  { name: 'cut', hilfe: [[0, 5.31, 'cut -f LIST [-d C] [-s] | -c LIST [FILE]...']], tab: { art: 'pfad', optionen: ['-d', '-f', '-c', '-s'] }, aus: function (args) { return terminalRechercheAusfuehren([['cut'].concat(args)], null); } },
+  { name: 'diff', hilfe: [[0, 5.65, 'diff [-uqsiwb] FILE FILE']], tab: { art: 'pfad', optionen: ['-u', '-q', '-s', '-i', '-w', '-b'] }, aus: function (args) { return terminalRechercheAusfuehren([['diff'].concat(args)], null); } },
+  { name: 'stat', hilfe: [[0, 5.7, 'stat [-c FORMAT] FILE...']], tab: { art: 'pfad', optionen: ['-c'] }, aus: function (args) { return terminalRechercheAusfuehren([['stat'].concat(args)], null); } },
+  { name: 'history', hilfe: [[0, 14.5, 'history [N|-c]']], tab: { art: 'optionen', werte: ['-c'] }, aus: function (args) { return terminalRechercheAusfuehren([['history'].concat(args)], null); } },
   { name: 'wget', hilfe: [[0, 6, 'wget <datei>']], tab: { art: 'pfad' }, aus: TERMINAL_DATEI('wget') },
   { name: 'help', aus: function (args, arg) { if (arg) return terminalUsage('help'); terminalAusgabe(terminalHilfe()); return 0; } },
   { name: 'pwd', hilfe: [[0, 2, 'pwd']], aus: function (args, arg) { return terminalBefehlLauf(terminalBefehlPwd, args, arg, TERMINAL_ZUSTAND.version); } },
@@ -4105,6 +4229,7 @@ const TERMINAL_TABELLE = [
   { name: 'plog', hilfe: [[1, 3.5, 'plog [-n N] [-f]']], tab: { art: 'optionen', werte: ['-f', '-n'] }, aus: function (args) { return terminalPlog(args); } },
   { name: 'nmap', hilfe: [[0, 6.5, 'nmap <options> <target>']], aus: function (args) { return terminalNmap(args); } },
   { name: 'exports', hilfe: [[0, 6.55, 'exports [query]']], tab: { art: 'vault' }, aus: function (args) { return terminalVaultListe(args); } },
+  { name: 'feeds', hilfe: [[0, 6.57, 'feeds status | feeds update [source]...']], tab: { art: 'fest', werte: ['status', 'update'] }, aus: function (args) { return FEEDS.befehl(args); } },
   { name: 'map', hilfe: [[0, 6.6, 'map [pins [query]|zones [query]|PIN-nnn|ZO-nnn|name]']], tab: { art: 'navigation' }, aus: function (args) { return terminalNavigation('map', args); } },
   { name: 'open', hilfe: [[0, 6.7, 'open <id|name|export name>']], tab: { art: 'navigation' }, aus: function (args) { return terminalNavigation('open', args); } },
   { name: 'sudo', hilfe: [[0, 6.8, 'sudo <command>']], tab: { art: 'navigation' }, aus: function (args) { return terminalSudo(args); } },
@@ -4157,13 +4282,40 @@ async function terminalKetteAusfuehren(folge) {
       op = teil.op;
       if (ueberspringen) continue;
       if (t.satLink) terminalSatLinkAktiv(t.satLink);
-      const status = function (w) { return w.split(TERMINAL_STATUS_MARKE).join(String(t.status)); };
-      const woerter = teil.woerter.map(status);
-      let code;
+      terminalOrtPruefen();
+      /* Herkunft der Ortsvariablen ($PWD, $OLDPWD an einem sperrbaren Objekt): imBefehl heißt, sie bilden das Befehlswort (mit) */
+      const orte = new Set(), ziele = new Set();
+      let imBefehl = false, schutz = null, code;
+      let stufen = (teil.stufen || [teil.woerter]).map(function (s) {
+        return terminalWoerterErweitern(s, t.status, function (name, stelle) { if (terminalOrtDeps(name)) { orte.add(name); if (!stelle) imBefehl = true; } });
+      });
       try {
-        const um = teil.umleit ? { art: teil.umleit.art, ziel: status(teil.umleit.ziel) } : null;
+        const um = teil.umleit ? { art: teil.umleit.art, ziel: terminalMarkenKlar(terminalWoerterErweitern([teil.umleit.ziel], t.status, function (name) { if (terminalOrtDeps(name)) ziele.add(name); })[0] || '') } : null;
+        /* E6 vor jedem Seiteneffekt: keine geschützte Erweiterung im Befehlswort und, mit Umleitung, nirgends; die Meldung nennt nur Getipptes */
+        const abweisen = function () { terminalAusgabe('bash: ' + (imBefehl || !stufen[0].length ? '' : stufen[0][0] + ': ') + 'Operation not permitted'); t.status = imBefehl ? 126 : 1; };
+        if (imBefehl || ziele.size || (um && orte.size)) { abweisen(); continue; }
+        const ortDeps = orte.size ? rVereinigungAus(Array.from(orte, terminalOrtDeps)) : null;
+        if (ortDeps && rGesperrt(ortDeps)) { terminalAusgabe('bash: ' + stufen[0][0] + ': Permission denied'); t.status = 1; continue; }   /* $PWD im gesperrten Verzeichnis (E9) */
+        /* T6: Platzhalter erweitern. Ohne Platzhalter bleibt der Start synchron wie bisher (A0). */
+        if (stufen.some(function (s) { return s.some(function (w, i) { return i && R_GLOB_MARKEN.test(w); }); })) {
+          const g = await terminalGlobErweitern(stufen);
+          if (t.kette !== kette) return;
+          if (g.meldung) terminalAusgabe(g.meldung, ortDeps ? { befehl: ortDeps } : null);
+          if (g.stufen) { stufen = g.stufen; schutz = g.schutz; } else { t.status = kette.abgebrochen ? kette.code : g.code; continue; }
+        } else stufen = stufen.map(function (s) { return s.map(terminalMarkenKlar); });
+        if (schutz && um) { abweisen(); continue; }
+        const platzhalter = !!schutz;
+        if (ortDeps) schutz = { herkunft: new Set([].concat(schutz ? Array.from(schutz.herkunft) : [], 'intel')), archivSchutz: !!(schutz && schutz.archivSchutz), deps: rVereinigung(schutz && schutz.deps, ortDeps) };
+        const woerter = stufen[0];
+        if (stufen.length > 1 && stufen.some(function (s) { return !s.length; })) { terminalAusgabe('terminal: empty command in a pipeline'); t.status = 2; continue; }
+        if (!woerter.length && !um) { t.status = 0; continue; }
+        /* Geschützte Bereiche: erweiterte Namen nur an lesende Befehle, die ihre Schutzabhängigkeiten bis zur Ausgabe mitführen (und an cd) */
+        if (schutz && stufen.length === 1 && woerter[0] !== 'cd' && !RECHERCHE_PIPE.has(woerter[0])) {
+          terminalAusgabe('terminal: ' + woerter[0] + ': ' + (platzhalter ? 'wildcards in /intel, /exports and for protected archive names' : '$PWD and $OLDPWD in /intel and /exports') + ' are limited to read commands'); t.status = 1; continue;
+        }
         /* Pipelines und die Recherchewerkzeuge (Paket 5) laufen über terminal-recherche.js, alles Übrige unverändert */
-        if (teil.stufen || RECHERCHE_EIGEN.has(woerter[0])) code = await terminalRechercheAusfuehren((teil.stufen || [teil.woerter]).map(function (s) { return s.map(status); }), um);
+        if (stufen.length > 1 || RECHERCHE_EIGEN.has(woerter[0]) || (schutz && woerter[0] !== 'cd')) code = await terminalRechercheAusfuehren(stufen, um, schutz);
+        else if (schutz) code = await terminalDateiAusfuehren('cd', terminalArgText(woerter.slice(1)), woerter.slice(1), false, schutz.deps);
         else code = um ? await terminalUmgeleitet(woerter, um) : await terminalEinzelbefehl(woerter);
       } catch (e) { code = 1; }
       if (t.kette !== kette) return;
@@ -4184,7 +4336,7 @@ function terminalBefehl(zeile) {
     return;
   }
   if (t.kette) return;
-  if (zeile !== 'clear') terminalAusgabe(terminalPrompt() + ' ' + zeile);
+  if (zeile !== 'clear') terminalPromptZeile(zeile);
   const z = terminalZerlegen(zeile);
   if (z.fehler) { terminalAusgabe(z.fehler); t.status = 2; return; }
   void terminalKetteAusfuehren(z.folge);
@@ -4399,7 +4551,7 @@ async function terminalTab(lauf, m) {
     return;
   }
   /* Befehle mit mehreren Operanden: ergänzt wird das letzte Wort (cp a.txt b<Tab>) */
-  if (['cp', 'mv', 'rm', 'touch', 'mkdir', 'rmdir', 'cat', 'head', 'tail', 'nano', 'readlink', 'wc', 'sort', 'uniq', 'sha256sum'].includes(befehl) && !/['"]/.test(arg)) {
+  if (['cp', 'mv', 'rm', 'touch', 'mkdir', 'rmdir', 'cat', 'head', 'tail', 'nano', 'readlink', 'wc', 'sort', 'uniq', 'sha256sum', 'cut', 'diff', 'stat'].includes(befehl) && !/['"]/.test(arg)) {
     const mm = /^(.*\s)?(\S*)$/.exec(arg);
     kopfB += mm[1] || ''; arg = mm[2];
   }
@@ -4446,7 +4598,7 @@ async function terminalTabPfad(lauf, kopfB, arg, nurDir, fertig, opt) {
     fertig(kopfB + anfang, pfad, dateien, function (x) { return x + anfang; }, deps);
     return;
   }
-  if (TERMINAL_VFS.zugehoerig(teile) || teile[0] === 'usr' || teile[0] === 'exports') {
+  if (TERMINAL_VFS.zugehoerig(teile) || teile[0] === 'usr' || teile[0] === 'feeds' || teile[0] === 'exports') {
     await terminalVfsBereit();
     const r = await TERMINAL_FS.readdir(teile);   /* VFS mit Rechten des Benutzers, /usr als Anbieter "paket" (Paket 3) */
     if (lauf.nurVorschlag ? !terminalVorschlagGueltig(lauf) : !terminalTabGueltig(lauf)) return;
@@ -4978,8 +5130,12 @@ document.addEventListener('keydown', function (ev) {
   const ziel = ev.target;
   if (ziel.isContentEditable || ziel.closest?.('input, textarea, select, [role="textbox"]')) return;
   ev.preventDefault();
-  if (TERMINAL_ZUSTAND.offen) terminalKonsoleSchliessen();
-  else terminalKonsoleOeffnen();
+  /* T öffnet die Konsole oder holt sie zurück und setzt die Schreibmarke in die Eingabezeile (Entscheidung Shadow 24.12.2026). Dort ist T ein
+     Buchstabe; geschlossen wird mit Escape oder über das Kreuz. Das verhinderte Standardereignis fügt kein "t" ein. */
+  terminalKonsoleOeffnen();
+  if (!TERMINAL_ZUSTAND.offen) return;
+  if (TERMINAL_ZUSTAND.tmux?.fokus === 'oben') terminalTmuxFokusAuf(null);   /* tmux: von außen führt T in die Shell, nicht in den oberen Bereich */
+  $('profil-terminal-eingabe')?.focus({ preventScroll: true });
 }, true);
 
 // Locking the app drops the temporary dialogue even when the window stays open.
@@ -5132,6 +5288,7 @@ function renderArbeitsprofil(m) {
     h('span', { class: 'mono dim' }, 'Modul ' + m.key)), reiterLeiste()];
   if (VIEW.profilReiter === 'wartung') return kopf.concat(profilPanel());
   if (VIEW.profilReiter === 'orte') return kopf.concat(ausgangPanel());
+  if (VIEW.profilReiter === 'meldungen') return kopf.concat(mldProfil());
   if (VIEW.profilReiter === 'tarn') return kopf.concat(
     h('p', { class: 'note pad' }, 'Auf eine Anlagennummer klicken, um eine eigene Datei hinzuzufügen oder zu ersetzen. Die Dateien bleiben in diesem Browser.'),
     h('div', { class: 'profil-identitaeten' }, Object.keys(ARBEITS_IDENTITAETEN).map(arbeitsIdentitaetKarte)));

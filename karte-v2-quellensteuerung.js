@@ -49,8 +49,9 @@
      storage is involved, and hidden sources request nothing. */
   const RUHEND_MAX=1,UEBERGANG_MS=25000;
   function rasterLayerId(c){return c.bildLayerId||KARTE_V2_QUELLEN.BILD_LAYER;}
+  function uhrenStoppen(e){clearTimeout(e.timer);e.timer=null;clearInterval(e.takt);e.takt=null;}
   function rasterEntfernen(c,e){
-    clearTimeout(e.timer);e.timer=null;
+    uhrenStoppen(e);
     try{if(c.map.getLayer(e.layerId))c.map.removeLayer(e.layerId);}catch(err){}
     try{if(c.map.getSource(e.sourceId))c.map.removeSource(e.sourceId);}catch(err){}
   }
@@ -64,7 +65,7 @@
   }
   function uebergangBeenden(c){
     const u=c.uebergang;if(!u)return;
-    c.uebergang=null;clearTimeout(u.timer);u.timer=null;
+    c.uebergang=null;uhrenStoppen(u);
     try{if(c.map.getLayer(u.layerId))c.map.setLayoutProperty(u.layerId,'visibility','none');else u.gesund=false;}
     catch(e){u.gesund=false;}
     // HH 2026 is now an application-library exception, not an HTTP
@@ -106,8 +107,8 @@
   }
   // A full style replacement removes every provider source.
   function rasterZuruecksetzen(c){
-    if(c.uebergang)clearTimeout(c.uebergang.timer);
-    for(const r of c.ruhend||[])clearTimeout(r.timer);
+    if(c.uebergang)uhrenStoppen(c.uebergang);
+    for(const r of c.ruhend||[])uhrenStoppen(r);
     c.uebergang=null;c.ruhend=[];c.bildLayerId=null;
     c.grund?.abort.abort();c.grund=null;c.grundFehler=false;
   }
@@ -146,9 +147,23 @@
       if(aktiv(c)&&!Q.bildKachelAbdeckung(c.map,c.bildSourceId).voll)c.kachelWarnung=true;
       uebergangBeenden(c);if(aktiv(c))bildStatus(c);
     },UEBERGANG_MS);
+    // MapLibre sends "idle" only at the end of a rendered frame. If the last
+    // texture arrives without a further frame, a complete map stays silent and
+    // the deadline above would discard a fully loaded source. Check directly.
+    alt.takt=setInterval(()=>{
+      if(c.uebergang!==alt){clearInterval(alt.takt);return;}
+      if(aktiv(c)&&!c.map.isMoving()&&c.map.areTilesLoaded())uebergangPruefen(c);
+    },500);
     c.uebergang=alt;
     grundAbgleichen(c);
     sync();bildStatus(c);
+  }
+  // Confirmation by real textures of the current viewport, never by requests.
+  function uebergangPruefen(c){
+    if(!aktiv(c)||!c.uebergang||!c.bildSourceId)return;
+    const abdeckung=KARTE_V2_QUELLEN.bildKachelAbdeckung(c.map,c.bildSourceId);
+    if(abdeckung.geladen>0&&!c.kachelGeladen){c.kachelGeladen=true;bildStatus(c);}
+    if(abdeckung.voll&&!c.ressourcenWarnung){uebergangBeenden(c);bildStatus(c);}
   }
   function onlineHinweis(c){
     hinweis(c,namen[c.modus]+' bereit · '+(c.objektWarnung?'Fehler in lokalen Objektlayern.':'lokale Objektlayer aktiv.')+
@@ -533,11 +548,7 @@
           const g=c.grund,abdeckung=KARTE_V2_QUELLEN.bildKachelAbdeckung(c.map,g.sourceId);
           if(abdeckung.geladen>0&&!g.geladen){g.geladen=true;bildStatus(c);}
         }
-        if(aktiv(c)&&c.uebergang&&c.bildSourceId){
-          const abdeckung=KARTE_V2_QUELLEN.bildKachelAbdeckung(c.map,c.bildSourceId);
-          if(abdeckung.geladen>0){c.kachelGeladen=true;bildStatus(c);}
-          if(abdeckung.voll&&!c.ressourcenWarnung)uebergangBeenden(c);
-        }
+        uebergangPruefen(c);
         lokalBereit(c);kachelAuswerten(c);
       });
   }

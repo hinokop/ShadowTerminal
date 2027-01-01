@@ -145,6 +145,10 @@ async function main(){
  await wmtsPlanVertrag();
  await formatDreiNavigation();
  await run('K6c Kartenstabilität',async({p,status,providerDrain,bildAnfragen,anfragen,testKey,provider,hamburgFixture})=>{
+  // Counts the running completion checks of a source transition (P3, 01.01.2027).
+  await p.evaluate(()=>{const s=window.setInterval,c=window.clearInterval,t=window.__k6cTakte=new Set();window.__k6cTakteMax=0;
+   window.setInterval=function(f){const id=s.apply(this,arguments);if(/uebergangPruefen/.test(String(f))){t.add(id);window.__k6cTakteMax=Math.max(window.__k6cTakteMax,t.size);}return id;};
+   window.clearInterval=function(id){t.delete(id);return c.call(this,id);};});
   await testKey();
   // Tile-cache reuse must not be explained by the (default-on) archive.
   await p.evaluate(()=>{VIEW.karte.bildspeicher=false;});
@@ -252,9 +256,14 @@ async function main(){
   assert.equal(uebersicht.raster.length,2,'current plus one dormant source');
   assert.equal(grund(uebersicht).length,0,'no duplicate EOX in overview');
   assert.ok(!uebersicht.raster.some(r=>r.source===brandenburg.source),'oldest dormant source released');
+  // MapLibre can finish loading without a final "idle" (seen under load):
+  // the complete source must still be confirmed, not dropped after 25 s.
   vor=detail();
+  await p.evaluate(()=>{const m=__k6cAktuell(),f=m.fire;window.__k6cIdle=0;m.fire=function(e){if((e?.type||e)==='idle'){window.__k6cIdle++;return this;}return f.apply(this,arguments);};window.__k6cFire=()=>{delete m.fire;if(m.fire!==f)m.fire=f;};});
   await sprung(13.40,52.52,16);
   await status('Berlin TrueDOP');await status('Bildkacheln geladen');await ruhig("Berlin detail return");
+  assert.ok(!(await p.locator('#k-v2-status').textContent()).includes('Quellenrückfall'));assert.equal(await p.evaluate(()=>window.__k6cTakte.size),0,'confirmed transition stops its check');
+  await p.evaluate(()=>window.__k6cFire());
   assert.equal(sichtbar(await karte())[0].source,berlin.source);
   assert.equal(detail()-vor,0,'detail tiles of the dormant source reused');
   assert.equal(grund(await karte()).length,1,'underlay restored beneath detail');
@@ -313,6 +322,10 @@ async function main(){
   assert.equal(teil.raster.find(x=>x.source===vorherQuelle.source)?.sichtbar,true,'failed ideal tile must not retire old raster at idle');
   assert.match(teil.status,/Übergang/);
   console.log('K6c partial replacement: settled error, previous raster still visible');
+  // The check ends with its transition, not at its own next tick: parking first.
+  assert.equal(await p.evaluate(()=>window.__k6cTakte.size),1,'one check while the transition is open');
+  assert.equal(await p.evaluate(()=>{document.querySelector('#nav-akten').click();return window.__k6cTakte.size;}),0,'parking stops the check');
+  await p.click('#nav-karte');await p.waitForFunction(()=>!!__k6cAktuell());
   provider.hamburgModus='ok';
   await p.click('#k-v2-leer');await status('Ohne Basiskarte');await lokalBereit();await providerDrain('partial replacement teardown');
   console.log('K6c partial replacement teardown: drained and local map ready');
@@ -346,6 +359,7 @@ async function main(){
   await providerDrain('after revocation');
   assert.deepEqual([bildAnfragen.length,anfragen.length],vorWiderruf,'no provider request after revocation');
   assert.equal((await karte()).raster.length,0,'provider raster removed');
+  assert.deepEqual(await p.evaluate(()=>[window.__k6cTakte.size,window.__k6cTakteMax]),[0,1],'never more than one check, none left');
   }finally{await p.evaluate(()=>window.__k6cRestore()).catch(()=>{});}
  });
 }

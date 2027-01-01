@@ -100,7 +100,7 @@ const { APP } = require('./_pfad');
     assert.deepEqual({ adapter: stOps.adapter, typ: stOps.typ, name: stOps.eintrag && stOps.eintrag.name, dir: stOps.eintrag && stOps.eintrag.dir }, { adapter: 'archiv', typ: 'dir', name: 'ops', dir: true }, 'stat mit Prüfung liefert zusätzlich den Eintrag der Quelle (6a-3, für ls -l)');
     /* readdir */
     const wurzel = await r('readdir', []);
-    assert.deepEqual(wurzel.eintraege.map(x => x.name), ['etc', 'exports', 'home', 'intel', 'tmp', 'usr', 'var', db]);
+    assert.deepEqual(wurzel.eintraege.map(x => x.name), ['etc', 'exports', 'feeds', 'home', 'intel', 'tmp', 'usr', 'var', db]);
     assert.ok(wurzel.eintraege.every(x => x.dir));
     assert.deepEqual((await r('readdir', ['var', 'log'])).eintraege, [{ name: 'syslog', dir: false }]);
     const ops = await r('readdir', [db, 'ops']);
@@ -114,7 +114,7 @@ const { APP } = require('./_pfad');
     /* readFile / writeFile */
     assert.match((await r('readFile', ['etc', 'ppp', 'peers', 'kestrel'])).text, /connect/);
     assert.deepEqual(await r('readFile', ['etc']), { fehler: 'EISDIR' });
-    assert.deepEqual(await r('readFile', ['var', 'log', 'syslog']), { fehler: 'ENOSYS' });
+    assert.deepEqual(await r('readFile', ['var', 'log', 'syslog']), { text: '' }, 'Systemprotokoll lesbar (T6), hier noch leer');
     assert.deepEqual(await r('readFile', ['nichts']), { fehler: 'ENOENT' });
     assert.equal((await r('readFile', [db, 'ops', 'unrelated.txt'])).text, 'TOKEN_NEUTRAL\n');
     assert.deepEqual(await r('readFile', [db, 'ops', 'lageblatt-' + z.pinZu + '.txt']), { fehler: 'Permission denied' }, 'gesperrter Inhalt bleibt geschützt');

@@ -2,11 +2,17 @@
 /* Ablage: lokaler Eingang, Dateivorschau und Zuordnung zu Fall/Dossier.
    Klassisches Skript; die Recherche-Dateien liegen in RIDB. */
 VIEW.akte = { offen: null }; VIEW.akte.suche = '';
-/* Phase 5b4: Die produktive Ablage zeigt ausschließlich den lokalen Eingang.
+let AK_BEREICH = 'eingang';   /* nur im Speicher: Eingang oder Meldungen (meldungen-ansicht.js) */
+/* Phase 5b4: Die produktive Ablage zeigt den lokalen Eingang und die Meldungen (docs/meldungen.md).
    Ein importiertes Altprofil mit VIEW.akte.reiter='registratur' darf die
    historische Akten-/Freigabemaske nicht erneut einblenden. */
 function renderAkten(m) {
-  return [modKopf(m), akEingangAnsicht()];
+  const reiter = function (id, text) {
+    return h('button', { type: 'button', role: 'tab', id: 'ak-reiter-' + id, class: 'reiter' + (AK_BEREICH === id ? ' on' : ''), 'aria-selected': AK_BEREICH === id ? 'true' : 'false',
+      onclick: function () { AK_BEREICH = id; renderModule(); } }, text);
+  };
+  return [modKopf(m), h('div', { class: 'reiterleiste', role: 'tablist', 'aria-label': 'Ansicht der Ablage' }, reiter('eingang', 'Eingang'), reiter('meldungen', 'Meldungen')),
+    AK_BEREICH === 'meldungen' ? mldAblage() : akEingangAnsicht()];
 }
 
 /* Eingang: vorläufige Einträge gehören keinem Fall. Die Datei liegt bereits im
@@ -68,9 +74,11 @@ function akEingangFertig() {
   AK_EINGANG.arbeit = false;
   if (STATE.ui.modul === 'akten') renderModule();
 }
+/* Ergebnis: Schlüssel des neuen Eintrags, sonst null */
 async function akEingangAblegen(file) {
-  if (!file || AK_EINGANG.arbeit) return;
-  if (file.size > RCH_MAX) { meldung('Datei über 20 MB, nicht angenommen.'); return; }
+  if (!file || AK_EINGANG.arbeit) return null;
+  if (file.size > RCH_MAX) { meldung('Datei über 20 MB, nicht angenommen.'); return null; }
+  let neu=null;
   const gate=akEingangKontext();
   AK_EINGANG.arbeit = true;
   const v3=PROFIL.v===3;
@@ -85,7 +93,7 @@ async function akEingangAblegen(file) {
           if(!g())throw Error('Eingangsauftrag widerrufen');
           // Preserve unrelated rows; removal belongs to its own operation.
           akEingangSpeichern(liste.concat({...f,erfasst:nowIso()}));
-          AK_EINGANG.auswahl=f.anhang;
+          neu=AK_EINGANG.auswahl=f.anhang;
         }else{
           schluessel=rchDateiSchluesselV3('ANH-E-');
           const hash=await rchHash(file);
@@ -93,7 +101,7 @@ async function akEingangAblegen(file) {
           await RIDB.add(schluessel,file);eigeneDatei=true;
           if(!gate()||localStorage.getItem(AK_EINGANG_KEY)!==roh)throw Error('Eingangsauftrag widerrufen oder Liste verändert');
           akEingangSpeichern(liste.concat({anhang:schluessel,dateiname:file.name,groesse:file.size,typ:rchDateiTyp(file),hash,erfasst:nowIso()}));
-          abgelegt=true;AK_EINGANG.auswahl=schluessel;
+          abgelegt=true;neu=AK_EINGANG.auswahl=schluessel;
         }
         meldung('Datei im Eingang abgelegt.');
       }catch(e){
@@ -108,6 +116,7 @@ async function akEingangAblegen(file) {
     });
   }catch(e){meldung('Datei konnte nicht im Eingang abgelegt werden. Schreibzugriff prüfen.');}
   finally{akEingangFertig();}
+  return neu;
 }
 async function akEingangLoeschen(eintrag) {
   if(AK_EINGANG.arbeit)return;
@@ -207,6 +216,19 @@ async function akEingangZuordnen(eintrag, form) {
   } catch (e) { meldung('Zuordnung nicht gespeichert. Die Datei bleibt im Eingang.'); }
   finally { akEingangFertig(); }
 }
+/* Auswahl von Fall und Dossier, gemeinsam für Eingang und Meldungen */
+function akZuordnungsfelder(id) {
+  const fall = h('select', { name: 'fall', id: id + '-fall' },
+    h('option', { value: '' }, 'Fall wählen'), PROFIL.recherche.faelle.map(function (f) { return h('option', { value: f.id }, f.titel); }), h('option', { value: '__neu' }, 'Neuen Fall anlegen'));
+  const tit = h('input', { id: id + '-titel', name: 'titel', maxlength: 120, disabled: true });
+  fall.addEventListener('change', function () { tit.disabled = fall.value !== '__neu'; });
+  const dos = h('select', { name: 'dossier', id: id + '-dossier' }, h('option', { value: '' }, 'Dossier wählen'), /* Der lokale Eingang ist unabhängig von missionsgebundenen Freigabestufen.
+     Manuell gesperrte Dossiers erscheinen nicht in der Auswahl. */
+  dossierRechercheBestand().filter(function (e) {
+    return !dossierGesperrt(e);
+  }).map(function (e) { return h('option', { value: e.id }, e.id + ' ' + e.name); }));
+  return [feldZeile('Fall', fall.id, fall), feldZeile('Neuer Falltitel', tit.id, tit), feldZeile('Dossier', dos.id, dos)];
+}
 function akEingangAnsicht() {
   akVorschauFreigeben();
   let liste;
@@ -223,17 +245,8 @@ function akEingangAnsicht() {
     })));
   if (!cur) return panel('Eingang', null, h('div', { class: 'pad' }, seite, h('p', { class: 'note' }, 'Noch keine Dateien abgelegt.')));
   const vorschau = h('div', { id: 'ak-eingang-vorschau', 'aria-live': 'polite' }, 'Vorschau wird geladen …');
-  const fall = h('select', { name: 'fall', id: 'ak-eingang-fall' },
-    h('option', { value: '' }, 'Fall wählen'), PROFIL.recherche.faelle.map(function (f) { return h('option', { value: f.id }, f.titel); }), h('option', { value: '__neu' }, 'Neuen Fall anlegen'));
-  const tit = h('input', { id: 'ak-eingang-titel', name: 'titel', maxlength: 120, disabled: true });
-  fall.addEventListener('change', function () { tit.disabled = fall.value !== '__neu'; });
-  const dos = h('select', { name: 'dossier', id: 'ak-eingang-dossier' }, h('option', { value: '' }, 'Dossier wählen'), /* Der lokale Eingang ist unabhängig von missionsgebundenen Freigabestufen.
-     Manuell gesperrte Dossiers erscheinen nicht in der Auswahl. */
-  dossierRechercheBestand().filter(function (e) {
-    return !dossierGesperrt(e);
-  }).map(function (e) { return h('option', { value: e.id }, e.id + ' ' + e.name); }));
-  const form = h('form', { onsubmit: function (ev) { ev.preventDefault(); void akEingangZuordnen(cur, ev.currentTarget); } },
-    feldZeile('Fall', fall.id, fall), feldZeile('Neuer Falltitel', tit.id, tit), feldZeile('Dossier', dos.id, dos),
+  const wahl = akZuordnungsfelder('ak-eingang');
+  const form = h('form', { onsubmit: function (ev) { ev.preventDefault(); void akEingangZuordnen(cur, ev.currentTarget); } }, wahl,
     feldZeile('Fundstellenart', 'ak-eingang-ft-typ', h('select', { id: 'ak-eingang-ft-typ', name: 'ftTyp' }, RCH_FUNDSTELLEN.map(function (x) { return h('option', { value: x }, x); }))),
     feldZeile('Fundstelle (optional)', 'ak-eingang-ft', h('input', { id: 'ak-eingang-ft', name: 'fundstelle', maxlength: 120 })),
     feldZeile('Notiz (optional)', 'ak-eingang-notiz', h('input', { id: 'ak-eingang-notiz', name: 'notiz', maxlength: 300 })),
