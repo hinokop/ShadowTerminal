@@ -124,8 +124,8 @@ const MELDUNGEN_KARTE = (function () {
   function zeigen(m) {
     if (!MELDUNGEN.karte(m.thema)) MELDUNGEN.karteSetzen(m.thema, true);
     const z = kamera(m.geo);
-    ziel = m.k; geladen = 0;
     const los = function () {
+      ziel = m.k; geladen = 0;   /* erst hier: Der Modulwechsel zeichnet die Karte noch mit der bisherigen Auswahl, und die geht vor */
       Object.assign(VIEW.karte, { reiter: 'karte', pick: null, init: true, lat: z.lat, lon: z.lon, zoom: z.zoom, auswahl: null, popupVersatz: null });
       renderModule(); return true;
     };

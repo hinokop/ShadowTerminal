@@ -90,6 +90,9 @@ const PW = 'pw-test-123', T = Date.now(), STD = 3600000;
     await p.selectOption('#mld-thema', 'warnung'); await p.click('#mld-liste button:has-text("Warnung c")'); await p.click('#mld-karte'); await p.waitForFunction(() => STATE.ui.modul === 'karte' && KARTE_V2_DEV.adapter()?.ready() && /Warnung c/.test(document.querySelector('#k-v2-meldung').textContent));
     const sicht = await p.evaluate(() => { const a = KARTE_V2_DEV.adapter(), c = document.querySelector('#k-v2-map canvas'), e = [a.project([52, 12]), a.project([53, 13])]; return e.every(q => q.x > 0 && q.y > 0 && q.x < c.clientWidth && q.y < c.clientHeight) && Math.abs(e[0].x - e[1].x) > 100; }); assert.equal(sicht, true, 'Fläche passt ins Bild');
 
+    /* ein noch gewählter eigener Pin steht dem ausdrücklichen Weg aus der Ablage nicht im Weg */
+    await p.evaluate(id => karteWaehlen(id, false), pin); await p.click('#nav-akten'); assert.equal(await p.evaluate(() => VIEW.karte.auswahl), pin); await p.click('#mld-liste button:has-text("Warnung c")'); await p.click('#mld-karte'); await p.waitForFunction(() => STATE.ui.modul === 'karte' && KARTE_V2_DEV.adapter()?.ready() && !document.querySelector('#k-v2-meldung').hidden && /Warnung c/.test(document.querySelector('#k-v2-meldung').textContent));
+
     /* ---- F ---- */
     await p.click('#nav-profil'); await karte(); await p.waitForTimeout(300); await klick([52.5, 12.5]); assert.match(await p.locator('#k-v2-meldung').innerText(), /Warnung c/, 'nach Modulwechsel wieder da');
     await p.evaluate(() => { karteOnlineFreigabeWaehlen(true); }); await p.click('#k-v2-luftbild'); await p.waitForTimeout(700); await p.click('#k-v2-leer'); await p.waitForTimeout(500); await p.waitForFunction(() => KARTE_V2_DEV.adapter()?.ready()); await klick([52.9, 12.5]); assert.match(await p.locator('#k-v2-meldung').innerText(), /Warnung c/, 'nach Kartenwechsel wieder da');
