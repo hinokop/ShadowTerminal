@@ -115,19 +115,36 @@ function mldTaste(ev) {
   const z = b[ev.key === 'Home' ? 0 : ev.key === 'End' ? b.length - 1 : Math.max(0, Math.min(b.length - 1, i + (ev.key === 'ArrowDown' ? 1 : -1)))];
   z.focus(); if (z.id !== 'mld-weitere') mldWaehlen(z.id.slice(4));
 }
+/* Der aktuelle Eintrag zur angezeigten Meldung, oder null mit Hinweis, wenn sie entfallen oder geändert ist. Alles, was auf einen Klick hin die
+   gezeigten Angaben weiterverwendet, geht hierüber; ein inzwischen verlassenes Modul bricht ohne Hinweis ab. */
+async function mldAktuell(m) {
+  const modul = STATE.ui.modul, a = await MELDUNGEN.hole(m.k);
+  if (STATE.ui.modul !== modul || document.body.classList.contains('locked')) return null;
+  if (a && MELDUNGEN.fassung(a) === MELDUNGEN.fassung(m)) return a;
+  meldung(a ? 'Die Meldung wurde inzwischen geändert. Bitte prüfen und erneut wählen.' : 'Die Meldung steht nicht mehr im Bestand.');
+  if (modul === 'karte') void MELDUNGEN_KARTE.laden(); else void mldLaden();
+  return null;
+}
+/* Ort einer Blaulichtmeldung aus ihrer Ortsmarke ("Mainz (ots)"), nur in den Ländern des Feeds und nur eindeutig. Bundesweite Feeds bleiben
+   ohne Ort: Dort nennt die Marke den Sitz der Pressestelle. */
+function mldOrt(m) {
+  const q = MELDUNGEN.quelle(m.quelle);
+  return m.thema !== 'blaulicht' || m.geo || !q.region || q.region === 'DE' ? null : ORTE.ausMarke(m.anriss, q.id === 'PP-BB' ? ['BE', 'BB'] : [q.region]);
+}
 function mldDetail(m) {
-  const q = MELDUNGEN.quelle(m.quelle), warnung = m.thema === 'warnung', ort = m.geo && m.geo.type === 'Point' ? m.geo.coordinates[1] + ', ' + m.geo.coordinates[0] : null;
+  const q = MELDUNGEN.quelle(m.quelle), warnung = m.thema === 'warnung', mitte = mldOrt(m), ort = m.geo && m.geo.type === 'Point' ? m.geo.coordinates[1] + ', ' + m.geo.coordinates[0] : null;
   const form = h('div', { id: 'mld-form' }); if (MLD_UI.zuordnen) form.append(mldForm(m));
   return h('div', null, h('h3', null, m.titel),
     h('dl', { class: 'fields' }, feld('Quelle', mldName(m.quelle) + (m.herausgeber && m.herausgeber !== mldName(m.quelle) ? ' · ' + m.herausgeber : '')), feld(warnung ? 'Beginn' : 'Veröffentlicht', m.veroeffentlicht ? fmtZ(m.veroeffentlicht) : 'nicht angegeben'), feld('Abgerufen', fmtZ(m.abruf)),
-      m.beendet ? feld('Beendet', fmtZ(m.beendet)) : m.bis ? feld('Gültig bis', fmtZ(m.bis)) : null, m.schwere ? feld('Stufe', m.schwere) : null, mldZustand(m) ? feld('Zustand', MLD_ZUSTAND[mldZustand(m)]) : null, ort ? feld('Ort laut Quelle', ort) : null, m.auch.length ? feld('Auch bei', m.auch.map(mldName).join(', '), 'full') : null, m.gebiet ? feld('Gebiet', m.gebiet, 'full') : null),
+      m.beendet ? feld('Beendet', fmtZ(m.beendet)) : m.bis ? feld('Gültig bis', fmtZ(m.bis)) : null, m.schwere ? feld('Stufe', m.schwere) : null, mldZustand(m) ? feld('Zustand', MLD_ZUSTAND[mldZustand(m)]) : null, ort ? feld('Ort laut Quelle', ort) : null, mitte ? feld('Ort laut Meldung', mitte.name + (mitte.zusatz ? ' (' + mitte.zusatz + ')' : '') + '; die Karte zeigt die Ortsmitte, nicht den Einsatzort', 'full') : null, m.auch.length ? feld('Auch bei', m.auch.map(mldName).join(', '), 'full') : null, m.gebiet ? feld('Gebiet', m.gebiet, 'full') : null),
     m.text || m.anriss ? h('p', { class: 'mld-text' }, m.text || m.anriss) : warnung && m.geoVersion !== m.version ? h('p', { class: 'note' }, 'Der Warntext wird noch abgerufen.') : null,
     m.hinweis ? h('p', { class: 'mld-text' }, m.hinweis) : null,
     h('div', { class: 'row top' }, m.link ? h('a', { class: 'mld-knopf', id: 'mld-original', href: m.link, target: '_blank', rel: 'noopener noreferrer', title: m.link }, 'Original öffnen') : null,
       m.geo && (!warnung || mldGilt(m)) && MELDUNGEN_KARTE.moeglich() ? h('button', { type: 'button', id: 'mld-karte', onclick: function () { MELDUNGEN_KARTE.zeigen(m); } }, 'Auf Karte zeigen') : null,
+      mitte && MELDUNGEN_KARTE.moeglich() ? h('button', { type: 'button', id: 'mld-karte', onclick: function () { void MELDUNGEN_KARTE.zeigenOrt(m, mitte); } }, 'Ort auf Karte zeigen') : null,
       h('button', { type: 'button', id: 'mld-zuordnen', 'aria-expanded': MLD_UI.zuordnen ? 'true' : 'false', onclick: function (ev) { MLD_UI.zuordnen = !MLD_UI.zuordnen; ev.currentTarget.setAttribute('aria-expanded', String(MLD_UI.zuordnen)); form.replaceChildren.apply(form, MLD_UI.zuordnen ? [mldForm(m)] : []); if (MLD_UI.zuordnen) form.scrollIntoView({ block: 'nearest' }); } }, 'Fall zuordnen')),
     warnung && mldGilt(m) ? h('p', { class: 'note', id: 'mld-bestaetigt' }, '') : null, form, h('p', { class: 'note', id: 'mld-zugeordnet', hidden: true }, ''),
-    h('p', { class: 'note' }, 'Quelle: ' + q.vermerk));
+    h('p', { class: 'note' }, 'Quelle: ' + q.vermerk + (mitte ? ' · ' + ORTE.VERMERK : '')));
 }
 
 /* ---------- Fallzuordnung ---------- */
