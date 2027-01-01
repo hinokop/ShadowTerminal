@@ -129,6 +129,35 @@ const MELDUNGEN = (function () {
     GDACS: function (el) { return stufe(wert(el, 'alertlevel', NS.gdacs)); },
     'CERT-BUND': function (el, titel) { const m = /\[(kritisch|hoch|mittel|niedrig)\]/i.exec(titel); return m ? stufe(m[1]) : null; }
   };
+  /* Video- oder Tondatei eines Beitrags. Abspielbar ist nur, was der Anbieter im Feed ausdrücklich als Anlage mit Medientyp nennt (RSS enclosure,
+     Atom rel="enclosure", Media RSS) und was auf einem seiner in der Quellenliste genannten Medienserver liegt; von mehreren die kleinste bekannte.
+     Sonst höchstens ein Hinweis ohne Adresse: Anlage auf fremdem Server, oder der Beitrag ist nach seiner Adresse eine Videoseite. */
+  const MEDIENTYP = { 'video/mp4': 'video', 'video/webm': 'video', 'audio/mpeg': 'audio', 'audio/mp4': 'audio', 'audio/aac': 'audio', 'audio/ogg': 'audio' };
+  const MRSS = 'http://search.yahoo.com/mrss/';
+  function medienUrl(q, s) {
+    const u = typeof s === 'string' ? link(s) : null, x = u && new URL(u);
+    if (!x || x.port || !(q.medien || []).includes(x.hostname)) return null;
+    x.hash = '';
+    return x.href;
+  }
+  function mediumXml(el, q, ziel) {
+    const anlagen = Array.from(el.children).filter(function (c) { return KERN.includes(c.namespaceURI) && (c.localName === 'enclosure' || (c.localName === 'link' && c.getAttribute('rel') === 'enclosure')); })
+      .concat(Array.from(el.getElementsByTagNameNS(MRSS, 'content'))).slice(0, 20).map(function (c) {
+        const mime = String(c.getAttribute('type') || '').split(';')[0].trim().toLowerCase(), b = Number(c.getAttribute('length') || c.getAttribute('fileSize'));
+        return { mime: mime, art: MEDIENTYP[mime] || null, grob: (/^(video|audio)\//.exec(mime) || [])[1], url: medienUrl(q, c.getAttribute('url') || c.getAttribute('href')), bytes: Number.isSafeInteger(b) && b > 0 && b < 2e10 ? b : null };
+      });
+    const gut = anlagen.filter(function (a) { return a.art && a.url; }).sort(function (a, b) { return (a.bytes || Infinity) - (b.bytes || Infinity) || 0; })[0];
+    if (gut) return { art: gut.art, url: gut.url, mime: gut.mime, bytes: gut.bytes };
+    const fremd = anlagen.find(function (a) { return a.grob; }), z = ziel && new URL(ziel);
+    return fremd ? { art: fremd.grob } : z && (q.videoseiten || []).includes(z.hostname) && /\/videos?\/|\/video-\d+\.html$/.test(z.pathname) ? { art: 'video' } : null;
+  }
+  /* Für die Anzeige, aus dem Bestand erneut gegen die heutige Quellenliste geprüft: { art, url, host, mime, bytes } oder { art, hinweis } */
+  function medium(m) {
+    const q = m && NACH_ID.get(m.quelle), x = q && m.medium;
+    if (!x || !['video', 'audio'].includes(x.art)) return null;
+    const url = x.url ? medienUrl(q, x.url) : null;
+    return url && MEDIENTYP[x.mime] === x.art ? { art: x.art, url: url, host: new URL(url).hostname, mime: x.mime, bytes: Number.isSafeInteger(x.bytes) ? x.bytes : null } : { art: x.art, hinweis: true };
+  }
   function lesenXml(q, text) {
     const erstes = text.search(/<[A-Za-z]/), kopf = erstes < 0 ? text : text.slice(0, erstes);
     if (/<!(DOCTYPE|ENTITY)/i.test(kopf)) throw fehler('Dokumenttyp abgewiesen');
@@ -141,7 +170,7 @@ const MELDUNGEN = (function () {
       const alt = alle.find(function (c) { return !c.hasAttribute('href') && c.textContent.trim(); }) || alle.find(function (c) { return c.hasAttribute('href') && ['', 'alternate'].includes(c.getAttribute('rel') || ''); });
       const g = kind(el, 'guid'), ziel = alt ? link(alt.getAttribute('href') || alt.textContent, q.url) : g && g.getAttribute('isPermaLink') !== 'false' ? link(guid, q.url) : null;
       return { id: guid || ziel, titel: titel, anriss: wert(el, 'description') || wert(el, 'summary') || wert(el, 'encoded', NS.content) || wert(el, 'content'), link: ziel,
-        zeit: zeit((q.id === 'GDACS' && wert(el, 'datemodified', NS.gdacs)) || wert(el, 'pubDate') || wert(el, 'date', NS.dc) || wert(el, 'published') || wert(el, 'updated')), geo: ortXml(el), schwere: SCHWERE[q.id] ? SCHWERE[q.id](el, titel) : null };
+        zeit: zeit((q.id === 'GDACS' && wert(el, 'datemodified', NS.gdacs)) || wert(el, 'pubDate') || wert(el, 'date', NS.dc) || wert(el, 'published') || wert(el, 'updated')), geo: ortXml(el), schwere: SCHWERE[q.id] ? SCHWERE[q.id](el, titel) : null, medium: mediumXml(el, q, ziel) };
     });
   }
   function liste(text) { const x = JSON.parse(text); if (!Array.isArray(x)) throw fehler('Aufbau unbekannt'); return x.filter(function (e) { return e && typeof e === 'object'; }); }
@@ -317,10 +346,10 @@ const MELDUNGEN = (function () {
         const alt = bestand.get(e.id), zeitpunkt = Math.min(e.zeit || (alt ? alt.zeit : abruf), abruf);   /* Zukunftsdaten stehen nicht dauerhaft oben */
         if (!warnung && zeitpunkt < grenze) continue;
         drin.add(e.id);
-        const anders = !alt || alt.beendet || (e.zeit && e.zeit !== alt.veroeffentlicht) || INHALT.some(function (k) { return (alt[k] || null) !== (e[k] || null); }) || (!warnung && alt.anriss !== e.anriss) || (!warnung && JSON.stringify(alt.geo) !== JSON.stringify(e.geo));
+        const anders = !alt || alt.beendet || (e.zeit && e.zeit !== alt.veroeffentlicht) || INHALT.some(function (k) { return (alt[k] || null) !== (e[k] || null); }) || (!warnung && alt.anriss !== e.anriss) || (!warnung && (JSON.stringify(alt.geo) !== JSON.stringify(e.geo) || JSON.stringify(alt.medium || null) !== JSON.stringify(e.medium || null)));
         const gleich = alt && alt.version === (e.version || null);   /* Fläche und Text einer anderen Fassung nie als aktuelle ausgeben */
         const m = anders ? { gesehen: abruf, k: q.id + '|' + e.id, quelle: q.id, thema: q.thema, id: e.id, titel: e.titel, anriss: warnung ? (gleich ? alt.anriss : '') : e.anriss, link: e.link, veroeffentlicht: e.zeit, zeit: zeitpunkt, erst: alt ? alt.erst : abruf, abruf: abruf, geo: warnung ? (gleich ? alt.geo : null) : e.geo,
-          schwere: e.schwere || null, bis: e.bis || null, beendet: null, version: e.version || null, land: e.land || null, geoVersion: gleich ? alt.geoVersion : null, geoFolge: gleich ? alt.geoFolge || 0 : 0, geoNaechst: gleich ? alt.geoNaechst || 0 : 0,
+          schwere: e.schwere || null, bis: e.bis || null, beendet: null, version: e.version || null, land: e.land || null, medium: e.medium || null, geoVersion: gleich ? alt.geoVersion : null, geoFolge: gleich ? alt.geoFolge || 0 : 0, geoNaechst: gleich ? alt.geoNaechst || 0 : 0,
           gebiet: gleich ? alt.gebiet || '' : '', text: gleich ? alt.text || '' : '', hinweis: gleich ? alt.hinweis || '' : '', herausgeber: gleich ? alt.herausgeber || '' : '' } : alt;
         if (anders) { M.put(m); if (alt) geaendert++; else neu++; }
         else if (warnung && !(abruf - (m.gesehen || 0) < GESEHEN)) { m.gesehen = abruf; M.put(m); }
@@ -409,7 +438,7 @@ const MELDUNGEN = (function () {
           if (!z || aus.length >= (f.max || 100)) { ok(); return; }
           const m = z.value;
           const heu = such.length ? (m.titel + ' ' + m.anriss + ' ' + (m.gebiet || '')).toLowerCase() : '';
-          if (haltbar(m, t) && (!f.ort || m.geo) && (!f.gewaehlt || gewaehlt(NACH_ID.get(m.quelle), e)) && (!f.thema || m.thema === f.thema) && (!f.quelle || m.quelle === f.quelle) && (!f.region || NACH_ID.get(m.quelle).region === f.region) && (!f.aktiv || (!m.beendet && (!m.bis || m.bis > t))) && such.every(function (w) { return heu.includes(w); })) {
+          if (haltbar(m, t) && (!f.ort || m.geo) && (!f.medium || m.medium) && (!f.gewaehlt || gewaehlt(NACH_ID.get(m.quelle), e)) && (!f.thema || m.thema === f.thema) && (!f.quelle || m.quelle === f.quelle) && (!f.region || NACH_ID.get(m.quelle).region === f.region) && (!f.aktiv || (!m.beendet && (!m.bis || m.bis > t))) && such.every(function (w) { return heu.includes(w); })) {
             const gleich = f.zusammen && m.link ? nachLink.get(m.link) : null;
             if (gleich && gleich.quelle !== m.quelle) { if (!gleich.auch.includes(m.quelle)) gleich.auch.push(m.quelle); }
             else { if (f.ohneUmriss && m.geo && m.geo.type !== 'Point') m.geo = null; m.auch = []; if (m.link) nachLink.set(m.link, m); aus.push(m); }
@@ -573,7 +602,7 @@ const MELDUNGEN = (function () {
     /* false beendet einen laufenden Abruf vor dem nächsten Schreiben; der Bestand bleibt lesbar */
     freigabeSetzen: function (an) { const e = einstellung(); e.freigabe = an === true; if (!e.freigabe) e.nr = marke(); einstellungSichern(e); },
     waehlen: function (id, an) { const e = einstellung(); [].concat(id).forEach(function (x) { if (!NACH_ID.has(x)) return; if (!an) e.qnr[x] = marke(); e.wahl[x] = !!an; }); einstellungSichern(e); },   /* eine Kennung oder mehrere zugleich */
-    rechte: rechte, stempel: stempel, gestoert: gestoert, zustand: zustand, fassung: fassung, FRISCH: FRISCH,
+    rechte: rechte, stempel: stempel, gestoert: gestoert, zustand: zustand, fassung: fassung, medium: medium, FRISCH: FRISCH,
     /* wechselt bei Entzug und Leeren, nicht bei einer Auswahl */
     generation: function () { return einstellung().nr; },
     /* Kartenebenen: Warnungen anfangs an, weltweite Naturereignisse aus (Entscheidung Shadow 24.12.2026) */
@@ -588,7 +617,7 @@ const MELDUNGEN = (function () {
       });
     },
     /* filter: thema, quelle, region (der Quelle), seit (ms), text, aktiv (nur geltende Warnungen), gewaehlt (für die Anzeige: nur mit
-       Freigabe und nur ausgewählte Quellen), ort (nur mit Ort), ohneUmriss (Flächen weglassen), max; neueste zuerst. zusammen: dieselbe Adresse aus mehreren Quellen als ein Eintrag, die
+       Freigabe und nur ausgewählte Quellen), ort (nur mit Ort), medium (nur mit Video oder Ton), ohneUmriss (Flächen weglassen), max; neueste zuerst. zusammen: dieselbe Adresse aus mehreren Quellen als ein Eintrag, die
        übrigen Quellen in auch */
     liste: function (filter) { const f = filter || {}; return f.gewaehlt ? stabil(function () { return bestandLesen(f); }, []) : bestandLesen(f); },
     stand: async function () { return await vorhanden() ? tx('readonly', ['quellen'], function (s) { return anf(s('quellen').getAll()); }) : []; },

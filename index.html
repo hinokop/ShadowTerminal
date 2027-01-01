@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Video und Ton nur von diesen Servern, auch nach einer Weiterleitung: Referenz- und Archivclips des Videobereichs (karte-v2-oberflaeche.js) und "medien" in meldungen-quellen.js. Geprüft in tests/meldungen-medien.js -->
+<meta http-equiv="Content-Security-Policy" content="media-src data: blob: https://developer.mozilla.org https://commons.wikimedia.org https://upload.wikimedia.org https://swr-pd.ard-mcdn.de https://pdodswr-a.akamaihd.net https://podcast-mp3.dradio.de">
 <title>Verbindung …</title>
 <script>
 (function () {
@@ -184,6 +186,9 @@ label{color:var(--text-dim)}
 .mld-zeit{font-family:var(--mono);font-size:11px;color:var(--text-dim);white-space:nowrap;padding-top:2px}
 .mld-neben{grid-column:2;font-size:11px;color:var(--text-dim);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mld-neben .label{font-size:10px;padding:0 4px;margin-right:6px}
+.mld-filter select{max-width:230px}
+.mld-medium{padding:6px 8px} .mld-medium video,.mld-medium audio{color-scheme:dark} .mld-medium .note{padding:4px 0 0} .mld-medium .row{padding:4px 0;align-items:center} .mld-medium output{flex:1 1 auto}
+.mld-medium video{display:block;width:100%;aspect-ratio:16/9;background:#080c10;object-fit:contain} .mld-medium audio{display:block;width:100%}
 .mld-aus .mld-titel{color:var(--text-dim)}
 .mld-detail{height:max(280px,calc(100vh - 390px));overflow:auto}
 .mld-detail input:disabled,.ak-eingang-layout input:disabled{background:var(--bg);opacity:.5}
@@ -7899,6 +7904,7 @@ function shadowAnwendungStarten() {
 <script type="application/x-shadow-start" src="meldungen-modul.js"></script>
 <script type="application/x-shadow-start" src="orte-de.js"></script>
 <script type="application/x-shadow-start" src="orte-modul.js"></script>
+<script type="application/x-shadow-start" src="meldungen-medien.js"></script>
 <script type="application/x-shadow-start" src="meldungen-ansicht.js"></script>
 <script type="application/x-shadow-start" src="meldungen-karte.js"></script>
 <script type="application/x-shadow-start" src="arbeitsstand-modul.js"></script>
