@@ -19,7 +19,7 @@ const PW = 'pw-test-123', T = Date.now(), STD = 3600000;
       if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
       const d = q.postDataJSON();
       if (d.op !== 'feed') return d.name === 'anwesend' ? undefined : r.fulfill({ status: 200, headers: cors, json: { ok: true, entries: [], next: null } });
-      const w = W.find(x => x.id === d.entry), a = d.detail === 'geo' ? JSON.stringify({ features: [{ geometry: { type: 'Polygon', coordinates: [[[w.x, w.y], [w.x + 1, w.y], [w.x + 1, w.y + 1], [w.x, w.y + 1], [w.x, w.y]]] } }] })
+      const w = W.find(x => x.id === d.entry), a = d.detail === 'geo' ? JSON.stringify({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Polygon', coordinates: [[[w.x, w.y], [w.x + 1, w.y], [w.x + 1, w.y + 1], [w.x, w.y + 1], [w.x, w.y]]] } }] })
         : d.detail ? JSON.stringify({ info: [{ language: 'de-DE', description: 'Text', area: [{ areaDesc: 'Gebiet ' + d.entry }] }] }) : d.id === 'NINA-DWD' ? JSON.stringify(W.map(x => x.eintrag)) : d.id === 'USGS' ? beben : null;
       return r.fulfill({ status: 200, headers: cors, json: a ? { ok: true, text: a } : { error: 'Server meldet 503' } }).catch(() => {});
     });
@@ -41,8 +41,31 @@ const PW = 'pw-test-123', T = Date.now(), STD = 3600000;
     /* ---- B ---- */
     await p.evaluate(async () => { MELDUNGEN.freigabeSetzen(true); await MELDUNGEN.aktualisieren({ erzwingen: true }); });
     assert.deepEqual((await laden()).sort(), ['NINA-DWD|dwd.a', 'NINA-DWD|dwd.b', 'NINA-DWD|dwd.c'], 'Warnungen an, Naturereignisse aus'); assert.equal((await laden()).at(-1), 'NINA-DWD|dwd.c', 'höchste Stufe zuoberst');
-    assert.equal(await p.locator('#k-v2-meldungen-warnung').isChecked(), true); assert.equal(await p.locator('#k-v2-meldungen-natur').isChecked(), false); assert.match(await p.locator('#k-v2-meldungen-stand').innerText(), /noch nicht vollständig/);
+    assert.equal(await p.locator('#k-v2-meldungen-warnung').isChecked(), true); assert.equal(await p.locator('#k-v2-meldungen-natur').isChecked(), false); assert.match(await p.locator('#k-v2-meldungen-stand').innerText(), /^Warnungen ohne aktuellen Stand: .*noch nie vollständig.* und weitere\. Dargestelltes kann geändert oder aufgehoben sein, Neues kann fehlen\.$/); assert.equal(await p.locator('#k-v2-meldungen-stand').evaluate(e => e.className), 'warn');
     const gleich = await p.evaluate(async () => { const x = MELDUNGEN_KARTE.daten(); await MELDUNGEN_KARTE.laden(); return x === MELDUNGEN_KARTE.daten(); }); assert.equal(gleich, true, 'unveränderte Daten bleiben dasselbe Objekt');
+
+    /* Störung und letzte vollständige Bestätigung: alle Warnquellen gut, dann eine unvollständig, dann unerreichbar; frische Zeit allein genügt nicht */
+    const standtext = async () => { await laden(); return p.locator('#k-v2-meldungen-stand').textContent(); };
+    const setzeStand = fn => p.evaluate(async q => { const f = eval(q), db = await new Promise(ok => { const r = indexedDB.open('fieldterminal.meldungen'); r.onsuccess = () => ok(r.result); }), tx = db.transaction('quellen', 'readwrite'), s = tx.objectStore('quellen'); for (const x of MELDUNGEN.QUELLEN.filter(x => x.thema === 'warnung')) s.put(Object.assign({ id: x.id, erfolg: Date.now() - 60000, versuch: Date.now(), fehler: null }, f(x.id))); await new Promise(ok => { tx.oncomplete = ok; }); db.close(); }, '(' + fn + ')');
+    await setzeStand(() => ({})); assert.match(await standtext(), /^Warnungen zuletzt vollständig bestätigt: \d\d\.\d\d\. \d\d:\d\dZ\.$/); assert.equal(await p.locator('#k-v2-meldungen-stand').evaluate(e => e.className), ''); const blass = () => p.evaluate(() => MELDUNGEN_KARTE._stand().fc.features.map(f => f.properties.alt)); assert.deepEqual(await blass(), [false, false, false]);
+    await setzeStand(id => id === 'NINA-DWD' ? { fehler: 'Warnliste unvollständig' } : {}); assert.match(await standtext(), /^Warnungen ohne aktuellen Stand: [^,]* \(zuletzt vollständig [^)]*Z\)\. Dargestelltes/); assert.deepEqual(await blass(), [true, true, true], 'Flächen der gestörten Quelle blass');
+    await setzeStand(id => id === 'NINA-LHP' ? { erfolg: Date.now() - 1900000 } : {}); assert.match(await standtext(), /^Warnungen ohne aktuellen Stand: /, 'lange nicht bestätigt');
+    await setzeStand(() => ({})); assert.match(await p.evaluate(async () => { const a = MELDUNGEN.erreichbar; MELDUNGEN.erreichbar = id => id !== 'NINA-LHP'; try { await MELDUNGEN_KARTE.laden(); return MELDUNGEN_KARTE.standText(); } finally { MELDUNGEN.erreichbar = a; } }), /^Warnungen ohne aktuellen Stand: /, 'nicht erreichbar');
+    assert.match(await p.evaluate(async () => { const a = MELDUNGEN.liste; MELDUNGEN.liste = async () => { throw Error('x'); }; try { await MELDUNGEN_KARTE.laden(); return MELDUNGEN_KARTE.standText() + MELDUNGEN_KARTE._stand().fc.features.length; } finally { MELDUNGEN.liste = a; } }), /nicht lesbar.*0$/); await laden();
+    /* Ausfall der Darstellung: gemeldet, eigene Ebenen bleiben, geänderte Daten erholen sich */
+    await p.evaluate(() => { window.__sd = maplibregl.GeoJSONSource.prototype.setData; maplibregl.GeoJSONSource.prototype.setData = function (d) { if (this.id === 'shadow-v2-meldungen' && d.features.length) throw Error('defekt'); return window.__sd.call(this, d); }; MELDUNGEN.waehlen('NINA-DWD', false); });
+    await p.evaluate(async () => { await MELDUNGEN_KARTE.laden(); MELDUNGEN.waehlen('NINA-DWD', true); await MELDUNGEN_KARTE.laden(); }); await p.waitForFunction(() => /^Warnkartenebene nicht darstellbar/.test(document.querySelector('#k-v2-meldungen-stand').textContent)); assert.equal(await p.evaluate(() => KARTE_V2_DEV.adapter().ready() && !KARTE_V2_DEV.rueckfall), true);
+    await p.evaluate(async () => { maplibregl.GeoJSONSource.prototype.setData = window.__sd; MELDUNGEN.waehlen('NINA-DWD', false); await MELDUNGEN_KARTE.laden(); MELDUNGEN.waehlen('NINA-DWD', true); await MELDUNGEN_KARTE.laden(); }); assert.match(await p.locator('#k-v2-meldungen-stand').textContent(), /^Warnungen zuletzt vollständig/);
+    /* sofort und ohne Lesen: Abwahl, Leeren, Ablauf; ein begonnenes Lesen setzt nichts Altes wieder ein */
+    assert.deepEqual(await p.evaluate(async () => {
+      const n = () => MELDUNGEN_KARTE.daten().features.length, aus = []; MELDUNGEN.karteSetzen('natur', true); await MELDUNGEN_KARTE.laden(); aus.push(n());
+      MELDUNGEN.waehlen('NINA-DWD', false); aus.push(n()); MELDUNGEN.waehlen('NINA-DWD', true); await MELDUNGEN_KARTE.laden(); MELDUNGEN.karteSetzen('warnung', false); aus.push(n()); MELDUNGEN.karteSetzen('warnung', true); MELDUNGEN.karteSetzen('natur', false); await MELDUNGEN_KARTE.laden(); aus.push(n());
+      const l = MELDUNGEN_KARTE.laden(); MELDUNGEN.freigabeSetzen(false); MELDUNGEN.freigabeSetzen(true); aus.push(MELDUNGEN_KARTE._stand().fc.features.length); await l; await MELDUNGEN_KARTE.laden();
+      const d = Date.now; Date.now = () => d() + 6 * 3600000; try { aus.push(n()); } finally { Date.now = d; } await MELDUNGEN_KARTE.laden(); aus.push(n()); return aus; }), [5, 2, 2, 3, 0, 0, 3]);
+    assert.equal(await p.evaluate(async () => { const a = MELDUNGEN.liste; let los; MELDUNGEN.liste = () => new Promise(ok => { los = () => ok([]); }); const alt = MELDUNGEN_KARTE.laden(); MELDUNGEN.liste = a; await MELDUNGEN_KARTE.laden(); los(); await alt; return MELDUNGEN_KARTE._stand().fc.features.length; }), 3, 'älteres Lesen überschreibt kein neueres');
+    /* nachgeholte Fläche und Texte derselben Fassung sind ein neuer Stand */
+    assert.equal(await p.evaluate(async () => { const db = await new Promise(ok => { const r = indexedDB.open('fieldterminal.meldungen'); r.onsuccess = () => ok(r.result); }), aendern = async fn => { const tx = db.transaction('meldungen', 'readwrite'), s = tx.objectStore('meldungen'), r = s.get('NINA-DWD|dwd.b'); r.onsuccess = () => { const m = r.result; window.__alt = window.__alt || structuredClone(m); s.put(fn(m)); }; await new Promise(ok => { tx.oncomplete = ok; }); await MELDUNGEN_KARTE.laden(); };
+      await aendern(m => Object.assign(m, { geoVersion: null, geoFolge: 1 })); const a = MELDUNGEN_KARTE.daten(); await aendern(m => { m.geoFolge = 2; m.geo.coordinates[0][0][0] = [8.4, 49]; m.geo.coordinates[0][0][4] = [8.4, 49]; return m; }); const b = MELDUNGEN_KARTE.daten(); await aendern(m => Object.assign(m, { geo: null })); const text = MELDUNGEN_KARTE.standText(); await aendern(() => window.__alt); db.close(); return a !== b && /8\.4/.test(JSON.stringify(b)) && /ohne Fläche: 1/.test(text); }), true);
 
     /* ---- C ---- */
     await flug(49.5, 9, 7.5); await klick([49.5, 8.25]); assert.equal(await p.locator('#k-v2-meldung').isVisible(), true); assert.match(await p.locator('#k-v2-meldung').innerText(), /Meldung[\s\S]*Warnung a[\s\S]*hoch[\s\S]*Gebiet dwd\.a/);
@@ -83,12 +106,13 @@ const PW = 'pw-test-123', T = Date.now(), STD = 3600000;
     /* defekte Quelle der Meldungen darf die Karte nicht in den Rückfall schicken */
     assert.equal(await p.evaluate(async () => {
       const el = document.createElement('div'); el.style.cssText = 'width:300px;height:200px'; document.body.append(el);
-      const map = new maplibregl.Map({ container: el, style: { version: 8, sources: {}, layers: [] } }), f = []; await new Promise(ok => map.on('load', ok));
-      const a = KARTE_V2_RENDERER.adapter(map, { installNow: true, onError: (...x) => f.push(x) }), m = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { k: 'x', s: 0, alt: false }, geometry: { type: 'Point', coordinates: [0, 0] } }] };
-      a.setData({}, { meldungen: m }); map.fire('error', { sourceId: 'shadow-v2-meldungen', error: Error('defekt') }); a.setData({}, { meldungen: m }); const eins = f.length + ':' + a.ready();
+      const map = new maplibregl.Map({ container: el, style: { version: 8, sources: {}, layers: [] } }), f = [], g = []; await new Promise(ok => map.on('load', ok));
+      const a = KARTE_V2_RENDERER.adapter(map, { installNow: true, onError: (...x) => f.push(x), onMeldungen: x => g.push(x) }), m = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { k: 'x', s: 0, alt: false }, geometry: { type: 'Point', coordinates: [0, 0] } }] };
+      a.setData({}, { meldungen: m }); map.fire('error', { sourceId: 'shadow-v2-meldungen', error: Error('defekt') }); a.setData({}, { meldungen: m }); const eins = f.length + ':' + a.ready() + ':' + g.join();
       a.unmount(); const rest = Object.keys(map.getStyle().sources).length; const c = KARTE_V2_RENDERER.adapter(map, { installNow: true, onError: (...x) => f.push(x) });
       map.fire('error', { sourceId: 'shadow-v2-punkte', error: Error('defekt') }); const zwei = f.length; c.unmount(); map.remove(); el.remove(); return [eins, rest, zwei].join(' ');
-    }), '0:true 0 1');
+    }), '0:true:true,false 0 1');
+    assert.deepEqual(await p.evaluate(async () => { const vor = MELDUNGEN_KARTE.daten().features.length, l = MELDUNGEN.leeren(), sofort = MELDUNGEN_KARTE.daten().features.length; await l; await MELDUNGEN_KARTE.laden(); return [vor, sofort, MELDUNGEN_KARTE.daten().features.length]; }), [300, 0, 0], 'Leeren wirkt sofort');
     assert.equal(await p.evaluate(() => KARTE_V2_DEV.rueckfall), false); assert.deepEqual(fehler, []);
     console.log('Meldungen M3: Vorgaben, Klick, Vorrang, Schalter, Ablauf, Wege, Kartenwechsel und Grenzen bestätigt');
   } finally { await b.close(); }
