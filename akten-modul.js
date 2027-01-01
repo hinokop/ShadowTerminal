@@ -74,9 +74,11 @@ function akEingangFertig() {
   AK_EINGANG.arbeit = false;
   if (STATE.ui.modul === 'akten') renderModule();
 }
+/* Ergebnis: Schlüssel des neuen Eintrags, sonst null */
 async function akEingangAblegen(file) {
-  if (!file || AK_EINGANG.arbeit) return;
-  if (file.size > RCH_MAX) { meldung('Datei über 20 MB, nicht angenommen.'); return; }
+  if (!file || AK_EINGANG.arbeit) return null;
+  if (file.size > RCH_MAX) { meldung('Datei über 20 MB, nicht angenommen.'); return null; }
+  let neu=null;
   const gate=akEingangKontext();
   AK_EINGANG.arbeit = true;
   const v3=PROFIL.v===3;
@@ -91,7 +93,7 @@ async function akEingangAblegen(file) {
           if(!g())throw Error('Eingangsauftrag widerrufen');
           // Preserve unrelated rows; removal belongs to its own operation.
           akEingangSpeichern(liste.concat({...f,erfasst:nowIso()}));
-          AK_EINGANG.auswahl=f.anhang;
+          neu=AK_EINGANG.auswahl=f.anhang;
         }else{
           schluessel=rchDateiSchluesselV3('ANH-E-');
           const hash=await rchHash(file);
@@ -99,7 +101,7 @@ async function akEingangAblegen(file) {
           await RIDB.add(schluessel,file);eigeneDatei=true;
           if(!gate()||localStorage.getItem(AK_EINGANG_KEY)!==roh)throw Error('Eingangsauftrag widerrufen oder Liste verändert');
           akEingangSpeichern(liste.concat({anhang:schluessel,dateiname:file.name,groesse:file.size,typ:rchDateiTyp(file),hash,erfasst:nowIso()}));
-          abgelegt=true;AK_EINGANG.auswahl=schluessel;
+          abgelegt=true;neu=AK_EINGANG.auswahl=schluessel;
         }
         meldung('Datei im Eingang abgelegt.');
       }catch(e){
@@ -114,6 +116,7 @@ async function akEingangAblegen(file) {
     });
   }catch(e){meldung('Datei konnte nicht im Eingang abgelegt werden. Schreibzugriff prüfen.');}
   finally{akEingangFertig();}
+  return neu;
 }
 async function akEingangLoeschen(eintrag) {
   if(AK_EINGANG.arbeit)return;
