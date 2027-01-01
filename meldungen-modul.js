@@ -163,10 +163,11 @@ const MELDUNGEN = (function () {
       const t = e.i18nTitle;
       return ['alert', 'update'].includes(art(e)) && !!t && typeof t === 'object' && [t.de, t.en].every(function (x) { return leer(x) || typeof x === 'string'; }) && !!titel(e);
     };
-    const nach = new Map();
+    const nach = new Map(), unklar = new Set();
     let luecke = 0;
     for (const e of roh) {
-      if (!gueltig(e)) { luecke++; continue; }
+      /* Ein unbrauchbarer Eintrag macht seine Kennung mehrdeutig: Eine Aufhebung daneben ist dann nicht eindeutig */
+      if (!gueltig(e)) { luecke++; if (e && typeof e.id === 'string') unklar.add(e.id.trim()); continue; }
       const gruppe = nach.get(e.id), form = JSON.stringify(e);
       if (!gruppe) nach.set(e.id, [e]);
       else if (!gruppe.some(function (x) { return JSON.stringify(x) === form; })) { gruppe.push(e); luecke++; }
@@ -175,7 +176,7 @@ const MELDUNGEN = (function () {
     const rang = ['gering', 'mittel', 'hoch', 'extrem'], aufgehoben = [], aus = [];
     nach.forEach(function (gruppe, id) {
       const w = gruppe.filter(function (e) { return art(e) !== 'cancel'; }).sort(function (x, y) { return rang.indexOf(stufe(y.severity)) - rang.indexOf(stufe(x.severity)) || zeit(y.startDate) - zeit(x.startDate); });
-      if (!w.length) { if (gruppe.length === 1) aufgehoben.push(id); return; }
+      if (!w.length) { if (gruppe.length === 1 && !unklar.has(id)) aufgehoben.push(id); return; }
       const e = w[0];
       aus.push({ id: id, titel: titel(e), anriss: '', link: link('https://warnung.bund.de/meldungen/' + encodeURIComponent(id)), zeit: zeit(e.startDate), bis: zeit(e.expiresDate),
         schwere: stufe(e.severity), version: leer(e.version) || e.version === '' ? 'ohne ' + e.startDate : String(e.version), geo: null });
@@ -227,8 +228,8 @@ const MELDUNGEN = (function () {
   function einstellung() {
     try {
       const x = JSON.parse(localStorage.getItem(EINSTELLUNG) || 'null');
-      return { freigabe: !!x && x.freigabe === true, wahl: x && x.wahl && typeof x.wahl === 'object' ? x.wahl : {}, karte: x && x.karte && typeof x.karte === 'object' ? x.karte : {}, nr: x && x.nr || 0, qnr: x && x.qnr && typeof x.qnr === 'object' ? x.qnr : {} };
-    } catch (e) { return { freigabe: false, wahl: {}, karte: {}, nr: 0, qnr: {} }; }
+      return { freigabe: !!x && x.freigabe === true, wahl: x && x.wahl && typeof x.wahl === 'object' ? x.wahl : {}, karte: x && x.karte && typeof x.karte === 'object' ? x.karte : {}, nr: x && x.nr || 0, qnr: x && x.qnr && typeof x.qnr === 'object' ? x.qnr : {}, leert: x && x.leert || null };
+    } catch (e) { return { freigabe: false, wahl: {}, karte: {}, nr: 0, qnr: {}, leert: null }; }
   }
   function einstellungSichern(x) { localStorage.setItem(EINSTELLUNG, JSON.stringify(x)); widerrufPruefen(); melden(); }
   /* Gemeinsamer Stand aller Leser. rechte(): Freigabe, Auswahl und Widerrufsmarken; stempel(): zusätzlich jede Änderung des Bestands, auch aus einem
@@ -237,16 +238,29 @@ const MELDUNGEN = (function () {
   function stempel() { try { return rechte() + '|' + (localStorage.getItem(REV) || ''); } catch (e) { return ''; } }
   function bestandNeu() { try { localStorage.setItem(REV, marke()); } catch (e) { /* Speicher voll: Leser prüfen zusätzlich die Zeit */ } }
   function melden() { document.dispatchEvent(new CustomEvent('meldungen')); }
-  /* Lesen für die Anzeige: nur mit Freigabe, nur ausgewählte Quellen; ändert sich daran während des Lesens etwas, zählt das Ergebnis nicht */
+  /* Lesen für die Anzeige: nur mit Freigabe, nicht zwischen dem Auftrag zum Leeren und dessen Vollzug, nur ausgewählte Quellen; ändert sich daran während des Lesens etwas, zählt das Ergebnis nicht */
   async function stabil(fn, leer) {
     for (let i = 0; i < 5; i++) {
       const r = rechte();
-      if (!freigegeben()) return leer;
+      if (!freigegeben() || einstellung().leert) return leer;
       const x = await fn();
       if (rechte() === r) return x;
     }
     return leer;
   }
+  /* Eine Warnquelle ist gestört, wenn sie den Stand nicht aktuell vollständig bestätigt: nicht erreichbar, Fehler, unvollständige Liste, nie oder
+     seit 30 Minuten nicht (abgerufen wird alle 5). Eine Regel für Ablage, Karte und Terminal; stand: Ergebnis von stand(). */
+  const FRISCH = 30 * MIN;
+  function gestoert(id, stand, t) {
+    const q = NACH_ID.get(id), x = (stand || []).find(function (y) { return y.id === id; });
+    return !q || !erreichbar(q) || !x || !!x.fehler || !x.erfolg || t - x.erfolg > FRISCH;
+  }
+  /* gilt, unbestaetigt, abgelaufen (Frist ohne Aufhebung) oder beendet; andere Meldungen: '' */
+  function zustand(m, stand, t) {
+    return m.beendet ? 'beendet' : m.thema !== 'warnung' ? '' : m.bis && m.bis <= t ? 'abgelaufen' : gestoert(m.quelle, stand, t) ? 'unbestaetigt' : 'gilt';
+  }
+  /* Fassung eines Eintrags einschließlich nachgeholter Fläche und Texte; gleich nur bei gleichem Inhalt */
+  function fassung(m) { return JSON.stringify([m.k, m.abruf, m.version, m.geoVersion, m.geoFolge || 0, m.beendet || null, m.bis || null, m.titel, m.gebiet || '']); }
   function freigegeben() { return einstellung().freigabe; }
   function gewaehlt(q, e) { const w = (e || einstellung()).wahl; return typeof w[q.id] === 'boolean' ? w[q.id] : !q.aus; }
 
@@ -343,6 +357,7 @@ const MELDUNGEN = (function () {
   }
   /* Physisches Aufräumen über alle Quellen, auch abgewählte und ohne Freigabe; legt keine Datenbank an und ruft nichts ab */
   async function aufraeumen() {
+    if (einstellung().leert) await navigator.locks.request(SPERRE, dbLeeren);   /* unterbrochenes Leeren nachholen */
     if (!indexedDB.databases || !(await vorhanden())) return;
     await tx('readwrite', ['meldungen'], async function (s) {
       const t = jetzt();
@@ -357,6 +372,13 @@ const MELDUNGEN = (function () {
         };
       });
     });
+  }
+  /* Nur unter SPERRE. Die Marke leert fällt erst nach dem Löschen; bis dahin liest keine Anzeige den alten Bestand, auch nach einem Abbruch. */
+  async function dbLeeren() {
+    const alt = einstellung().leert;
+    if (await vorhanden()) await tx('readwrite', ['meldungen', 'quellen', 'protokoll'], function (s) { s('meldungen').clear(); s('quellen').clear(); s('protokoll').clear(); });
+    const e = einstellung();
+    if (alt && e.leert === alt) { e.leert = null; einstellungSichern(e); }
   }
   function gesamtgrenze(l) {
     return tx('readwrite', ['meldungen'], async function (s) {
@@ -439,7 +461,7 @@ const MELDUNGEN = (function () {
       if (!a || a.error || typeof a.text !== 'string') throw fehler(a && a.error || 'Keine Antwort');
       /* Eine Antwort aus dem Zwischenspeicher der Brücke ist höchstens eine Minute alt; gezeigt wird, wann die Quelle sie bestätigt hat. Eine
          unbrauchbare Zeitangabe wird nicht durch "jetzt" ersetzt. */
-      const t = jetzt(), f = a.fetched === null || a.fetched === undefined ? t : Date.parse(a.fetched);
+      const t = jetzt(), f = typeof a.fetched === 'string' ? Date.parse(a.fetched) : NaN;
       if (!(f <= t + 2000 && t - f < 10 * MIN)) throw fehler('Zeitangabe ungültig');
       return { text: a.text, zeit: Math.min(f, t) };
     } finally { l.warten.delete(eintragen); }
@@ -504,6 +526,7 @@ const MELDUNGEN = (function () {
       gilt: function (q) { const e = einstellung(); return !l.aus && e.freigabe && e.nr === beginn.nr && (!q || (gewaehlt(q, e) && e.qnr[q.id] === beginn.qnr[q.id])) && sitzung(); } };
     l.ende = navigator.locks.request(SPERRE, { ifAvailable: true }, async function (sperre) {
       if (!sperre) return { fehler: 'läuft in einem anderen Fenster' };
+      if (einstellung().leert) await dbLeeren();
       const stand = new Map((await tx('readonly', ['quellen'], function (s) { return anf(s('quellen').getAll()); }, function () { return l.gilt(); })).map(function (x) { return [x.id, x]; })), t = jetzt();
       const dran = QUELLEN.filter(function (q) { return gewaehlt(q) && (!opt.quellen || opt.quellen.includes(q.id)) && erreichbar(q) && (opt.erzwingen || !(stand.get(q.id) && stand.get(q.id).naechst > t && stand.get(q.id).versuch <= t)); });
       const aus = [], arbeiter = async function () { while (dran.length && l.gilt()) { const r = await eine(dran.shift(), l); if (r) aus.push(r); await pause(); } };
@@ -550,7 +573,7 @@ const MELDUNGEN = (function () {
     /* false beendet einen laufenden Abruf vor dem nächsten Schreiben; der Bestand bleibt lesbar */
     freigabeSetzen: function (an) { const e = einstellung(); e.freigabe = an === true; if (!e.freigabe) e.nr = marke(); einstellungSichern(e); },
     waehlen: function (id, an) { const e = einstellung(); [].concat(id).forEach(function (x) { if (!NACH_ID.has(x)) return; if (!an) e.qnr[x] = marke(); e.wahl[x] = !!an; }); einstellungSichern(e); },   /* eine Kennung oder mehrere zugleich */
-    rechte: rechte, stempel: stempel,
+    rechte: rechte, stempel: stempel, gestoert: gestoert, zustand: zustand, fassung: fassung, FRISCH: FRISCH,
     /* wechselt bei Entzug und Leeren, nicht bei einer Auswahl */
     generation: function () { return einstellung().nr; },
     /* Kartenebenen: Warnungen anfangs an, weltweite Naturereignisse aus (Entscheidung Shadow 24.12.2026) */
@@ -573,8 +596,8 @@ const MELDUNGEN = (function () {
     aufraeumen: aufraeumen,
     /* wartet auf die gemeinsame Sperre: Kein Lauf eines anderen Fensters kann den geleerten Bestand nachträglich füllen */
     leeren: async function () {
-      if (lauf || rechte()) { const e = einstellung(); e.nr = marke(); einstellungSichern(e); }   /* zuerst widerrufen: Ein Lauf kann die Datenbank gerade erst anlegen */
-      await navigator.locks.request(SPERRE, async function () { if (await vorhanden()) await tx('readwrite', ['meldungen', 'quellen', 'protokoll'], function (s) { s('meldungen').clear(); s('quellen').clear(); s('protokoll').clear(); }); });
+      if (lauf || rechte()) { const e = einstellung(); e.nr = e.leert = marke(); einstellungSichern(e); }   /* zuerst widerrufen: Ein Lauf kann die Datenbank gerade erst anlegen */
+      await navigator.locks.request(SPERRE, dbLeeren);
       melden();
     },
     _takt: function (an) { takt = an; },   /* nur für Tests */

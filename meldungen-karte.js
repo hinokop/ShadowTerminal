@@ -5,18 +5,17 @@ const MELDUNGEN_KARTE = (function () {
   const MAX = 300, STUFE = { gering: 1, mittel: 2, hoch: 3, extrem: 4 }, ALT = 86400000, NATUR = 3 * 86400000;
   const LEER = { type: 'FeatureCollection', features: [] };
   const THEMEN = [['warnung', 'Amtliche Warnungen (Deutschland)'], ['natur', 'Erdbeben und Katastrophen (weltweit)']];
-  const FRISCH = 1800000;   /* Warnquellen werden alle 5 Minuten abgerufen; nach 30 Minuten ohne vollständige Bestätigung gilt ihr Stand als alt */
   let fc = LEER, kennung = '', liste = [], nach = new Map(), gesamt = 0, ohneFlaeche = 0, quellen = [], lesbar = true, dargestellt = true, geladen = 0, nr = 0, rechte = null, generation, wahl = [], ziel = null;
   function moeglich() { return typeof KARTE_V2_DEV !== 'undefined' && KARTE_V2_DEV.aktiviert; }
   function an(thema) { return MELDUNGEN.freigegeben() && MELDUNGEN.karte(thema); }
   function offen() { return !!STATE && STATE.ui.modul === 'karte' && !document.body.classList.contains('locked') && !!$('k-v2-map'); }
   function darstellbar(m) { return m.geo.type !== 'Point' || Math.abs(m.geo.coordinates[1]) <= 85.05; }
   function gilt(m, t) { return m.thema !== 'warnung' || (!m.beendet && (!m.bis || m.bis > t)); }
-  /* Gewählte Warnquellen mit ihrem Zustand; gestoert: Fehler, unvollständige Liste, nicht erreichbar, nie oder lange nicht vollständig bestätigt */
+  /* Gewählte Warnquellen mit ihrem Zustand (MELDUNGEN.gestoert) */
   function zustaende(stand, t) {
     return MELDUNGEN.QUELLEN.filter(function (q) { return q.thema === 'warnung' && MELDUNGEN.gewaehlt(q.id); }).map(function (q) {
-      const x = stand.find(function (y) { return y.id === q.id; }) || {}, da = MELDUNGEN.erreichbar(q.id);
-      return { id: q.id, name: q.name, erfolg: x.erfolg || 0, gestoert: !da || !!x.fehler || !x.erfolg || t - x.erfolg > FRISCH };
+      const x = stand.find(function (y) { return y.id === q.id; }) || {};
+      return { id: q.id, name: q.name, erfolg: x.erfolg || 0, gestoert: MELDUNGEN.gestoert(q.id, stand, t) };
     });
   }
   function gestoert(id) { const q = quellen.find(function (x) { return x.id === id; }); return !!q && q.gestoert; }
@@ -29,8 +28,7 @@ const MELDUNGEN_KARTE = (function () {
     kennung = neu;
     fc = l.length ? { type: 'FeatureCollection', features: l.slice().reverse().map(function (m) { return { type: 'Feature', properties: { k: m.k, s: STUFE[m.schwere] || 0, alt: blass(m) }, geometry: m.geo }; }) } : LEER;
   }
-  /* Fassung eines Eintrags einschließlich nachgeholter Fläche und Texte (geoVersion, geoFolge) */
-  function stand(m) { return [m.k, m.abruf, m.version, m.geoVersion, m.geoFolge, m.gebiet].join('|'); }
+  const stand = MELDUNGEN.fassung;
   /* Sofort und ohne Lesen: Entzug und Leeren räumen alles, Abwahl, Schalter und Ablauf das Betroffene. Ein begonnenes Lesen zählt danach nicht mehr. */
   function pruefen() {
     const t = Date.now(), r = MELDUNGEN.rechte(), neu = r !== rechte;
