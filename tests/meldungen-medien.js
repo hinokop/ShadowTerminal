@@ -83,7 +83,8 @@ const rss = items => '<?xml version="1.0"?><rss version="2.0" xmlns:media="http:
     /* ---- E ---- */
     const aus = async text => { await p.waitForFunction(() => !MLD_MEDIEN._lauf()); assert.deepEqual(await p.evaluate(() => [window.__el.paused, window.__el.hasAttribute('src'), window.__el.isConnected, document.querySelectorAll('audio,video').length]), [true, false, false, 0], text); };
     await waehle('Zweiter Ton'); await aus('andere Meldung');
-    await spielen('Tonbeitrag'); await p.click('#nav-karte'); await aus('Modulwechsel'); await ablage(); assert.equal(await p.locator('#mld-abspielen').count(), 1, 'keine selbsttätige Fortsetzung');
+    await spielen('Tonbeitrag'); await p.click('#nav-karte'); await aus('Modulwechsel'); await ablage(); await p.waitForSelector('#mld-abspielen');   /* das Detail folgt der Liste einen Schritt später */
+    assert.deepEqual([await p.locator('#mld-detail audio').count(), await lauf()], [0, null], 'keine selbsttätige Fortsetzung');
     await spielen('Tonbeitrag'); assert.equal(await p.evaluate(() => { MELDUNGEN.waehlen('SWR-LU', false); return window.__el.paused && !MLD_MEDIEN._lauf(); }), true, 'sofort'); await aus('Quelle abgewählt'); await p.evaluate(() => MELDUNGEN.waehlen('SWR-LU', true)); await abrufen(['SWR-LU']); await p.evaluate(() => mldLaden());
     await spielen('Tonbeitrag'); assert.equal(await p.evaluate(() => { MELDUNGEN.freigabeSetzen(false); return window.__el.paused && !MLD_MEDIEN._lauf(); }), true, 'sofort'); await aus('Freigabe entzogen'); await p.evaluate(() => MELDUNGEN.freigabeSetzen(true)); await abrufen(['SWR-LU', 'DLF', 'BBC']); await ablage();
     await spielen('Tonbeitrag'); feeds['SWR-LU'] = rss(swr('Neuer Ton')); await abrufen(['SWR-LU']); await p.waitForSelector('#mld-detail h3:has-text("Neuer Ton")'); await aus('neue Fassung');
