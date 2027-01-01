@@ -10,7 +10,7 @@ const PW = 'pw-test-123', T = Date.now(), STD = 3600000, TAG = 24 * STD;
 const rss = items => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>K</title><link>https://k.example/</link>' + items.join('') + '</channel></rss>';
 const item = (id, t, mehr = '') => `<item><guid isPermaLink="false">${id}</guid><title>Titel ${id}</title><link>https://a.example/${id}</link><pubDate>${new Date(t).toUTCString()}</pubDate>${mehr}</item>`;
 const w = (id, mehr = {}) => ({ id, version: 1, startDate: new Date(T - STD).toISOString(), severity: 'Severe', type: 'Alert', i18nTitle: { de: 'Warnung ' + id }, ...mehr });
-const quadrat = x => JSON.stringify({ features: [{ geometry: { type: 'Polygon', coordinates: [[[x, 50], [x + 1, 50], [x + 1, 51], [x, 50]]] } }] });
+const quadrat = x => JSON.stringify({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Polygon', coordinates: [[[x, 50], [x + 1, 50], [x + 1, 51], [x, 50]]] } }] });
 (async () => {
   const b = await chromium.launch();
   try {
@@ -42,7 +42,8 @@ const quadrat = x => JSON.stringify({ features: [{ geometry: { type: 'Polygon', 
     await nur('DLF'); await p.evaluate(() => MELDUNGEN.freigabeSetzen(true));
     /* Entzug, bevor der Lauf die Datenbank öffnet */
     await p.evaluate(() => { const l = MELDUNGEN.aktualisieren(); MELDUNGEN.freigabeSetzen(false); return l; }); assert.equal(await db(), false, 'keine Datenbank nach Entzug'); assert.equal(anfragen.length, 0);
-    const AUS = { Entzug: ['MELDUNGEN.freigabeSetzen(false)', 'MELDUNGEN.freigabeSetzen(true)'], 'Aus und Ein': ['MELDUNGEN.freigabeSetzen(false);MELDUNGEN.freigabeSetzen(true)', ''], Abwahl: ["MELDUNGEN.waehlen('NINA-DWD',false)", "MELDUNGEN.waehlen('NINA-DWD',true)"],
+    const AUS = { 'Abwahl und Wiederwahl': ["MELDUNGEN.waehlen('NINA-DWD',false);MELDUNGEN.waehlen('NINA-DWD',true)", ''], Leeren: ['void MELDUNGEN.leeren()', ''],
+      Entzug: ['MELDUNGEN.freigabeSetzen(false)', 'MELDUNGEN.freigabeSetzen(true)'], 'Aus und Ein': ['MELDUNGEN.freigabeSetzen(false);MELDUNGEN.freigabeSetzen(true)', ''], Abwahl: ["MELDUNGEN.waehlen('NINA-DWD',false)", "MELDUNGEN.waehlen('NINA-DWD',true)"],
       Sperre: ["document.body.classList.add('locked')", "document.body.classList.remove('locked')"], 'Sperren und Entsperren': ["document.body.classList.add('locked');Promise.resolve().then(()=>document.body.classList.remove('locked'))", ''] };
     await nur('NINA-DWD'); await p.evaluate(() => MELDUNGEN.freigabeSetzen(true)); antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('a'), w('b')]);
     await p.evaluate(() => {   /* gezielte Übergänge: nach dem Netz (1. Pause), vor dem Abschluss der Datenbank, nach dem ersten Detail */
@@ -59,6 +60,20 @@ const quadrat = x => JSON.stringify({ features: [{ geometry: { type: 'Polygon', 
     /* während des Netzabrufs: Der Lauf endet sofort, ohne auf die Brücke zu warten; danach ist ein neuer Lauf möglich */
     { let los; antwort = () => new Promise(ok => { los = ok; }); const l = lauf(); await p.waitForFunction(() => MELDUNGEN.laeuft()); await p.waitForTimeout(150); const t0 = Date.now(); await p.evaluate(() => { MELDUNGEN.freigabeSetzen(false); MELDUNGEN.freigabeSetzen(true); }); assert.deepEqual((await l).ergebnisse, []); assert.ok(Date.now() - t0 < 1500);
       const alt = los; antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('neu')]); const r = await lauf(); alt(JSON.stringify([w('verspaetet')])); await p.waitForTimeout(200); assert.equal(r.ergebnisse[0].neu, 1); assert.deepEqual((await liste()).map(m => m.id), ['neu']); }
+    /* Abwahl und Wiederwahl während der Anfrage: alte Antwort wird weder abgewartet noch gespeichert, andere Quellen desselben Laufs laufen weiter */
+    { await nur('NINA-DWD', 'DLF'); await p.evaluate(() => MELDUNGEN.leeren()); let los; antwort = d => d.detail ? quadrat(8) : d.id === 'DLF' ? rss([item('weiter', T)]) : new Promise(ok => { los = ok; }); const l = lauf(); await p.waitForFunction(() => MELDUNGEN.laeuft()); await p.waitForTimeout(150); const t0 = Date.now();
+      await p.evaluate(() => { MELDUNGEN.waehlen('NINA-DWD', false); MELDUNGEN.waehlen('NINA-DWD', true); }); const r = await l; assert.ok(Date.now() - t0 < 1500); assert.deepEqual(r.ergebnisse.map(x => x.quelle), ['DLF']); los(JSON.stringify([w('alt')])); await p.waitForTimeout(150); assert.deepEqual((await liste()).map(m => m.id), ['weiter']);
+      antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('frisch')]); await lauf({ quellen: ['NINA-DWD'] }); assert.deepEqual((await liste({ thema: 'warnung' })).map(m => m.id), ['frisch']); }
+    /* ausdrücklich genannte Quelle während eines fremden Laufs: eigenes Ergebnis, kein fremdes */
+    { let los; antwort = d => d.detail ? quadrat(8) : d.id === 'DLF' ? new Promise(ok => { los = ok; }) : JSON.stringify([w('zwei')]); const l = lauf({ quellen: ['DLF'] }); await p.waitForFunction(() => MELDUNGEN.laeuft()); await p.waitForTimeout(100); const g = lauf({ quellen: ['NINA-DWD'] }); await p.waitForTimeout(100); los(rss([item('x', T)]));
+      assert.deepEqual((await l).ergebnisse.map(x => x.quelle), ['DLF']); assert.deepEqual((await g).ergebnisse.map(x => x.quelle), ['NINA-DWD']); }
+    /* Lesen für die Anzeige: nach Widerruf, Abwahl und Leeren nichts Altes, auch nicht aus einem begonnenen Lesen */
+    for (const [weg, rest] of [["MELDUNGEN.freigabeSetzen(false)", 0], ["MELDUNGEN.waehlen('NINA-DWD', false)", 1], ["MELDUNGEN.leeren()", 0]]) {
+      await p.evaluate(() => MELDUNGEN.freigabeSetzen(true)); await p.evaluate(() => MELDUNGEN.leeren()); await p.evaluate(() => MELDUNGEN.freigabeSetzen(true)); await nur('NINA-DWD', 'DLF'); antwort = d => d.detail ? quadrat(8) : d.id === 'DLF' ? rss([item('x', T)]) : JSON.stringify([w('zwei')]); await lauf(); assert.equal((await liste({ gewaehlt: true })).length, 2);
+      assert.equal(await p.evaluate(async weg => { const l = MELDUNGEN.liste({ gewaehlt: true }), v = MELDUNGEN.stempel(); const r = eval(weg); const n = (await l).length; await r; if (MELDUNGEN.stempel() === v) return 'Stempel gleich'; return weg.includes('leeren') ? (await MELDUNGEN.liste({ gewaehlt: true })).length : n; }, weg), rest, weg);
+    }
+    /* Leeren widerruft auch, bevor die Datenbank besteht */
+    { const q = await cx.newPage(); await q.close(); await p.evaluate(() => MELDUNGEN.freigabeSetzen(true)); const v = await p.evaluate(() => MELDUNGEN.rechte()); await p.evaluate(() => { const o = indexedDB.databases; indexedDB.databases = async () => []; return MELDUNGEN.leeren().finally(() => { indexedDB.databases = o; }); }); assert.notEqual(await p.evaluate(() => MELDUNGEN.rechte()), v); }
     /* ausdrücklich genannte Quelle überstimmt die Abwahl nicht */
     await nur('NINA-DWD'); anfragen.length = 0; assert.deepEqual((await lauf({ quellen: ['DLF'] })).ergebnisse, []); assert.equal(anfragen.length, 0);
 
@@ -70,12 +85,18 @@ const quadrat = x => JSON.stringify({ features: [{ geometry: { type: 'Polygon', 
     /* ---- C ---- */
     const vor = async () => { await p.evaluate(() => MELDUNGEN.leeren()); await uhr(T); antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('a'), w('b')]); await lauf(); assert.equal((await liste({ aktiv: true })).length, 2); await uhr(T + 6 * 60000); };
     const FEHL = { Fehlerobjekt: [[{ error: 'temporary' }], /unbekannt/], 'ohne Pflichtfelder': [[{ id: 'a', type: 'Alert' }], /unbekannt/], Objekt: [{ error: 'x' }, /unbekannt/], 'eine unlesbar': [[w('a'), { id: 'b', type: 'Alert' }], /unvollständig/], 'fremde Art': [[w('a'), w('c', { type: 'Neuartig' })], /unvollständig/],
+      'Titel falscher Art': [[w('a'), w('b', { i18nTitle: { de: { unexpected: true } } })], /unvollständig/], 'Titel als Liste': [[w('a'), w('b', { i18nTitle: { de: ['x'] } })], /unvollständig/], 'Art als Objekt': [[w('a'), w('b', { type: { a: 1 } })], /unvollständig/], 'Fassung als Objekt': [[w('a'), w('b', { version: {} })], /unvollständig/], 'Ablauf unlesbar': [[w('a'), w('b', { expiresDate: 'bald' })], /unvollständig/],
+      Widerspruch: [[w('a'), w('a', { severity: 'Minor', i18nTitle: { de: 'Anders' } })], /unvollständig/], 'Warnung und Aufhebung': [[w('a'), w('a', { type: 'Cancel' })], /unvollständig/], 'Aufhebung und Warnung': [[w('b', { type: 'Cancel' }), w('b'), w('a')], /unvollständig/], 'zwei Aufhebungen': [[w('a'), w('b', { type: 'Cancel' }), w('b', { type: 'Cancel', version: 9 })], /unvollständig/],
       'ohne Beginn': [[w('a'), w('c', { startDate: 'bald' })], /unvollständig/], 'über der Grenze': [Array.from({ length: 2001 }, (_, i) => w('x' + i)), /unvollständig/] };
     for (const [name, [inhalt, re]] of Object.entries(FEHL)) {
       await vor(); antwort = d => d.detail ? quadrat(8) : JSON.stringify(inhalt); const r = await lauf(); assert.match(r.ergebnisse[0].fehler, re, name);
       const l = await liste({ aktiv: true }); assert.ok(l.some(m => m.id === 'a') && l.some(m => m.id === 'b'), name + ': nichts beendet'); const s = await stand('NINA-DWD'); assert.match(s.fehler, re, name); assert.equal(s.erfolg, T, name + ': letzte Bestätigung bleibt');
     }
     await vor(); antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('neu'), { kaputt: 1 }]); await lauf(); assert.ok((await liste({ aktiv: true })).some(m => m.id === 'neu'), 'neue Warnung trotz Lücke');
+    /* Wiederholung desselben Eintrags ist kein Widerspruch; im Widerspruch gilt die höhere Stufe; eindeutige Aufhebung gilt auch in lückenhafter Liste */
+    await vor(); antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('a'), w('a')]); assert.equal((await lauf()).ergebnisse[0].fehler, undefined); assert.deepEqual((await liste({ aktiv: true })).map(m => m.id), ['a']);
+    await vor(); antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('a', { severity: 'Minor' }), w('a', { severity: 'Extreme' })]); await lauf(); assert.equal((await liste({ aktiv: true })).find(m => m.id === 'a').schwere, 'extrem');
+    await vor(); antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('b', { type: 'Cancel' }), { kaputt: 1 }]); await lauf(); assert.deepEqual((await liste({ aktiv: true })).map(m => m.id), ['a']);
     await vor(); antwort = () => '[]'; assert.equal((await lauf()).ergebnisse[0].fehler, undefined); assert.equal((await liste({ aktiv: true })).length, 0, 'gültige leere Liste beendet'); assert.equal((await liste())[0].beendet, T + 6 * 60000);
     await vor(); antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('a'), w('b', { type: 'Cancel', i18nTitle: undefined })]); await lauf(); assert.deepEqual((await liste({ aktiv: true })).map(m => m.id), ['a'], 'ausdrücklich aufgehoben');
     await p.evaluate(() => MELDUNGEN.leeren()); await uhr(T); antwort = d => d.detail ? quadrat(8) : JSON.stringify(Array.from({ length: 201 }, (_, i) => w('v' + i))); await lauf(); assert.equal((await liste({ aktiv: true })).length, 201); assert.equal((await stand('NINA-DWD')).fehler, null, '201 Warnungen sind vollständig');
@@ -91,14 +112,22 @@ const quadrat = x => JSON.stringify({ features: [{ geometry: { type: 'Polygon', 
     }
     await p.evaluate(() => MELDUNGEN.freigabeSetzen(true)); await nur('NINA-DWD'); await vor(); await uhr(T + 15 * TAG); await p.evaluate(() => MELDUNGEN.aufraeumen()); assert.equal((await liste()).length, 0, 'seit Fristablauf nicht mehr bestätigte Warnung');
 
+    /* langer Ausfall vollständiger Bestätigung, aber die Warnung selbst steht weiter in der lückenhaften Liste: bleibt, als nicht bestätigt */
+    await vor(); await uhr(T + 13 * TAG); antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('a'), { kaputt: 1 }]); await lauf(); await uhr(T + 15 * TAG); await lauf(); await p.evaluate(() => MELDUNGEN.aufraeumen()); { const l = await liste(); assert.deepEqual(l.map(m => m.id), ['a']); assert.equal(l[0].abruf, T, 'Abrufzeit der Fassung bleibt'); assert.equal((await stand('NINA-DWD')).erfolg, T); }
+
     /* ---- E ---- */
     await p.evaluate(() => MELDUNGEN.leeren()); await uhr(T); antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('a')]); await lauf(); assert.equal((await liste())[0].geo.coordinates[0][0][0][0], 8);
     await uhr(T + 6 * 60000); antwort = d => d.detail ? '{"error":"temporary"}' : JSON.stringify([w('a', { version: 2 })]); await lauf({ erzwingen: false }); assert.equal((await liste())[0].geo, null, 'alte Fläche nicht als neue');
+    for (const t of ['{"features":[{"error":"unavailable"}]}', '{"features":[{"type":"Feature"}]}', '{"features":[{"type":"Anders","geometry":null}]}', '{"features":[null]}']) assert.equal(await p.evaluate(t => { try { return MELDUNGEN.flaeche(t); } catch (e) { return 'fehler'; } }, t), 'fehler', t);
+    assert.equal(await p.evaluate(() => MELDUNGEN.flaeche('{"features":[{"type":"Feature","geometry":null}]}')), null);
     const details = () => anfragen.filter(a => a.detail).length; anfragen.length = 0; await uhr(T + 10 * 60000); await p.evaluate(() => 0); await uhr(T + 12 * 60000); await lauf({ erzwingen: false }); assert.equal(details(), 1, 'nach 5 Minuten erneut'); await uhr(T + 18 * 60000); await lauf({ erzwingen: false }); assert.equal(details(), 1, 'Abstand wächst');
     antwort = d => d.detail ? quadrat(9) : JSON.stringify([w('a', { version: 2 })]); await uhr(T + 30 * 60000); await lauf({ erzwingen: false }); assert.equal((await liste())[0].geo.coordinates[0][0][0][0], 9);
     antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('o', { version: undefined })]); await lauf(); assert.ok((await liste({ aktiv: true }))[0].geo, 'Warnung ohne Fassungsnummer');
     await nur('NINA-DWD', 'NINA-LHP'); await p.evaluate(() => MELDUNGEN.leeren()); anfragen.length = 0; antwort = d => d.detail ? quadrat(8) : JSON.stringify(Array.from({ length: 50 }, (_, i) => w(d.id + i))); await lauf(); assert.equal(details(), 60, 'Budget je Lauf über alle Quellen'); await lauf(); assert.equal(details(), 100);
     await uhr(null); await nur('DLF'); { const f = new Date(Date.now() - 40000).toISOString(); antwort = () => ({ ok: true, text: rss([item('z', T)]), fetched: f, same: true }); await lauf(); assert.equal((await stand('DLF')).erfolg, Date.parse(f), 'Zeitpunkt der Bestätigung, nicht des Lesens'); }
+    { await nur('DLF'); const vorher = (await stand('DLF')).erfolg; for (const f of [new Date(Date.now() + 3600000).toISOString(), 'gestern', new Date(Date.now() - 3600000).toISOString()]) { antwort = () => ({ ok: true, text: rss([item('z', T)]), fetched: f, same: false }); assert.equal((await lauf()).ergebnisse[0].fehler, 'Zeitangabe ungültig', f); assert.equal((await stand('DLF')).erfolg, vorher); } }
+    /* Flächenantwort, die älter ist als die Warnliste, gehört womöglich zur vorigen Fassung */
+    { await nur('NINA-DWD'); await p.evaluate(() => MELDUNGEN.leeren()); const alt = new Date(Date.now() - 30000).toISOString(); antwort = d => d.detail ? { ok: true, text: quadrat(8), fetched: alt, same: true } : { ok: true, text: JSON.stringify([w('a', { version: 2 })]), fetched: new Date().toISOString(), same: false }; await lauf(); let m = (await liste())[0]; assert.equal(m.geo, null); assert.notEqual(m.geoVersion, m.version); antwort = d => d.detail ? quadrat(8) : JSON.stringify([w('a', { version: 2 })]); await lauf(); m = (await liste())[0]; assert.ok(m.geo); await nur('DLF'); }
     assert.equal(await p.evaluate(() => MELDUNGEN.lesen(MELDUNGEN.quelle('GDACS'), '<rss><channel><item xmlns:g="http://www.gdacs.org"><guid>1</guid><title>x</title><g:alertlevel>constructor</g:alertlevel></item></channel></rss>').eintraege[0].schwere), null);
 
     /* ---- F ---- */
