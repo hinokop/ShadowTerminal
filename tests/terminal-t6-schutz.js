@@ -113,6 +113,14 @@ const PW = 'pw-test-123', P3 = '/intel/dossiers/persons/P-0003', G3 = '/intel/do
       const kinder = await p.evaluate(async () => (await TERMINAL_FS.readdir(['intel', 'dossiers', 'persons', 'P-0003'])).eintraege.filter(e => e.dir || e.zielDir).map(e => e.name)); assert.ok(kinder.length);
       for (const k of kinder) { await heim(); await lauf('cd ' + G3); assert.equal((await mit('cd ' + k))[1], 0, k); assert.match(await p.evaluate(() => JSON.stringify(terminalOrtDeps('PWD') || [])), /P-0003/, k); await sperren(); assert.deepEqual(await mit('pwd'), ['bash: pwd: Permission denied', 1], k); await frei(); }
     });
+    /* Review 01.01.2027: Pin umgehängt, ursprüngliches Dossier während des relativen Wechsels gesperrt; das neue Ziel allein wäre lesbar */
+    for (const nr of [1, 2]) await pruefe('A2 Sperre des Ursprungs während des Wechsels ' + nr, async () => {
+      const pin = await pinNeu(); await heim(); await lauf('cd /intel/geospatial/pins/' + pin.slice(0, -1) + '[' + pin.slice(-1) + ']'); await umhaengen(pin, 'P-0001');
+      const z = 'cd dossier', davor = await p.evaluate(() => [terminalArbeitsverzeichnis(), TERMINAL_ZUSTAND.oldpwd]);
+      await p.evaluate(nr => { const o = TERMINAL_FS.stat; let n = 0; window.zurueck = () => { TERMINAL_FS.stat = o; }; TERMINAL_FS.stat = async function (seg, x) { const r = await o(seg, x); if (++n === nr) PROFIL.gesperrt = (PROFIL.gesperrt || []).concat('P-0003'); return r; }; }, nr);
+      const r = await mit(z); await p.evaluate(() => window.zurueck());
+      assert.notEqual(r[1], 0, z); assert.deepEqual(await p.evaluate(() => [terminalArbeitsverzeichnis(), TERMINAL_ZUSTAND.oldpwd]), davor, 'PWD und OLDPWD unverändert'); await frei();
+    });
     await pruefe('A2 keine Verschleppung', async () => {
       for (const [z, ziel] of [['cd ..', '/intel/dossiers/persons'], ['cd ../P-0001', P1], ['cd ' + P1, P1], ['cd ../../..', '/intel'], ['cd', '/home/raizo'], ['cd $PWD/..', '/intel/dossiers/persons']]) {
         await heim(); await lauf('cd ' + G3); assert.equal((await mit(z))[1], 0, z); await sperren(); assert.deepEqual(await mit('pwd'), [ziel, 0], z); await frei();
