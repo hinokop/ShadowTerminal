@@ -193,8 +193,16 @@ class FeedTest(unittest.TestCase):
                 self.now += 10
                 with self.assertRaises(feeds.FeedError):
                     f.fetch(("T1", "geo", str(n)), f.sources["T1"]["url"], "json")
-            self.assertLessEqual(len(f._key_locks), 21)
-            self.assertLessEqual(len(f._failed), 21)
+            self.assertEqual(f._key_locks, {})
+            self.assertLessEqual(len(f._tries), 21)
+            self.now += feeds.MIN_INTERVAL + 1
+            before = len(HITS)
+            for n in range(100, 130):   # no time passes: the budget of one interval
+                with self.assertRaises(feeds.FeedError):
+                    f.fetch(("T1", "geo", str(n)), f.sources["T1"]["url"], "json")
+            self.assertEqual(len(HITS) - before, 20, "further different requests are refused, not sent")
+            self.assertEqual(len(f._tries), 20)
+            self.now += feeds.MIN_INTERVAL + 1
             self.assertEqual(f._waiting, 0)
             feeds.MAX_WAITING, before = 0, len(HITS)
             self.assertIn("Zu viele", f.op({"op": "feed", "id": "T1"})["error"])
@@ -281,7 +289,7 @@ class FeedTest(unittest.TestCase):
             f = self.fetcher()
             for i in range(30):
                 f.op({"op": "feed", "id": "T1", "detail": "geo", "entry": f"eintrag-{i}"})
-            self.assertLessEqual(sum(len(x["text"]) for x in f._cache.values()), 200)
+            self.assertLessEqual(sum(len(x["text"].encode()) for x in f._cache.values()), 200)
         finally:
             feeds.CACHE_BYTES = old
 

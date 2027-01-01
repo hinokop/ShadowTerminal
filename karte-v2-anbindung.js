@@ -628,7 +628,7 @@
     // synchronous installNow during construction; detached adapters cannot
     // update a replacement or a parked/locked map.
     const adapter=KARTE_V2_RENDERER.adapter(c.map,{installNow,onClick:e=>klick(c,e),
-      onError:(_text,phase,e)=>objektFehler(c,phase,e),
+      onError:(_text,phase,e)=>objektFehler(c,phase,e),onMeldungen:gut=>MELDUNGEN_KARTE.darstellung(gut),
       onReadinessChange:()=>queueMicrotask(()=>{if(aktiv(c)&&c.a===adapter)werkzeugAnzeige();})});
     return adapter;
   }
