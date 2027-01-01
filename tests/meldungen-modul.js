@@ -134,7 +134,7 @@ const quadrat = (x, y) => JSON.stringify({ type: 'FeatureCollection', features: 
     const bekannt = await p.evaluate(async () => {
       const S = PROFIL_BILD_START, k = STORAGE_KEY, mit = extra => { const m = new Map([[k, '{}'], [PROFIL_KEY, '{}'], [k + '.auth', '{}'], ...extra]); return { get length() { return m.size; }, key: i => Array.from(m.keys())[i], getItem: x => m.has(x) ? m.get(x) : null }; };
       const db = n => ({ databases: async () => [{ name: n, version: 1 }] });
-      return [!!S.autoNebenbestand(mit([['fieldterminal.meldungen.freigabe', localStorage.getItem('fieldterminal.meldungen.freigabe')]]), 1), !!S.autoNebenbestand(mit([['fieldterminal.fremd', 'x']]), 1), await S.autoDatenbanken(db('fieldterminal.meldungen')), await S.autoDatenbanken(db('fieldterminal.fremd'))];
+      return [!!S.autoNebenbestand(mit([['fieldterminal.meldungen.freigabe', localStorage.getItem('fieldterminal.meldungen.freigabe')], ['fieldterminal.meldungen.rev', localStorage.getItem('fieldterminal.meldungen.rev')]]), 1), !!S.autoNebenbestand(mit([['fieldterminal.fremd', 'x']]), 1), await S.autoDatenbanken(db('fieldterminal.meldungen')), await S.autoDatenbanken(db('fieldterminal.fremd'))];
     });
     assert.deepEqual(bekannt, [true, false, true, false]); assert.equal(await dbs(), true);
     /* Der Prüfdialog der Speicherverwaltung (Profilformat 3) ist in geospatial-v5d-live abgesichert. */
