@@ -1,7 +1,7 @@
 'use strict';
 /* Medien zu Meldungen M6 (docs/meldungen.md). Alle Antworten sind erfunden oder lokale Testclips; kein Anbieter wird abgerufen.
    A: Quellenliste und media-src, B: Erkennung im Feed, C: kein Abruf vor dem Klick, D: Wiedergabe und Umzug, E: Ende der Wiedergabe,
-   F: Fehler und fremde Server, G: Terminal und Speicher. */
+   F: Fehler und fremde Server, G: Terminal und Speicher, H: YouTube im offiziellen Player (Brücke und Playerseite nachgebildet). */
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { chromium } = require('playwright');
 const { APP } = require('./_pfad');
@@ -12,6 +12,7 @@ const ton = (() => { const n = 8000 * 90, b = Buffer.alloc(44 + n, 128); b.write
 const anlage = (url, typ, b) => `<enclosure url="${url}" type="${typ}"${b === undefined ? '' : ` length="${b}"`}/>`;
 const item = (id, titel, min, mehr = '', link = 'https://a.example/' + id) => `<item><guid isPermaLink="false">${id}</guid><title>${titel}</title><link>${link}</link><pubDate>${new Date(T - min * 60000).toUTCString()}</pubDate>${mehr}</item>`;
 const rss = items => '<?xml version="1.0"?><rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>K</title>' + items.join('') + '</channel></rss>';
+const YT = 'Ab1_-xYz09Q', KANAL = 'UCNye-wNBqNL5ZzHSJj3l8Bg', yt = (id, kanal, titel, min) => `<entry><id>yt:video:${id}</id><yt:videoId>${id}</yt:videoId><yt:channelId>${kanal}</yt:channelId><title>${titel}</title><link rel="alternate" href="https://www.youtube.com/watch?v=abc"/><published>${new Date(T - min * 60000).toISOString()}</published><media:group><media:content url="https://www.youtube.com/v/abc" type="application/x-shockwave-flash"/></media:group></entry>`;
 (async () => {
   const b = await chromium.launch({ args: ['--autoplay-policy=user-gesture-required', '--mute-audio'] });
   try {
@@ -24,6 +25,9 @@ const rss = items => '<?xml version="1.0"?><rss version="2.0" xmlns:media="http:
     const feeds = { 'SWR-LU': rss(swr('Tonbeitrag')),
       DLF: rss([item('x1', 'Anbieter ohne Medienserver', 10, anlage(A + 'v1.webm', 'video/webm', 1))]),
       BBC: rss([item('b1', 'Videoseite', 11, '', 'https://www.bbc.co.uk/news/videos/abc'), item('b2', 'Textseite', 12, '', 'https://www.bbc.co.uk/news/articles/video-x'), item('b3', 'Fremde Videoseite', 13, '', 'https://a.example/video/x')]) };
+    feeds['ALJAZEERA-VIDEO'] = '<?xml version="1.0"?><feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom"><title>Videos</title>' + yt(YT, KANAL, 'Kanalvideo', 1) + yt('kurz', KANAL, 'Falsche Kennung', 2) + yt('Ab1_-xYz09R', 'UCfremd', 'Fremder Kanal', 3) + '</feed>';
+    const rahmen = [], player = [];
+    let playerUrl = 'http://127.0.0.1:45999/player/' + 'p'.repeat(32) + '/' + YT;
     const cors = { 'Access-Control-Allow-Origin': 'null', 'Access-Control-Allow-Headers': 'Content-Type, X-Shadow-Token' }, medien = [], fremd = [];
     const cx = await b.newContext({ reducedMotion: 'reduce', viewport: { width: 1366, height: 768 } });
     await cx.route(/^https?:/, async r => {
@@ -35,9 +39,11 @@ const rss = items => '<?xml version="1.0"?><rss version="2.0" xmlns:media="http:
         if (/defekt/.test(u)) return r.fulfill({ status: 200, contentType: 'video/webm', body: Buffer.from('kein Film') }).catch(() => {});
         return r.fulfill(/v1/.test(u) ? { status: 200, contentType: 'video/webm', body: clip } : { status: 404, body: '' }).catch(() => {});
       }
+      if (/^http:\/\/127\.0\.0\.1:45999\//.test(u)) { rahmen.push(u); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Player</title><script>window.n=0;setInterval(()=>n++,20)</script>' }); }
       if (!/^http:\/\/127\.0\.0\.1:\d+\/db$/.test(u)) { fremd.push(u); return r.abort(); }
       if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
       const d = q.postDataJSON();
+      if (d.op === 'video-player') { player.push(d); return r.fulfill({ status: 200, headers: cors, json: playerUrl ? { ok: true, url: playerUrl } : { error: 'Permission denied' } }); }
       if (d.op !== 'feed') return d.name === 'anwesend' ? undefined : r.fulfill({ status: 200, headers: cors, json: { ok: true, entries: [], next: null } });
       return r.fulfill({ status: 200, headers: cors, json: feeds[d.id] ? { ok: true, text: feeds[d.id], fetched: new Date().toISOString() } : { error: 'Server meldet 503' } }).catch(() => {});
     });
@@ -54,18 +60,18 @@ const rss = items => '<?xml version="1.0"?><rss version="2.0" xmlns:media="http:
     /* ---- B ---- */
     await p.evaluate(() => { MELDUNGEN.freigabeSetzen(true); }); await abrufen(['SWR-LU', 'DLF', 'BBC']);
     const erkannt = await p.evaluate(async () => Object.fromEntries((await MELDUNGEN.liste({})).map(m => [m.id, m.medium])));
-    assert.deepEqual(erkannt, { v1: { art: 'video', url: A + 'v1.webm', mime: 'video/webm', bytes: 52000000 }, t1: { art: 'audio', url: A + 't1.mp3', mime: 'audio/mpeg', bytes: 240000 }, t2: { art: 'audio', url: B + 't2.mp3', mime: 'audio/mpeg', bytes: null }, o1: null, f1: { art: 'video' },
-      k1: { art: 'video', url: A + 'klein.mp4', mime: 'video/mp4', bytes: 1000 }, w1: { art: 'video', url: A + 'weiter.webm', mime: 'video/webm', bytes: 10 }, d1: { art: 'video', url: A + 'defekt.webm', mime: 'video/webm', bytes: 10 }, e1: { art: 'video', url: A + 'fehlt.webm', mime: 'video/webm', bytes: 10 }, x1: { art: 'video' }, b1: { art: 'video' }, b2: null, b3: null });
+    assert.deepEqual(erkannt, { v1: { art: 'video', url: A + 'v1.webm', mime: 'video/webm', bytes: 52000000 }, t1: { art: 'audio', url: A + 't1.mp3', mime: 'audio/mpeg', bytes: 240000 }, t2: { art: 'audio', url: B + 't2.mp3', mime: 'audio/mpeg', bytes: null }, o1: null, f1: { art: 'video', host: 'fremd.example' },
+      k1: { art: 'video', url: A + 'klein.mp4', mime: 'video/mp4', bytes: 1000 }, w1: { art: 'video', url: A + 'weiter.webm', mime: 'video/webm', bytes: 10 }, d1: { art: 'video', url: A + 'defekt.webm', mime: 'video/webm', bytes: 10 }, e1: { art: 'video', url: A + 'fehlt.webm', mime: 'video/webm', bytes: 10 }, x1: { art: 'video', host: 'swr-pd.ard-mcdn.de' }, b1: { art: 'video' }, b2: null, b3: null });
     /* aus dem Bestand erneut geprüft: fremde oder veränderte Adressen werden nie abspielbar */
     assert.deepEqual(await p.evaluate(a => [a + 'x.mp4', /* wird zu https */ 'http://swr-pd.ard-mcdn.de/x.mp4', 'https://swr-pd.ard-mcdn.de:8443/x.mp4', 'https://swr-pd.ard-mcdn.de.fremd.example/x.mp4', 'https://u:p@swr-pd.ard-mcdn.de/x.mp4', 'javascript:1', 'data:video/mp4,x', 7].map(url => { const x = MELDUNGEN.medium({ quelle: 'SWR-LU', medium: { art: 'video', mime: 'video/mp4', url } }); return !!x && !x.hinweis && x.url.startsWith(a); }), A), [true, true, false, false, false, false, false, false]);
     assert.deepEqual(await p.evaluate(() => [MELDUNGEN.medium({ quelle: 'SWR-LU' }), MELDUNGEN.medium({ quelle: 'SWR-LU', medium: { art: 'bild' } }), MELDUNGEN.medium(null)]), [null, null, null], 'ältere Datensätze ohne Angabe');
 
     /* ---- C ---- */
     const titel = () => p.locator('#mld-liste .mld-titel').allTextContents(), waehle = t => p.click(`#mld-liste button:has-text("${t}")`), lauf = () => p.evaluate(() => { const l = MLD_MEDIEN._lauf(); return l ? l.m.id : null; });
-    const ablage = async () => { await p.click('#nav-akten'); await p.click('#ak-reiter-meldungen'); await p.waitForSelector('#mld-liste button:has-text("Tonbeitrag"), #mld-liste button:has-text("Neuer Ton")'); };
+    const ablage = async () => { await p.click('#nav-akten'); await p.click('#ak-reiter-meldungen'); await p.waitForSelector('#mld-liste button:has-text("Zweiter Ton")'); };
     await ablage(); assert.equal((await titel()).length, 13); assert.match(await p.locator('#mld-liste li').nth(0).innerText(), /Video/); assert.match(await p.locator('#mld-liste li', { hasText: 'Fremder Server' }).innerText(), /Video beim Anbieter/i);
     await p.selectOption('#mld-medien', 'ja'); await p.waitForFunction(() => document.querySelectorAll('#mld-liste .mld-titel').length === 10); assert.ok(!(await titel()).includes('Ohne Medium'));
-    await waehle('Fremder Server'); assert.equal(await p.locator('#mld-abspielen').count(), 0); assert.match(await p.locator('#mld-medium').innerText(), /Video beim Anbieter.*nicht abspielbar/);
+    await waehle('Fremder Server'); assert.equal(await p.locator('#mld-abspielen').count(), 0); assert.match(await p.locator('#mld-medium').innerText(), /Video beim Anbieter.*nicht abspielbar \(Server fremd\.example ist nicht zugelassen\)/);
     await waehle('Videobeitrag'); assert.equal(await p.locator('#mld-abspielen').innerText(), 'Video abspielen (52 MB)'); assert.match(await p.locator('#mld-medium').innerText(), /unmittelbar von swr-pd\.ard-mcdn\.de/);
     await waehle('Zweiter Ton'); assert.equal(await p.locator('#mld-abspielen').innerText(), 'Ton abspielen'); await waehle('Tonbeitrag'); assert.equal(await p.locator('#mld-abspielen').innerText(), 'Ton abspielen (0,2 MB)');
     await p.waitForTimeout(300); assert.deepEqual(medien, [], 'Lesen, Filtern und Auswählen laden nichts vom Medienserver'); assert.equal(await p.locator('#mld-detail video, #mld-detail audio').count(), 0);
@@ -109,6 +115,23 @@ const rss = items => '<?xml version="1.0"?><rss version="2.0" xmlns:media="http:
     await inp.fill('grep -rh Media /feeds | sort | uniq -c'); await inp.press('Enter'); await p.waitForFunction(() => !TERMINAL_ZUSTAND.kette && !TERMINAL_ZUSTAND.dateiLaeuft); const aus2 = await out.textContent();
     for (const z of [/2 Media: {5}audio\n/, /5 Media: {5}video\n/, /3 Media: {5}video \(provider page\)/]) assert.match(aus2, z); assert.ok(!/ard-mcdn|akamaihd/.test(aus2));
     assert.equal(medien.length, vor, 'Terminal und Karte laden keine Medien'); assert.deepEqual(fehler, []);
+
+    /* ---- H ---- */
+    await p.click('#profil-terminal-minimieren'); await abrufen(['ALJAZEERA-VIDEO']); await ablage(); const ytK = await p.evaluate(async () => Object.fromEntries((await MELDUNGEN.liste({ quelle: 'ALJAZEERA-VIDEO' })).map(m => [m.titel, m.medium])));
+    assert.deepEqual(ytK, { Kanalvideo: { art: 'video', yt: YT }, 'Falsche Kennung': null, 'Fremder Kanal': null });
+    assert.deepEqual(await p.evaluate(v => [['ALJAZEERA-VIDEO', v], ['ALJAZEERA-VIDEO', v + 'x'], ['ALJAZEERA-VIDEO', '"><script>1'], ['SWR-LU', v]].map(([quelle, yt]) => MELDUNGEN.medium({ quelle, medium: { art: 'video', yt } })), YT), [{ art: 'video', yt: YT }, null, null, null]);
+    await waehle('Kanalvideo'); assert.match(await p.locator('#mld-medium').innerText(), /^Video abspielen\s+Öffnet den offiziellen YouTube-Player\. Google erhält/); await p.waitForTimeout(200); assert.deepEqual([player, rahmen], [[], []], 'nichts vor dem Klick');
+    const frame = () => p.frames().find(f => f.url() === playerUrl), zahl = () => frame().evaluate(() => window.n);
+    await p.click('#mld-abspielen'); await p.waitForSelector('#mld-detail iframe'); await p.waitForFunction(() => document.querySelector('#mld-detail iframe').src); await p.waitForTimeout(600);
+    assert.deepEqual([player, rahmen], [[{ op: 'video-player', video: YT }], [playerUrl]], 'nur die Kennung geht an die Brücke'); assert.match(await p.locator('#mld-detail iframe').getAttribute('sandbox'), /^allow-scripts allow-same-origin/);
+    { const n0 = await zahl(); await p.evaluate(() => renderModule()); await p.waitForTimeout(200); assert.ok(await zahl() > n0, 'Neuzeichnen lädt den Player nicht neu'); await p.selectOption('#mld-thema', 'nachrichten'); await p.waitForTimeout(300); assert.ok(await zahl() > n0, 'Filter ebenso'); await p.selectOption('#mld-thema', ''); await abrufen(['ALJAZEERA-VIDEO']); await p.waitForTimeout(300); assert.equal(rahmen.length, 1);
+      assert.deepEqual(await p.evaluate(() => [document.querySelectorAll('iframe[title^="YouTube"]').length, document.querySelectorAll('.mld-park').length, !!document.querySelector('#mld-detail #mld-medium > iframe')]), [1, 0, true]); }
+    const weg = async text => { await p.waitForFunction(() => !MLD_MEDIEN._lauf()); assert.equal(await p.locator('iframe[title^="YouTube"]').count(), 0, text); };
+    await p.click('#mld-medium-zu'); await weg('Schließen'); const offen = async () => { await waehle('Kanalvideo'); await p.click('#mld-abspielen'); await p.waitForSelector('#mld-detail iframe'); };
+    await offen(); await p.evaluate(() => MELDUNGEN.waehlen('ALJAZEERA-VIDEO', false)); await weg('abgewählt'); await p.evaluate(() => MELDUNGEN.waehlen('ALJAZEERA-VIDEO', true)); await abrufen(['ALJAZEERA-VIDEO']); await p.evaluate(() => mldLaden());
+    await offen(); await p.click('#nav-karte'); await weg('Modulwechsel'); await ablage(); await offen(); await p.evaluate(() => document.body.classList.add('locked')); await weg('Sperre'); await p.evaluate(() => document.body.classList.remove('locked'));
+    for (const falsch of [null, 'http://127.0.0.1:45678/player/' + 'p'.repeat(32) + '/' + YT, 'https://fremd.example/player/' + 'p'.repeat(32) + '/' + YT, 'http://127.0.0.1:45999/player/' + 'p'.repeat(32) + '/Ab1_-xYz09R']) { playerUrl = falsch; await p.click('#mld-abspielen'); await p.waitForFunction(() => !document.getElementById('mld-abspielen').disabled); assert.equal(await p.locator('#mld-detail iframe').count(), 0, 'unerwartete Antwort der Brücke: ' + falsch); }
+    assert.deepEqual(fehler, []);
     console.log('meldungen-medien: ok');
   } finally { await b.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

@@ -477,6 +477,10 @@ class IsolatedVideoTests(unittest.TestCase):
                 self.assertEqual(call(player, "GET", path, {"Host": "example.invalid"})[0], 403)
                 self.assertEqual(call(player, "POST", path)[0], 501)
                 self.assertEqual(call(bridge, "GET", path)[0], 501)
+                # News videos: a page per video ID, never a caller-selected address
+                clip = {"op": "video-player", "video": "Ab1_-xYz09Q"}
+                denied = {"error": "Permission denied"}
+                self.assertEqual(post(clip)[1], denied)   # before sign-in
                 status, meta, body = call(player, "GET", path)
                 self.assertEqual(status, 200)
                 self.assertIn(PLAYER_URL.encode(), body)
@@ -502,6 +506,20 @@ class IsolatedVideoTests(unittest.TestCase):
                         self.assertNotIn(other.encode(), page)
                 for bad in ["unknown", "https://example.invalid", [], None]:
                     self.assertEqual(post({"op": "video-player", "source": bad})[1], {"error": "Permission denied"})
+                self.assertEqual(post(clip)[1], denied)   # player without the page for news videos
+                bridge.video_clips = player.clip_base
+                answer = post(clip)[1]
+                self.assertEqual(answer, {"ok": True, "url": player.clip_base + "Ab1_-xYz09Q"})
+                target = urllib.parse.urlsplit(answer["url"]).path
+                code, meta, page = call(player, "GET", target)
+                self.assertEqual((code, meta["Referrer-Policy"]), (200, "strict-origin-when-cross-origin"))
+                self.assertIn(b'src="https://www.youtube-nocookie.com/embed/Ab1_-xYz09Q?autoplay=1&amp;rel=0"', page)
+                for bad in ["", "Ab1_-xYz09", "Ab1_-xYz09QQ", "Ab1_-xYz09Q\n", "https://a.b", '"><script>1', None, 7, ["Ab1_-xYz09Q"]]:
+                    self.assertEqual(post({**clip, "video": bad})[1], denied)
+                self.assertEqual(post({**clip, "source": "nasa"})[1], denied)
+                for bad in [target + "Q", target[:-1], target + "?x=1", target + "%0a", target.rsplit("/", 1)[0] + "/", "/player/Ab1_-xYz09Q", target.replace("Ab1_", "..%2f")]:
+                    self.assertEqual(call(player, "GET", bad)[0], 404)
+                self.assertEqual(call(player, "GET", target, {"Host": "example.invalid"})[0], 403)
                 bridge.finish_session()
                 self.assertEqual(post({"op": "video-player"})[1], {"error": "Lokale Sitzung getrennt"})
             finally:
