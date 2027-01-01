@@ -260,7 +260,7 @@ class FeedTest(unittest.TestCase):
         def openssl(*args):
             subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True)
         (folder / "ext").write_text("subjectAltName=DNS:feed.example\nauthorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\n")
-        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", folder / "ca.key", "-out", folder / "ca.pem", "-days", "2", "-subj", "/CN=Test Root")
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", folder / "ca.key", "-out", folder / "ca.pem", "-days", "2", "-subj", "/CN=Test Root", "-addext", "keyUsage=critical,keyCertSign")
         openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", folder / "leaf.key", "-out", folder / "leaf.csr", "-subj", "/CN=feed.example")
         openssl("x509", "-req", "-in", folder / "leaf.csr", "-CA", folder / "ca.pem", "-CAkey", folder / "ca.key", "-CAcreateserial", "-days", "2", "-extfile", folder / "ext", "-out", folder / "leaf.pem")
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
@@ -375,6 +375,7 @@ class FeedTest(unittest.TestCase):
             server.feeds = None
             self.assertIn("nicht verfügbar", ask(wish)[1]["error"])
             ask({"op": "disconnect"})
+            self.assertTrue(server.disconnected.wait(5))   # the bridge answers first and ends the session right after
             self.assertEqual(ask(wish)[1], {"error": "Lokale Sitzung getrennt"})
         finally:
             server.shutdown()
