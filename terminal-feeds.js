@@ -22,15 +22,7 @@ const FEEDS = (function () {
     for (let i = 0; i < m.id.length; i++) { const c = m.id.charCodeAt(i); n = (Math.imul(n, 33) ^ c) >>> 0; k = (Math.imul(k, 65599) + c) >>> 0; }
     return new Date(m.zeit).toISOString().replace(/^(\d+)-(\d\d)-(\d\d)T(\d\d):(\d\d).*$/, '$1$2$3T$4$5Z') + '-' + n.toString(16).padStart(8, '0') + (k & 65535).toString(16).padStart(4, '0');
   }
-  /* Zustand einer Warnung; unconfirmed: ihre Quelle ist gestört oder hat den Stand seit 30 Minuten nicht vollständig bestätigt */
-  const FRISCH = 1800000;
-  function zustand(m, stand, t) {
-    if (m.thema !== 'warnung') return m.beendet ? 'ended' : '';
-    if (m.beendet) return 'ended';
-    if (m.bis && m.bis <= t) return 'expired';
-    const s = stand.get(m.quelle);
-    return s && s.erfolg && !s.fehler && t - s.erfolg <= FRISCH ? 'active' : 'unconfirmed';
-  }
+  const ZUSTAND = { '': '', gilt: 'active', unbestaetigt: 'unconfirmed', abgelaufen: 'expired', beendet: 'ended' };   /* Regel: MELDUNGEN.zustand */
   function text(m, stand, zu) {
     const z = ['Title:     ' + m.titel, 'Source:    ' + MELDUNGEN.quelle(m.quelle).vermerk, 'Published: ' + (m.veroeffentlicht ? fmtZ(m.veroeffentlicht) : 'not stated'), 'Fetched:   ' + fmtZ(m.abruf)];
     if (m.schwere) z.push('Level:     ' + STUFE[m.schwere]);
@@ -45,21 +37,24 @@ const FEEDS = (function () {
   }
   /* Momentaufnahme für Befehle über viele Dateien (grep -r): ein Lesevorgang der Datenbank. Sie gilt nur für genau den Stempel, mit dem sie
      begonnen hat (Freigabe, Auswahl, Entzug, Leeren, jede Änderung des Bestands, auch aus einem anderen Fenster), höchstens 60 s und nie über
-     den Ablauf einer Warnung hinaus. Was während des Lesens ungültig wird, gelangt nicht in die Ausgabe. Umrisse bleiben draußen. */
+     den Ablauf oder die Bestätigungsfrist einer Warnung hinaus, auch nicht bei fortlaufenden Änderungen. Was während des Lesens ungültig wird, gelangt nicht in die Ausgabe. Umrisse bleiben draußen. */
   let bild = null, laden = null;
   document.addEventListener('meldungen', function () { bild = null; });
-  function frisch(b) { const t = Date.now(); return !!b && b.stempel === MELDUNGEN.stempel() && t >= b.zeit && t - b.zeit < 60000 && t < b.bis; }
+  function bruecke() { return MELDUNGEN.QUELLEN.filter(function (q) { return MELDUNGEN.erreichbar(q.id); }).length; }
+  function befristet(b) { const t = Date.now(); return t >= b.zeit && t - b.zeit < 60000 && t < b.bis && b.bruecke === bruecke(); }
+  function frisch(b) { return !!b && b.stempel === MELDUNGEN.stempel() && befristet(b); }
   async function lesen() {
-    const b = { stempel: MELDUNGEN.stempel(), rechte: MELDUNGEN.rechte(), zeit: Date.now(), bis: Infinity, baum: new Map() };
+    const b = { stempel: MELDUNGEN.stempel(), rechte: MELDUNGEN.rechte(), zeit: Date.now(), bis: Infinity, bruecke: bruecke(), baum: new Map() };
     if (!MELDUNGEN.freigegeben()) return b;
     MELDUNGEN.QUELLEN.forEach(function (q) { if (MELDUNGEN.gewaehlt(q.id)) b.baum.set(pfad(q), { quelle: q, dateien: new Map() }); });
-    const stand = new Map((await MELDUNGEN.stand()).map(function (x) { return [x.id, x]; })), liste = await MELDUNGEN.liste({ gewaehlt: true, ohneUmriss: true, max: Infinity });
+    const zst = await MELDUNGEN.stand(), stand = new Map(zst.map(function (x) { return [x.id, x]; })), liste = await MELDUNGEN.liste({ gewaehlt: true, ohneUmriss: true, max: Infinity });
     if (MELDUNGEN.rechte() !== b.rechte) return null;   /* Auswahl, Stand und Liste gehören nicht zusammen */
     for (const m of liste) {
-      const d = b.baum.get(pfad(MELDUNGEN.quelle(m.quelle))).dateien, basis = name(m), zu = zustand(m, stand, b.zeit);
+      const d = b.baum.get(pfad(MELDUNGEN.quelle(m.quelle))).dateien, basis = name(m), zu = ZUSTAND[MELDUNGEN.zustand(m, zst, b.zeit)];
       let n = basis, i = 2;
       while (d.has(n)) n = basis + '-' + i++;
       if (!m.beendet && m.bis > b.zeit) b.bis = Math.min(b.bis, m.bis);
+      if (zu === 'active') b.bis = Math.min(b.bis, stand.get(m.quelle).erfolg + MELDUNGEN.FRISCH + 1);
       const marke = [m.schwere ? STUFE[m.schwere] : '', zu === 'active' ? '' : zu].filter(Boolean).join(', ');
       d.set(n, { text: text(m, stand, zu), zeit: m.zeit, zeile: n + '  ' + (marke ? '[' + marke + '] ' : '') + m.titel });
     }
@@ -76,8 +71,8 @@ const FEEDS = (function () {
       if (!laden || laden.stempel !== s) { const l = { stempel: s }; l.ende = lesen().finally(function () { if (laden === l) laden = null; }); laden = l; }
       const b = await laden.ende;
       if (b && frisch(b)) { bild = b; return b; }
-      /* Ein laufender Abruf ändert den Bestand fortlaufend: Der letzte Versuch gilt dann als Stand seines Beginns, aber nie nach Entzug, Abwahl oder Leeren */
-      if (b && i === 5 && MELDUNGEN.rechte() === b.rechte) return b;
+      /* Ein laufender Abruf ändert den Bestand fortlaufend: Der letzte Versuch gilt dann als Stand seines Beginns, aber nie nach Entzug, Abwahl oder Leeren und nie über seine Frist */
+      if (b && i === 5 && MELDUNGEN.rechte() === b.rechte && befristet(b)) return b;
     }
     throw Error('kein ruhiger Stand');
   }
@@ -119,7 +114,7 @@ const FEEDS = (function () {
     const gew = MELDUNGEN.QUELLEN.filter(function (q) { return MELDUNGEN.gewaehlt(q.id); }).sort(function (a, b) { return pfad(a) < pfad(b) ? -1 : 1; });
     terminalAusgabe([breit('SOURCE') + breit('LAST SUCCESS') + 'STATE'].concat(gew.map(function (q) {
       const x = s.get(q.id);
-      return breit(pfad(q)) + breit(x && x.erfolg ? fmtZ(x.erfolg) : '-') + (!MELDUNGEN.erreichbar(q.id) ? 'local bridge required' : !x ? 'never fetched' : x.fehler ? englisch(x.fehler) : q.thema === 'warnung' && Date.now() - x.erfolg > FRISCH ? 'not confirmed recently' : 'ok');
+      return breit(pfad(q)) + breit(x && x.erfolg ? fmtZ(x.erfolg) : '-') + (!MELDUNGEN.erreichbar(q.id) ? 'local bridge required' : !x ? 'never fetched' : x.fehler ? englisch(x.fehler) : q.thema === 'warnung' && Date.now() - x.erfolg > MELDUNGEN.FRISCH ? 'not confirmed recently' : 'ok');
     })));
     return 0;
   }

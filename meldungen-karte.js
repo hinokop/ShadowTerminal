@@ -6,18 +6,17 @@ const MELDUNGEN_KARTE = (function () {
   const MAX = 300, STUFE = { gering: 1, mittel: 2, hoch: 3, extrem: 4 }, ALT = 86400000, NATUR = 3 * 86400000;
   const LEER = { type: 'FeatureCollection', features: [] };
   const THEMEN = [['warnung', 'Amtliche Warnungen (Deutschland)'], ['natur', 'Erdbeben und Katastrophen (weltweit)']];
-  const FRISCH = 1800000;   /* Warnquellen werden alle 5 Minuten abgerufen; nach 30 Minuten ohne vollständige Bestätigung gilt ihr Stand als alt */
   let fc = LEER, kennung = '', liste = [], nach = new Map(), gesamt = 0, ohneFlaeche = 0, quellen = [], lesbar = true, dargestellt = true, geladen = 0, nr = 0, rechte = null, generation, wahl = [], ziel = null, gast = null;
   function moeglich() { return typeof KARTE_V2_DEV !== 'undefined' && KARTE_V2_DEV.aktiviert; }
   function an(thema) { return MELDUNGEN.freigegeben() && MELDUNGEN.karte(thema); }
   function offen() { return !!STATE && STATE.ui.modul === 'karte' && !document.body.classList.contains('locked') && !!$('k-v2-map'); }
   function darstellbar(m) { return m.geo.type !== 'Point' || Math.abs(m.geo.coordinates[1]) <= 85.05; }
   function gilt(m, t) { return m.thema !== 'warnung' || (!m.beendet && (!m.bis || m.bis > t)); }
-  /* Gewählte Warnquellen mit ihrem Zustand; gestoert: Fehler, unvollständige Liste, nicht erreichbar, nie oder lange nicht vollständig bestätigt */
+  /* Gewählte Warnquellen mit ihrem Zustand (MELDUNGEN.gestoert) */
   function zustaende(stand, t) {
     return MELDUNGEN.QUELLEN.filter(function (q) { return q.thema === 'warnung' && MELDUNGEN.gewaehlt(q.id); }).map(function (q) {
-      const x = stand.find(function (y) { return y.id === q.id; }) || {}, da = MELDUNGEN.erreichbar(q.id);
-      return { id: q.id, name: q.name, erfolg: x.erfolg || 0, gestoert: !da || !!x.fehler || !x.erfolg || t - x.erfolg > FRISCH };
+      const x = stand.find(function (y) { return y.id === q.id; }) || {};
+      return { id: q.id, name: q.name, erfolg: x.erfolg || 0, gestoert: MELDUNGEN.gestoert(q.id, stand, t) };
     });
   }
   function gestoert(id) { const q = quellen.find(function (x) { return x.id === id; }); return !!q && q.gestoert; }
@@ -32,8 +31,7 @@ const MELDUNGEN_KARTE = (function () {
     kennung = neu;
     fc = l.length ? { type: 'FeatureCollection', features: l.slice().reverse().sort(function (a, b) { return !!a.ortsmitte - !!b.ortsmitte; }).map(function (m) { return { type: 'Feature', properties: { k: m.k, s: STUFE[m.schwere] || 0, alt: blass(m) }, geometry: m.geo }; }) } : LEER;
   }
-  /* Fassung eines Eintrags einschließlich nachgeholter Fläche und Texte (geoVersion, geoFolge) */
-  function stand(m) { return [m.k, m.abruf, m.version, m.geoVersion, m.geoFolge, m.gebiet].join('|'); }
+  const stand = MELDUNGEN.fassung;
   /* Sofort und ohne Lesen: Entzug und Leeren räumen alles, Abwahl, Schalter und Ablauf das Betroffene. Ein begonnenes Lesen zählt danach nicht mehr. */
   function pruefen() {
     const t = Date.now(), r = MELDUNGEN.rechte(), neu = r !== rechte;
@@ -56,7 +54,7 @@ const MELDUNGEN_KARTE = (function () {
       if (an('natur')) teile.push(MELDUNGEN.liste({ thema: 'natur', seit: t - NATUR, gewaehlt: true, ort: true, max: Infinity }));
       if (teile.length) { l = [].concat.apply([], await Promise.all(teile)); s = await MELDUNGEN.stand(); }
       const g = gast;
-      if (g && !(await MELDUNGEN.hole(g.k.slice(4))) && gast === g) gast = null;   /* Frist abgelaufen oder ersetzt */
+      if (g) { const a = await MELDUNGEN.hole(g.k.slice(4)); if (gast === g && (!a || MELDUNGEN.fassung(a) !== g.fassung)) gast = null; }   /* entfallen oder neue Fassung: nie alte Lage unter neuem Text */
     } catch (e) { l = []; gut = false; }
     if (n !== nr) return;
     if (MELDUNGEN.rechte() !== r) return laden();
@@ -77,7 +75,7 @@ const MELDUNGEN_KARTE = (function () {
   function werkzeug() { const K = VIEW.karte; return !!(K.pick || K.pinSetzen || K.zoneSetzen || K.zugriffSetzen || K.messen || K.formEditor || karteMessungAktiv()); }
   /* Treffer unter dem Klick; leere Auswahl schließt das Fenster */
   function waehlen(k) { wahl = werkzeug() ? [] : k.filter(function (x) { return nach.has(x); }); }
-  function schliessen() { if (gast && wahl.includes(gast.k)) { gast = null; setzen(liste, Date.now()); KARTE_V2_DEV.sync(); } wahl = []; anzeigen(); const c = document.querySelector('#k-v2-map canvas'); if (c) c.focus({ preventScroll: true }); }
+  function schliessen() { wahl = []; anzeigen(); const c = document.querySelector('#k-v2-map canvas'); if (c) c.focus({ preventScroll: true }); }
   function anzeigen() {
     const box = $('k-v2-meldung'), st = $('k-v2-meldungen-stand');
     if (st && st.textContent !== standText()) st.textContent = standText();
@@ -86,7 +84,10 @@ const MELDUNGEN_KARTE = (function () {
     if (!box) return;
     if (ziel && nach.has(ziel)) { wahl = [ziel]; ziel = null; }
     wahl = wahl.filter(function (x) { return nach.has(x) && (nach.get(x).ortsmitte || an(nach.get(x).thema)); });
-    if (!wahl.length || VIEW.karte.auswahl || werkzeug()) { wahl = []; box.hidden = true; box.replaceChildren(); delete box.dataset.stand; return; }
+    if (VIEW.karte.auswahl || werkzeug()) wahl = [];
+    /* Der Punkt an der Ortsmitte gehört zu seinem Fenster: Schließen, leerer Klick, eigenes Objekt, Werkzeug oder andere Meldung entfernen beide */
+    if (gast && !wahl.includes(gast.k)) { gast = null; setzen(liste, Date.now()); if (offen()) KARTE_V2_DEV.sync(); return anzeigen(); }
+    if (!wahl.length) { box.hidden = true; box.replaceChildren(); delete box.dataset.stand; return; }
     const alt = function (m) { return m.thema === 'warnung' && gestoert(m.quelle); }, s = wahl.map(function (x) { return stand(nach.get(x)) + '|' + alt(nach.get(x)); }).join('\n');
     if (box.dataset.stand === s) return;
     box.dataset.stand = s;
@@ -95,7 +96,7 @@ const MELDUNGEN_KARTE = (function () {
         const m = nach.get(x);
         return h('div', { class: 'mld-karte' }, h('p', null, h('b', null, m.titel)),
           h('p', { class: 'dim' }, m.schwere ? h('span', { class: 'label ' + MLD_STUFE[m.schwere] }, m.schwere) : null, ' ' + mldName(m.quelle) + ' · ' + mldKurz(m.zeit) + (m.bis ? ' bis ' + mldKurz(m.bis) : '')),
-          m.ortsmitte ? h('p', null, 'Ortsmitte ' + m.ortsmitte + '. Ort laut Meldung, nicht der Einsatzort.') : null, m.gebiet ? h('p', { class: 'dim' }, m.gebiet) : null, alt(m) ? h('p', { class: 'warn' }, 'Quelle ohne aktuellen Stand. Die Warnung kann geändert oder aufgehoben sein.') : null, h('button', { type: 'button', onclick: function () { mldOeffnen(m.ortsmitte ? Object.assign({}, m, { k: m.k.slice(4) }) : m); } }, 'In der Ablage öffnen'));
+          m.ortsmitte ? h('p', null, 'Ortsmitte ' + m.ortsmitte + '. Ort laut Meldung, nicht der Einsatzort. ', h('small', { class: 'dim' }, ORTE.VERMERK)) : null, m.gebiet ? h('p', { class: 'dim' }, m.gebiet) : null, alt(m) ? h('p', { class: 'warn' }, 'Quelle ohne aktuellen Stand. Die Warnung kann geändert oder aufgehoben sein.') : null, h('button', { type: 'button', onclick: function () { mldOeffnen(m.ortsmitte ? Object.assign({}, m, { k: m.k.slice(4) }) : m); } }, 'In der Ablage öffnen'));
       })));
     box.hidden = false; box.scrollTop = 0;
   }
@@ -131,16 +132,20 @@ const MELDUNGEN_KARTE = (function () {
     if (!MELDUNGEN.karte(m.thema)) MELDUNGEN.karteSetzen(m.thema, true);
     return hin(m.k, kamera(m.geo));
   }
-  /* Blaulichtmeldung auf ausdrücklichen Klick an der Ortsmitte ihrer Ortsmarke zeigen: ein einzelner Punkt, bis das Fenster geschlossen, eine
-     andere Meldung gezeigt oder die Meldung entfällt. Nichts davon wird gespeichert. */
-  function zeigenOrt(m, ort) {
-    pruefen();
-    gast = Object.assign({}, m, { k: 'ort|' + m.k, geo: { type: 'Point', coordinates: [ort.ll[1], ort.ll[0]] }, ortsmitte: ort.name + (ort.zusatz ? ' (' + ort.zusatz + ')' : ''), schwere: null });
-    setzen(liste, Date.now());
-    return hin(gast.k, { lat: ort.ll[0], lon: ort.ll[1], zoom: ORTE.zoom(ort) });
+  /* Blaulichtmeldung auf ausdrücklichen Klick an der Ortsmitte ihrer Ortsmarke zeigen: ein einzelner Punkt, der mit
+     seinem Fenster verschwindet, mit der Meldung entfällt und nirgends gespeichert wird. Gezeigt wird nur die angeklickte, noch vorhandene Fassung. */
+  async function zeigenOrt(m, ort) {
+    const a = await mldAktuell(m);
+    if (!a) return false;
+    const r = MELDUNGEN.rechte(), neu = Object.assign({}, m, { k: 'ort|' + m.k, geo: { type: 'Point', coordinates: [ort.ll[1], ort.ll[0]] }, ortsmitte: ort.name + (ort.zusatz ? ' (' + ort.zusatz + ')' : ''), schwere: null, fassung: MELDUNGEN.fassung(a) });
+    return hin(neu.k, { lat: ort.ll[0], lon: ort.ll[1], zoom: ORTE.zoom(ort) }, function () {
+      if (MELDUNGEN.rechte() !== r) return false;   /* Entzug, Abwahl oder Leeren während des Modulwechsels */
+      pruefen(); gast = neu; setzen(liste, Date.now()); return true;
+    });
   }
-  function hin(k, z) {
+  function hin(k, z, vorher) {
     const los = function () {
+      if (vorher && !vorher()) return false;
       ziel = k; geladen = 0;   /* erst hier: Der Modulwechsel zeichnet die Karte noch mit der bisherigen Auswahl, und die geht vor */
       Object.assign(VIEW.karte, { reiter: 'karte', pick: null, init: true, lat: z.lat, lon: z.lon, zoom: z.zoom, auswahl: null, popupVersatz: null });
       renderModule(); return true;

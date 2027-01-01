@@ -11,6 +11,8 @@ const MLD_UI = { thema: '', quelle: '', region: '', stunden: '72', text: '', max
 function mldName(id) { const q = MELDUNGEN.quelle(id); return q ? q.name : id; }
 function mldKurz(t) { const z = fmtZ(t); return z === '–' ? z : z.slice(0, 6) + ' ' + z.slice(11, 16) + 'Z'; }
 function mldGilt(m) { return !m.beendet && (!m.bis || m.bis > Date.now()); }
+const MLD_ZUSTAND = { gilt: 'gilt', unbestaetigt: 'nicht aktuell bestätigt', abgelaufen: 'abgelaufen', beendet: 'beendet' };
+function mldZustand(m) { return MELDUNGEN.zustand(m, MLD_UI.stand, Date.now()); }
 function mldSichtbar() { return STATE.ui.modul === 'akten' && AK_BEREICH === 'meldungen' && !!$('mld-liste'); }
 function mldFilter() {
   const F = MLD_UI, f = { zusammen: true, gewaehlt: true, max: F.max + 1 };
@@ -48,12 +50,20 @@ function mldDetailZeichnen() {
     if (MLD_UI.offen && MLD_UI.offen.k === MLD_UI.wahl) m = MLD_UI.offen;
     else if (MLD_UI.liste) { MLD_UI.zuordnen = false; meldung('Die Meldung steht nicht mehr im Bestand. Die Zuordnung wurde nicht gespeichert.'); }
   }
-  const vorher = ziel.dataset.k || '', stand = m ? m.k + '|' + m.abruf + '|' + (m.beendet || '') + '|' + (m.geoVersion || '') : '';
+  const vorher = ziel.dataset.k || '', stand = m ? MELDUNGEN.fassung(m) + mldZustand(m) : '';
   mldBestaetigung(m); mldZugeordnetZeigen(m);
   if (vorher === stand && ziel.firstChild) return;   /* ein begonnenes Zuordnungsformular bleibt beim Nachladen stehen */
   ziel.dataset.k = stand;
+  const eingaben = m && MLD_UI.zuordnen && vorher.startsWith('[' + JSON.stringify(m.k)) ? mldEingaben() : null;
   ziel.replaceChildren(m ? mldDetail(m) : h('p', { class: 'note' }, MLD_UI.liste && MLD_UI.liste.length ? 'Meldung aus der Liste wählen.' : ''));
+  if (eingaben) mldEingabenSetzen(eingaben);
   mldBestaetigung(m); mldZugeordnetZeigen(m);
+}
+/* Eine neue Fassung zeichnet das Detail neu; begonnene Eingaben des Zuordnungsformulars ziehen mit um */
+function mldEingaben() { return Array.from($('mld-detail').querySelectorAll('#mld-form [id]')).filter(function (e) { return 'value' in e && e.type !== 'submit'; }).map(function (e) { return [e.id, e.value, e === document.activeElement]; }); }
+function mldEingabenSetzen(l) {
+  l.forEach(function (x) { const e = $(x[0]); if (!e) return; e.value = x[1]; if (e.tagName === 'SELECT') e.dispatchEvent(new Event('change', { bubbles: true })); });
+  l.forEach(function (x) { if (x[2] && $(x[0])) $(x[0]).focus({ preventScroll: true }); });
 }
 /* ebenso getrennt: hängt am Profil und an den Dossiersperren, nicht an der Meldung */
 function mldZugeordnetZeigen(m) {
@@ -66,7 +76,7 @@ function mldBestaetigung(m) {
   const el = $('mld-bestaetigt');
   if (!el || !m) return;
   const s = MLD_UI.stand.find(function (x) { return x.id === m.quelle; }), t = s && s.erfolg;
-  const text = (t ? 'Zuletzt von der Quelle bestätigt: ' + fmtZ(t) + '.' : 'Von der Quelle noch nicht vollständig bestätigt.') + (!s || s.fehler || !t || Date.now() - t > 1800000 ? ' Die Warnung kann inzwischen geändert oder aufgehoben sein.' : '');
+  const text = (t ? 'Zuletzt von der Quelle bestätigt: ' + fmtZ(t) + '.' : 'Von der Quelle noch nicht vollständig bestätigt.') + (MELDUNGEN.gestoert(m.quelle, MLD_UI.stand, Date.now()) ? ' Die Warnung kann inzwischen geändert oder aufgehoben sein.' : '');
   if (el.textContent !== text) el.textContent = text;
 }
 function mldStandText() {
@@ -81,10 +91,10 @@ function mldZeilen() {
   if (!l) return [h('li', null, h('p', { class: 'note' }, MLD_UI.lauf ? 'Der Zwischenspeicher ist nicht lesbar.' : 'Meldungen werden gelesen …'))];
   if (!l.length) return [h('li', null, h('p', { class: 'note' }, 'Keine Meldungen für diese Auswahl.'))];
   const z = l.map(function (m) {
-    const gilt = mldGilt(m);
+    const gilt = mldGilt(m), zu = mldZustand(m);
     return h('li', { class: gilt ? null : 'mld-aus' }, h('button', { type: 'button', id: 'mld-' + m.k, 'aria-current': m.k === MLD_UI.wahl ? 'true' : null, onclick: function () { mldWaehlen(m.k); } },
       h('span', { class: 'mld-zeit' }, mldKurz(m.zeit)), h('span', { class: 'mld-titel' }, m.titel),
-      h('span', { class: 'mld-neben' }, m.schwere ? h('span', { class: 'label ' + MLD_STUFE[m.schwere] }, m.schwere) : null, (gilt ? '' : 'beendet · ') + mldName(m.quelle) + (m.auch.length ? ', ' + m.auch.map(mldName).join(', ') : '') + (m.gebiet ? ' · ' + m.gebiet : ''))));
+      h('span', { class: 'mld-neben' }, m.schwere ? h('span', { class: 'label ' + MLD_STUFE[m.schwere] }, m.schwere) : null, (zu && zu !== 'gilt' ? MLD_ZUSTAND[zu] + ' · ' : '') + mldName(m.quelle) + (m.auch.length ? ', ' + m.auch.map(mldName).join(', ') : '') + (m.gebiet ? ' · ' + m.gebiet : ''))));
   });
   if (MLD_UI.mehr) z.push(h('li', null, h('button', { type: 'button', id: 'mld-weitere', class: 'mld-mehr', onclick: function () { MLD_UI.max += 100; void mldLaden(); } }, 'Weitere anzeigen')));
   return z;
@@ -105,6 +115,16 @@ function mldTaste(ev) {
   const z = b[ev.key === 'Home' ? 0 : ev.key === 'End' ? b.length - 1 : Math.max(0, Math.min(b.length - 1, i + (ev.key === 'ArrowDown' ? 1 : -1)))];
   z.focus(); if (z.id !== 'mld-weitere') mldWaehlen(z.id.slice(4));
 }
+/* Der aktuelle Eintrag zur angezeigten Meldung, oder null mit Hinweis, wenn sie entfallen oder geändert ist. Alles, was auf einen Klick hin die
+   gezeigten Angaben weiterverwendet, geht hierüber; ein inzwischen verlassenes Modul bricht ohne Hinweis ab. */
+async function mldAktuell(m) {
+  const modul = STATE.ui.modul, a = await MELDUNGEN.hole(m.k);
+  if (STATE.ui.modul !== modul || document.body.classList.contains('locked')) return null;
+  if (a && MELDUNGEN.fassung(a) === MELDUNGEN.fassung(m)) return a;
+  meldung(a ? 'Die Meldung wurde inzwischen geändert. Bitte prüfen und erneut wählen.' : 'Die Meldung steht nicht mehr im Bestand.');
+  if (modul === 'karte') void MELDUNGEN_KARTE.laden(); else void mldLaden();
+  return null;
+}
 /* Ort einer Blaulichtmeldung aus ihrer Ortsmarke ("Mainz (ots)"), nur in den Ländern des Feeds und nur eindeutig. Bundesweite Feeds bleiben
    ohne Ort: Dort nennt die Marke den Sitz der Pressestelle. */
 function mldOrt(m) {
@@ -116,12 +136,12 @@ function mldDetail(m) {
   const form = h('div', { id: 'mld-form' }); if (MLD_UI.zuordnen) form.append(mldForm(m));
   return h('div', null, h('h3', null, m.titel),
     h('dl', { class: 'fields' }, feld('Quelle', mldName(m.quelle) + (m.herausgeber && m.herausgeber !== mldName(m.quelle) ? ' · ' + m.herausgeber : '')), feld(warnung ? 'Beginn' : 'Veröffentlicht', m.veroeffentlicht ? fmtZ(m.veroeffentlicht) : 'nicht angegeben'), feld('Abgerufen', fmtZ(m.abruf)),
-      m.beendet ? feld('Beendet', fmtZ(m.beendet)) : m.bis ? feld('Gültig bis', fmtZ(m.bis)) : null, m.schwere ? feld('Stufe', m.schwere) : null, ort ? feld('Ort laut Quelle', ort) : null, mitte ? feld('Ort laut Meldung', mitte.name + (mitte.zusatz ? ' (' + mitte.zusatz + ')' : '') + '; die Karte zeigt die Ortsmitte, nicht den Einsatzort', 'full') : null, m.auch.length ? feld('Auch bei', m.auch.map(mldName).join(', '), 'full') : null, m.gebiet ? feld('Gebiet', m.gebiet, 'full') : null),
+      m.beendet ? feld('Beendet', fmtZ(m.beendet)) : m.bis ? feld('Gültig bis', fmtZ(m.bis)) : null, m.schwere ? feld('Stufe', m.schwere) : null, mldZustand(m) ? feld('Zustand', MLD_ZUSTAND[mldZustand(m)]) : null, ort ? feld('Ort laut Quelle', ort) : null, mitte ? feld('Ort laut Meldung', mitte.name + (mitte.zusatz ? ' (' + mitte.zusatz + ')' : '') + '; die Karte zeigt die Ortsmitte, nicht den Einsatzort', 'full') : null, m.auch.length ? feld('Auch bei', m.auch.map(mldName).join(', '), 'full') : null, m.gebiet ? feld('Gebiet', m.gebiet, 'full') : null),
     m.text || m.anriss ? h('p', { class: 'mld-text' }, m.text || m.anriss) : warnung && m.geoVersion !== m.version ? h('p', { class: 'note' }, 'Der Warntext wird noch abgerufen.') : null,
     m.hinweis ? h('p', { class: 'mld-text' }, m.hinweis) : null,
     h('div', { class: 'row top' }, m.link ? h('a', { class: 'mld-knopf', id: 'mld-original', href: m.link, target: '_blank', rel: 'noopener noreferrer', title: m.link }, 'Original öffnen') : null,
       m.geo && (!warnung || mldGilt(m)) && MELDUNGEN_KARTE.moeglich() ? h('button', { type: 'button', id: 'mld-karte', onclick: function () { MELDUNGEN_KARTE.zeigen(m); } }, 'Auf Karte zeigen') : null,
-      mitte && MELDUNGEN_KARTE.moeglich() ? h('button', { type: 'button', id: 'mld-karte', onclick: function () { MELDUNGEN_KARTE.zeigenOrt(m, mitte); } }, 'Ort auf Karte zeigen') : null,
+      mitte && MELDUNGEN_KARTE.moeglich() ? h('button', { type: 'button', id: 'mld-karte', onclick: function () { void MELDUNGEN_KARTE.zeigenOrt(m, mitte); } }, 'Ort auf Karte zeigen') : null,
       h('button', { type: 'button', id: 'mld-zuordnen', 'aria-expanded': MLD_UI.zuordnen ? 'true' : 'false', onclick: function (ev) { MLD_UI.zuordnen = !MLD_UI.zuordnen; ev.currentTarget.setAttribute('aria-expanded', String(MLD_UI.zuordnen)); form.replaceChildren.apply(form, MLD_UI.zuordnen ? [mldForm(m)] : []); if (MLD_UI.zuordnen) form.scrollIntoView({ block: 'nearest' }); } }, 'Fall zuordnen')),
     warnung && mldGilt(m) ? h('p', { class: 'note', id: 'mld-bestaetigt' }, '') : null, form, h('p', { class: 'note', id: 'mld-zugeordnet', hidden: true }, ''),
     h('p', { class: 'note' }, 'Quelle: ' + q.vermerk + (mitte ? ' · ' + ORTE.VERMERK : '')));
