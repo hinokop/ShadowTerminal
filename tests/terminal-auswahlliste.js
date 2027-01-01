@@ -62,8 +62,8 @@ const { chatBereit } = require('./_kestrel');
     await inp.press('h'); assert.equal(await liste.isVisible(), false); assert.equal(await inp.inputValue(), 'wh');
     /* Pfade: virtuelle Ordner, Ordner markiert */
     await inp.fill('cat /'); await inp.press('Tab'); await liste.waitFor({ state: 'visible' });
-    assert.deepEqual(await eintraege(), ['etc/', 'exports/', 'home/', 'intel/', 'tmp/', 'usr/', 'var/', 'pgcl-eu3.arch07/']);
-    assert.equal(await liste.locator('span.ordner').count(), 8);
+    assert.deepEqual(await eintraege(), ['etc/', 'exports/', 'feeds/', 'home/', 'intel/', 'tmp/', 'usr/', 'var/', 'pgcl-eu3.arch07/']);
+    assert.equal(await liste.locator('span.ordner').count(), 9);
     await inp.press('Escape');
 
     /* /sendfile im Chat: mehrere Dateien, nichts wird eingesetzt, Ordner markiert */

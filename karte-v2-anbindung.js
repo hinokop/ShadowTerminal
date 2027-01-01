@@ -167,8 +167,8 @@
   function sync(modell){
     const c=kontext;if(!aktiv(c)||!c.a)return;
     const m=modell||karteRenderModell();
-    c.a.setData(m,{mess:VIEW.karte.messPts,entwurf:karteEntwurfVorschau(),messung:karteMessungAktuell(m.marker)?.messung||null});
-    c.a.setSelection(auswahl(m));legendeAktualisieren();werkzeugAnzeige();ui.sucheAktualisieren(m);ui.gruppeAktualisieren(m);
+    c.a.setData(m,{mess:VIEW.karte.messPts,entwurf:karteEntwurfVorschau(),messung:karteMessungAktuell(m.marker)?.messung||null,meldungen:MELDUNGEN_KARTE.daten()});
+    c.a.setSelection(auswahl(m));legendeAktualisieren();werkzeugAnzeige();ui.sucheAktualisieren(m);ui.gruppeAktualisieren(m);MELDUNGEN_KARTE.anzeigen();
   }
   // VIEW.karte owns geographic center and scale; V2 keeps its orientation.
   const normLon=lon=>lon>=-180&&lon<=180?lon:((lon%360+540)%360)-180;
@@ -298,6 +298,7 @@
     if(!werkzeug&&aktiv(c)){
       if(t&&K.auswahl===t.id)karteBezugSetzen(t.id);
       else if(!t&&!K.auswahl)karteBezugSetzen(null);
+      if(!t)MELDUNGEN_KARTE.waehlen(e.meldungen||[]);
     }
     sync();
   }
@@ -627,7 +628,7 @@
     // synchronous installNow during construction; detached adapters cannot
     // update a replacement or a parked/locked map.
     const adapter=KARTE_V2_RENDERER.adapter(c.map,{installNow,onClick:e=>klick(c,e),
-      onError:(_text,phase,e)=>objektFehler(c,phase,e),
+      onError:(_text,phase,e)=>objektFehler(c,phase,e),onMeldungen:gut=>MELDUNGEN_KARTE.darstellung(gut),
       onReadinessChange:()=>queueMicrotask(()=>{if(aktiv(c)&&c.a===adapter)werkzeugAnzeige();})});
     return adapter;
   }

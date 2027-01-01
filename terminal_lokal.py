@@ -787,6 +787,11 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
                             or not isinstance(source, str) or source not in server.video_urls):
                         raise Refused
                     result = {"ok": True, "url": server.video_urls[source]}
+                elif kind == "feed":
+                    # The page names a source of the fixed list, never an address (terminal_feeds.py).
+                    if not auth_reported:
+                        raise Refused
+                    result = server.feeds(request) if server.feeds else {"error": "Abruf nicht verfügbar"}
                 elif kind == "dossier-standardbild":
                     if not auth_reported:
                         raise Refused
@@ -812,7 +817,30 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
     server.warn_if_not_ready = warn_if_not_ready
     server.nmap = nmap
     server.video_urls = {}
+    server.feeds = None
     return server
+
+
+def feed_operation():
+    """Optional like the player: a standalone copy of this file has neither the module nor the list."""
+    try:
+        from terminal_feeds import FeedRefused, make_fetcher
+    except ModuleNotFoundError as exc:
+        if exc.name != "terminal_feeds":
+            raise
+        return None
+    try:
+        fetcher = make_fetcher(PROJECT)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+    def operation(request):
+        try:
+            return fetcher.op(request)
+        except FeedRefused:
+            raise Refused
+
+    return operation
 
 
 def wait_for_disconnect(server, pause=time.sleep):
@@ -948,6 +976,7 @@ def main():
         server = make_server(root, token)
     except OSError:
         raise SystemExit("[err] Local bridge could not be started.")
+    server.feeds = feed_operation()
     with server, ExitStack() as video_stack:
         # A separate loopback origin, no serving from the archive bridge.
         # Binding the listener makes no external provider request.
