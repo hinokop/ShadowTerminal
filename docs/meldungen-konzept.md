@@ -1,6 +1,6 @@
 # Meldungen: RSS, Atom und amtliche Warndaten (Konzept)
 
-**Stand:** 24.12.2026, Entwurf zur Abstimmung. Noch kein Produktionscode. Baut auf der Roadmap (#145, Phase 5) und dem Umsetzungsleitfaden (Abschnitt 6) auf und ersetzt deren Angaben dort, wo Abschnitt 1 etwas anderes festlegt.
+**Stand:** 01.01.2027. Umsetzung M1 bis M4 in eigenen Pull Requests; maßgeblicher Vertrag dort `docs/meldungen.md`. Baut auf der Roadmap (#145, Phase 5) und dem Umsetzungsleitfaden (Abschnitt 6) auf und ersetzt deren Angaben dort, wo Abschnitt 1 etwas anderes festlegt.
 
 ## 1. Entschieden (Shadow, 24.12.2026)
 
@@ -12,6 +12,12 @@
 6. **Karte:** deutsche Warnflächen anfangs sichtbar, weltweite Ereignisse aus.
 7. **Blaulicht und Regionales:** Schwerpunkt Berlin, Nordrhein-Westfalen und Rheinland-Pfalz, insgesamt so viele Quellen wie möglich.
 8. Simuliertes wird in der Oberfläche nicht gekennzeichnet (22.12.2026). Meldungen sind echte Daten; Quelle, Veröffentlichungs- und Abrufzeit stehen deshalb immer dabei.
+
+**Ergänzt am 01.01.2027:**
+
+9. **Vorauswahl:** 60 der 73 Quellen bleiben vorausgewählt, auch wo die Rechte noch nicht geprüft sind. Das ist eine Betriebsentscheidung für den rein privaten Gebrauch und keine Aussage über die Rechte; der einmalige Schalter bleibt Voraussetzung. Quellenblätter werden nachgeholt.
+10. **Blaulicht am Fall:** Ein ausdrücklich einem Fall zugeordnetes Blatt darf dauerhaft bleiben, auch über die sieben Tage des Bestands hinaus. Keine selbsttätige Zuordnung.
+11. **Blaulicht auf der Karte:** Auf ausdrücklichen Klick führt eine Blaulichtmeldung zur **Ortsmitte** aus einem mitgelieferten Ortsverzeichnis, mit dem Hinweis, dass es nicht der Einsatzort ist. Das ist die einzige Ausnahme von Punkt 3; selbsttätig erscheint weiterhin nichts ohne Ort der Quelle. *Als Pin übernehmen* ist beauftragt.
 
 ## 2. Messung der Quellen
 
@@ -58,10 +64,10 @@ Abruf am 24.12.2026 aus der Cloud-Umgebung mit `curl` und `Origin: null` (so mel
 **Karte:** eigene, abschaltbare Ebene „Meldungen“.
 - Punkte (USGS, GDACS) und Warnflächen (NINA), nach Schwere und Alter unterscheidbar; abgelaufene Warnungen verschwinden.
 - Es sind weder Pins noch Zonen: keine Speicherung im Profil, keine Dossiersperre, kein Export mit Pins. *Als Pin übernehmen* ist eine ausdrückliche Aktion und legt einen gewöhnlichen Pin mit Quellenangabe an.
-- Quellen ohne Ort erscheinen nur in der Liste. Auch ein Regionalfeed bekommt keinen Punkt in der Stadtmitte.
-- Höchstens 300 Objekte zugleich, neueste zuerst; die Ebene nennt, wenn mehr vorhanden sind.
+- Quellen ohne Ort erscheinen nur in der Liste. Auch ein Regionalfeed bekommt keinen Punkt in der Stadtmitte; zum Klickweg im Blaulicht siehe Abschnitt 1, Punkt 11.
+- Höchstens 300 Objekte zugleich, höchste Stufe zuerst; die Ebene nennt, wenn mehr vorhanden sind.
 
-**Fall (X):** Zuordnen legt eine Quelle der vorhandenen Art `Link` an (Titel, URL, Herausgeber, Veröffentlichung, Abruf). Der Weg ins Dossier läuft über die bestehenden Unterlagen. Eine Meldung belegt damit nur, was gemeldet wurde; die Güte bleibt `unbewertet`.
+**Fall (X):** Zuordnen legt ein Textblatt mit Titel, Quelle, Zeiten, Adresse und Kennung über den vorhandenen Eingang an (ursprünglich vorgesehen: Art `Link`; das Blatt hält auch fest, was wann abgerufen wurde). Eine Meldung belegt damit nur, was gemeldet wurde; die Güte bleibt `unbewertet`.
 
 **Terminal** (englisch): `/feeds/<topic>/<source>/index` und `/feeds/<topic>/<source>/<id>`, schreibgeschützt.
 - `ls`, `cat`, `grep` und Pipelines lesen nur den lokalen Bestand und lösen **nie** einen Abruf aus.
@@ -69,6 +75,8 @@ Abruf am 24.12.2026 aus der Cloud-Umgebung mit `curl` und `Origin: null` (so mel
 - Der Inhalt ist öffentlich, Umleitungen in Dateien sind erlaubt (anders als bei `/intel`, E6).
 
 **Profil:** Schalter „Meldungen online“ und Auswahl der Quellen, getrennt von der Kartenfreigabe.
+
+**Kennzeichnung in Ablage, Karte und Terminal gleich:** aktuelle Störung einer Quelle, unvollständige oder widersprüchliche Liste, lange ausstehende Bestätigung, Ablauf, Ende und ein Ausfall der Darstellung sind jeweils erkennbar, mit der letzten vollständigen Bestätigung. Eine Störung ist nie eine Entwarnung.
 
 ## 4. Abruf
 
@@ -96,7 +104,16 @@ Beide Wege münden in denselben Prüf- und Leseteil.
 - Doppelte: GUID, sonst Link, sonst Hash aus Titel und Datum, je Quelle. Eine geänderte Fassung ersetzt die alte im Bestand; am Fall bleibt die damals zugeordnete Angabe.
 - Dauerhaft am Fall: Titel, Link, Herausgeber, Zeiten. Mehr nur bei geklärter Lizenz.
 
-**Rechtestand (keine Rechtsberatung):** DWD CC BY 4.0 mit Quellenvermerk. GDACS nennt im Feed „public domain“. Presseportal: persönliche Information und redaktionelle Verwendung, darüber hinaus nur mit Genehmigung; RSS wird dort nicht eigens geregelt. Bei WDR und NDR weist die frühere Sichtung auf Einschränkungen der Archivierung hin. Die übrigen sind **nicht geprüft** und erhalten vor ihrer Aufnahme ein Quellenblatt nach `docs/quellen/`.
+**Vier Orte, vier Regeln:**
+
+| Ort | Inhalt | Dauer |
+|---|---|---|
+| Bestand (Zwischenspeicher) | abgerufene Meldungen | Fristen oben; Leeren und Entzug wirken sofort |
+| Eingang der Ablage | Blatt einer noch nicht abgeschlossenen Zuordnung | bis zur Zuordnung oder zum Löschen durch den Benutzer |
+| Unterlage am Fall | ausdrücklich zugeordnetes Blatt, mit Prüfsumme | dauerhaft (Punkt 10) |
+| Heimverzeichnis im Terminal | vom Benutzer kopierte oder umgeleitete Texte | dauerhaft, bis er sie löscht |
+
+**Rechtestand (keine Rechtsberatung), getrennt von der Betriebsentscheidung in Abschnitt 1, Punkt 9:** DWD CC BY 4.0 mit Quellenvermerk. GDACS nennt im Feed „public domain“. Presseportal: persönliche Information und redaktionelle Verwendung, darüber hinaus nur mit Genehmigung; RSS wird dort nicht eigens geregelt. Bei WDR und NDR weist die frühere Sichtung auf Einschränkungen der Archivierung hin. Die übrigen sind **nicht geprüft**; das Feld `rechte` der Quellenliste nennt den Stand je Quelle. Quellenblätter nach `docs/quellen/` werden nachgeholt. Eine Nutzung über den privaten Gebrauch hinaus setzt sie voraus.
 
 ## 6. Leistung auf dem Laptop
 
@@ -115,7 +132,7 @@ Vorschlagswerte, zu messen in M1 und M3:
 | **M4** | `/feeds` und `feeds` im Terminal | mit M2 und M3 |
 | **M5** | eigene Feeds, weitere Quellen, Eingrenzung EONET | später |
 
-Danach Dokumentenarbeit (I2 bis I4 der Roadmap). Ein Ereignisprotokoll der Abrufe entsteht in M1 so, dass T8 es als Dienst `shadow-feed` lesen kann.
+**M5 ist nicht begonnen.** Reihenfolge (Shadow, 24.12.2026): T6, M1 bis M4, danach Dokumentenarbeit (I2 bis I4 der Roadmap), dann Zustandsmodell und T7 bis T9. Die Kartenebene „CAM“ bleibt offen und ist durch die Meldungen nicht erledigt. Ein Ereignisprotokoll der Abrufe entsteht in M1 so, dass T8 es als Dienst `shadow-feed` lesen kann.
 
 **Pflichttests M1:** fremde Kennung, URL im Auftrag, `http`, private und lokale Adressen, Weiterleitung nach innen, übergroße und entpackt übergroße Antwort, Zeitüberschreitung, HTML statt XML bei Status 200, `ENTITY`, Skript im Titel, `javascript:`-Link, vertauschte und ungültige Koordinaten, doppelte und geänderte Meldungen, Ausfall einer von mehreren Quellen, Abruf ohne Freigabe.
 
@@ -134,8 +151,8 @@ Die drei zuvor offenen Punkte (Abruf, Kartenebene, Blaulicht) sind entschieden, 
 - **Aufbewahrung** hängt nur am Alter, nicht am Erfolg eines Abrufs.
 - **Fall:** abweichend von Abschnitt 3 ein Textblatt über den Eingang statt der Art `Link` (hält Abrufzeit und Angaben fest).
 - **Anzeigegrenzen** (100 Zeilen, 300 Kartenobjekte) sagen nichts über das Ende von Meldungen. Maßgeblicher Vertrag: `docs/meldungen.md` in der Umsetzung.
-- **Offen, Entscheidung Shadow:** Abschnitt 5 verlangt ein Quellenblatt vor der Aufnahme, die Umsetzung wählt aber 60 Quellen vor, die meisten mit ungeprüften Rechten. Entweder gilt die breite Vorauswahl für den privaten Gebrauch ausdrücklich, oder ungeprüfte Quellen sind anfangs abgewählt.
+- **Vorauswahl und Rechte:** entschieden am 01.01.2027, siehe Abschnitt 1, Punkt 9.
 
 ## 9. Grenzen dieses Dokuments
 
-Die Messung ist eine Momentaufnahme von einem Rechenzentrum aus. Sie belegt weder dauerhafte Verfügbarkeit noch das Verhalten unter Edge oder Python für Windows. Die Schnittstelle von NINA ist öffentlich erreichbar, eine offizielle Zusage für diese Nutzung wurde nicht gefunden.
+Die Messung ist eine Momentaufnahme von einem Rechenzentrum aus. Sie belegt keine dauerhafte Verfügbarkeit. Shadow hat den Stand vom 24.12.2026 unter Windows geprüft und als einwandfrei gemeldet (01.01.2027); Messungen auf dem schwächeren Laptop (50-ms-Ziel, Datenmenge) stehen aus. Die Schnittstelle von NINA ist öffentlich erreichbar, eine offizielle Zusage für diese Nutzung wurde nicht gefunden.
