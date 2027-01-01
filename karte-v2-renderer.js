@@ -311,8 +311,8 @@
   // never enter the hit registry. Property s: 0 no level, 1 minor .. 4 extreme.
   const meldungsfarbe=['match',['get','s'],4,'#d13b2f',3,'#e0a030',2,'#5b8fc0','#8a98a5'];
   const layer=[
-    {id:P+'meldung-flaeche',type:'fill',source:ids.meldungen,filter:['!=',['geometry-type'],'Point'],paint:{'fill-color':meldungsfarbe,'fill-opacity':.13}},
-    {id:P+'meldung-rand',type:'line',source:ids.meldungen,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':meldungsfarbe,'line-width':1.2,'line-opacity':.8}},
+    {id:P+'meldung-flaeche',type:'fill',source:ids.meldungen,filter:['!=',['geometry-type'],'Point'],paint:{'fill-color':meldungsfarbe,'fill-opacity':['case',['get','alt'],.05,.13]}},
+    {id:P+'meldung-rand',type:'line',source:ids.meldungen,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':meldungsfarbe,'line-width':1.2,'line-opacity':['case',['get','alt'],.4,.8]}},
     {id:P+'meldung-punkt',type:'circle',source:ids.meldungen,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':['+',5,['get','s']],'circle-color':meldungsfarbe,'circle-opacity':['case',['get','alt'],.12,.35],'circle-stroke-width':1.5,'circle-stroke-color':meldungsfarbe,'circle-stroke-opacity':['case',['get','alt'],.5,1]}},
     {id:P+'zone-fill',type:'fill',source:ids.zonen,paint:{'fill-color':linienfarben.zone,'fill-opacity':0.18}},
     {id:P+'zone-line',type:'line',source:ids.zonen,paint:{'line-color':linienfarben.zone,'line-width':2,'line-dasharray':[3,2]}},
@@ -400,15 +400,35 @@
       fehlerhaft=true;installiert=false;
       if(typeof o.onError==='function')o.onError('Eigene Kartenlayer konnten nicht aufgebaut werden.',phase,e);
     };
+    // The report layer may fail on its own, synchronously or in the worker.
+    // It is emptied and reported, and recovers with the next changed data.
+    function meldungenMelden(gut){if(typeof o.onMeldungen==='function')o.onMeldungen(gut);}
+    function meldungenAus(daten){
+      meldungenDefekt=daten;anzeige.meldungen=KEINE_MELDUNGEN;
+      try{map.getSource(ids.meldungen)?.setData(KEINE_MELDUNGEN);}catch(x){}
+      meldungenMelden(false);
+    }
+    function meldungenSetzen(neu){
+      const erholt=meldungenDefekt&&neu!==KEINE_MELDUNGEN;
+      try{map.getSource(ids.meldungen).setData(neu);}catch(x){meldungenAus(neu);return;}
+      anzeige.meldungen=neu;
+      if(erholt){meldungenDefekt=null;meldungenMelden(true);}
+    }
+    function meldungenAufbauen(daten){
+      const quelle=d=>map.addSource(ids.meldungen,{type:'geojson',data:d,tolerance:1.5}); // coarser display outline for foreign areas only
+      try{quelle(daten);}
+      catch(x){
+        try{if(map.getSource(ids.meldungen))map.getSource(ids.meldungen).setData(KEINE_MELDUNGEN);else quelle(KEINE_MELDUNGEN);}catch(y){}
+        meldungenAus(daten);
+      }
+    }
     function quellFehler(e){
       // Exact local IDs, not the shared shadow-v2 prefix of imagery/hybrid.
       if(!aktiv||!installiert||!eigeneQuellen.has(e?.sourceId))return;
       // A defect in foreign report data only drops that layer's content;
       // it must never take down the map with the user's own objects.
       if(e.sourceId===ids.meldungen){
-        if(meldungenDefekt===anzeige.meldungen||anzeige.meldungen===KEINE_MELDUNGEN)return;
-        meldungenDefekt=anzeige.meldungen;anzeige.meldungen=KEINE_MELDUNGEN;
-        try{map.getSource(ids.meldungen)?.setData(KEINE_MELDUNGEN);}catch(x){}
+        if(anzeige.meldungen!==KEINE_MELDUNGEN)meldungenAus(anzeige.meldungen);
         return;
       }
       fehler('source',e.error);
@@ -431,8 +451,11 @@
         for(const label of gruppenLabels)map.addImage(P+'gruppe-'+label,gruppenBild(label),{pixelRatio:2});
         const v=vorbereiten(entflechten(snapshot.quellen,map));
         anzeige=v.quellen;punktBasis=snapshot.quellen.punkte;indexieren(v);
-        for(const [k,id] of Object.entries(ids))map.addSource(id,{type:'geojson',data:anzeige[k],...(k==='meldungen'?{tolerance:1.5}:{})}); // coarser display outline for foreign areas only
-        for(const l of layer)map.addLayer(JSON.parse(JSON.stringify(l)));
+        for(const [k,id] of Object.entries(ids))if(k!=='meldungen')map.addSource(id,{type:'geojson',data:anzeige[k]});else{meldungenAufbauen(anzeige[k]);if(!meldungenDefekt)meldungenMelden(true);}
+        for(const l of layer){
+          if(l.source!==ids.meldungen)map.addLayer(JSON.parse(JSON.stringify(l)));
+          else try{map.addLayer(JSON.parse(JSON.stringify(l)));}catch(x){if(anzeige.meldungen!==KEINE_MELDUNGEN)meldungenAus(anzeige.meldungen);}
+        }
         installiert=true;markieren();
         if(aktiv&&!fehlerhaft&&installiert&&typeof o.onReadinessChange==='function')o.onReadinessChange(true);
       }catch(e){fehler('layer',e);}
@@ -441,6 +464,7 @@
       if(!aktiv||fehlerhaft)return;
       snapshot=daten(modell,opts);
       if(meldungenDefekt&&snapshot.quellen.meldungen===meldungenDefekt)snapshot.quellen.meldungen=KEINE_MELDUNGEN;
+      else if(meldungenDefekt&&!snapshot.quellen.meldungen.features.length){meldungenDefekt=null;meldungenMelden(true);}
       // The hit registry always reflects the new authorized model immediately.
       // Only changed GeoJSON sources need a worker update; selection and tool
       // changes must not invalidate unchanged rendered symbols.
@@ -456,6 +480,7 @@
         for(const k of keys){
           const layout=gleicheBasis&&(k==='punkte'||k==='leit'||k==='gruppen');
           if(!quelleGleich(anzeige[k],neu[k],layout)){
+            if(k==='meldungen'){meldungenSetzen(neu[k]);continue;}
             map.getSource(ids[k]).setData(neu[k]);
             if(fehlerhaft)return;
             anzeige[k]=neu[k];
@@ -499,7 +524,7 @@
     function hitTest(p){return trefferauskunft(p).treffer;}
     // Reports at a position, points first; own objects always take precedence.
     function meldungenBei(p){
-      if(!aktiv||!installiert||!anzeige.meldungen.features.length)return [];
+      if(!aktiv||!installiert||!anzeige.meldungen.features.length||!map.getLayer(P+'meldung-punkt')||!map.getLayer(P+'meldung-flaeche'))return [];
       const f=map.queryRenderedFeatures([[p.x-5,p.y-5],[p.x+5,p.y+5]],{layers:[P+'meldung-punkt']})
         .concat(map.queryRenderedFeatures(p,{layers:[P+'meldung-flaeche']}));
       return [...new Set(f.map(x=>x.properties.k))];
