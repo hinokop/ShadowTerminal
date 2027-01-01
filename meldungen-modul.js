@@ -2,7 +2,7 @@
 /* Meldungen (docs/meldungen.md): Abruf, Lesen und Zwischenspeicher der Quellen aus meldungen-quellen.js; Oberfläche: meldungen-ansicht.js.
    Ohne ausdrückliche Freigabe (freigabeSetzen) findet kein Abruf statt und es entsteht keine Datenbank.
    Grundsätze: Meldungen sind fremde, nicht vertrauenswürdige Texte und werden nur als Text übernommen, nie als HTML; kein Volltext, keine Bilder.
-   Ein Ort stammt ausschließlich aus der Quelle, nie aus dem Text. Der Bestand ist ein Zwischenspeicher in eigener IndexedDB: nicht im Profil,
+   Der gespeicherte Ort stammt ausschließlich aus der Quelle, nie aus dem Text. Der Bestand ist ein Zwischenspeicher in eigener IndexedDB: nicht im Profil,
    nicht im Fallpaket, jederzeit neu beschaffbar. */
 const MELDUNGEN = (function () {
   const DBNAME = 'fieldterminal.meldungen', EINSTELLUNG = DBNAME + '.freigabe', REV = DBNAME + '.rev', SPERRE = 'shadow-terminal.' + EINSTELLUNG;

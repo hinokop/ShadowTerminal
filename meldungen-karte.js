@@ -1,12 +1,13 @@
 'use strict';
 /* Meldungen auf der Karte (docs/meldungen.md, M3): eigene, abschaltbare Ebene der V2-Karte aus dem lokalen Bestand. Meldungen sind weder Pins noch
-   Zonen: nicht im Profil, ohne Dossierbezug, nicht im Export. Der Ort stammt ausschließlich aus der Quelle. Kein Abruf durch die Karte. */
+   Zonen: nicht im Profil, ohne Dossierbezug, nicht im Export. Der Ort stammt aus der Quelle; einzige Ausnahme ist die
+   Ortsmitte einer Blaulichtmeldung auf ausdrücklichen Klick (zeigenOrt). Kein Abruf durch die Karte. */
 const MELDUNGEN_KARTE = (function () {
   const MAX = 300, STUFE = { gering: 1, mittel: 2, hoch: 3, extrem: 4 }, ALT = 86400000, NATUR = 3 * 86400000;
   const LEER = { type: 'FeatureCollection', features: [] };
   const THEMEN = [['warnung', 'Amtliche Warnungen (Deutschland)'], ['natur', 'Erdbeben und Katastrophen (weltweit)']];
   const FRISCH = 1800000;   /* Warnquellen werden alle 5 Minuten abgerufen; nach 30 Minuten ohne vollständige Bestätigung gilt ihr Stand als alt */
-  let fc = LEER, kennung = '', liste = [], nach = new Map(), gesamt = 0, ohneFlaeche = 0, quellen = [], lesbar = true, dargestellt = true, geladen = 0, nr = 0, rechte = null, generation, wahl = [], ziel = null;
+  let fc = LEER, kennung = '', liste = [], nach = new Map(), gesamt = 0, ohneFlaeche = 0, quellen = [], lesbar = true, dargestellt = true, geladen = 0, nr = 0, rechte = null, generation, wahl = [], ziel = null, gast = null;
   function moeglich() { return typeof KARTE_V2_DEV !== 'undefined' && KARTE_V2_DEV.aktiviert; }
   function an(thema) { return MELDUNGEN.freigegeben() && MELDUNGEN.karte(thema); }
   function offen() { return !!STATE && STATE.ui.modul === 'karte' && !document.body.classList.contains('locked') && !!$('k-v2-map'); }
@@ -22,12 +23,14 @@ const MELDUNGEN_KARTE = (function () {
   function gestoert(id) { const q = quellen.find(function (x) { return x.id === id; }); return !!q && q.gestoert; }
   /* Darstellung aus der Liste bilden. Dasselbe Objekt bleibt, solange sich nichts ändert: Der Renderer erkennt daran unveränderte Daten. */
   function setzen(l, t) {
-    liste = l; nach = new Map(l.map(function (m) { return [m.k, m]; }));
-    const blass = function (m) { return m.thema === 'natur' ? t - m.zeit > ALT : gestoert(m.quelle); };
+    liste = l;
+    if (gast) l = l.concat(gast);
+    nach = new Map(l.map(function (m) { return [m.k, m]; }));
+    const blass = function (m) { return m.ortsmitte ? false : m.thema === 'natur' ? t - m.zeit > ALT : gestoert(m.quelle); };
     const neu = l.map(function (m) { return stand(m) + '|' + blass(m); }).join('\n');
     if (neu === kennung) return;
     kennung = neu;
-    fc = l.length ? { type: 'FeatureCollection', features: l.slice().reverse().map(function (m) { return { type: 'Feature', properties: { k: m.k, s: STUFE[m.schwere] || 0, alt: blass(m) }, geometry: m.geo }; }) } : LEER;
+    fc = l.length ? { type: 'FeatureCollection', features: l.slice().reverse().sort(function (a, b) { return !!a.ortsmitte - !!b.ortsmitte; }).map(function (m) { return { type: 'Feature', properties: { k: m.k, s: STUFE[m.schwere] || 0, alt: blass(m) }, geometry: m.geo }; }) } : LEER;
   }
   /* Fassung eines Eintrags einschließlich nachgeholter Fläche und Texte (geoVersion, geoFolge) */
   function stand(m) { return [m.k, m.abruf, m.version, m.geoVersion, m.geoFolge, m.gebiet].join('|'); }
@@ -38,6 +41,7 @@ const MELDUNGEN_KARTE = (function () {
     if (neu) { rechte = r; nr++; geladen = 0; }
     const weg = generation !== MELDUNGEN.generation();
     generation = MELDUNGEN.generation();
+    if (gast && (weg || !MELDUNGEN.freigegeben() || !MELDUNGEN.gewaehlt(gast.quelle))) gast = null;
     setzen(weg ? [] : liste.filter(function (m) { return an(m.thema) && MELDUNGEN.gewaehlt(m.quelle) && gilt(m, t); }), t);
   }
   async function laden() {
@@ -51,6 +55,8 @@ const MELDUNGEN_KARTE = (function () {
       if (an('warnung')) teile.push(MELDUNGEN.liste({ thema: 'warnung', aktiv: true, gewaehlt: true, max: Infinity }));
       if (an('natur')) teile.push(MELDUNGEN.liste({ thema: 'natur', seit: t - NATUR, gewaehlt: true, ort: true, max: Infinity }));
       if (teile.length) { l = [].concat.apply([], await Promise.all(teile)); s = await MELDUNGEN.stand(); }
+      const g = gast;
+      if (g && !(await MELDUNGEN.hole(g.k.slice(4))) && gast === g) gast = null;   /* Frist abgelaufen oder ersetzt */
     } catch (e) { l = []; gut = false; }
     if (n !== nr) return;
     if (MELDUNGEN.rechte() !== r) return laden();
@@ -71,7 +77,7 @@ const MELDUNGEN_KARTE = (function () {
   function werkzeug() { const K = VIEW.karte; return !!(K.pick || K.pinSetzen || K.zoneSetzen || K.zugriffSetzen || K.messen || K.formEditor || karteMessungAktiv()); }
   /* Treffer unter dem Klick; leere Auswahl schließt das Fenster */
   function waehlen(k) { wahl = werkzeug() ? [] : k.filter(function (x) { return nach.has(x); }); }
-  function schliessen() { wahl = []; anzeigen(); const c = document.querySelector('#k-v2-map canvas'); if (c) c.focus({ preventScroll: true }); }
+  function schliessen() { if (gast && wahl.includes(gast.k)) { gast = null; setzen(liste, Date.now()); KARTE_V2_DEV.sync(); } wahl = []; anzeigen(); const c = document.querySelector('#k-v2-map canvas'); if (c) c.focus({ preventScroll: true }); }
   function anzeigen() {
     const box = $('k-v2-meldung'), st = $('k-v2-meldungen-stand');
     if (st && st.textContent !== standText()) st.textContent = standText();
@@ -79,7 +85,7 @@ const MELDUNGEN_KARTE = (function () {
     THEMEN.forEach(function (t) { const c = $('k-v2-meldungen-' + t[0]); if (c) { c.checked = an(t[0]); c.disabled = !MELDUNGEN.freigegeben(); } });
     if (!box) return;
     if (ziel && nach.has(ziel)) { wahl = [ziel]; ziel = null; }
-    wahl = wahl.filter(function (x) { return nach.has(x) && an(nach.get(x).thema); });
+    wahl = wahl.filter(function (x) { return nach.has(x) && (nach.get(x).ortsmitte || an(nach.get(x).thema)); });
     if (!wahl.length || VIEW.karte.auswahl || werkzeug()) { wahl = []; box.hidden = true; box.replaceChildren(); delete box.dataset.stand; return; }
     const alt = function (m) { return m.thema === 'warnung' && gestoert(m.quelle); }, s = wahl.map(function (x) { return stand(nach.get(x)) + '|' + alt(nach.get(x)); }).join('\n');
     if (box.dataset.stand === s) return;
@@ -89,7 +95,7 @@ const MELDUNGEN_KARTE = (function () {
         const m = nach.get(x);
         return h('div', { class: 'mld-karte' }, h('p', null, h('b', null, m.titel)),
           h('p', { class: 'dim' }, m.schwere ? h('span', { class: 'label ' + MLD_STUFE[m.schwere] }, m.schwere) : null, ' ' + mldName(m.quelle) + ' · ' + mldKurz(m.zeit) + (m.bis ? ' bis ' + mldKurz(m.bis) : '')),
-          m.gebiet ? h('p', { class: 'dim' }, m.gebiet) : null, alt(m) ? h('p', { class: 'warn' }, 'Quelle ohne aktuellen Stand. Die Warnung kann geändert oder aufgehoben sein.') : null, h('button', { type: 'button', onclick: function () { mldOeffnen(m); } }, 'In der Ablage öffnen'));
+          m.ortsmitte ? h('p', null, 'Ortsmitte ' + m.ortsmitte + '. Ort laut Meldung, nicht der Einsatzort.') : null, m.gebiet ? h('p', { class: 'dim' }, m.gebiet) : null, alt(m) ? h('p', { class: 'warn' }, 'Quelle ohne aktuellen Stand. Die Warnung kann geändert oder aufgehoben sein.') : null, h('button', { type: 'button', onclick: function () { mldOeffnen(m.ortsmitte ? Object.assign({}, m, { k: m.k.slice(4) }) : m); } }, 'In der Ablage öffnen'));
       })));
     box.hidden = false; box.scrollTop = 0;
   }
@@ -123,8 +129,18 @@ const MELDUNGEN_KARTE = (function () {
   }
   function zeigen(m) {
     if (!MELDUNGEN.karte(m.thema)) MELDUNGEN.karteSetzen(m.thema, true);
-    const z = kamera(m.geo);
-    ziel = m.k; geladen = 0;
+    return hin(m.k, kamera(m.geo));
+  }
+  /* Blaulichtmeldung auf ausdrücklichen Klick an der Ortsmitte ihrer Ortsmarke zeigen: ein einzelner Punkt, bis das Fenster geschlossen, eine
+     andere Meldung gezeigt oder die Meldung entfällt. Nichts davon wird gespeichert. */
+  function zeigenOrt(m, ort) {
+    pruefen();
+    gast = Object.assign({}, m, { k: 'ort|' + m.k, geo: { type: 'Point', coordinates: [ort.ll[1], ort.ll[0]] }, ortsmitte: ort.name + (ort.zusatz ? ' (' + ort.zusatz + ')' : ''), schwere: null });
+    setzen(liste, Date.now());
+    return hin(gast.k, { lat: ort.ll[0], lon: ort.ll[1], zoom: ORTE.zoom(ort) });
+  }
+  function hin(k, z) {
+    ziel = k; geladen = 0;
     const los = function () {
       Object.assign(VIEW.karte, { reiter: 'karte', pick: null, init: true, lat: z.lat, lon: z.lon, zoom: z.zoom, auswahl: null, popupVersatz: null });
       renderModule(); return true;
@@ -134,5 +150,5 @@ const MELDUNGEN_KARTE = (function () {
   }
   document.addEventListener('meldungen', function () { pruefen(); geladen = 0; if (offen()) { KARTE_V2_DEV.sync(); void laden(); } });
   setInterval(function () { if (!offen() || document.visibilityState !== 'visible') return; const alt = fc; pruefen(); if (fc !== alt) KARTE_V2_DEV.sync(); if (Date.now() - geladen > 60000) void laden(); }, 15000);   /* abgelaufene Warnungen verschwinden */
-  return { MAX: MAX, daten: daten, laden: laden, darstellung: darstellung, standText: standText, moeglich: moeglich, waehlen: waehlen, anzeigen: anzeigen, schalter: schalter, zeigen: zeigen, kamera: kamera, _stand: function () { return { fc: fc, gesamt: gesamt, wahl: wahl }; } };
+  return { MAX: MAX, daten: daten, laden: laden, darstellung: darstellung, standText: standText, moeglich: moeglich, waehlen: waehlen, anzeigen: anzeigen, schalter: schalter, zeigen: zeigen, zeigenOrt: zeigenOrt, kamera: kamera, _stand: function () { return { fc: fc, gesamt: gesamt, wahl: wahl }; } };
 })();
