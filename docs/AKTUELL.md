@@ -64,14 +64,31 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 2. Offene Pull Requests (nicht in `main`)
 
+**Stand 01.01.2027, alle als Entwurf, nichts davon gemergt.** Zweites Gesamtreview von ChatGPT vom 01.01.2027; die Befunde zu #159, #161 bis #166 sind eingearbeitet, das Nachreview steht aus. Shadow hat den Stand vom 24.12.2026 unter Windows geprüft und als einwandfrei gemeldet; die Korrekturen vom 01.01.2027 sind unter Windows noch nicht abgenommen.
+
+| PR | Inhalt |
+|---|---|
+| #166 | Kartenfehler: Basiskartenwechsel wird auch ohne abschließendes `idle` bestätigt |
+| #160 | Taste `T` führt in die Eingabe |
+| #159 | T6 Shell-Erweiterung |
+| #161 | Konzept Meldungen mit den Entscheidungen vom 24.12.2026 und 01.01.2027 |
+| #162 bis #165 | Meldungen M1 bis M4 (Abruf und Bestand, Ablage und Profil, Karte, `/feeds`), aufeinander aufbauend; Vertrag [meldungen.md](meldungen.md) |
+| #145, #151 | Roadmap; SAT-1 (geparkt) |
+
+Dieser Zweig (`integration/2027-01`) führt #159 bis #166 zum gemeinsamen Prüfstand zusammen. Er ersetzt die einzelnen Pull Requests nicht.
+
+**Früher:**
+
 #145: langfristige Intelligence-/Terminal-Roadmap (Dokumentationsentwurf). #146 (S0–S4) und #147 (V5) gemergt; [Speicherarchitektur](post-k5-speicherarchitektur.md), [V5-Vertrag](v5-nutzlastbereinigung.md), [V5-Abschluss](https://github.com/hinokop/ShadowTerminal/pull/147#issuecomment-7590006028). #148 (B1) gemergt. #149 und #150 gemergt. #145 erweitert um K6-DE. #152/#153 sowie #154/#155 gemergt; K6-DE als #156 ausgegliedert. Public Video Intelligence V0a auf feature/video-v0: isolierter Player-Vertrag und Browserfixture, keine GUI- oder Anbieterfreigabe.
 
 
 ## 3. Reihenfolge der nächsten Schritte
 
-**Ergänzung (24.12.2026, Master Wayne):** RSS und Dokumente werden vor T7–T9 vorgezogen; Reihenfolge: T6 nach dem [Review vom 24.12.](https://github.com/hinokop/ShadowTerminal/pull/159#pullrequestreview-6488865109) nachgebessert (#159, Nachreview offen), Taste `T` führt in die Eingabe (#160, offen), dann RSS-Konzept und Umsetzung, danach Zustandsmodell und T7–T9.
+**Maßgeblich (Master Wayne, 24.12.2026 und 01.01.2027):** T6, Meldungen M1 bis M4, Ortsverzeichnis mit Ortssuche und Klickweg aus dem Blaulicht, „Als Pin übernehmen“, danach Dokumentenarbeit (I2 bis I4 der Roadmap), dann gemeinsames Zustandsmodell der Dienste und T7 bis T9. Nicht begonnen: M5 (eigene Feeds), Quellenblätter zu den Rechten, Leistungsmessung auf dem schwächeren Laptop. Offen und durch nichts davon erledigt: „CAM“ und weitere Videoquellen.
 
-**Aktuelle Priorität (22.12.2026, Master Wayne):** Videostrang (#157 mit #158) in `main` (`e32669e`) und pausiert, weil geeignete Livequellen und CAM-Material fehlen. Jetzt Terminal: T6 Shell-Erweiterung ([terminal.md](terminal.md), Abschnitt T6; #159, offen), dann gemeinsames Zustandsmodell der Dienste ohne Verhaltensänderung, darauf `ps`, `systemctl`, `journalctl` und `ip` (T7–T9). Kürzere KESTREL-Wartezeiten (SAT-1, #151) sind unabhängig und dürfen vorgezogen werden.
+**Vorherige Ergänzung (24.12.2026, Master Wayne):** RSS und Dokumente werden vor T7–T9 vorgezogen; Reihenfolge: T6 nach dem [Review vom 24.12.](https://github.com/hinokop/ShadowTerminal/pull/159#pullrequestreview-6488865109) nachgebessert (#159, Nachreview offen), Taste `T` führt in die Eingabe (#160, offen), dann RSS-Konzept und Umsetzung, danach Zustandsmodell und T7–T9.
+
+**Priorität vom 22.12.2026 (Master Wayne):** Videostrang (#157 mit #158) in `main` (`e32669e`) und pausiert, weil geeignete Livequellen und CAM-Material fehlen. Jetzt Terminal: T6 Shell-Erweiterung ([terminal.md](terminal.md), Abschnitt T6; #159, offen), dann gemeinsames Zustandsmodell der Dienste ohne Verhaltensänderung, darauf `ps`, `systemctl`, `journalctl` und `ip` (T7–T9). Kürzere KESTREL-Wartezeiten (SAT-1, #151) sind unabhängig und dürfen vorgezogen werden.
 
 **Vorherige Priorität (13.12.2026):** Public Video Intelligence V0a [Player-Vertrag](video-v0-vertrag.md) → V0b kleiner GUI-Durchstich nach bestätigtem Gate/Quellenqualifizierung → Windows-GUI-Abnahme. K6b–K6e abgenommen und integriert; B1-Ursache und reale EOX-Lücken separat offen. K6-DE bedarfsorientiert #156, keine Pflicht vor Video. Danach T6–T9, RSS/Dokumente und Analyse gemäß #145; #151 bleibt eigener Entwurf. Keine Branchbereinigung.
 
