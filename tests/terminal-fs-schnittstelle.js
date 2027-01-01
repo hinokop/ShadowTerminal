@@ -114,7 +114,7 @@ const { APP } = require('./_pfad');
     /* readFile / writeFile */
     assert.match((await r('readFile', ['etc', 'ppp', 'peers', 'kestrel'])).text, /connect/);
     assert.deepEqual(await r('readFile', ['etc']), { fehler: 'EISDIR' });
-    assert.deepEqual(await r('readFile', ['var', 'log', 'syslog']), { fehler: 'ENOSYS' });
+    assert.deepEqual(await r('readFile', ['var', 'log', 'syslog']), { text: '' }, 'Systemprotokoll lesbar (T6), hier noch leer');
     assert.deepEqual(await r('readFile', ['nichts']), { fehler: 'ENOENT' });
     assert.equal((await r('readFile', [db, 'ops', 'unrelated.txt'])).text, 'TOKEN_NEUTRAL\n');
     assert.deepEqual(await r('readFile', [db, 'ops', 'lageblatt-' + z.pinZu + '.txt']), { fehler: 'Permission denied' }, 'gesperrter Inhalt bleibt geschützt');
