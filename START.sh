@@ -47,6 +47,7 @@ fehler() {
 [ -f "$DIR/orte-de.js" ] || fehler "orte-de.js fehlt neben dieser Datei."
 [ -f "$DIR/orte-modul.js" ] || fehler "orte-modul.js fehlt neben dieser Datei."
 [ -f "$DIR/dokumente-modul.js" ] || fehler "dokumente-modul.js fehlt neben dieser Datei."
+[ -f "$DIR/dokumente-suche.js" ] || fehler "dokumente-suche.js fehlt neben dieser Datei."
 [ -f "$DIR/vendor/pdfjs/pdfjs-text.js" ] || fehler "vendor/pdfjs/pdfjs-text.js fehlt neben dieser Datei."
 [ -f "$DIR/meldungen-medien.js" ] || fehler "meldungen-medien.js fehlt neben dieser Datei."
 [ -f "$DIR/meldungen-ansicht.js" ] || fehler "meldungen-ansicht.js fehlt neben dieser Datei."
