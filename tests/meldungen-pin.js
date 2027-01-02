@@ -52,17 +52,28 @@ const item = (id, titel, marke) => `<item><guid isPermaLink="false">${id}</guid>
     /* Pin in gesperrtem Dossier: weder gezeigt noch genannt */
     await p.evaluate(async () => { await dispatch({ type: 'PIN_GEAENDERT', id: PROFIL.pins[0].id, dossier: 'P-0004' }); window.__g = dossierGesperrt; window.dossierGesperrt = x => (x && x.id === 'P-0004') || window.__g(x); }); const geheim = (await pins())[0].id;
     await ablage('blaulicht', 'Lage Mainz'); await p.click('#mld-pin'); await angelegt(5); assert.ok(!(await p.locator('#sys-msg').textContent()).includes(geheim)); await p.evaluate(() => { window.dossierGesperrt = window.__g; });
-    await ablage('blaulicht', 'Lage Mainz'); await p.evaluate(() => { const h = MELDUNGEN.hole; MELDUNGEN.hole = async () => undefined; void mldAlsPin(MLD_UI.liste.find(m => m.k === 'PP-RP|m1')).finally(() => { MELDUNGEN.hole = h; }); }); await p.waitForFunction(() => !MLD_UI.pin && /nicht mehr im Bestand/.test(document.querySelector('#sys-msg').textContent)); assert.equal((await pins()).length, 5);
+    await ablage('blaulicht', 'Lage Mainz'); await p.evaluate(() => { const h = MELDUNGEN.aufnahme; MELDUNGEN.aufnahme = async () => ({ m: undefined, stand: [] }); void mldAlsPin(MLD_UI.liste.find(m => m.k === 'PP-RP|m1')).finally(() => { MELDUNGEN.aufnahme = h; }); }); await p.waitForFunction(() => !MLD_UI.pin && /nicht mehr im Bestand/.test(document.querySelector('#sys-msg').textContent)); assert.equal((await pins()).length, 5);
     await leerNotiz('|m1'); await p.evaluate(() => { const m = MLD_UI.liste.find(m => m.k === 'PP-RP|m1'); void mldAlsPin(m); void mldAlsPin(m); }); await angelegt(6); await p.waitForTimeout(300); assert.equal((await pins()).length, 6, 'Doppelklick legt einen Pin an');
 
     /* Review 01.01.2027: nur die gezeigte, noch geltende Fassung; alles andere ohne Pin und mit Grund */
-    { const zahl = (await pins()).length, versuch = async (k, fn) => p.evaluate(async ([k, fn]) => { const h = MELDUNGEN.hole, s = MELDUNGEN.stand, m = Object.assign({ auch: [] }, await h(k)); eval(fn); try { await mldAlsPin(m); } finally { MELDUNGEN.hole = h; MELDUNGEN.stand = s; } return document.querySelector('#sys-msg').textContent; }, [k, fn]);
+    { const zahl = (await pins()).length, versuch = async (k, fn) => p.evaluate(async ([k, fn]) => { const h = MELDUNGEN.aufnahme, m = Object.assign({ auch: [] }, await MELDUNGEN.hole(k)), mit = f => { MELDUNGEN.aufnahme = async k => { const x = await h(k); return f(x) || x; }; }; eval(fn); try { await mldAlsPin(m); } finally { MELDUNGEN.aufnahme = h; } return document.querySelector('#sys-msg').textContent; }, [k, fn]);
       await ablage('warnung', 'Warnung vor Sturm'); const W = 'NINA-DWD|dwd.a';
-      assert.match(await versuch(W, 'MELDUNGEN.hole = async k => Object.assign(await h(k), { beendet: Date.now() })'), /inzwischen geändert/, 'endet währenddessen');
-      assert.match(await versuch(W, 'MELDUNGEN.hole = async k => Object.assign(await h(k), { geoFolge: 9, geo: { type: "Polygon", coordinates: [[[1, 1], [2, 1], [2, 2], [1, 1]]] } })'), /inzwischen geändert/, 'andere Fläche');
-      assert.match(await versuch(W, 'm.bis = Date.now() - 1; MELDUNGEN.hole = async k => Object.assign(await h(k), { bis: m.bis })'), /gilt nicht mehr/, 'abgelaufen');
-      assert.match(await versuch(W, 'MELDUNGEN.stand = async () => { MELDUNGEN.stand = s; MELDUNGEN.waehlen("NINA-DWD", false); return s(); }'), /kein Pin angelegt/, 'Abwahl währenddessen'); await p.evaluate(() => MELDUNGEN.waehlen('NINA-DWD', true));
-      assert.match(await versuch(W, 'm.geo = { type: "Polygon", coordinates: [[[1, 1], [2, 1], [3, 1], [1, 1]]] }; MELDUNGEN.hole = async k => Object.assign(await h(k), { geo: m.geo })'), /keinen verwendbaren Ort/, 'entartete Fläche'); assert.equal((await pins()).length, zahl);
+      assert.match(await versuch(W, 'mit(x => { x.m.beendet = Date.now(); })'), /inzwischen geändert/, 'endet währenddessen');
+      assert.match(await versuch(W, 'mit(x => { Object.assign(x.m, { geoFolge: 9, geo: { type: "Polygon", coordinates: [[[1, 1], [2, 1], [2, 2], [1, 1]]] } }); })'), /inzwischen geändert/, 'andere Fläche');
+      assert.match(await versuch(W, 'm.bis = Date.now() - 1; mit(x => { x.m.bis = m.bis; })'), /gilt nicht mehr/, 'abgelaufen');
+      assert.match(await versuch(W, 'mit(() => { MELDUNGEN.waehlen("NINA-DWD", false); })'), /kein Pin angelegt/, 'Abwahl währenddessen'); await p.evaluate(() => MELDUNGEN.waehlen('NINA-DWD', true));
+      assert.match(await versuch(W, 'm.geo = { type: "Polygon", coordinates: [[[1, 1], [2, 1], [3, 1], [1, 1]]] }; mit(x => { x.m.geo = m.geo; })'), /keinen verwendbaren Ort/, 'entartete Fläche'); assert.equal((await pins()).length, zahl);
+      /* Nachreview 02.01.2027: Ein anderes Fenster beendet die Warnung genau während des Lesens. bei: Lesevorgänge, in die es hineinschreibt */
+      const dazwischen = (bei, wert) => p.evaluate(async ([bei, wert, k]) => {
+        const g = IDBObjectStore.prototype.getAll, m = Object.assign({ auch: [] }, await MELDUNGEN.hole(k)); let n = 0;
+        IDBObjectStore.prototype.getAll = function (...a) {
+          if (this.name === 'quellen' && this.transaction.mode === 'readonly' && n++ < bei) { const t = this.transaction.db.transaction('meldungen', 'readwrite'), o = t.objectStore('meldungen'), r = o.get(k); r.onsuccess = () => o.put(Object.assign(r.result, { beendet: wert ? Date.now() : null })); localStorage.setItem('fieldterminal.meldungen.rev', 'fremd' + Math.random()); }
+          return g.apply(this, a);
+        };
+        try { await mldAlsPin(m); } finally { IDBObjectStore.prototype.getAll = g; }
+        return document.querySelector('#sys-msg').textContent;
+      }, [bei, wert, W]);
+      assert.match(await dazwischen(1, true), /inzwischen geändert/, 'Ende während des Lesens'); assert.match(await dazwischen(99, false), /gerade aktualisiert/, 'laufende Änderungen'); assert.equal((await pins()).length, zahl);
       /* gestörte Quelle: Pin möglich, der Zustand steht dabei */
       assert.match(await p.evaluate(async () => { const m = await MELDUNGEN.hole('NINA-DWD|dwd.a'), s = (await MELDUNGEN.stand()).map(x => Object.assign(x, { fehler: 'Warnliste unvollständig' })); return mldPinNotiz(m, mldPinLage(m), s, Date.now()); }), /\nZustand: +nicht aktuell bestätigt \(bei Übernahme\)\nBestätigt: .*\nÜbernommen: /);
       /* überlange Angaben und Zeilenumbruch in der Kennung: Herkunft, Zustand und eine einzeilige Marke bleiben */
