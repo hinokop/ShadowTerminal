@@ -355,7 +355,9 @@
     eingabe.disabled=typ.disabled=gesperrt;
     const q=eingabe.value.trim();
     const treffer=!gesperrt&&q?karteSuchTreffer(modell||karteRenderModell(),q,typ.value):[];
-    const stand=JSON.stringify(treffer);
+    // Places of the local gazetteer: a camera target only, never a selection.
+    const orte=!gesperrt&&q&&(typ.value==='ort'||(typ.value==='alle'&&q.length>2))?ORTE.suche(q,typ.value==='ort'?30:8):[];
+    const stand=JSON.stringify([treffer,orte]);
     if(liste.dataset.stand!==stand){
       liste.replaceChildren(...treffer.map(x=>h('li',null,
         h('button',{type:'button',class:'link','data-render-key':x.key,
@@ -364,11 +366,18 @@
             if(!aktiv(getKontext())||!getKontext().a)return;
             if(karteSuchSprung(x.id,x.key)){eingabe.value='';sucheAktualisieren();eingabe.focus({preventScroll:true});}
             else sucheAktualisieren();
-          }},h('small',null,x.label+' · '+x.id+(x.entId?' / '+x.entId:'')),h('span',null,x.name)))));
+          }},h('small',null,x.label+' · '+x.id+(x.entId?' / '+x.entId:'')),h('span',null,x.name)))),
+        ...orte.map(o=>h('li',null,h('button',{type:'button',class:'link','data-ort':o.name,
+          style:'display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;text-align:left;width:100%;padding:5px;',
+          onclick:()=>{
+            if(!aktiv(getKontext())||!getKontext().a)return;
+            karteWaehlen(null,false);karteFlug(o.ll[0],o.ll[1],ORTE.zoom(o));
+            eingabe.value='';sucheAktualisieren();eingabe.focus({preventScroll:true});
+          }},h('small',null,'Ort'),h('span',null,o.name),h('small',null,ORTE.zusatz(o))))));
       liste.dataset.stand=stand;
     }
-    liste.hidden=!treffer.length;
-    const hinweis=gesperrt?'Suche während aktiver Werkzeuge nicht verfügbar.':!q?'':!treffer.length?'Keine sichtbaren Treffer.':treffer.length===30?'30 Treffer angezeigt – Suche eingrenzen.':treffer.length+' Treffer';
+    liste.hidden=!treffer.length&&!orte.length;
+    const hinweis=gesperrt?'Suche während aktiver Werkzeuge nicht verfügbar.':!q?'':!treffer.length&&!orte.length?'Keine sichtbaren Treffer.':(treffer.length===30||orte.length===30?'30 Treffer angezeigt – Suche eingrenzen.':treffer.length+orte.length+' Treffer')+(orte.length?' · '+ORTE.VERMERK:'');
     if(status.textContent!==hinweis)status.textContent=hinweis;
   }
   function gruppeAktualisieren(modell,fokus=false){
@@ -501,12 +510,12 @@
         h('div',{style:'display:flex;flex-direction:column;gap:5px;min-width:0;'},
           h('label',{for:'k-v2-suche',style:'font-size:10px;letter-spacing:.08em;text-transform:uppercase;opacity:.72;'},'Kartensuche'),
           h('div',{style:'display:flex;gap:6px;flex-wrap:wrap;'},
-            h('input',{id:'k-v2-suche',type:'search',placeholder:'Name oder Kennung',autocomplete:'off',spellcheck:'false',disabled:true,
+            h('input',{id:'k-v2-suche',type:'search',placeholder:'Name, Kennung oder Ort',autocomplete:'off',spellcheck:'false',disabled:true,
               style:'flex:1;min-width:min(180px,100%);',oninput:()=>sucheAktualisieren(),
               onkeydown:e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();e.target.value='';sucheAktualisieren();}
                 else if(e.key==='Enter'){e.preventDefault();$('k-v2-suchergebnisse')?.querySelector('button')?.click();}}}),
             h('select',{id:'k-v2-suchtyp','aria-label':'Objekttyp',disabled:true,onchange:()=>sucheAktualisieren()},
-              [['alle','Alle Objekte'],['pin','Pins'],['zone','Zonen'],['sichtung','Sichtungen'],['dossier','Dossiers'],['sonstige','Sonstige']].map(([value,label])=>h('option',{value},label)))),
+              [['alle','Alle Objekte'],['pin','Pins'],['zone','Zonen'],['sichtung','Sichtungen'],['dossier','Dossiers'],['ort','Orte'],['sonstige','Sonstige']].map(([value,label])=>h('option',{value},label)))),
           h('small',{id:'k-v2-suchstatus',role:'status','aria-live':'polite'},''),
           h('ul',{id:'k-v2-suchergebnisse',hidden:true,style:'list-style:none;padding:0;margin:0;max-height:180px;overflow:auto;'})),
         gruppe('Werkzeuge',[

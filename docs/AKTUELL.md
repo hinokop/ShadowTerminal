@@ -73,9 +73,13 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 | #159 | T6 Shell-Erweiterung |
 | #161 | Konzept Meldungen mit den Entscheidungen vom 24.12.2026 und 01.01.2027 |
 | #162 bis #165 | Meldungen M1 bis M4 (Abruf und Bestand, Ablage und Profil, Karte, `/feeds`), aufeinander aufbauend; Vertrag [meldungen.md](meldungen.md) |
+| #170 | Ortsverzeichnis: Ortssuche der Karte, Ortsmitte von Blaulichtmeldungen auf Klick (Basis: #168) |
+| #169 | Meldungen „Als Pin übernehmen“ (Basis: #170) |
 | #145, #151 | Roadmap; SAT-1 (geparkt) |
 
-Dieser Zweig (`integration/2027-01`) führt #159 bis #166 zum gemeinsamen Prüfstand zusammen. Er ersetzt die einzelnen Pull Requests nicht.
+Vorgemerkt, nicht begonnen: Medienwiedergabe in Meldungen ([#167](https://github.com/hinokop/ShadowTerminal/issues/167), Architekturentwurf von ChatGPT).
+
+#168 (`integration/2027-01`) führt #159 bis #166 zum gemeinsamen Prüfstand zusammen. Er ersetzt die einzelnen Pull Requests nicht.
 
 **Früher:**
 
