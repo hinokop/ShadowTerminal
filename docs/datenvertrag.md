@@ -136,7 +136,7 @@ Bei internem Profilformat 3 ist die separate Funktion „Speicher bereinigen“ 
 
 ### Abgeleiteter Text der Unterlagen (D1)
 
-`fieldterminal.texte` (Ablagen `koepfe`, `texte`, `stand`) enthält je Dateiprüfsumme den ausgelesenen Text samt Fassung der Auslesung. Die Datenbank ist vollständig ableitbar: Sie steht nicht in Profil, Fallpaket oder Sicherung, darf jederzeit gelöscht werden und entsteht neu. Sie ist bei Speicherumstellung und Nutzlastinventar als bekannt eingetragen. Ein Eintrag entfällt, sobald keine Fassung im Profil die Prüfsumme mehr nennt.
+`fieldterminal.texte` (Ablagen `koepfe`, `texte`, `stand`) enthält je Dateiprüfsumme und Art der Auslesung (`<hash>.pdf`, `.text`, `.html`) den ausgelesenen Text samt Fassung der Auslesung (Datenbankfassung 2; Einträge der Fassung 1 aus der Vorschau werden nicht überführt, sondern neu gelesen). Die Datenbank ist vollständig ableitbar: Sie steht nicht in Profil, Fallpaket oder Sicherung, darf jederzeit gelöscht werden und entsteht neu. Sie ist bei Speicherumstellung und Nutzlastinventar als bekannt eingetragen. Ein Eintrag entfällt, sobald keine Fassung im Profil diese Prüfsumme mit dieser Art mehr nennt.
 
 ### Eingang: Mehrfensterkoordination (S-Review1)
 
