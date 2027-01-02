@@ -2,17 +2,18 @@
 /* Ablage: lokaler Eingang, Dateivorschau und Zuordnung zu Fall/Dossier.
    Klassisches Skript; die Recherche-Dateien liegen in RIDB. */
 VIEW.akte = { offen: null }; VIEW.akte.suche = '';
-let AK_BEREICH = 'eingang';   /* nur im Speicher: Eingang oder Meldungen (meldungen-ansicht.js) */
+let AK_BEREICH = 'eingang';   /* nur im Speicher: Eingang, Meldungen (meldungen-ansicht.js) oder Suche (dokumente-suche.js) */
 /* Phase 5b4: Die produktive Ablage zeigt den lokalen Eingang und die Meldungen (docs/meldungen.md).
    Ein importiertes Altprofil mit VIEW.akte.reiter='registratur' darf die
    historische Akten-/Freigabemaske nicht erneut einblenden. */
 function renderAkten(m) {
+  akVorschauFreigeben();
   const reiter = function (id, text) {
     return h('button', { type: 'button', role: 'tab', id: 'ak-reiter-' + id, class: 'reiter' + (AK_BEREICH === id ? ' on' : ''), 'aria-selected': AK_BEREICH === id ? 'true' : 'false',
       onclick: function () { AK_BEREICH = id; renderModule(); } }, text);
   };
-  return [modKopf(m), h('div', { class: 'reiterleiste', role: 'tablist', 'aria-label': 'Ansicht der Ablage' }, reiter('eingang', 'Eingang'), reiter('meldungen', 'Meldungen')),
-    AK_BEREICH === 'meldungen' ? mldAblage() : akEingangAnsicht()];
+  return [modKopf(m), h('div', { class: 'reiterleiste', role: 'tablist', 'aria-label': 'Ansicht der Ablage' }, reiter('eingang', 'Eingang'), reiter('meldungen', 'Meldungen'), reiter('suche', 'Suche')),
+    AK_BEREICH === 'meldungen' ? mldAblage() : AK_BEREICH === 'suche' ? dokAblage() : akEingangAnsicht()];
 }
 
 /* Eingang: vorläufige Einträge gehören keinem Fall. Die Datei liegt bereits im
@@ -151,7 +152,7 @@ function akVorschauFreigeben() {
 new MutationObserver(function () {
   if (STATE && (!['akten', 'x'].includes(STATE.ui.modul) || document.body.classList.contains('locked'))) akVorschauFreigeben();
 }).observe(document.body, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
-async function akDateivorschau(eintrag, ziel,beob=null) {
+async function akDateivorschau(eintrag, ziel,beob=null,seite=0) {
   const k=PROFIL.v===3?rchKontextV3():()=>true;
   const gate=()=>{try{return ziel.isConnected&&!document.body.classList.contains('locked')&&k()&&(PROFIL.v!==3||(beob?(()=>{const z=rchZuBeobachtung(beob);return !!z&&z.f.anhang===eintrag.anhang&&(z.b.dossiers||[]).every(id=>xDossierLesbar(entitaet(id)));})():akEingangSichtbar(akEingangLesen()).some(x=>x.anhang===eintrag.anhang)));}catch(e){return false;}};
   try {
@@ -165,7 +166,7 @@ async function akDateivorschau(eintrag, ziel,beob=null) {
     } else if (blob.type === 'application/pdf' && (await blob.slice(0, 5).text()) === '%PDF-') {
       if(!gate())return;
       akVorschauUrl = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
-      ziel.replaceChildren(h('iframe', { src: akVorschauUrl, title: 'PDF-Vorschau: ' + eintrag.dateiname, style: 'width:100%;height:55vh;border:0' }));
+      ziel.replaceChildren(h('iframe', { src: akVorschauUrl + (seite ? '#page=' + seite : ''), title: 'PDF-Vorschau: ' + eintrag.dateiname, style: 'width:100%;height:55vh;border:0' }));
     } else if (/^text\/(plain|markdown|csv)$/.test(blob.type) || /\.(txt|md|csv)$/i.test(eintrag.dateiname)) {
       const text = await blob.slice(0, 65536).text();
       if (gate()) ziel.replaceChildren(h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto' }, text + (blob.size > 65536 ? '\n… Vorschau gekürzt' : '')));
