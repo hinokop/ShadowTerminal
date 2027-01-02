@@ -27,6 +27,16 @@ run('W3a lokaler Kartenlebenszyklus',async({p,f,kb,ready,anfragen,bildAnfragen,w
       Object.keys(__parkMap.getStyle().sources).length===0&&__parkEntfernt===0),true,'hidden, no private sources or active adapter');
   };
   const cam=await beobachten();await fertig();
+  // While the live map waits for a synchronous redraw of its own module, nothing of
+  // it shows through either (see durchscheinend in geospatial-k4-parken-online.js).
+  const umhaengen=await p.evaluate(()=>new Promise(ok=>{
+    const o=new MutationObserver(()=>{const el=$('k-v2-umgehaengt');if(el){o.disconnect();ok(getComputedStyle(el).opacity);}});
+    const ab=document.body.appendChild;
+    document.body.appendChild=function(n){const r=ab.call(this,n);if(n.id==='k-v2-umgehaengt'){document.body.appendChild=ab;o.disconnect();ok(getComputedStyle(n).opacity);}return r;};
+    renderModule();setTimeout(()=>ok('not reparented'),500);
+  }));
+  assert.equal(umhaengen,'0');await ready();
+  assert.equal(await p.evaluate(()=>getComputedStyle($('k-v2-map')).opacity+getComputedStyle($('k-v2-map')).visibility),'1visible');
   await verlassen();
   // Normal actions in other modules may re-render; never resurrect a
   // hidden private snapshot. The current authorized model wins on return.
