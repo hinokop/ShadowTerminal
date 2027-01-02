@@ -782,6 +782,13 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
                 elif kind == "video-player":
                     # The authenticated bridge returns only the isolated origin,
                     # never archive data, credentials or a caller-selected URL.
+                    if set(request) == {"op", "video"}:   # a news video: only its ID, checked on both sides
+                        video = request["video"]
+                        if (not auth_reported or not server.video_clips or not isinstance(video, str)
+                                or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video)):
+                            raise Refused
+                        self.reply(200, {"ok": True, "url": server.video_clips + video}, cors=True)
+                        return
                     source = request.get("source", "nasa")
                     if (set(request) not in ({"op"}, {"op", "source"}) or not auth_reported
                             or not isinstance(source, str) or source not in server.video_urls):
@@ -817,6 +824,7 @@ def make_server(root, token, output=print, home_folder=None, presence_grace=PRES
     server.warn_if_not_ready = warn_if_not_ready
     server.nmap = nmap
     server.video_urls = {}
+    server.video_clips = None
     server.feeds = None
     return server
 
@@ -991,6 +999,7 @@ def main():
             video_stack.callback(player_thread.join)
             video_stack.callback(player_server.shutdown)
             server.video_urls = player_urls
+            server.video_clips = player_server.clip_base
         except ModuleNotFoundError as exc:
             if exc.name != "video_lokal":
                 raise

@@ -9,7 +9,7 @@ const FEEDS = (function () {
   /* Fehlertexte von Brücke und Modul sind deutsch, das Terminal ist englisch; Unbekanntes wird nicht geraten */
   const FEHLER = { 'Zeitüberschreitung': 'timed out', 'Keine Verbindung': 'no connection', 'Server nicht gefunden': 'host not found', 'Übertragung abgebrochen': 'transfer interrupted', 'Antwort zu groß': 'response too large', 'Antwort ist kein Feed': 'not a feed',
     'kein RSS oder Atom': 'not a feed', 'XML fehlerhaft': 'malformed XML', 'Dokumenttyp abgewiesen': 'document type rejected', 'Aufbau unbekannt': 'unknown format', 'Inhalt nicht lesbar': 'unreadable content', 'Kodierung nicht unterstützt': 'unsupported encoding',
-    'Zertifikat oder Verschlüsselung abgewiesen': 'TLS verification failed', 'Adresse des Servers abgewiesen': 'server address rejected', 'Weiterleitung abgewiesen': 'redirect rejected', 'Weiterleitung zu einem anderen Server abgewiesen': 'redirect rejected',
+    'Zertifikat oder Verschlüsselung abgewiesen': 'TLS handshake failed', 'Zertifikat abgewiesen': 'certificate rejected', 'Zertifikat nicht prüfbar, Aussteller auf diesem Rechner unbekannt': 'certificate issuer unknown on this machine', 'Adresse des Servers abgewiesen': 'server address rejected', 'Weiterleitung abgewiesen': 'redirect rejected', 'Weiterleitung zu einem anderen Server abgewiesen': 'redirect rejected',
     'Zu viele Weiterleitungen': 'too many redirects', 'Zu viele Abrufe zugleich': 'too many requests', 'nur mit lokaler Brücke': 'local bridge required', 'Speichern fehlgeschlagen': 'storage error', 'Speicher nicht verfügbar': 'storage error',
     'läuft in einem anderen Fenster': 'update already running in another window', 'keine Sitzung': 'no session',
     'widerrufen': 'cancelled', 'abgewählt': 'source not selected', 'veraltet': 'outdated response', 'Zeitangabe ungültig': 'invalid timestamp', 'Warnliste unvollständig': 'incomplete warning list' };
@@ -30,6 +30,7 @@ const FEEDS = (function () {
     if (m.bis) z.push('Until:     ' + fmtZ(m.bis));
     if (m.beendet) z.push('Ended:     ' + fmtZ(m.beendet));
     else if (m.thema === 'warnung') { const s = stand.get(m.quelle); z.push('Confirmed: ' + (s && s.erfolg ? fmtZ(s.erfolg) : 'no') + (s && s.fehler ? ' (' + englisch(s.fehler) + ')' : '')); }   /* letzte vollständige Bestätigung durch die Quelle */
+    { const x = MELDUNGEN.medium(m); if (x) z.push('Media:     ' + x.art + (x.hinweis ? ' (provider page)' : '')); }   /* nur die Art; abgespielt wird in der Ablage */
     if (m.gebiet) z.push('Area:      ' + m.gebiet);
     if (m.geo && m.geo.type === 'Point') z.push('Location:  ' + m.geo.coordinates[1] + ', ' + m.geo.coordinates[0]);
     if (m.link) z.push('Link:      ' + m.link);

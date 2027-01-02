@@ -25,6 +25,16 @@ run('W3b Online-Kartenlebenszyklus',async({p,f,kb,ready,status,hybridBereit,anfr
     window.__w3StyleCalls=0;const setStyle=m.setStyle;
     m.setStyle=function(...args){window.__w3StyleCalls++;return setStyle.apply(this,args);};
   });
+  // Shadow, 02.01.2027: MapLibre's stylesheet sets the expanded attribution to
+  // visibility:visible, so it stayed on screen in every other module. Every
+  // element of the hidden container counts, whatever a stylesheet says.
+  const durchscheinend=id=>p.evaluate(id=>{
+    const el=document.getElementById(id),x=el.querySelector('.maplibregl-ctrl-attrib');
+    if(!x)throw Error('attribution missing');
+    x.classList.add('maplibregl-compact','maplibregl-compact-show');x.setAttribute('open','');
+    if(getComputedStyle(x).visibility!=='visible')throw Error('fixture: attribution is not expanded');
+    return [el,...el.querySelectorAll('*')].filter(e=>e.getClientRects().length&&e.checkVisibility({opacityProperty:true,visibilityProperty:true})).map(e=>e.className||e.tagName);
+  },id);
   const startMode=async mode=>{
     await p.click('#k-v2-'+mode);
     if(mode==='hybrid')await hybridBereit();
@@ -82,6 +92,7 @@ run('W3b Online-Kartenlebenszyklus',async({p,f,kb,ready,status,hybridBereit,anfr
     await p.evaluate(()=>dispatch({type:'NAVIGATION',modul:'dossier'}));
     assert.equal(await p.evaluate(()=>KARTE_V2_DEV.adapter()===null&&!__w3OldAdapter.ready()&&__w3OldAdapter.hitTest([0,0])===null&&__w3Map.getContainer()===$('k-v2-geparkt')&&$('k-v2-geparkt').inert&&$('k-v2-geparkt').getAttribute('aria-hidden')==='true'&&
       KARTE_V2_RENDERER.quellenIds.every(id=>!__w3Map.getSource(id))&&__w3Sources.every(([id,src])=>__w3Map.getSource(id)===src)&&__w3Removed===0),true,'parked provider and no private sources '+mode);
+    assert.deepEqual(await durchscheinend('k-v2-geparkt'),[],'nothing of the parked map shows in another module: '+mode);
     if(mode==='hybrid'){
       await p.evaluate(id=>dispatch({type:'DOSSIER_SPERREN',id}),f.a);
       assert.equal(await p.locator('#k-v2-geparkt').count(),1);
