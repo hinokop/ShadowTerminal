@@ -44,6 +44,14 @@ const PW = 'pw-test-123', W = path.join(__dirname, '..');
     const u6 = await beleg('matrix.pdf', 'application/pdf', matrix(), 'Fall Alpha'); await fertig(u6); assert.deepEqual(await text(u6), ['Matrixprobe'], 'Programmtext in der Schrift wird nicht ausgeführt');
     for (const [name, daten, soll] of [['geheim.pdf', KENNWORT, /^Text nicht lesbar: mit Kennwort geschützt$/], ['kaputt.pdf', pdf([['x']]).subarray(0, 200), /^Text nicht lesbar: beschädigt oder kein PDF$/], ['keins.pdf', Buffer.from('<html>kein PDF'), /^Text nicht lesbar: beschädigt oder kein PDF$/], ['scan.pdf', pdf([[], []]), /^Kein Text enthalten \(2 Seiten, vermutlich gescannt\)$/], ['leer.txt', Buffer.from('  \n'), /^Kein Text enthalten$/]]) { const u = await beleg(name, '', daten, 'Fall Alpha'); await fertig(u); assert.match(await stand(u), soll, name); }
     assert.deepEqual(netz, [], 'kein Netzabruf'); assert.equal(await p.locator('dialog[open]').count(), 0);
+    /* Älterer Browser: dieselbe Auslesung ohne die Sprachfunktionen, die Chromium 143 noch fehlen (damit war die CI rot, das neuere Chromium hier grün) */
+    const ug = await beleg('geheim2.pdf', '', Buffer.concat([KENNWORT, Buffer.from('\n')]), 'Fall Alpha'); await fertig(ug);
+    const alt = await p.evaluate(async ids => {
+      const c = URL.createObjectURL; let n = 0;
+      URL.createObjectURL = x => c.call(URL, new Blob(['for (const [o, l] of [[Map.prototype, ["getOrInsert", "getOrInsertComputed"]], [WeakMap.prototype, ["getOrInsert", "getOrInsertComputed"]], [Math, ["sumPrecise"]], [Uint8Array.prototype, ["toHex", "toBase64"]], [Uint8Array, ["fromBase64", "fromHex"]], [Promise, ["try"]]]) for (const k of l) delete o[k];', x], { type: 'text/javascript' }), n++);
+      try { const aus = []; for (const id of ids) { await DOKUMENTE.neu(rchZuBeobachtung(id)); aus.push(DOKUMENTE.zustand(rchZuBeobachtung(id))); } return aus.concat(n); } finally { URL.createObjectURL = c; }
+    }, [u1, u6, ug]);
+    assert.deepEqual(alt, ['Text gelesen: 3 Seiten', 'Text gelesen: 1 Seite', 'Text nicht lesbar: mit Kennwort geschützt', 3], 'auch ohne neuere Sprachfunktionen');
     /* Der echte Arbeiter, um eine Auskunft ergänzt: Jeder Weg ins Netz und in Speicher ist schon vor dem Laden der Bibliothek fort */
     const wege = ['fetch', 'XMLHttpRequest', 'WebSocket', 'WebTransport', 'EventSource', 'importScripts', 'Worker', 'BroadcastChannel', 'indexedDB', 'caches'];
     assert.deepEqual(await p.evaluate(async ([id, wege]) => {
