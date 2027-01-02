@@ -40,6 +40,7 @@ Eine Stelle ist immer vollständig oder gar nicht angegeben: Prüfsumme der Date
 | Groß- und Kleinschreibung, Ligaturen | beliebiger Schreibung |
 | Überlingen, Straße | überlingen, uberlingen, ueberlingen; strasse, straße |
 | „Sicher-“ am Zeilenende, „heit“ | sicherheit |
+| „Pflege-“ am Zeilenende, „und Hilfsdienst“ | pflege-, "pflege- und hilfsdienst" (Ergänzungsstrich bleibt) |
 | Zeilenumbruch, mehrere Leerzeichen | ein Leerzeichen |
 
 Wechselt die Fassung der Auslesung, gelten alte Stellen nicht mehr stillschweigend: D3 speichert zusätzlich den Wortlaut und prüft ihn. Spalten- und Tabellenfolge werden nicht rekonstruiert; eine Wortfolge in Anführungszeichen kann dort scheitern, obwohl sie auf der Seite steht.
@@ -50,7 +51,7 @@ Wechselt die Fassung der Auslesung, gelten alte Stellen nicht mehr stillschweige
 - **Lösung:** Die aktuelle Fassung (6.5.438) läuft unter `file://`, wenn ein gewöhnlicher Arbeiter-Thread sie aus mitgeliefertem Text lädt. Ein Modul-Arbeiter aus einer Blob-Adresse scheitert dagegen. Erzeugt wird die Datei ohne Netz aus dem npm-Paket, geprüft gegen dessen Prüfsumme (`tools/gen-pdfjs.py`).
 - **Präparierte Dateien:** Ein PDF mit Skript, Verweisen und extern liegendem Bild sowie der Aufbau der genannten Lücke lösten weder Abruf noch fremden Code aus. Beschädigte, mit Kennwort geschützte und gescannte Dateien werden benannt.
 - **Zeit** (Chromium, Cloud-Umgebung, selbst erzeugte Textdateien): 400 Seiten mit 1,5 Millionen Zeichen in 0,7 s, längste Blockade der Oberfläche 14 ms, kein Netzabruf. Zwei echte Bundestagsdokumente mit Spalten, Bildern und eingebetteten Schriften: 166 Seiten in 0,7 s, 136 Seiten (8 MB) in 1,3 s, längste Blockade 20 ms, Spalten in richtiger Folge. Der schwächere Laptop ist nicht gemessen.
-- **Suche:** Kein Suchindex zu Beginn. Ein Durchlauf über die gespeicherten Texte ist einfacher und bleibt immer stimmig; ein Index lohnt erst, wenn die Messung auf dem Laptop es verlangt.
+- **Suche:** Kein Suchindex zu Beginn. Ein Durchlauf über die gespeicherten Texte ist einfacher und bleibt immer stimmig; ein Index lohnt erst, wenn die Messung auf dem Laptop es verlangt. Gemessen mit D2 an 22 echten Dokumenten (rund 3.600 Seiten, 18 Millionen Zeichen): 0,4 s je Suche, bei sechsfach gedrosseltem Prozessor 2,6 s, längste Blockade der Oberfläche 81 ms.
 
 ## 6. Risiken
 - **Reihenfolge des Texts:** PDF speichert Text nach Lage, nicht nach Lesefluss. Bei Spalten und Tabellen können Wortfolgen zerrissen sein; die Suche nach einzelnen Wörtern ist zuverlässiger als die nach ganzen Sätzen.
@@ -64,6 +65,13 @@ Shadow hat am 02.01.2027 die Fortsetzung wie vorgeschlagen freigegeben, ohne die
 1. **Wann wird gelesen?** Beim Zuordnen zu einem Fall von selbst, ältere Unterlagen einmalig auf Knopfdruck. Alternative: immer nur auf Knopfdruck.
 2. **Was wird durchsucht?** Nur Unterlagen in Fällen. Dateien im Eingang kommen hinzu, sobald sie zugeordnet sind.
 3. **Terminal:** Text je Unterlage nach D2 als eigener, nur lesender Schritt unter `/intel/cases/…`, mit derselben Sichtbarkeit und ohne Kopie ins Dateisystem.
+
+## 7a. Umsetzung von D2 (`dokumente-suche.js`)
+- Bereich „Suche“ der Ablage: Eingabe, Fallfilter, Trefferliste, rechts Ausschnitte und Vorschau. Ein Treffer ist eine Seite; alle Wörter müssen auf derselben Seite stehen, Wortfolgen in Anführungszeichen.
+- Auch die Angaben einer Unterlage werden durchsucht (Dateiname, Herkunft, Notiz, Textauszug). So sind Bilder und Scans unter ihren Angaben zu finden; als durchsucht zählt ihr Text trotzdem nicht.
+- Dieselbe Datei an mehreren Stellen ist ein Treffer und nennt alle lesbaren Fälle.
+- Frage, Treffer und Ausschnitte stehen nur im Speicher. Jedes Zeichnen filtert sie nach den gerade lesbaren Unterlagen; die Bildschirmsperre löscht sie; ändert sich der Bestand während einer Suche, zählt ihr Ergebnis nicht.
+- „Seite öffnen“ und die Vorschau verwenden `#page=`, wie bisher die Fundstelle. Ob Edge in der eingebetteten Vorschau zur Seite springt, ist unter Windows zu prüfen.
 
 ## 8. Abnahme von D1 und D2
 Regressionen für Sperre und Entsperren bei offener Trefferliste, Löschen, Abbruch, beschädigte und verschlüsselte PDF, Datei ohne Text, Umlaute und Trennstriche, gleiche Datei in zwei Fällen, Überschreiten der Grenzen, Speicherumstellung und Fallpaket unverändert, kein Netzabruf. Windows: eigene PDF (an einer Kopie), Zeit auf dem Laptop.
