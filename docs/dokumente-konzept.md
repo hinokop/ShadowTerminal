@@ -1,6 +1,6 @@
 # Dokumentenarbeit: Konzept (Schritte D1 bis D4)
 
-**Stand:** 02.01.2027, Entwurf. Umsetzung von I2 bis I4 der Roadmap (#145, Abschnitt 9.2), Reihenfolge nach Entscheidung von Shadow vom 24.12.2026 und 01.01.2027. Noch kein Produktcode.
+**Stand:** 02.01.2027. Umsetzung von I2 bis I4 der Roadmap (#145, Abschnitt 9.2), Reihenfolge nach Entscheidung von Shadow vom 24.12.2026 und 01.01.2027; Fortsetzung freigegeben am 02.01.2027. Die Forderungen des [Architekturreviews](https://github.com/hinokop/ShadowTerminal/pull/173#pullrequestreview-6587146071) sind eingearbeitet (Abschnitte 4, 4a und 5).
 
 ## 1. Ziel
 In den eigenen Unterlagen suchen können: ein Wort eingeben, die Stellen sehen, mit einem Klick an der richtigen Seite landen und die Stelle dem Fall zuordnen. Bisher findet man eine Datei nur über Namen, Fall und Dossier.
@@ -26,16 +26,30 @@ D1 und D2 gehören zusammen und ergeben erst gemeinsam einen Nutzen; zwei Pull R
 
 ## 4. Grundsätze
 - **Originale bleiben unverändert.** Der gewonnene Text ist abgeleitet: eigene IndexedDB, Schlüssel ist die Prüfsumme der Datei und die Fassung der Auslesung. Er darf jederzeit gelöscht und neu erzeugt werden und steht weder im Profil noch im Fallpaket. Die neue Datenbank wird wie die der Meldungen bei Speicherumstellung und Nutzlastinventar eingetragen.
-- **Sperren:** Gesucht wird nur, was die Unterlage selbst gerade zeigen dürfte (dieselbe Prüfung wie die Vorschau). Eine Sperre wirkt sofort, auch auf eine offene Trefferliste. Es gibt keine Angabe wie „2 Treffer in gesperrten Unterlagen“. Das Löschen der letzten Unterlage zu einer Datei löscht auch ihren Text.
-- **Fremder Inhalt:** Text wird nur als Text gezeigt. PDF-Skripte, Formulare, Verweise und eingebettete Dateien werden nicht ausgeführt oder geöffnet; kein Netzabruf.
+- **Die Prüfsumme sagt, welche Datei es ist, nie, wer sie sehen darf.** Alles Gezeigte geht von den gerade lesbaren Unterlagen aus: Treffer, Dateinamen, Ausschnitte, Zahlen, „auch in Fall X“. Liegt dieselbe Datei in einem lesbaren und einem gesperrten Zusammenhang, ist vom zweiten nichts zu sehen, auch keine Zahl.
+- **Sperren:** Gesucht wird nur, was die Unterlage selbst gerade zeigen dürfte (dieselbe Prüfung wie die Vorschau). Eine Sperre wirkt sofort, auch auf eine offene Trefferliste. Es gibt keine Angabe wie „2 Treffer in gesperrten Unterlagen“. Sperre, Abmeldung und Profilwechsel beenden ein laufendes Auslesen und eine laufende Suche; nach jedem Warten wird erneut geprüft. Das Löschen der letzten Unterlage zu einer Datei löscht auch ihren Text; maßgeblich ist der letzte Verweis im Profil, nicht der letzte lesbare. Verwaister Text entfällt beim nächsten Start.
+- **Fremder Inhalt:** Text wird nur als Text gezeigt. PDF-Skripte, Formulare, Verweise und eingebettete Dateien werden nicht ausgeführt oder geöffnet. Die Bibliothek läuft vollständig in einem Arbeiter-Thread, aus dem vor ihrem Laden alle Wege ins Netz und in Speicher entfernt sind; nichts wird nachgeladen. Abbruch und Zeitgrenze beenden den Thread selbst.
 - **Kein Rätselraten:** Ein gescanntes PDF ohne Text heißt „kein Text enthalten“ und gilt nicht als durchsucht. Die Suche nennt, wie viele Unterlagen sie nicht lesen konnte.
-- **Grenzen:** je Datei 50 MiB und 2.000 Seiten, 5 Millionen Zeichen; 30 Sekunden je Datei; eine Datei zur Zeit, abbrechbar. Was darüber liegt, wird benannt.
+- **Grenzen:** je Datei 20 MiB (die bestehende Grenze für Unterlagen, unverändert), 2.000 Seiten, 5 Millionen Zeichen, 30 Sekunden; zusammen 100 Millionen Zeichen; eine Datei zur Zeit. Je Suche 200 Treffer und 10 Sekunden. Was darüber liegt, wird benannt: „nur die ersten 2.000 Seiten“, „4 Unterlagen nicht durchsucht“.
+
+### 4a. Vertrag für Stellen im Text
+Eine Stelle ist immer vollständig oder gar nicht angegeben: Prüfsumme der Datei, Fassung der Auslesung, Seite (ab 1; bei Text- und HTML-Dateien Seite 1), Beginn und Ende als Position im abgelegten Seitentext (UTF-16-Einheiten). Der abgelegte Text ist der ausgelesene, unverändert; gesucht wird auf einer abgeleiteten Form, die jede Position zurückführt:
+
+| Im Dokument | gefunden mit |
+|---|---|
+| Groß- und Kleinschreibung, Ligaturen | beliebiger Schreibung |
+| Überlingen, Straße | überlingen, uberlingen, ueberlingen; strasse, straße |
+| „Sicher-“ am Zeilenende, „heit“ | sicherheit |
+| Zeilenumbruch, mehrere Leerzeichen | ein Leerzeichen |
+
+Wechselt die Fassung der Auslesung, gelten alte Stellen nicht mehr stillschweigend: D3 speichert zusätzlich den Wortlaut und prüft ihn. Spalten- und Tabellenfolge werden nicht rekonstruiert; eine Wortfolge in Anführungszeichen kann dort scheitern, obwohl sie auf der Seite steht.
 
 ## 5. Machbarkeit, gemessen am 02.01.2027
 - **PDF:** Nötig ist eine Bibliothek; Browser und Python bringen nichts mit. Vorschlag: pdf.js (Mozilla, Apache 2.0), lokal mitgeliefert, rund 1,8 MB.
 - **Fassung:** Die letzte leicht einzubindende Reihe (3.11) hat eine bekannte Lücke: Ausführung fremden Codes beim Öffnen eines präparierten PDF ([GHSA-wgrm-67xf-hhpq](https://github.com/advisories/GHSA-wgrm-67xf-hhpq)). Sie scheidet aus. Neuere Reihen gibt es nur als Module, die unter `file://` nicht unmittelbar laden.
-- **Lösung:** Die aktuelle Fassung (6.5.438) läuft unter `file://`, wenn ein gewöhnlicher Arbeiter-Thread sie aus mitgeliefertem Text lädt. Ein Modul-Arbeiter aus einer Blob-Adresse scheitert dagegen.
-- **Zeit** (Chromium, Cloud-Umgebung, selbst erzeugte Textdateien): 400 Seiten mit 1,5 Millionen Zeichen in 0,7 s, längste Blockade der Oberfläche 14 ms, kein Netzabruf. Echte PDF mit Spalten, Bildern und eingebetteten Schriften sind nicht gemessen, der schwächere Laptop ebenso wenig.
+- **Lösung:** Die aktuelle Fassung (6.5.438) läuft unter `file://`, wenn ein gewöhnlicher Arbeiter-Thread sie aus mitgeliefertem Text lädt. Ein Modul-Arbeiter aus einer Blob-Adresse scheitert dagegen. Erzeugt wird die Datei ohne Netz aus dem npm-Paket, geprüft gegen dessen Prüfsumme (`tools/gen-pdfjs.py`).
+- **Präparierte Dateien:** Ein PDF mit Skript, Verweisen und extern liegendem Bild sowie der Aufbau der genannten Lücke lösten weder Abruf noch fremden Code aus. Beschädigte, mit Kennwort geschützte und gescannte Dateien werden benannt.
+- **Zeit** (Chromium, Cloud-Umgebung, selbst erzeugte Textdateien): 400 Seiten mit 1,5 Millionen Zeichen in 0,7 s, längste Blockade der Oberfläche 14 ms, kein Netzabruf. Zwei echte Bundestagsdokumente mit Spalten, Bildern und eingebetteten Schriften: 166 Seiten in 0,7 s, 136 Seiten (8 MB) in 1,3 s, längste Blockade 20 ms, Spalten in richtiger Folge. Der schwächere Laptop ist nicht gemessen.
 - **Suche:** Kein Suchindex zu Beginn. Ein Durchlauf über die gespeicherten Texte ist einfacher und bleibt immer stimmig; ein Index lohnt erst, wenn die Messung auf dem Laptop es verlangt.
 
 ## 6. Risiken
@@ -44,12 +58,12 @@ D1 und D2 gehören zusammen und ergeben erst gemeinsam einen Nutzen; zwei Pull R
 - **Speicher:** Der Text liegt zusätzlich auf der Platte, in der Regel deutlich kleiner als die Datei.
 - **Vertraulichkeit:** Der Text ist so geschützt wie die Datei selbst, also unverschlüsselt im Browserprofil.
 
-## 7. Entscheidungen für Shadow
-1. **Wann wird gelesen?** Vorschlag: beim Zuordnen zu einem Fall selbsttätig, für ältere Unterlagen einmalig auf Knopfdruck. Alternative: immer nur auf Knopfdruck.
-2. **Was wird durchsucht?** Vorschlag: nur Unterlagen in Fällen. Dateien im Eingang kommen hinzu, sobald sie zugeordnet sind.
-3. **Terminal:** Vorschlag: Text je Unterlage später unter `/intel/cases/…` lesbar, damit `grep` ihn findet; nach D2, eigener Schritt.
+## 7. Entscheidungen
+Shadow hat am 02.01.2027 die Fortsetzung wie vorgeschlagen freigegeben, ohne die Punkte einzeln zu erörtern. Umgesetzt werden deshalb die Vorschläge; jeder ist ohne Datenverlust änderbar.
 
-Solange nichts anderes entschieden ist, gelten die Vorschläge.
+1. **Wann wird gelesen?** Beim Zuordnen zu einem Fall von selbst, ältere Unterlagen einmalig auf Knopfdruck. Alternative: immer nur auf Knopfdruck.
+2. **Was wird durchsucht?** Nur Unterlagen in Fällen. Dateien im Eingang kommen hinzu, sobald sie zugeordnet sind.
+3. **Terminal:** Text je Unterlage nach D2 als eigener, nur lesender Schritt unter `/intel/cases/…`, mit derselben Sichtbarkeit und ohne Kopie ins Dateisystem.
 
 ## 8. Abnahme von D1 und D2
 Regressionen für Sperre und Entsperren bei offener Trefferliste, Löschen, Abbruch, beschädigte und verschlüsselte PDF, Datei ohne Text, Umlaute und Trennstriche, gleiche Datei in zwei Fällen, Überschreiten der Grenzen, Speicherumstellung und Fallpaket unverändert, kein Netzabruf. Windows: eigene PDF (an einer Kopie), Zeit auf dem Laptop.
