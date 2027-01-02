@@ -1974,13 +1974,13 @@ function terminalPppModemAus(grund, inShell = true, neuWaehlen = false) {
   const t = TERMINAL_ZUSTAND, modem = t.modem;
   if (modem) {
     clearTimeout(modem.timer);
-    const zeilen = terminalPppAbbauZeilen(modem, grund);
+    const zeilen = grund === null ? [] : terminalPppAbbauZeilen(modem, grund);   /* null: SIGKILL, pppd schreibt nichts mehr */
     zeilen.forEach(terminalPppLog);
     // Liest plog -f mit, erscheinen die Zeilen schon über den Syslog; die direkte Meldung entfällt dann.
     if (inShell && !t.plogFolgen) terminalAusgabe(zeilen);
     // Rückgabewert (pppd(8), tty.c/main.c): Bricht das Signal das laufende Connect-Skript ab, endet pppd mit
     // EXIT_CONNECT_FAILED (8); verarbeitet es das Signal in der Ereignisschleife (holdoff, Aushandlung), mit EXIT_USER_REQUEST (5).
-    const code = /^Terminating on signal/.test(grund) && modem.phase === 'chat' ? 8 : grund.includes('signal 2') ? 5 : 1;
+    const code = grund === null ? 137 : /^Terminating on signal/.test(grund) && modem.phase === 'chat' ? 8 : grund.includes('signal 2') ? 5 : 1;
     if (!neuWaehlen) terminalVordergrundEnde(modem, code);
   }
   if (modem && neuWaehlen) {
@@ -2134,16 +2134,7 @@ function terminalPppWahl(modem) {
       return;
     }
     modem.timer = null;
-    if (!link) {
-      /* Versuch gescheitert (pppd main.c): ohne persist oder nach maxfail erfolglosen Versuchen endet pppd ("Exit."), sonst neue Wahl nach holdoff */
-      modem.fehlschlaege++;
-      if (!K.k.persist || (K.k.maxfail > 0 && modem.fehlschlaege >= K.k.maxfail)) { terminalPppBeendet(modem, 8); return; }
-      modem.holdoff = true; modem.phase = 'holdoff';
-      modem.timer = setTimeout(function () { if (t.modem === modem) terminalPppWahl(modem); }, terminalPppHoldoff(modem));
-      terminalKanalPromptSync();
-      terminalSatAnzeige();
-      return;
-    }
+    if (!link) { terminalPppVersuchGescheitert(modem); return; }
     // Verbunden: updetach löst sich vom Terminal, spätere Neuwahlen laufen im Hintergrund.
     modem.bereit = true; modem.phase = 'up'; modem.fehlschlaege = 0;
     modem.vordergrund = false;
@@ -2152,6 +2143,51 @@ function terminalPppWahl(modem) {
     terminalVordergrundEnde(modem, 0);
   };
   schritt(0);
+}
+/* Versuch gescheitert (pppd main.c): ohne persist oder nach maxfail erfolglosen Versuchen endet pppd ("Exit."), sonst neue Wahl nach holdoff */
+function terminalPppVersuchGescheitert(modem) {
+  const k = modem.konfig.k;
+  modem.fehlschlaege++;
+  if (!k.persist || (k.maxfail > 0 && modem.fehlschlaege >= k.maxfail)) { terminalPppBeendet(modem, 8); return; }
+  terminalPppWarten(modem);
+}
+function terminalPppWarten(modem) {
+  modem.holdoff = true; modem.phase = 'holdoff';
+  modem.timer = setTimeout(function () { if (TERMINAL_ZUSTAND.modem === modem) terminalPppWahl(modem); }, terminalPppHoldoff(modem));
+  terminalKanalPromptSync();
+  terminalSatAnzeige();
+}
+/* Laufende Wahl oder Aushandlung ohne Abbauzeilen anhalten; der dafür vorgesehene Link entfällt */
+function terminalPppAnhalten(modem) {
+  const t = TERMINAL_ZUSTAND;
+  clearTimeout(modem.timer);
+  if (modem.link) { clearInterval(modem.link.timer); if (t.satLink === modem.link) t.satLink = null; modem.link = null; }
+}
+/* SIGHUP an pppd (pppd(8), main.c): Während chat wählt, geht das Signal an chat, das Connect-Skript scheitert; der Hangup wird in der
+   holdoff-Schleife verarbeitet und beendet sie sofort. In holdoff ebenso sofort. Nach CONNECT wählt pppd nach holdoff neu; besteht schon das
+   PPP-Interface, baut es zuvor den Link ab. Ohne persist endet pppd nach dem Abbau. */
+function terminalPppSighup(modem) {
+  const d = 'pppd[' + TERMINAL_SITZUNG.pppd + ']: ', persist = modem.konfig.k.persist;
+  if (modem.phase === 'up') {
+    terminalPppModemAus('Hangup (SIGHUP)', false, persist);
+    if (!persist) terminalPppLog(d + 'Exit.');
+    return;
+  }
+  const phase = modem.phase;
+  terminalPppAnhalten(modem);
+  if (phase === 'chat') ['chat[' + TERMINAL_SITZUNG.chat + ']: SIGHUP', d + 'Connect script failed'].forEach(terminalPppLog);
+  if (phase === 'chat' && !persist) { terminalPppBeendet(modem, 8); return; }
+  terminalPppLog(d + 'Hangup (SIGHUP)');
+  if (phase === 'ppp') terminalPppLog(terminalPppEnde());
+  if (!persist) { terminalPppBeendet(modem, 5); return; }
+  if (phase === 'ppp' || phase === 'seriell') terminalPppWarten(modem); else terminalPppWahl(modem);
+}
+/* Signal allein an chat (chat.c, sigterm/sigint/sighup): chat nennt es und endet; nach SIGKILL schreibt es nichts. Für pppd ist die Wahl gescheitert. */
+function terminalPppChatSignal(modem, name) {
+  terminalPppAnhalten(modem);
+  if (name !== 'KILL') terminalPppLog('chat[' + TERMINAL_SITZUNG.chat + ']: SIG' + name);
+  terminalPppLog('pppd[' + TERMINAL_SITZUNG.pppd + ']: Connect script failed');
+  terminalPppVersuchGescheitert(modem);
 }
 /* holdoff der Peer-Datei in ms (pppd: Sekunden) */
 function terminalPppHoldoff(modem) { const h = modem && modem.konfig ? modem.konfig.k.holdoff : TERMINAL_PPP_HOLDOFF / 1000; return Math.max(0, h) * 1000; }
@@ -2171,21 +2207,10 @@ function terminalPppBeendet(modem, code) {
    das Signal, das Connect-Skript scheitert); mit persist bleibt pppd und wählt neu, in der holdoff-Phase sofort.
    Ohne Terminal läuft es im Hintergrund weiter. wg-quick up: bash endet, die EXIT-Falle (del_if) entfernt wg-sat. */
 function terminalShellSighup() {
-  const t = TERMINAL_ZUSTAND, modem = t.modem, d = 'pppd[' + TERMINAL_SITZUNG.pppd + ']: ';
+  const t = TERMINAL_ZUSTAND, modem = t.modem;
   if (modem && modem.vordergrund && !modem.bereit) {
     modem.vordergrund = false;
-    clearTimeout(modem.timer);
-    if (modem.link) { clearInterval(modem.link.timer); if (t.satLink === modem.link) t.satLink = null; modem.link = null; }
-    // SIGHUP mit persist (pppd(8), main.c): Während chat wählt, geht das Signal an chat, das Connect-Skript scheitert; der
-    // Hangup wird in der holdoff-Schleife verarbeitet und beendet sie sofort. In holdoff ebenso sofort. Nach CONNECT wählt
-    // pppd nach holdoff neu; besteht schon das PPP-Interface, baut es zuvor den Link ab.
-    if (modem.phase === 'chat') ['chat[' + TERMINAL_SITZUNG.chat + ']: SIGHUP', d + 'Connect script failed', d + 'Hangup (SIGHUP)'].forEach(terminalPppLog);
-    else terminalPppLog(d + 'Hangup (SIGHUP)');
-    if (modem.phase === 'ppp' || modem.phase === 'seriell') {
-      if (modem.phase === 'ppp') terminalPppLog(terminalPppEnde());
-      modem.holdoff = true; modem.phase = 'holdoff';
-      modem.timer = setTimeout(function () { if (t.modem === modem) terminalPppWahl(modem); }, terminalPppHoldoff(modem));
-    } else terminalPppWahl(modem);
+    terminalPppSighup(modem);
     terminalVordergrundEnde(modem, 5);
   }
   if (t.wgSat && !t.wgSat.bereit) {
@@ -4239,6 +4264,8 @@ const TERMINAL_TABELLE = [
     tab: { art: 'fest', werte: ['call kestrel updetach'], kette: 'call kestrel && tail -n 12 /var/log/syslog' }, aus: TERMINAL_PPP('pppd') },
   { name: 'poff', hilfe: [[1, 3, 'poff [kestrel]']], tab: { art: 'fest', werte: ['kestrel'], kette: 'kestrel && tail -n 6 /var/log/syslog' }, aus: TERMINAL_PPP('poff') },
   { name: 'plog', hilfe: [[1, 3.5, 'plog [-n N] [-f]']], tab: { art: 'optionen', werte: ['-f', '-n'] }, aus: function (args) { return terminalPlog(args); } },
+  { name: 'ps', hilfe: [[0, 6.3, 'ps [aux | -ef]']], tab: { art: 'fest', werte: ['aux', '-ef'] }, aus: function (args) { return terminalRechercheAusfuehren([['ps'].concat(args)], null); } },
+  { name: 'kill', hilfe: [[0, 6.4, 'kill [-SIGNAL] <pid>...']], tab: { art: 'optionen', werte: ['-HUP', '-INT', '-KILL', '-TERM', '-l'] }, aus: function (args) { return terminalKill(args); } },
   { name: 'nmap', hilfe: [[0, 6.5, 'nmap <options> <target>']], aus: function (args) { return terminalNmap(args); } },
   { name: 'exports', hilfe: [[0, 6.55, 'exports [query]']], tab: { art: 'vault' }, aus: function (args) { return terminalVaultListe(args); } },
   { name: 'feeds', hilfe: [[0, 6.57, 'feeds status | feeds update [source]...']], tab: { art: 'fest', werte: ['status', 'update'] }, aus: function (args) { return FEEDS.befehl(args); } },

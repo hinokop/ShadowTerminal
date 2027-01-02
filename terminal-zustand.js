@@ -7,6 +7,7 @@
    Keine Prozesse des Rechners: Auch nmap erscheint nur als Aufruf dieser Shell, mit einer Nummer dieses Modells. */
 const SYS_ZUSTAND = (function () {
   const akten = new WeakMap();            /* Träger (Objekt im Terminalzustand) -> Map(Rolle -> { pid, seit, pts }) */
+  const EINGEBAUT = new Set(['echo', 'pwd', 'history']);
   const START = Date.now();               /* Start des Systems: das Laden der Anwendung */
   const zufall = function (n) { return crypto.getRandomValues(new Uint32Array(1))[0] % n; };
   let letzte = 780 + zufall(400), shell = null;
@@ -37,8 +38,8 @@ const SYS_ZUSTAND = (function () {
   }
 
   /* Alle laufenden Prozesse nach Nummer. Felder: pid, ppid, user (effektiv), ruser (real), tty ('tty1', 'pts/n' oder null), comm, args, stat,
-     seit (ms), art (für Signale) und der Träger. */
-  function prozesse() {
+     seit (ms), art (für Signale) und der Träger. mit.stufen: Wörter je Stufe der laufenden Pipeline, in der ps selbst steht. */
+  function prozesse(mit) {
     const t = TERMINAL_ZUSTAND, ich = TERMINAL_BENUTZER, aus = [];
     const neu = function (art, traeger, rolle, x) {
       const a = akte(traeger, rolle), p = Object.assign({ pid: a.pid, seit: a.seit, user: ich, tty: null, art: art, traeger: traeger }, x);
@@ -83,6 +84,14 @@ const SYS_ZUSTAND = (function () {
         neu('chat', m, 'chat', { ppid: pppd.pid, tty: pppd.tty, comm: 'chat', args: m.konfig.k.connect || '/usr/sbin/chat -v -f /etc/chatscripts/' + m.konfig.peer, stat: vor ? 'S+' : 'S' });
       }
     }
+    /* Pipeline mit ps: Ihre Programme beginnen miteinander; eingebaute Befehle sind mit ihrer Ausgabe schon fertig */
+    (mit && mit.stufen || []).forEach(function (w) {
+      if (EINGEBAUT.has(w[0])) return;
+      letzte++;
+      const x = vorne({ pid: letzte, seit: Date.now(), user: ich, ruser: ich, comm: w[0], args: w.join(' '), art: w[0] === 'ps' ? 'ps' : 'stufe', traeger: null });
+      if (w[0] === 'ps') x.stat = 'R+';
+      aus.push(x);
+    });
     return aus.sort(function (a, b) { return a.pid - b.pid; });
   }
   return { START: START, beginn: beginn, anmelden: anmelden, abmelden: abmelden, freiesPts: freiesPts, prozesse: prozesse };
