@@ -8,7 +8,7 @@ const DOKUMENTE = (function () {
   /* DBNAME steht in den Listen bekannter Speicherorte (profil-bild-start.js, profil-nutzlast-inventar.js). LESER: Fassung der Auslesung; Stellen im
      Text gelten nur zusammen mit ihr und der Prüfsumme. Wechselt sie, wird neu gelesen. */
   const LESER = '1/pdfjs-6.5.438', PDFDATEI = 'vendor/pdfjs/pdfjs-text.js';
-  const GRENZE = { datei: RCH_MAX, html: 5 * 1024 * 1024, seiten: 2000, zeichen: 5e6, zeit: 30000, gesamt: 1e8 };
+  const GRENZE = { datei: RCH_MAX, html: 5 * 1024 * 1024, seiten: 2000, zeichen: 5e6, zeit: 30000, gesamt: 1e8, abschnitt: 50000 };
   let koepfe = null;         /* prüfsumme -> Kopf ohne Text; null, solange nicht geladen */
   let seit = Date.now();     /* ab hier erfasste Unterlagen werden von selbst gelesen, ältere auf Knopfdruck: Start der Anwendung, mit der der erste Text entstand */
   let lauf = null;           /* höchstens einer: { nr, hash, seite, ab, auftrag } */
@@ -176,6 +176,17 @@ const DOKUMENTE = (function () {
     const t = String(f.typ || '').toLowerCase().split(';')[0], n = String(f.dateiname || '').toLowerCase();
     return t === 'application/pdf' || /\.pdf$/.test(n) ? 'pdf' : t === 'text/html' || t === 'application/xhtml+xml' || /\.x?html?$/.test(n) ? 'html' : /^text\/(plain|markdown|csv|tab-separated-values)$/.test(t) || /\.(txt|md|csv|tsv|log)$/.test(n) ? 'text' : null;
   }
+  /* Text- und HTML-Dateien haben keine Seiten; lange werden an Zeilengrenzen in Abschnitte geteilt, damit jeder Schritt der Suche kurz bleibt */
+  function abschnitte(t) {
+    const l = [];
+    for (let i = 0; i < t.length || !l.length;) {
+      let e = Math.min(t.length, i + GRENZE.abschnitt);
+      if (e < t.length) { const z = t.lastIndexOf('\n', e - 1); if (z > i) e = z + 1; else if (/[\udc00-\udfff]/.test(t[e])) e--; }
+      l.push(t.slice(i, e)); i = e;
+      if (!t.length) break;
+    }
+    return l;
+  }
   async function auslesen(a, blob, ab, fortschritt) {
     if (blob.size > GRENZE.datei) throw fehler('Datei zu groß', 'grenze');
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -183,7 +194,7 @@ const DOKUMENTE = (function () {
     if (a === 'html' && bytes.length > GRENZE.html) throw fehler('HTML-Datei zu groß', 'grenze');
     let t = zeichen(bytes); if (a === 'html') t = htmlText(t);
     const zuviel = t.length > GRENZE.zeichen;
-    return { seiten: [zuviel ? t.slice(0, GRENZE.zeichen) : t], zustand: !t.trim() ? 'leer' : zuviel ? 'teil' : 'text', grund: zuviel ? 'nur der Anfang, danach zu viel Text' : '' };
+    return { seiten: abschnitte(zuviel ? t.slice(0, GRENZE.zeichen) : t), zustand: !t.trim() ? 'leer' : zuviel ? 'teil' : 'text', grund: zuviel ? 'nur der Anfang, danach zu viel Text' : '' };
   }
 
   /* ---------- Ablauf ---------- */

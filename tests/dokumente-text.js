@@ -95,6 +95,8 @@ const PW = 'pw-test-123', W = path.join(__dirname, '..');
     await grenze(() => { DOKUMENTE.GRENZE.zeichen = 5; }, 'lang.txt', Buffer.from('1234567890'), /^Text teilweise gelesen: nur der Anfang, danach zu viel Text$/, 1);
     await grenze(() => { DOKUMENTE.GRENZE.zeit = 1; }, 'zeit.pdf', Buffer.concat([gross, Buffer.from('\n% zeit')]), /Zeitgrenze/, 0);
     await grenze(() => { DOKUMENTE.GRENZE.html = 3; }, 'gross.html', Buffer.from('<p>lang</p>'), /^Text nicht lesbar: HTML-Datei zu groß$/, 0);
+    /* lange Textdatei: Abschnitte an Zeilengrenzen, zusammen unverändert */
+    { await p.evaluate(() => { window.__a = DOKUMENTE.GRENZE.abschnitt; DOKUMENTE.GRENZE.abschnitt = 10; }); const t = 'eins zwei\ndrei\nvierfuenfsechssieben\u{1F600}acht\n', u = await beleg('abschnitte.txt', 'text/plain', Buffer.from(t), 'Fall Delta', 'P-0005'); await fertig(u); const l = await text(u); assert.equal(l.join(''), t); assert.deepEqual(l.slice(0, 2), ['eins zwei\n', 'drei\n']); assert.ok(l.every(x => x.length <= 10 && !/^[\udc00-\udfff]/.test(x)), 'kein Zeichen zerteilt'); await p.evaluate(() => { DOKUMENTE.GRENZE.abschnitt = window.__a; }); }
     /* Speicherplatz insgesamt: benannt, nichts wird verdrängt */
     { const vor = (await koepfe())[0].length; await p.evaluate(() => { window.__g = DOKUMENTE.GRENZE.gesamt; DOKUMENTE.GRENZE.gesamt = 10; }); const u = await beleg('voll.txt', 'text/plain', Buffer.from('noch ein Text, der nicht mehr passt'), 'Fall Delta', 'P-0005'); await fertig(u); assert.equal(await stand(u), 'Text nicht lesbar: Der Speicher für Texte ist voll'); assert.equal((await koepfe())[0].length, vor); await p.evaluate(() => { DOKUMENTE.GRENZE.gesamt = window.__g; }); }
     /* veränderte Datei: der Text gehört zur Prüfsumme, nicht zum Namen */
