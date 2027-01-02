@@ -75,10 +75,9 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 | #162 bis #165 | Meldungen M1 bis M4 (Abruf und Bestand, Ablage und Profil, Karte, `/feeds`), aufeinander aufbauend; Vertrag [meldungen.md](meldungen.md) |
 | #170 | Ortsverzeichnis: Ortssuche der Karte, Ortsmitte von Blaulichtmeldungen auf Klick (Basis: #168) |
 | #169 | Meldungen „Als Pin übernehmen“ (Basis: #170) |
-| #171 | Meldungen M6: Video und Ton aus dem Feed, Konzept [#167](https://github.com/hinokop/ShadowTerminal/issues/167) (Basis: #169) |
 | #145, #151 | Roadmap; SAT-1 (geparkt) |
 
-**Ablauf bis `main` (Master Wayne, 01.01.2027):** Nachreview von #168, #170 und #169, Windows-Abnahme des Gesamtstands, dann #168, #170 und #169 in dieser Reihenfolge mit gewöhnlichen Merge-Commits, jeweils auf den neuen `main` ausgerichtet und mit bestätigter CI. Danach werden die Einzel-PRs #159 bis #166 als integriert dokumentiert und geschlossen. M6 folgt zuletzt.
+Vorgemerkt, nicht begonnen: Medienwiedergabe in Meldungen ([#167](https://github.com/hinokop/ShadowTerminal/issues/167), Architekturentwurf von ChatGPT).
 
 #168 (`integration/2027-01`) führt #159 bis #166 zum gemeinsamen Prüfstand zusammen. Er ersetzt die einzelnen Pull Requests nicht.
 
