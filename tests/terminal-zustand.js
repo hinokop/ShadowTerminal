@@ -95,6 +95,9 @@ const { imUeberflug, schnelleWahl } = require('./_kestrel');
     await inp.press('Control+c'); await p.waitForFunction(() => TERMINAL_ZUSTAND.kette === null);
     assert.deepEqual(await namen(), ['systemd', 'login', 'bash']);
 
+    /* Ein Vorgang ohne gemeldeten Beginn wird nicht erfunden: Er fehlt in der Liste und steht unter den Lücken, auch beim zweiten Nachsehen */
+    assert.deepEqual(await p.evaluate(() => { TERMINAL_ZUSTAND.orbitLive = { aufruf: 'predict' }; const r = [SYS_ZUSTAND.prozesse().map(x => x.comm).join(), SYS_ZUSTAND.luecken().join(), SYS_ZUSTAND.prozesse().length, SYS_ZUSTAND.luecken().join()]; TERMINAL_ZUSTAND.orbitLive = false; return r; }), ['systemd,login,bash', 'predict', 3, 'predict']);
+
     /* predict und plog -f im Vordergrund */
     vorher = await jetzt();
     await cmd('predict'); await p.waitForFunction(() => TERMINAL_ZUSTAND.orbitLive); await p.clock.runFor(300); await seitDa('predict', vorher);
