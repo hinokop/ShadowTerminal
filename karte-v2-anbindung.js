@@ -521,8 +521,10 @@
       if(c.modus==='leer')c.el.style.display='none';
       else{
         // Stable CSS dimensions keep native resize tracking from shrinking
-        // the cached tile extent to a hidden zero-sized canvas.
-        c.el.style.cssText='position:fixed;left:0;top:0;width:'+w+'px;height:'+h+'px;box-sizing:border-box;border:1px solid transparent;display:block;visibility:hidden;pointer-events:none;';
+        // the cached tile extent to a hidden zero-sized canvas. Opacity as
+        // well: MapLibre's stylesheet sets its expanded attribution to
+        // visibility:visible, which would show through the hidden parent.
+        c.el.style.cssText='position:fixed;left:0;top:0;width:'+w+'px;height:'+h+'px;box-sizing:border-box;border:1px solid transparent;display:block;visibility:hidden;opacity:0;pointer-events:none;';
       }
       document.body.appendChild(c.el);c.status=null;
       if(Number.isFinite(frist))c.parkTimer=setTimeout(()=>{if(kontext===c&&c.geparkt){parkCacheVerwerfen();unmount(true,false);}},Math.max(0,frist-Date.now()));
@@ -553,7 +555,7 @@
         c.renderLegende=!!$('k-v2-legende')?.open;
         c.umgehaengt=true;
         c.el.id='k-v2-umgehaengt';c.el.inert=true;c.el.setAttribute('aria-hidden','true');
-        c.el.style.cssText='position:fixed;left:0;top:0;width:'+w+'px;height:'+h+'px;box-sizing:border-box;border:1px solid transparent;visibility:hidden;pointer-events:none;';
+        c.el.style.cssText='position:fixed;left:0;top:0;width:'+w+'px;height:'+h+'px;box-sizing:border-box;border:1px solid transparent;visibility:hidden;opacity:0;pointer-events:none;';
         document.body.appendChild(c.el);
         return;
       }catch(e){}
