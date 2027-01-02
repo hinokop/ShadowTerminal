@@ -72,7 +72,7 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 |---|---|---|
 | #171 | Meldungen M6: Video und Ton (SWR, tagesschau, Deutschlandfunk, YouTube-Kanäle) | von Shadow unter Windows abgenommen, unabhängiges Review steht aus |
 | #172 | Zwei Stammzertifikate für Auswärtiges Amt und Bundestag | Review und Windows stehen aus |
-| #DOKNR | Konzept Dokumentenarbeit ([dokumente-konzept.md](dokumente-konzept.md)) und dieser Stand | Dokumentation |
+| #173 | Konzept Dokumentenarbeit ([dokumente-konzept.md](dokumente-konzept.md)) und dieser Stand | Dokumentation |
 | #145, #151 | Roadmap; SAT-1 (geparkt) | |
 
 **Früher:**
