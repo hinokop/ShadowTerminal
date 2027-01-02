@@ -234,3 +234,13 @@ B1.6a: Schließen des Anwendungsfensters (X, Alt+F4, Ende des Browsers) beendet 
 B1.5: Inszenierungshinweise in regulären Ansichten entfallen. Die fachlich notwendigen Fehlermeldungen, Grenzen unterstützter Befehle und tatsächlichen Speicherhinweise bleiben bestehen. Historische Protokolle werden nicht umgeschrieben. Die technische Unterscheidung zwischen lokalen Funktionen und inszenierter Verbindung wird in dieser Dokumentation festgehalten.
 
 B1.6a/b: Fensteranwesenheit wird ausschließlich über ein frühes, von Profil und Authentifizierung unabhängiges Loopback-Signal beobachtet. Der letzte Verbindungsabbruch löst nach 6 s ohne Neuanmeldung einen atomar abgesicherten Brückenabschluss aus; explizite Abmeldung bleibt unabhängig davon. Die 60-s-Erneuerung und begrenzte Wiederholungen sind Lebenszyklusindikatoren, keine Authentifizierung oder Garantie der Browseranwesenheit. Die Abmeldeanzeige `Sitzungsschlüssel gelöscht.` ist ausschließlich Teil der inszenierten Transportgeschichte, keine reale Verschlüsselung oder Datenlöschung. Windows-/Edge-Hintergrundverhalten muss praktisch geprüft werden.
+
+## Prozesse: ps und kill (T7)
+
+Grundlage, Signaltabelle und Nachweise: [terminal-dienste-konzept.md](terminal-dienste-konzept.md). Beide Befehle lesen dasselbe Zustandsmodell (`terminal-zustand.js`) und betreffen ausschließlich Vorgänge dieses Terminals, nie den Rechner.
+
+- **`ps`** (procps 4.0.4): Auswahl `-e`, `-A`, `-a`, `-p`, `-C`, `-u`, `-U`, `-t`, `--ppid`, `a`, `x`; Formate `-f`, `u`, `-o`, `-H`, `f`/`--forest`, `--sort`, `--no-headers`. Auch in Pipelines und mit Umleitung. Andere Optionen melden `option not supported in Shadow Terminal`.
+- **Gleich:** Spalten, Breiten, Baum, Reihenfolge und Fehlermeldungen; verglichen mit 103 Aufrufen des echten `ps`, davon 46 mit Ausgabe. Die Prozessnummer hat sieben Stellen wie unter Ubuntu mit 64 Bit.
+- **Anders:** Zeiten in UTC wie `date` hier; nach einer Fehlermeldung eine eigene kurze Zeile statt des mehrzeiligen Hilfetextes; keine Kürzung auf die Fensterbreite (lange Aufrufe brechen um). Rechenzeit und `%CPU` sind null, `VSZ`, `RSS` und `%MEM` sind Modellwerte und keine Messung.
+- **`kill`** (bash 5.2): `-s`, `-n`, `-NAME`, `-l`; wirksam sind `HUP`, `INT`, `KILL`, `TERM` und `0`. Was das Modell nicht kennt, meldet `Operation not supported`. `sudo kill` gibt es nicht.
+- `kill` auf die Anmeldeshell mit `HUP` oder `KILL` meldet ab wie `exit`; damit endet hier auch die Verbindung, im Original liefe `pppd` weiter.
