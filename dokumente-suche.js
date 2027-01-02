@@ -1,9 +1,11 @@
 'use strict';
 /* Suche in den Unterlagen (docs/dokumente-konzept.md, D2): Bereich "Suche" der Ablage. Klassisches Skript nach dokumente-modul.js und akten-modul.js.
    Durchsucht werden der ausgelesene Text und die Angaben der gerade lesbaren Unterlagen (DOKUMENTE.lesbare). Ergebnis und Ausschnitte stehen nur im
-   Speicher, sind an diese Auswahl gebunden und entfallen bei jeder Sperre. Kein Netz, kein Suchindex. */
+   Speicher und entfallen bei jeder Sperre. Jeder Treffer hängt an genau den Unterlagen in genau der Fassung, die durchsucht wurden (bezug); weicht
+   der aktuelle Bestand davon ab, erscheint er nicht mehr, auch nicht bis zur nächsten Suche. Kein Netz, kein Suchindex. */
 const DOKSUCHE = (function () {
-  const GRENZE = { treffer: 200, zeit: 10000, scheibe: 12, frage: 200 };
+  /* stueck, ueberlapp: Eine sehr lange Seite wird in Teilen verglichen, damit die Oberfläche bedienbar bleibt; der Überlapp ist weit länger als jede Frage */
+  const GRENZE = { treffer: 200, zeit: 10000, scheibe: 12, frage: 200, stueck: 50000, ueberlapp: 2000 };
   /* Form, in der verglichen wird, samt Rückweg: pos[i] ist die Stelle des i-ten Zeichens im Original. Groß- und
      Kleinschreibung, Akzente, Ligaturen und Zeilenumbrüche fallen zusammen, ein Trennstrich am Zeilenende entfällt vor einem kleinen Buchstaben, nicht aber vor und, oder (Ergänzungsstrich: Pflege- und Hilfsdienst). */
   const BUCHSTABE = /\p{L}/u, KLEIN = /\p{Ll}/u, MARKE = /\p{M}/gu, AKZENT = /\p{M}/u;
@@ -39,28 +41,50 @@ const DOKSUCHE = (function () {
     return w.some(function (x) { return x.t.length > 1; }) ? w : [];   /* ein einzelnes Zeichen zählt nur neben einem Wort: Artikel 5 */
   }
   const UMLAUT = /[äöüÄÖÜ]|[aouAOU]\u0308/;
-  /* Alle Stellen aller Wörter auf einer Seite, oder null, wenn eines fehlt */
-  function stellen(original, woerter, hoechstens) {
-    if (!woerter.length) return null;
-    const f = form(original), l = [];
-    let anzahl = 0;
-    for (const w of woerter) {
-      let da = false;
-      const suche = function (t, pruefen) {
-        for (let i = f.t.indexOf(t); i >= 0; i = f.t.indexOf(t, i + t.length)) {
-          const von = f.pos[i], letztes = f.pos[i + t.length - 1];
-          let bis = letztes + String.fromCodePoint(original.codePointAt(letztes)).length;
-          while (bis < original.length && AKZENT.test(original[bis])) bis++;   /* zerlegter Umlaut am Ende gehört dazu, ein Trennzeichen dahinter nicht */
-          if (pruefen && !UMLAUT.test(original.slice(von, bis))) continue;
-          da = true; anzahl++; if (l.length < hoechstens) l.push({ von: von, bis: bis });
-        }
-      };
-      suche(w.t, false); if (w.u) suche(w.u, true);
-      if (!da) return null;
+  /* Teile [Beginn, Ende, Ende samt Überlapp]. Geteilt wird hinter einem Wort; gibt es dort keinen Zwischenraum, an der Grenze selbst. */
+  function stuecke(s) {
+    const l = [];
+    for (let a = 0; a < s.length || !l.length;) {
+      let e = Math.min(s.length, a + GRENZE.stueck);
+      if (e < s.length) {
+        let i = e;
+        while (i > a + 1 && i > e - GRENZE.ueberlapp && !(/\s/.test(s[i]) && /[\p{L}\p{N}]/u.test(s[i - 1]))) i--;
+        if (/\s/.test(s[i]) && i > a + 1) e = i; else if (/[\udc00-\udfff]/.test(s[e]) && e > a + 1) e--;
+      }
+      l.push([a, e, Math.min(s.length, e + GRENZE.ueberlapp)]); a = e;
+      if (!s.length) break;
     }
+    return l;
+  }
+  /* Alle Stellen aller Wörter auf einer Seite, oder null, wenn eines fehlt. Zwischen zwei Teilen einer langen Seite hält die Suche kurz an (yield). */
+  function* stellenStueckweise(original, woerter, hoechstens) {
+    if (!woerter.length) return null;
+    const l = [], gefunden = woerter.map(function () { return false; });
+    let anzahl = 0;
+    for (const [a, e, x] of stuecke(original)) {
+      if (a) yield;
+      const f = form(a || x < original.length ? original.slice(a, x) : original);
+      woerter.forEach(function (w, nr) {
+        let da = false;
+        const suche = function (t, pruefen) {
+          for (let i = f.t.indexOf(t); i >= 0; i = f.t.indexOf(t, i + t.length)) {
+            const von = a + f.pos[i], letztes = a + f.pos[i + t.length - 1];
+            if (von >= e) break;   /* beginnt im Überlapp und gehört damit zum nächsten Teil */
+            let bis = letztes + String.fromCodePoint(original.codePointAt(letztes)).length;
+            while (bis < original.length && AKZENT.test(original[bis])) bis++;   /* zerlegter Umlaut am Ende gehört dazu, ein Trennzeichen dahinter nicht */
+            if (pruefen && !UMLAUT.test(original.slice(von, bis))) continue;
+            anzahl++; if (l.length < hoechstens || !da && !gefunden[nr]) l.push({ von: von, bis: bis }); da = true;   /* jedes Wort mindestens einmal */
+          }
+        };
+        suche(w.t, false); if (w.u) suche(w.u, true);
+        if (da) gefunden[nr] = true;
+      });
+    }
+    if (gefunden.includes(false)) return null;
     l.sort(function (a, b) { return a.von - b.von || b.bis - a.bis; });
     return { anzahl: anzahl, stellen: l.filter(function (x, i) { return !i || x.von >= l[i - 1].bis; }) };
   }
+  function stellen(original, woerter, hoechstens) { const g = stellenStueckweise(original, woerter, hoechstens); let x = g.next(); while (!x.done) x = g.next(); return x.value; }
   /* Ausschnitt um eine Stelle als Liste von [Text, hervorgehoben]; Wortlaut des Originals; nur Umbrüche werden zu Leerzeichen und Worttrennungen am Zeilenende aufgelöst */
   function ausschnitt(original, alle, stelle, breite) {
     let a = Math.max(0, stelle.von - breite), e = Math.min(original.length, stelle.bis + breite);
@@ -75,60 +99,85 @@ const DOKSUCHE = (function () {
   /* Angaben, unter denen eine Unterlage auch ohne lesbaren Text gefunden wird */
   function angaben(z) { return [z.f.dateiname, z.q.herkunft, z.q.notiz, z.b.pruefung && z.b.pruefung.notiz, z.b.zitat].filter(Boolean).join('\n'); }
   function pause() { return new Promise(function (ok) { const k = new MessageChannel(); k.port1.onmessage = function () { k.port1.close(); ok(); }; k.port2.postMessage(0); }); }
-  /* Ergebnis: { frage, treffer, durchsucht, mehr, zeit } oder null, wenn die Suche nicht mehr gilt. Dieselbe Datei an mehreren Stellen ist ein
-     Treffer mit mehreren Unterlagen (bs). gilt() wird nach jedem Warten gefragt. */
+  /* Woran Treffer und Abdeckung hängen: die Unterlage, ihr Fall, ihre Fassung und Datei, der abgelegte Text und die Angaben, so wie sie durchsucht wurden */
+  function bezug(z) {
+    const k = DOKUMENTE.schluessel(z), x = k && DOKUMENTE.kopf(k);
+    return JSON.stringify([z.b.id, z.fall.id, z.f.id, z.f.anhang || null, k || z.f.hash || null, x ? [x.leser, x.zustand, x.seiten, x.zeichen] : null, angaben(z)]);
+  }
+  /* Ergebnis: { frage, treffer, abdeckung, mehr, zeit } oder null, wenn die Suche nicht mehr gilt. Dieselbe Datei an mehreren Stellen ist ein
+     Treffer mit mehreren Unterlagen (bezuege). gilt() wird nach jedem Warten gefragt, die Grenzen vor jeder Unterlage, jeder Seite und jedem Teil
+     einer langen Seite. abdeckung: je Unterlage (bezug), was von ihrer Datei wirklich durchsucht ist: 'voll', 'teil', 'ohne' oder 'keine' Datei; fehlt
+     sie darin, sind auch ihre Angaben nicht durchsucht. */
   async function suchen(frage, fall, gilt) {
-    const woerter = zerlegen(frage), t0 = performance.now();
+    const woerter = zerlegen(frage), t0 = performance.now(), WEG = {};
     if (!woerter.length) return null;
     await DOKUMENTE.laden(true);
     if (!gilt()) return null;
     const alle = DOKUMENTE.lesbare().filter(function (z) { return !fall || z.fall.id === fall; }).sort(function (a, b) { return String(b.b.erfasst).localeCompare(String(a.b.erfasst)); });
-    const nach = new Map(), treffer = [];
-    alle.forEach(function (z) { const k = DOKUMENTE.hash(z) || 'ohne|' + z.b.id; if (nach.has(k)) nach.get(k).push(z); else nach.set(k, [z]); });
-    let scheibe = performance.now(), mehr = false, zeit = false, durchsucht = 0;
-    for (const [k, l] of nach) {
-      if (treffer.length >= GRENZE.treffer) { mehr = true; break; }
-      if (performance.now() - t0 > GRENZE.zeit) { zeit = true; break; }
-      const kopf = DOKUMENTE.kopf(k), seiten = kopf && kopf.seiten && kopf.zeichen ? await DOKUMENTE.text(k) : null;
-      if (!gilt()) return null;
-      l.forEach(function (z) {
-        const o = angaben(z), x = stellen(o, woerter, 20);
-        if (x) treffer.push({ bs: [z.b.id], hash: null, seite: 0, anzahl: x.anzahl, teile: [ausschnitt(o, x.stellen, x.stellen[0], 90)] });
-      });
-      for (let i = 0; seiten && i < seiten.length; i++) {
-        if (performance.now() - scheibe > GRENZE.scheibe) { await pause(); if (!gilt()) return null; scheibe = performance.now(); }
-        if (treffer.length >= GRENZE.treffer) { mehr = true; break; }
-        if (performance.now() - t0 > GRENZE.zeit) { zeit = true; break; }
-        const x = seiten[i] && stellen(seiten[i], woerter, 200);
-        if (!x) continue;
-        const teile = []; let ab = -1;
-        for (const s of x.stellen) { if (teile.length === 3) break; if (s.von < ab) continue; teile.push(ausschnitt(seiten[i], x.stellen, s, 110)); ab = s.bis + 110; }
-        treffer.push({ bs: l.map(function (z) { return z.b.id; }), hash: k, leser: DOKUMENTE.LESER, seite: i + 1, seiten: seiten.length, art: kopf.art, anzahl: x.anzahl, stellen: x.stellen, teile: teile });
+    const nach = new Map(), treffer = [], abdeckung = new Map();
+    alle.forEach(function (z) { const k = DOKUMENTE.schluessel(z) || 'ohne|' + z.b.id; if (nach.has(k)) nach.get(k).push(z); else nach.set(k, [z]); });
+    let scheibe = performance.now(), mehr = false, zeit = false;
+    const halt = async function () {
+      if (performance.now() - scheibe > GRENZE.scheibe) { await pause(); scheibe = performance.now(); if (!gilt()) throw WEG; }
+      if (treffer.length >= GRENZE.treffer) mehr = true; else if (performance.now() - t0 > GRENZE.zeit) zeit = true;
+      return mehr || zeit;
+    };
+    try {
+      for (const [k, l] of nach) {
+        if (await halt()) break;
+        const kopf = DOKUMENTE.kopf(k), seiten = kopf && kopf.zeichen && (kopf.zustand === 'text' || kopf.zustand === 'teil') ? await DOKUMENTE.text(k) : null;
+        if (!gilt()) return null;
+        const fertig = [];
+        for (const z of l) {
+          if (await halt()) break;
+          const o = angaben(z), x = stellen(o, woerter, 20), bz = bezug(z);
+          fertig.push(bz); abdeckung.set(bz, z.f.anhang ? 'ohne' : 'keine');
+          if (x) treffer.push({ id: z.b.id, bezuege: [bz], schluessel: null, seite: 0, anzahl: x.anzahl, teile: [ausschnitt(o, x.stellen, x.stellen[0], 90)] });
+        }
+        if (mehr || zeit) break;
+        let i = 0;
+        for (; seiten && i < seiten.length; i++) {
+          if (await halt()) break;
+          const g = stellenStueckweise(seiten[i], woerter, 200); let y = g.next();
+          while (!y.done && !await halt()) y = g.next();
+          if (!y.done) break;
+          const x = y.value;
+          if (!x) continue;
+          const teile = []; let ab = -1;
+          for (const s of x.stellen) { if (teile.length === 3) break; if (s.von < ab) continue; teile.push(ausschnitt(seiten[i], x.stellen, s, 110)); ab = s.bis + 110; }
+          treffer.push({ id: l[0].b.id, bezuege: fertig, schluessel: k, leser: kopf.leser, seite: i + 1, seiten: seiten.length, art: kopf.art, anzahl: x.anzahl, stellen: x.stellen, teile: teile });
+        }
+        if (seiten && i) fertig.forEach(function (bz) { abdeckung.set(bz, i === seiten.length && kopf.zustand === 'text' ? 'voll' : 'teil'); });
+        if (mehr || zeit) break;
       }
-      if (mehr || zeit) break;
-      if (kopf && (kopf.zustand === 'text' || kopf.zustand === 'teil') || !l[0].f.anhang) durchsucht += l.length;
-    }
+    } catch (e) { if (e === WEG) return null; throw e; }
     if (!gilt()) return null;
-    return { frage: frage, treffer: treffer, durchsucht: durchsucht, mehr: mehr, zeit: zeit };
+    return { frage: frage, treffer: treffer, abdeckung: abdeckung, mehr: mehr, zeit: zeit };
   }
-  return { GRENZE: GRENZE, form: form, zerlegen: zerlegen, stellen: stellen, ausschnitt: ausschnitt, suchen: suchen };
+  return { GRENZE: GRENZE, form: form, zerlegen: zerlegen, stellen: stellen, ausschnitt: ausschnitt, bezug: bezug, suchen: suchen };
 })();
 
 /* ---------- Oberfläche ---------- */
 const DOK_UI = { frage: '', fall: '', ergebnis: null, wahl: null, lauf: 0, sucht: false, stand: '' };
 function dokSichtbar() { return STATE && STATE.ui.modul === 'akten' && AK_BEREICH === 'suche' && !!$('dok-liste'); }
-/* Was gerade durchsucht werden dürfte und was gelesen ist; ändert es sich, gilt ein Ergebnis nicht mehr */
-function dokStand() { return JSON.stringify(DOKUMENTE.lesbare().map(function (z) { const k = DOKUMENTE.hash(z), x = k && DOKUMENTE.kopf(k); return [z.b.id, z.fall.id, k, x ? x.gelesen : 0]; })); }
-/* Treffer, von denen mindestens eine Unterlage jetzt lesbar ist, mit genau diesen Unterlagen. Sofort bei jedem Zeichnen, nicht erst nach neuer Suche. */
+/* Was gerade durchsucht werden dürfte, in welcher Fassung; ändert es sich, gilt ein Ergebnis nicht mehr */
+function dokStand() { return DOKUMENTE.lesbare().map(DOKSUCHE.bezug).join('\n'); }
+/* Treffer mit genau den Unterlagen, die jetzt lesbar und noch dieselben sind wie beim Durchsuchen. Sofort bei jedem Zeichnen, nicht erst nach neuer Suche. */
 function dokTreffer() {
   if (!DOK_UI.ergebnis) return [];
-  const nach = new Map(DOKUMENTE.lesbare().map(function (z) { return [z.b.id, z]; }));
-  return DOK_UI.ergebnis.treffer.map(function (t, i) { return { t: t, nr: i, zs: t.bs.map(function (b) { return nach.get(b); }).filter(function (z) { return z && (!DOK_UI.fall || z.fall.id === DOK_UI.fall); }) }; }).filter(function (x) { return x.zs.length; });
+  const nach = new Map(DOKUMENTE.lesbare().map(function (z) { return [DOKSUCHE.bezug(z), z]; }));
+  return DOK_UI.ergebnis.treffer.map(function (t, i) { return { t: t, nr: i, zs: t.bezuege.map(function (b) { return nach.get(b); }).filter(function (z) { return z && (!DOK_UI.fall || z.fall.id === DOK_UI.fall); }) }; }).filter(function (x) { return x.zs.length; });
+}
+/* Unterlage eines angezeigten Treffers, wie sie jetzt ist, oder null, wenn der Treffer nicht mehr zu ihr gehört. Vor jedem Öffnen und Wechseln. */
+function dokAktuell(t, b) {
+  const s = dokSchluessel(t), x = dokTreffer().find(function (y) { return dokSchluessel(y.t) === s; });
+  return x && x.zs.find(function (z) { return z.b.id === b; }) || null;
 }
 async function dokSuchen() {
   const nr = ++DOK_UI.lauf, frage = DOK_UI.frage, fall = DOK_UI.fall, stand = dokStand();
   const gilt = function () { return nr === DOK_UI.lauf && !document.body.classList.contains('locked') && !Zugang.beendet() && dokStand() === stand; };
-  DOK_UI.sucht = DOKSUCHE.zerlegen(frage).length > 0; if (dokSichtbar()) dokStandZeichnen();
+  DOK_UI.sucht = DOKSUCHE.zerlegen(frage).length > 0;
+  if (dokSichtbar()) { if (DOK_UI.ergebnis && DOK_UI.stand !== stand) dokZeichnen(); else dokStandZeichnen(); }   /* geänderter Bestand: überholte Treffer sofort entfernen */
   let e = null, fehler = false;
   try { e = await DOKSUCHE.suchen(frage, fall, gilt); } catch (x) { fehler = true; }
   if (nr !== DOK_UI.lauf) return;
@@ -140,7 +189,7 @@ async function dokSuchen() {
   if (fehler) meldung('Die Texte der Unterlagen sind nicht lesbar.');
   if (dokSichtbar()) dokZeichnen();
 }
-function dokSchluessel(t) { return JSON.stringify([t.hash, t.seite, t.hash ? '' : t.bs[0], t.teile]); }
+function dokSchluessel(t) { return JSON.stringify([t.schluessel, t.seite, t.schluessel ? '' : t.id, t.teile]); }
 function dokHervor(teile) { return teile.map(function (x) { return x[1] ? h('mark', null, x[0]) : x[0]; }); }
 function dokOrt(t) { return !t.seite ? 'Angaben' : t.art === 'pdf' ? 'Seite ' + t.seite : t.seiten > 1 ? 'Abschnitt ' + t.seite : 'Text'; }
 function dokName(z) { return z.f.dateiname || z.q.herkunft || 'Textunterlage'; }
@@ -169,39 +218,46 @@ function dokTaste(ev) {
 }
 function dokDetail(x) {
   const t = x.t, z = x.zs[0], seite = t.art === 'pdf' ? t.seite : 0, vorschau = z.f.anhang && !z.f.dateiAusstehend ? h('div', { id: 'dok-vorschau', class: 'top', 'aria-live': 'polite' }, 'Vorschau wird geladen …') : null;
-  if (vorschau) setTimeout(function () { if (vorschau.isConnected) void akDateivorschau(z.f, vorschau, z.b.id, seite); }, 0);
+  if (vorschau) setTimeout(function () { const y = vorschau.isConnected && dokAktuell(t, z.b.id); if (y) void akDateivorschau(y.f, vorschau, y.b.id, seite); }, 0);
   return h('div', null, h('h3', null, dokName(z)),
     h('dl', { class: 'fields' }, feld('Fundort', seite ? 'Seite ' + seite + ' von ' + t.seiten : t.seite ? 'Text der Datei' + (t.seiten > 1 ? ', Abschnitt ' + t.seite + ' von ' + t.seiten : '') : 'Angaben zur Unterlage'), feld('Stellen', String(t.anzahl)),
       x.zs.map(function (y) { return feld('Fall', y.fall.id + ' ' + y.fall.titel + ' · ' + y.b.id, 'full'); })),
     t.teile.map(function (a) { return h('p', { class: 'mld-text' }, dokHervor(a)); }),
-    h('div', { class: 'row top' }, vorschau ? h('button', { type: 'button', id: 'dok-oeffnen', onclick: function () { rchOeffnen(z, null, seite || null); } }, seite ? 'Seite öffnen' : 'Datei öffnen') : null,
-      h('button', { type: 'button', id: 'dok-zum-fall', onclick: function () { dokZumFall(z.b.id); } }, 'Im Fall zeigen')), vorschau);
+    h('div', { class: 'row top' }, vorschau ? h('button', { type: 'button', id: 'dok-oeffnen', onclick: function () { const y = dokAktuell(t, z.b.id); if (y) rchOeffnen(y, null, seite || null); else dokVeraltet(); } }, seite ? 'Seite öffnen' : 'Datei öffnen') : null,
+      h('button', { type: 'button', id: 'dok-zum-fall', onclick: function () { dokZumFall(t, z.b.id); } }, 'Im Fall zeigen')), vorschau);
 }
 /* In X am Eintrag der Unterlage; geprüft wird nach dem Modulwechsel noch einmal */
-function dokZumFall(b) {
-  const da = function () { return DOKUMENTE.lesbare().find(function (z) { return z.b.id === b; }); }, los = function () {
+function dokVeraltet() { meldung('Der Treffer ist nicht mehr aktuell.'); if (dokSichtbar()) dokZeichnen(); }
+function dokZumFall(t, b) {
+  const da = function () { return dokAktuell(t, b); }, los = function () {
     const z = da(); if (!z) return false;
     X_VIEW.id = z.fall.id; X_VIEW.keine = false; X_VIEW.vorschau = null; renderModule();
     const e = $('x-eintrag-' + b); if (e) { e.scrollIntoView({ block: 'center' }); e.focus({ preventScroll: true }); }
     return true;
   };
-  if (!da()) { meldung('Die Unterlage ist nicht mehr verfügbar.'); return; }
+  if (!da()) { dokVeraltet(); return; }
   if (PROFIL.v === 3) { void v3ModulDanach('x', function () { return !!da(); }, los); return; }
   dispatch({ type: 'NAVIGATION', modul: 'x' }); los();
 }
 function dokDetailZeichnen() {
   const ziel = $('dok-detail'), x = DOK_UI.wahl === null ? null : dokTreffer().find(function (y) { return y.nr === DOK_UI.wahl; });
-  const k = x ? dokSchluessel(x.t) + x.zs.map(function (z) { return z.b.id; }) : '';
+  const k = x ? dokSchluessel(x.t) + x.zs.map(function (z) { return z.b.id + ' ' + z.f.id + ' ' + z.f.anhang + ' ' + z.fall.id; }) : '';
   if (ziel.firstChild && ziel.dataset.k === k) return;   /* eine offene Vorschau bleibt stehen */
   ziel.dataset.k = k; akVorschauFreigeben();
   ziel.replaceChildren(x ? dokDetail(x) : h('p', { class: 'note' }, DOK_UI.ergebnis && dokTreffer().length ? 'Treffer aus der Liste wählen.' : ''));
 }
 function dokAnzahl(n, eins, viele) { return n + ' ' + (n === 1 ? eins : viele); }
+/* Nur was von den jetzt lesbaren Unterlagen belegt ist: Dateitext vollständig oder teilweise, Angaben gesondert, wenn die Suche vorher anhielt */
+function dokAbdeckung(e, lesbar) {
+  const l = lesbar.map(function (z) { return e.abdeckung.get(DOKSUCHE.bezug(z)) || ''; }), zahl = function (x) { return l.filter(function (y) { return y === x; }).length; };
+  const datei = lesbar.filter(function (z) { return z.f.anhang; }).length, teil = zahl('teil'), ang = l.filter(Boolean).length;
+  return (datei ? ' · Dateitext von ' + zahl('voll') + ' der ' + dokAnzahl(datei, 'Datei', 'Dateien') + ' vollständig durchsucht' + (teil ? ', von ' + teil + ' teilweise' : '') : '') + (ang < lesbar.length ? ' · Angaben von ' + ang + ' der ' + dokAnzahl(lesbar.length, 'Unterlage', 'Unterlagen') + ' durchsucht' : '');
+}
 function dokStandZeichnen() {
   const el = $('dok-stand'), lesbar = DOKUMENTE.lesbare().filter(function (z) { return !DOK_UI.fall || z.fall.id === DOK_UI.fall; }), e = DOK_UI.ergebnis, l = DOKUMENTE.laeuft(), alt = DOKUMENTE.offen(true).length;
   if (!el) return;
-  const nach = new Map(lesbar.map(function (z) { return [z.b.id, z]; })), ohne = lesbar.filter(function (z) { const k = DOKUMENTE.hash(z), x = k && DOKUMENTE.kopf(k); return z.f.anhang && !(x && x.zustand === 'text'); });
-  const text = DOK_UI.sucht ? 'Suche läuft …' : e ? dokAnzahl(dokTreffer().length, 'Treffer', 'Treffer') + (e.mehr ? ', dort angehalten' : '') + (e.zeit ? ', nach ' + DOKSUCHE.GRENZE.zeit / 1000 + ' Sekunden angehalten' : '') + ' · Text von ' + Math.min(e.durchsucht, lesbar.length) + ' der ' + dokAnzahl(lesbar.length, 'Unterlage', 'Unterlagen') + ' durchsucht' : dokAnzahl(lesbar.length, 'Unterlage', 'Unterlagen') + ' in Fällen';
+  const ohne = lesbar.filter(function (z) { const k = DOKUMENTE.schluessel(z), x = k && DOKUMENTE.kopf(k); return z.f.anhang && !(x && x.zustand === 'text'); });
+  const text = DOK_UI.sucht ? 'Suche läuft …' : e ? dokAnzahl(dokTreffer().length, 'Treffer', 'Treffer') + (e.mehr ? ', dort angehalten' : '') + (e.zeit ? ', nach ' + DOKSUCHE.GRENZE.zeit / 1000 + ' Sekunden angehalten' : '') + dokAbdeckung(e, lesbar) : dokAnzahl(lesbar.length, 'Unterlage', 'Unterlagen') + ' in Fällen';
   el.replaceChildren.apply(el, [h('span', { role: 'status' }, text + (l ? ' · Texte werden gelesen …' : '')),
     alt && !l ? h('button', { type: 'button', id: 'dok-lesen', onclick: function () { void DOKUMENTE.lesen(true).then(function (ok) { if (ok === false && DOKUMENTE.offen(true).length) meldung('Die Texte werden gerade in einem anderen Fenster gelesen.'); }); } }, dokAnzahl(alt, 'Unterlage', 'Unterlagen') + ' lesen') : null,
     l ? h('button', { type: 'button', id: 'dok-anhalten', onclick: function () { DOKUMENTE.abbrechen(); } }, 'Anhalten') : null,
@@ -231,10 +287,15 @@ function dokAblage() {
   return p;
 }
 /* Neu gelesener Text: eine offene Suche zieht nach, sobald der Lauf ruht */
-document.addEventListener('dokumente', function () { if (!dokSichtbar()) return; if (!DOKUMENTE.laeuft() && DOK_UI.ergebnis && DOK_UI.stand !== dokStand() && !DOK_UI.sucht) void dokSuchen(); else dokStandZeichnen(); });
+document.addEventListener('dokumente', function () {
+  if (!dokSichtbar()) return;
+  const anders = !!DOK_UI.ergebnis && DOK_UI.stand !== dokStand();
+  if (anders && !DOKUMENTE.laeuft() && !DOK_UI.sucht) void dokSuchen(); else if (anders) dokZeichnen(); else dokStandZeichnen();
+});
 /* Sperre: Ergebnis und Ausschnitte verschwinden aus dem Speicher, nicht nur aus der Anzeige */
-new MutationObserver(function () {
-  if (!document.body.classList.contains('locked') || !(DOK_UI.ergebnis || DOK_UI.sucht)) return;
+new MutationObserver(function (l) {
+  /* auch eine Sperre, die hier schon wieder aufgehoben ist */
+  if (!(document.body.classList.contains('locked') || l.some(function (r) { return /(^|\s)locked(\s|$)/.test(r.oldValue || ''); })) || !(DOK_UI.ergebnis || DOK_UI.sucht)) return;
   DOK_UI.lauf++; DOK_UI.ergebnis = null; DOK_UI.wahl = null; DOK_UI.sucht = false;
   if ($('dok-liste')) dokZeichnen();
-}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+}).observe(document.body, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
