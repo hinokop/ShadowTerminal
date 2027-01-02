@@ -1713,8 +1713,8 @@ const TERMINAL_PPP_HOLDOFF = 20000;
 const TERMINAL_PPP_NEUWAHL = 1000;
 const TERMINAL_SITZUNG = (function () {
   const z = function (n) { return crypto.getRandomValues(new Uint32Array(1))[0] % n; };
-  const pid = 1100 + z(28000);
-  return { pppd: pid, chat: pid + 1, lokal: '10.64.' + (z(250) + 2) + '.' + (z(250) + 2), gegenstelle: '10.64.0.1' };
+  /* pppd und chat: Prozessnummern des laufenden Programms, vergeben beim Start (terminal-zustand.js) */
+  return { pppd: 0, chat: 0, lokal: '10.64.' + (z(250) + 2) + '.' + (z(250) + 2), gegenstelle: '10.64.0.1' };
 })();
 function terminalPppEnde() { return 'pppd[' + TERMINAL_SITZUNG.pppd + ']: Connection terminated.'; }
 function terminalPppZeit(ms) {
@@ -2045,8 +2045,10 @@ function terminalCsq(el) {
 const TERMINAL_PPP_DAUER = { connect: [10000, 20000], ppp: [600, 1000], ip: [9000, 12000], busy: [3000, 5000], nocarrier: [15000, 30000], timeout: 60000 };
 function terminalPppDauer(spanne) { return spanne[0] + crypto.getRandomValues(new Uint32Array(1))[0] % (spanne[1] - spanne[0] + 1); }
 /* konfig (Paket 3): Ergebnis von terminalPppKonfig (Peer-Datei und Connect-Skript, beim Start von pppd gelesen; S5) */
-function terminalPppEinwahl(vordergrund, konfig) {
+function terminalPppEinwahl(vordergrund, konfig, aufruf) {
   const modem = { bereit: false, vordergrund, timer: null, link: null, versuche: 0, fehlschlaege: 0, konfig: konfig || terminalPppKonfigStandard() };
+  modem.aufruf = aufruf || '/usr/sbin/pppd call ' + modem.konfig.peer;   /* pon ruft pppd mit vollem Pfad auf */
+  TERMINAL_SITZUNG.pppd = SYS_ZUSTAND.beginn(modem, ['pppd']);
   TERMINAL_ZUSTAND.modem = modem;
   const ende = vordergrund ? terminalVordergrund(modem) : 0;
   terminalPppWahl(modem);
@@ -2077,7 +2079,8 @@ async function terminalPppKonfig(peer) {
 // Ein Wählversuch: jedes Mal ein neuer chat-Prozess (neue PID), pppd bleibt derselbe.
 function terminalPppWahl(modem) {
   const t = TERMINAL_ZUSTAND, jetzt = Date.now(), S = TERMINAL_SITZUNG;
-  if (modem.versuche++) S.chat += 1 + terminalKanalZufall(6);
+  modem.versuche++;
+  if (modem.konfig.chat.woerter || modem.konfig.chat.meldung) S.chat = SYS_ZUSTAND.beginn(modem, ['chat']);
   modem.holdoff = false;
   modem.phase = 'chat';
   const oben = kestrelSichtbar(jetzt)[0] || null;
@@ -2206,7 +2209,8 @@ async function terminalPppShell(befehl, arg, args = []) {
     if (st.fehler) return terminalPredictFehler(st);
     const k = st.k, o = st.o;
     if (o.modus === 'live') {
-      const orbit = { fertig: null, konfig: k, timer: setInterval(terminalTakt, 250) };
+      const orbit = { fertig: null, konfig: k, aufruf: ['predict'].concat(args).join(' '), timer: setInterval(terminalTakt, 250) };
+      SYS_ZUSTAND.beginn(orbit, ['predict']);
       const ende = terminalVordergrund(orbit);
       t.orbitLive = orbit;
       terminalPppAnzeige();
@@ -2269,7 +2273,7 @@ async function terminalPppShell(befehl, arg, args = []) {
     if (t.version !== version) return 1;
     if (k.fehler) { terminalAusgabe(k.fehler); return 2; }   /* EXIT_OPTION_ERROR */
     if (t.modem) { terminalAusgabe('pppd: ' + t.modem.konfig.peer + ' already running'); return 1; }
-    return terminalPppEinwahl(befehl === 'pppd' && !!m[2], k.konfig);
+    return terminalPppEinwahl(befehl === 'pppd' && !!m[2], k.konfig, befehl === 'pppd' ? 'pppd ' + arg : null);
   }
   if (befehl === 'tail' && /^-n \d{1,2} \/var\/log\/syslog$/.test(arg)) {
     terminalSyslog(Number(arg.split(' ')[1]));
@@ -2306,6 +2310,7 @@ async function terminalPppShell(befehl, arg, args = []) {
       if (!t.modem?.bereit || link?.modus !== 'ppp' || !terminalSatLinkAktiv(link)) { terminalAusgabe('wg-quick: ppp0 is not ready'); return 1; }
       {
         const interfaceSat = { name: name, bereit: false, handshake: null, lokal: null, konfig: kf.konfig || null, erreichbar: false, timer: null };
+        SYS_ZUSTAND.beginn(interfaceSat, ['wg-quick']);
         t.wgSat = interfaceSat;
         const ende = terminalVordergrund(interfaceSat);
         terminalAusgabe('[#] ip link add ' + name + ' type wireguard');
@@ -2392,6 +2397,7 @@ async function terminalPppShell(befehl, arg, args = []) {
         vorschlag: terminalXmppProfil().kontakt + '@' + domain,
         kontakt: null };
       const ende = terminalVordergrund(chat);
+      SYS_ZUSTAND.beginn(chat, ['profanity']);
       t.kanal = chat;
       terminalPppChatLog(chat, 'Connecting with account ' + chat.account + ' as ' + chat.jid); // cl_ev_connect_account
       chat.anmeldung = setTimeout(function () {
@@ -2476,7 +2482,8 @@ function terminalPlog(args) {
     if (gefiltert.length) { treffer = true; terminalAusgabe(gefiltert); }
   });
   if (!opt.folgen) return treffer ? 0 : 1;
-  const folgen = {};
+  const folgen = { aufruf: ['plog'].concat(args).join(' ') };
+  SYS_ZUSTAND.beginn(folgen, ['sh', 'tail', 'grep']);
   t.plogFolgen = folgen;
   return terminalVordergrund(folgen);
 }
@@ -3124,7 +3131,8 @@ async function terminalNmap(args) {
   const start = await terminalBrueckeSenden({ op: 'nmap-start', args: args });
   if (start.missing) { terminalAusgabe('nmap: command not found'); return 127; }
   if (start.error) { terminalAusgabe(start.error); return 1; }
-  const lauf = { job: start.job, rest: '', fertig: null };
+  const lauf = { job: start.job, rest: '', fertig: null, aufruf: ['nmap'].concat(args).join(' ') };
+  SYS_ZUSTAND.beginn(lauf, ['nmap']);
   t.nmap = lauf;
   const ende = terminalVordergrund(lauf);
   (async function () {
@@ -3437,6 +3445,7 @@ async function terminalTmuxEinzeln(args) {
   if (unter === 'new-session' || unter === 'new') {
     if (t.tmux) { terminalAusgabe('sessions should be nested with care, unset $TMUX to force'); return 1; }
     t.tmux = { panes: [], fokus: 'unten', aktiv: null, letzter: null };
+    SYS_ZUSTAND.beginn(t.tmux, ['client', 'server', 'bash']);
     terminalTmuxPaneAnzeige();
     return 0;
   }
@@ -3487,6 +3496,8 @@ async function terminalTmuxEinzeln(args) {
     }
   }
   if (!bereich) return 0;
+  bereich.aufruf = befehl.join(' ');
+  SYS_ZUSTAND.beginn(bereich, bereich.art === 'plog' ? ['sh', 'tail', 'grep'] : ['predict'], SYS_ZUSTAND.freiesPts(t.tmux.panes));
   // -b: oberhalb des aktiven Bereichs, sonst darunter; ist die Shell aktiv, steht der neue Bereich direkt über ihr.
   const panes = t.tmux.panes, aktiv = t.tmux.fokus === 'oben' ? panes.indexOf(t.tmux.aktiv) : -1;
   panes.splice(aktiv < 0 ? panes.length : davor ? aktiv : aktiv + 1, 0, bereich);
@@ -4218,6 +4229,7 @@ const TERMINAL_TABELLE = [
     t.version++;
     terminalTransferStop();
     terminalKonsoleSchliessen();
+    SYS_ZUSTAND.abmelden();
     void terminalVfsEnde();   /* Abmeldung: letzte Sicherung, /tmp leeren (letzte Sitzung) */
     return 0;
   } },
@@ -5037,6 +5049,7 @@ function terminalKonsoleOeffnen() {
   }
   if (!TERMINAL_ZUSTAND.offen) terminalKonsoleFokus = document.activeElement;
   TERMINAL_ZUSTAND.offen = true;
+  SYS_ZUSTAND.anmelden();
   void terminalVfsBereit();   /* Anmeldung: Systemdateien, Hostname und Einwahlkonfiguration bereitstellen (Paket 3) */
   konsole.hidden = false;
   if (konsole.classList.contains('minimiert')) $('profil-terminal-minimieren').click();
@@ -5142,7 +5155,7 @@ document.addEventListener('keydown', function (ev) {
 new MutationObserver(function () {
   if (!document.body.classList.contains('locked')) return;
   if (TERMINAL_ZUSTAND.sudo) terminalKetteAbbrechen(130); /* erst Promise/Puffer beenden, dann Sitzung löschen */
-  TERMINAL_ZUSTAND.kette = null; terminalKanalAbbruch(); terminalTmuxEnde(); terminalVerlaufLeeren();
+  TERMINAL_ZUSTAND.kette = null; terminalKanalAbbruch(); terminalTmuxEnde(); terminalVerlaufLeeren(); SYS_ZUSTAND.abmelden();
   const input = $('profil-terminal-eingabe');
   if (input) terminalEingabeSetzen(input, '');
   terminalKonsoleSchliessen(false);
