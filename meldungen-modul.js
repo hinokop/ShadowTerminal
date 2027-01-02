@@ -620,6 +620,18 @@ const MELDUNGEN = (function () {
         return m && haltbar(m, jetzt()) && gewaehlt(NACH_ID.get(m.quelle)) ? m : undefined;
       });
     },
+    /* Eintrag und Stand aller Quellen aus einem einzigen Lesevorgang, für Aktionen, die beides brauchen: zwischen zwei getrennten Lesevorgängen könnte
+       die Warnung enden. null, wenn sich der Bestand dabei laufend ändert. */
+    aufnahme: async function (k) {
+      for (let i = 0; i < 3; i++) {
+        const s = stempel(), x = await stabil(async function () {
+          const r = await vorhanden() ? await tx('readonly', ['meldungen', 'quellen'], function (o) { return Promise.all([anf(o('meldungen').get(k)), anf(o('quellen').getAll())]); }) : [undefined, []], m = r[0];
+          return { m: m && haltbar(m, jetzt()) && gewaehlt(NACH_ID.get(m.quelle)) ? m : undefined, stand: r[1] };
+        }, { m: undefined, stand: [] });
+        if (stempel() === s) return x;
+      }
+      return null;
+    },
     /* filter: thema, quelle, region (der Quelle), seit (ms), text, aktiv (nur geltende Warnungen), gewaehlt (für die Anzeige: nur mit
        Freigabe und nur ausgewählte Quellen), ort (nur mit Ort), medium (nur mit Video oder Ton), ohneUmriss (Flächen weglassen), max; neueste zuerst. zusammen: dieselbe Adresse aus mehreren Quellen als ein Eintrag, die
        übrigen Quellen in auch */

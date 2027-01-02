@@ -119,16 +119,19 @@ function mldTaste(ev) {
   const z = b[ev.key === 'Home' ? 0 : ev.key === 'End' ? b.length - 1 : Math.max(0, Math.min(b.length - 1, i + (ev.key === 'ArrowDown' ? 1 : -1)))];
   z.focus(); if (z.id !== 'mld-weitere') mldWaehlen(z.id.slice(4));
 }
-/* Der aktuelle Eintrag zur angezeigten Meldung, oder null mit Hinweis, wenn sie entfallen oder geändert ist. Alles, was auf einen Klick hin die
-   gezeigten Angaben weiterverwendet, geht hierüber; ein inzwischen verlassenes Modul bricht ohne Hinweis ab. */
-async function mldAktuell(m) {
-  const modul = STATE.ui.modul, a = await MELDUNGEN.hole(m.k);
+/* Der aktuelle Eintrag zur angezeigten Meldung samt Stand der Quellen ({ m, stand }), oder null mit Hinweis, wenn sie entfallen oder geändert
+   ist. Alles, was auf einen Klick hin die gezeigten Angaben weiterverwendet, geht hierüber und wartet danach auf nichts mehr, bevor es handelt;
+   ein inzwischen verlassenes Modul bricht ohne Hinweis ab. */
+async function mldAufnahme(m) {
+  const modul = STATE.ui.modul, x = await MELDUNGEN.aufnahme(m.k), a = x && x.m;
   if (STATE.ui.modul !== modul || document.body.classList.contains('locked')) return null;
-  if (a && MELDUNGEN.fassung(a) === MELDUNGEN.fassung(m)) return a;
+  if (a && MELDUNGEN.fassung(a) === MELDUNGEN.fassung(m)) return x;
+  if (!x) { meldung('Die Meldungen werden gerade aktualisiert. Bitte erneut wählen.'); return null; }
   meldung(a ? 'Die Meldung wurde inzwischen geändert. Bitte prüfen und erneut wählen.' : 'Die Meldung steht nicht mehr im Bestand.');
   if (modul === 'karte') void MELDUNGEN_KARTE.laden(); else void mldLaden();
   return null;
 }
+async function mldAktuell(m) { const x = await mldAufnahme(m); return x && x.m; }
 /* Ort einer Blaulichtmeldung aus ihrer Ortsmarke ("Mainz (ots)"), nur in den Ländern des Feeds und nur eindeutig. Bundesweite Feeds bleiben
    ohne Ort: Dort nennt die Marke den Sitz der Pressestelle. */
 function mldOrt(m) {
@@ -198,10 +201,11 @@ async function mldAlsPin(m) {
   if (MLD_UI.pin) return;
   MLD_UI.pin = true;
   try {
-    const r = MELDUNGEN.rechte(), modul = STATE.ui.modul, a = await mldAktuell(m);
-    if (!a) return;
-    const stand = await MELDUNGEN.stand(), t = Date.now();
-    if (MELDUNGEN.rechte() !== r || STATE.ui.modul !== modul) { meldung('Auswahl oder Ansicht haben sich geändert. Es wurde kein Pin angelegt.'); return; }
+    const r = MELDUNGEN.rechte(), x = await mldAufnahme(m);
+    if (!x) return;
+    /* Ab hier bis zum Anlegen kein await: Zustand, Lage und Notiz stammen aus demselben Lesevorgang */
+    const a = x.m, stand = x.stand, t = Date.now();
+    if (MELDUNGEN.rechte() !== r) { meldung('Die Auswahl der Quellen hat sich geändert. Es wurde kein Pin angelegt.'); return; }
     if (['abgelaufen', 'beendet'].includes(MELDUNGEN.zustand(a, stand, t))) { meldung('Die Warnung gilt nicht mehr. Es wurde kein Pin angelegt.'); void mldLaden(); return; }
     const lage = mldPinLage(a);
     if (!lage) { meldung('Die Meldung hat keinen verwendbaren Ort. Es wurde kein Pin angelegt.'); return; }
@@ -246,12 +250,12 @@ async function mldZuordnen(m, form) {
   MLD_UI.arbeit = true;
   const vorher = AK_EINGANG.auswahl;
   try {
-    /* zugeordnet wird nur, was noch im Bestand steht und was das Formular zeigte */
+    const name = mldDateiname(m), datei = new File([mldBlatt(m)], name, { type: 'text/plain', lastModified: Date.now() }), hash = await rchHash(datei);
+    /* zugeordnet wird nur, was noch im Bestand steht und was das Formular zeigte; geprüft unmittelbar vor dem Ablegen */
     const jetzt = await MELDUNGEN.hole(m.k);
     if (!jetzt) { void mldLaden(); return; }   /* schließt das Formular und nennt den Grund */
     if (mldBlatt(jetzt) !== mldBlatt(m)) { meldung('Die Meldung wurde inzwischen geändert. Bitte prüfen und erneut zuordnen.'); void mldLaden(); return; }
     /* Das Blatt eines gescheiterten Versuchs wird nur bei gleichem Inhalt weiterverwendet */
-    const name = mldDateiname(m), datei = new File([mldBlatt(m)], name, { type: 'text/plain', lastModified: Date.now() }), hash = await rchHash(datei);
     const rest = akEingangSichtbar(akEingangLesen()).find(function (x) { return x.dateiname === name && x.hash === hash; });
     const neu = rest ? rest.anhang : await akEingangAblegen(datei);
     if (!neu) return;   /* nicht abgelegt; akEingangAblegen hat den Grund gemeldet */
