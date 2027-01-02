@@ -17,7 +17,11 @@ const { imUeberflug, schnelleWahl } = require('./_kestrel');
     await p.goto(APP);
     await p.fill('#gate-pw', 'pw-test-123');
     if (await p.isVisible('#gate-pw2')) await p.fill('#gate-pw2', 'pw-test-123');
-    await p.click('#gate-go'); await p.click('#profil-terminal-oeffnen');
+    await p.click('#gate-go');
+    /* Vor dem ersten Öffnen gibt es keine Anmeldung, und Nachsehen erzeugt keine */
+    await p.waitForFunction(() => typeof SYS_ZUSTAND === 'object' && APP_BEREIT); const nurSystem = () => p.evaluate(() => [SYS_ZUSTAND.angemeldet()].concat(SYS_ZUSTAND.prozesse().map(x => x.comm), SYS_ZUSTAND.prozesse().length, SYS_ZUSTAND.angemeldet()));
+    assert.deepEqual(await nurSystem(), [false, 'systemd', 1, false]);
+    await p.click('#profil-terminal-oeffnen');
     await schnelleWahl(p);
     await p.clock.install(); await imUeberflug(p);
     await p.clock.pauseAt(await p.evaluate(() => Date.now() + 1000));
@@ -26,6 +30,7 @@ const { imUeberflug, schnelleWahl } = require('./_kestrel');
     /* Liste mit den Prüfungen, die immer gelten: Nummern eindeutig und steigend, jeder Elternprozess vorhanden und älter, Startzeit nicht in der Zukunft */
     const liste = async () => {
       const l = await p.evaluate(() => SYS_ZUSTAND.prozesse().map(x => ({ pid: x.pid, ppid: x.ppid, user: x.user, ruser: x.ruser, tty: x.tty, comm: x.comm, args: x.args, stat: x.stat, seit: x.seit, art: x.art })));
+      assert.deepEqual(await p.evaluate(() => SYS_ZUSTAND.luecken()), [], 'jeder laufende Vorgang hat seinen Beginn gemeldet');
       const jetzt = await p.evaluate(() => Date.now()), nach = new Map(l.map(x => [x.pid, x]));
       assert.equal(nach.size, l.length, 'Nummern eindeutig');
       l.forEach((x, i) => {
@@ -121,9 +126,16 @@ const { imUeberflug, schnelleWahl } = require('./_kestrel');
     await p.keyboard.press('Escape'); await p.waitForFunction(() => !TERMINAL_ZUSTAND.offen);
     await p.evaluate(() => terminalKonsoleOeffnen()); assert.equal((await einer('bash')).pid, shell.pid);
     await cmd('exit'); await p.waitForFunction(() => !TERMINAL_ZUSTAND.offen);
-    await p.evaluate(() => terminalKonsoleOeffnen()); const neu = await einer('bash'); assert.ok(neu.pid > shell.pid);
-    await p.evaluate(() => { document.body.classList.add('locked'); }); await p.waitForFunction(() => !TERMINAL_ZUSTAND.offen);
-    await p.evaluate(() => { document.body.classList.remove('locked'); terminalKonsoleOeffnen(); }); assert.ok((await einer('bash')).pid > neu.pid);
+    /* Nach der Abmeldung liest man nur noch das System; die nächste Anmeldung beginnt erst beim Öffnen, nicht beim Nachsehen */
+    assert.deepEqual(await nurSystem(), [false, 'systemd', 1, false]); await p.clock.runFor(5000); const offen = await p.evaluate(() => { const j = Date.now(); terminalKonsoleOeffnen(); return j; });
+    const neu = await einer('bash'); assert.ok(neu.pid > shell.pid); assert.equal(neu.seit, offen, 'Startzeit ist das Öffnen');
+    await p.evaluate(() => { document.body.classList.add('locked'); }); await p.waitForFunction(() => !TERMINAL_ZUSTAND.offen); assert.deepEqual(await nurSystem(), [false, 'systemd', 1, false]);
+    await p.evaluate(() => { document.body.classList.remove('locked'); }); assert.deepEqual(await nurSystem(), [false, 'systemd', 1, false], 'Entsperren allein meldet nicht an');
+    await p.evaluate(() => terminalKonsoleOeffnen()); assert.ok((await einer('bash')).pid > neu.pid);
+    /* exit aus dem Chat innerhalb von tmux meldet ab, tmux besteht weiter: erst ohne Client, nach dem Öffnen mit neuem */
+    await imUeberflug(p); await cmd('tmux'); await cmd('pon kestrel'); for (let i = 0; i < 400 && await p.evaluate(() => TERMINAL_ZUSTAND.modem?.phase !== 'up'); i++) await p.clock.runFor(250);
+    await cmd('wg-quick up wg-sat'); await p.clock.runFor(1000); await p.waitForFunction(() => TERMINAL_ZUSTAND.kette === null); await cmd('profanity'); await p.waitForFunction(() => TERMINAL_ZUSTAND.kanal); await cmd('exit'); await p.waitForFunction(() => !TERMINAL_ZUSTAND.offen);
+    assert.deepEqual(await namen(), ['systemd', 'tmux: server', 'bash']); await p.evaluate(() => terminalKonsoleOeffnen()); assert.deepEqual(await namen(), ['systemd', 'tmux: server', 'bash', 'login', 'bash', 'tmux: client']);
     assert.deepEqual(errors, []);
     console.log('terminal-zustand: ok');
   } finally { await b.close(); }
