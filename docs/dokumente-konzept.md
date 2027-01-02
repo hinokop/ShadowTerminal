@@ -25,7 +25,7 @@ Nichts davon wird ersetzt. Es fehlt der Text der Dateien, eine Suche darüber un
 D1 und D2 gehören zusammen und ergeben erst gemeinsam einen Nutzen; zwei Pull Requests, eine Abnahme.
 
 ## 4. Grundsätze
-- **Originale bleiben unverändert.** Der gewonnene Text ist abgeleitet: eigene IndexedDB, Schlüssel ist die Prüfsumme der Datei und die Fassung der Auslesung. Er darf jederzeit gelöscht und neu erzeugt werden und steht weder im Profil noch im Fallpaket. Die neue Datenbank wird wie die der Meldungen bei Speicherumstellung und Nutzlastinventar eingetragen.
+- **Originale bleiben unverändert.** Der gewonnene Text ist abgeleitet: eigene IndexedDB, Schlüssel ist die Prüfsumme der Datei zusammen mit der Art der Auslesung (PDF, Text, HTML), denn dieselben Bytes ergeben als `.txt` und als `.html` verschiedenen Text; dazu steht die Fassung der Auslesung. Er darf jederzeit gelöscht und neu erzeugt werden und steht weder im Profil noch im Fallpaket. Die neue Datenbank wird wie die der Meldungen bei Speicherumstellung und Nutzlastinventar eingetragen.
 - **Die Prüfsumme sagt, welche Datei es ist, nie, wer sie sehen darf.** Alles Gezeigte geht von den gerade lesbaren Unterlagen aus: Treffer, Dateinamen, Ausschnitte, Zahlen, „auch in Fall X“. Liegt dieselbe Datei in einem lesbaren und einem gesperrten Zusammenhang, ist vom zweiten nichts zu sehen, auch keine Zahl.
 - **Sperren:** Gesucht wird nur, was die Unterlage selbst gerade zeigen dürfte (dieselbe Prüfung wie die Vorschau). Eine Sperre wirkt sofort, auch auf eine offene Trefferliste. Es gibt keine Angabe wie „2 Treffer in gesperrten Unterlagen“. Sperre, Abmeldung und Profilwechsel beenden ein laufendes Auslesen und eine laufende Suche; nach jedem Warten wird erneut geprüft. Das Löschen der letzten Unterlage zu einer Datei löscht auch ihren Text; maßgeblich ist der letzte Verweis im Profil, nicht der letzte lesbare. Verwaister Text entfällt beim nächsten Start.
 - **Fremder Inhalt:** Text wird nur als Text gezeigt. PDF-Skripte, Formulare, Verweise und eingebettete Dateien werden nicht ausgeführt oder geöffnet. Die Bibliothek läuft vollständig in einem Arbeiter-Thread, aus dem vor ihrem Laden alle Wege ins Netz und in Speicher entfernt sind; nichts wird nachgeladen. Abbruch und Zeitgrenze beenden den Thread selbst.
@@ -33,7 +33,7 @@ D1 und D2 gehören zusammen und ergeben erst gemeinsam einen Nutzen; zwei Pull R
 - **Grenzen:** je Datei 20 MiB (die bestehende Grenze für Unterlagen, unverändert), 2.000 Seiten, 5 Millionen Zeichen, 30 Sekunden; zusammen 100 Millionen Zeichen; eine Datei zur Zeit. Je Suche 200 Treffer und 10 Sekunden. Was darüber liegt, wird benannt: „nur die ersten 2.000 Seiten“, „4 Unterlagen nicht durchsucht“.
 
 ### 4a. Vertrag für Stellen im Text
-Eine Stelle ist immer vollständig oder gar nicht angegeben: Prüfsumme der Datei, Fassung der Auslesung, Seite (ab 1; bei Text- und HTML-Dateien der Abschnitt zu höchstens 50.000 Zeichen, geteilt an Zeilengrenzen), Beginn und Ende als Position im abgelegten Seitentext (UTF-16-Einheiten). Der abgelegte Text ist der ausgelesene, unverändert; gesucht wird auf einer abgeleiteten Form, die jede Position zurückführt:
+Eine Stelle ist immer vollständig oder gar nicht angegeben: Prüfsumme der Datei, Art und Fassung der Auslesung, Seite (ab 1; bei Text- und HTML-Dateien der Abschnitt zu höchstens 50.000 Zeichen, geteilt an Zeilengrenzen), Beginn und Ende als Position im abgelegten Seitentext (UTF-16-Einheiten). Der abgelegte Text ist der ausgelesene, unverändert; gesucht wird auf einer abgeleiteten Form, die jede Position zurückführt:
 
 | Im Dokument | gefunden mit |
 |---|---|
@@ -43,6 +43,12 @@ Eine Stelle ist immer vollständig oder gar nicht angegeben: Prüfsumme der Date
 | Zeilenumbruch, mehrere Leerzeichen | ein Leerzeichen |
 
 Wechselt die Fassung der Auslesung, gelten alte Stellen nicht mehr stillschweigend: D3 speichert zusätzlich den Wortlaut und prüft ihn. Spalten- und Tabellenfolge werden nicht rekonstruiert; eine Wortfolge in Anführungszeichen kann dort scheitern, obwohl sie auf der Seite steht.
+
+## 4b. Ablage und Widerruf
+- **Widerruf gilt bis zuletzt.** Sperre, Abmeldung, „Anhalten“ und verlorene Lesbarkeit werden vor Beginn der Transaktion, nach jedem Warten darin und nach ihrem Abschluss geprüft. Eine laufende Transaktion wird abgebrochen; war sie schon abgeschlossen, entfällt der eigene Eintrag wieder. Kopf und Text tragen dieselbe Marke; passen sie nicht zusammen, gilt der Text als nicht vorhanden.
+- **Schreiben nur im Lauf.** Ablegen, Aufräumen und erneutes Lesen geschehen unter einer gemeinsamen Sperre, auf frisch geladenen Köpfen; die Gesamtgrenze zählt in der Transaktion. Andere Fenster werden benachrichtigt. Ein heutiges Profil (v3) gehört ohnehin genau einem Fenster; mehrere gibt es nur noch mit alten Profilen.
+- **Bestand.** Alle zwei Sekunden werden Fassungen, Beobachtungen, Quellen, Fälle und Sperren Eintrag für Eintrag verglichen, ohne Dateien zu lesen.
+- **Fehler halten nichts an.** Ein unerwarteter Fehler wird an der Datei genannt, der Lauf geht zur nächsten; jede offene Datei kommt je Lauf höchstens einmal an die Reihe. „Erneut lesen“ betrifft genau diese Datei, und ihr bisheriger Text bleibt, bis der neue ihn ersetzt.
 
 ## 5. Machbarkeit, gemessen am 02.01.2027
 - **PDF:** Nötig ist eine Bibliothek; Browser und Python bringen nichts mit. Vorschlag: pdf.js (Mozilla, Apache 2.0), lokal mitgeliefert, rund 1,8 MB.

@@ -1,19 +1,25 @@
 'use strict';
 /* Text der Unterlagen (docs/dokumente-konzept.md, D1): liest PDF, Text und HTML aus den Dateien der Fälle und legt den Text getrennt ab. Klassisches
    Skript nach recherche-modul.js und fall-modul.js. Abgeleitete Daten: Die Originale bleiben unberührt, der Text steht nur in einer eigenen
-   Datenbank, nicht in Profil oder Fallpaket, und darf jederzeit entfallen. Kein Netz. Schlüssel ist die Prüfsumme der Datei. Sie sagt, WELCHE Datei
-   es ist, nie, wer sie sehen darf: Was angezeigt wird, geht ausschließlich von den gerade lesbaren Unterlagen aus (lesbare). */
+   Datenbank, nicht in Profil oder Fallpaket, und darf jederzeit entfallen. Schlüssel ist die Prüfsumme der Datei zusammen mit der Art der Auslesung
+   (schluessel): Dieselben Bytes ergeben als .txt und als .html verschiedenen Text. Der Schlüssel sagt, WELCHER Text es ist, nie, wer ihn sehen darf:
+   Was angezeigt wird, geht ausschließlich von den gerade lesbaren Unterlagen aus (lesbare).
+   Mehrere Fenster: Jede Änderung am Textspeicher geschieht unter einer gemeinsamen Sperre und auf dem Stand der Datenbank, nicht auf dem Abbild im
+   Speicher (koepfe). Die übrigen Fenster erfahren davon über einen Kanal und lesen die Köpfe neu. */
 const DOKUMENTE = (function () {
   const DBNAME = 'fieldterminal.texte', SPERRE = 'shadow-terminal.' + DBNAME;
   /* DBNAME steht in den Listen bekannter Speicherorte (profil-bild-start.js, profil-nutzlast-inventar.js). LESER: Fassung der Auslesung; Stellen im
-     Text gelten nur zusammen mit ihr und der Prüfsumme. Wechselt sie, wird neu gelesen. */
-  const LESER = '1/pdfjs-6.5.438-legacy', PDFDATEI = 'vendor/pdfjs/pdfjs-text.js';
+     Text gelten nur zusammen mit ihr und dem Schlüssel. Wechselt sie, wird neu gelesen. */
+  const LESER = '2/pdfjs-6.5.438-legacy', PDFDATEI = 'vendor/pdfjs/pdfjs-text.js';
   const GRENZE = { datei: RCH_MAX, html: 5 * 1024 * 1024, seiten: 2000, zeichen: 5e6, zeit: 30000, gesamt: 1e8, abschnitt: 50000 };
-  let koepfe = null;         /* prüfsumme -> Kopf ohne Text; null, solange nicht geladen */
+  let koepfe = null;         /* schlüssel -> Kopf ohne Text; Abbild der Datenbank, null, solange nicht geladen */
+  let fassung = 0;           /* steigt mit jeder eigenen Änderung an koepfe; ein zuvor begonnenes Laden gilt dann nicht mehr */
   let seit = Date.now();     /* ab hier erfasste Unterlagen werden von selbst gelesen, ältere auf Knopfdruck: Start der Anwendung, mit der der erste Text entstand */
-  let lauf = null;           /* höchstens einer: { nr, hash, seite, ab, auftrag } */
-  let signatur = '', nr = 0;
-  const fehlend = new Map(); /* prüfsumme -> Grund, nur für diese Sitzung: Datei fehlt oder passt nicht zu ihrer Prüfsumme */
+  let seitFest = false;      /* nur Tests (_seit) */
+  let lauf = null;           /* höchstens einer: { schluessel, seite, ab, alle, gezielt, getan, nochmal, ende } */
+  let letzter = Promise.resolve();   /* Ende des vorigen Laufs; ein abgebrochener gibt die gemeinsame Sperre erst danach frei */
+  let signatur = '';
+  const fehlend = new Map(); /* schlüssel -> Grund, nur für diese Sitzung: Datei fehlt, passt nicht zu ihrer Prüfsumme oder die Auslesung scheiterte unerwartet */
 
   function sitzung() { return typeof APP_BEREIT !== 'undefined' && APP_BEREIT && !!PROFIL && !document.body.classList.contains('locked') && !Zugang.beendet(); }
   function melden() { document.dispatchEvent(new CustomEvent('dokumente')); }
@@ -32,7 +38,8 @@ const DOKUMENTE = (function () {
     }).filter(function (z) { return z.fall; });
   }
   function hash(z) { return z.f.anhang && !z.f.dateiAusstehend && /^[a-f0-9]{64}$/.test(z.f.hash || '') ? z.f.hash : null; }
-  function hashLesbar(k) { return lesbare().some(function (z) { return hash(z) === k; }); }
+  function schluessel(z) { const k = hash(z), a = k && art(z.f); return a ? k + '.' + a : null; }
+  function schluesselLesbar(k) { return lesbare().some(function (z) { return schluessel(z) === k; }); }
   /* Andere lesbare Unterlagen mit derselben Datei. Eine nicht lesbare wird weder genannt noch gezählt. */
   function gleiche(z) { const k = hash(z); return k ? lesbare().filter(function (x) { return x.b.id !== z.b.id && hash(x) === k; }) : []; }
 
@@ -42,61 +49,94 @@ const DOKUMENTE = (function () {
   function oeffnen() {
     if (db) return Promise.resolve(db);
     return new Promise(function (ok, nein) {
-      const r = indexedDB.open(DBNAME, 1);
-      r.onupgradeneeded = function () { const d = r.result; d.createObjectStore('koepfe', { keyPath: 'hash' }); d.createObjectStore('texte', { keyPath: 'hash' }); d.createObjectStore('stand', { keyPath: 'id' }); };
+      const r = indexedDB.open(DBNAME, 2);
+      /* Fassung 1 (nur Vorschau) hatte die Prüfsumme allein als Schlüssel. Abgeleitete Texte werden nicht überführt, sondern neu gelesen. */
+      r.onupgradeneeded = function () {
+        const d = r.result;
+        ['koepfe', 'texte'].forEach(function (n) { if (d.objectStoreNames.contains(n)) d.deleteObjectStore(n); d.createObjectStore(n, { keyPath: 'id' }); });
+        if (!d.objectStoreNames.contains('stand')) d.createObjectStore('stand', { keyPath: 'id' });
+      };
       r.onsuccess = function () { db = r.result; db.onversionchange = db.onclose = function () { if (db) db.close(); db = null; }; ok(db); };
       r.onerror = r.onblocked = function () { nein(r.error || new Error('Textspeicher gesperrt')); };
     });
   }
   async function vorhanden() { return !indexedDB.databases || (await indexedDB.databases()).some(function (d) { return d.name === DBNAME; }); }
-  async function tx(modus, stores, fn) {
-    const d = await oeffnen(), t = d.transaction(stores, modus), ende = new Promise(function (ok, nein) { t.oncomplete = ok; t.onabort = t.onerror = function () { nein(t.error || new Error('Speichern abgebrochen')); }; });
-    ende.catch(function () {});
-    let x;
-    try { x = await fn(function (n) { return t.objectStore(n); }); } catch (e) { try { t.abort(); } catch (y) { /* bereits beendet */ } throw e; }
-    await ende;
-    return x;
+  /* auftrag: { signal, pruefen }. Geprüft wird unmittelbar vor Beginn der Transaktion; ein Abbruch währenddessen bricht sie ab. */
+  async function tx(modus, stores, fn, auftrag) {
+    const d = await oeffnen(); if (auftrag) auftrag.pruefen();
+    const t = d.transaction(stores, modus), weg = function () { try { t.abort(); } catch (e) { /* bereits beendet */ } }, ende = new Promise(function (ok, nein) { t.oncomplete = ok; t.onabort = t.onerror = function () { nein(t.error || new Error('Speichern abgebrochen')); }; });
+    ende.catch(function () {}); if (auftrag) auftrag.signal.addEventListener('abort', weg);
+    try {
+      let x;
+      try { x = await fn(function (n) { return t.objectStore(n); }); } catch (e) { weg(); throw e; }
+      await ende;
+      return x;
+    } finally { if (auftrag) auftrag.signal.removeEventListener('abort', weg); }
   }
+  let kanal = null;
+  try { kanal = new BroadcastChannel(SPERRE); kanal.onmessage = function () { if (koepfe) void laden(true).then(melden, function () {}); }; } catch (e) { /* ohne Kanal gilt der Stand bis zum nächsten Laden */ }
+  function geaendert() { fassung++; if (kanal) kanal.postMessage('geaendert'); }
   /* Ohne Datenbank gibt es nichts zu laden; angelegt wird sie erst mit dem ersten Text */
   async function laden(frisch) {
     if (koepfe && !frisch) return;
-    if (!await vorhanden()) { koepfe = new Map(); return; }
-    const x = await tx('readonly', ['koepfe', 'stand'], function (s) { return Promise.all([anf(s('koepfe').getAll()), anf(s('stand').get('seit'))]); });
-    koepfe = new Map(x[0].map(function (k) { return [k.hash, k]; })); if (x[1]) seit = x[1].zeit;
+    let x, v;
+    do {
+      v = fassung;
+      x = await vorhanden() ? await tx('readonly', ['koepfe', 'stand'], function (s) { return Promise.all([anf(s('koepfe').getAll()), anf(s('stand').get('seit'))]); }) : [[], null];
+    } while (v !== fassung);
+    koepfe = new Map(x[0].map(function (k) { return [k.id, k]; })); if (x[1] && !seitFest) seit = x[1].zeit;
   }
   function kopf(k) { const x = koepfe && koepfe.get(k); return x && x.leser === LESER ? x : null; }
   /* Alle Dateien, die das Profil überhaupt nennt, auch nicht lesbare; aus Arbeitsstand und gespeichertem Profil. Wirft, wenn dieses nicht lesbar ist. */
-  function genannt() { return new Set(PROFIL.recherche.fassungen.concat(akEingangProfilLesen().p.recherche.fassungen).map(function (f) { return f.hash; })); }
+  function genannt() { return new Set(PROFIL.recherche.fassungen.concat(akEingangProfilLesen().p.recherche.fassungen).map(function (f) { return f.hash + '.' + art(f); })); }
+  function ueberzaehlig() {
+    if (!koepfe || !koepfe.size) return [];
+    try { const da = genannt(); return Array.from(koepfe.keys()).filter(function (k) { return !da.has(k); }); } catch (e) { return []; }
+  }
+  /* Die folgenden drei schreiben und laufen deshalb nur innerhalb eines Laufs, unter der gemeinsamen Sperre */
   /* Text, den keine Unterlage mehr nennt, entfällt: nach dem Löschen, nach einem Profilwechsel und nach einem Abbruch */
-  async function aufraeumen() {
-    if (!koepfe || !koepfe.size) return;
-    let da;
-    try { da = genannt(); } catch (e) { return; }
-    const weg = Array.from(koepfe.keys()).filter(function (k) { return !da.has(k); });
-    if (!weg.length) return;
-    await tx('readwrite', ['koepfe', 'texte'], function (s) { weg.forEach(function (k) { s('koepfe').delete(k); s('texte').delete(k); }); });
-    weg.forEach(function (k) { koepfe.delete(k); });
-    melden();
-  }
-  async function ablegen(k, art, x) {
-    const zeichen = x.seiten.reduce(function (n, s) { return n + s.length; }, 0), kopfNeu = { hash: k, leser: LESER, art: art, zustand: x.zustand, grund: x.grund || '', seiten: x.seiten.length, zeichen: zeichen, gelesen: Date.now() };
-    if (Array.from(koepfe.values()).reduce(function (n, y) { return n + (y.hash === k ? 0 : y.zeichen); }, zeichen) > GRENZE.gesamt) throw fehler('Der Speicher für Texte ist voll', 'grenze');
-    await tx('readwrite', ['koepfe', 'texte', 'stand'], async function (s) {
-      s('koepfe').put(kopfNeu); s('texte').put({ hash: k, leser: LESER, seiten: x.seiten });
-      if (!await anf(s('stand').get('seit'))) s('stand').put({ id: 'seit', zeit: seit });
+  async function aufraeumen() { await entfernen(ueberzaehlig(), function () { return new Set(ueberzaehlig()); }); }
+  /* noch: unmittelbar vor dem Löschen erneut bestimmt, weil inzwischen wieder eine Unterlage die Datei nennen kann; marke: nur dieser eigene Eintrag */
+  async function entfernen(liste, noch, marke) {
+    if (!liste.length) return;
+    const weg = await tx('readwrite', ['koepfe', 'texte'], async function (s) {
+      const da = marke ? await anf(s('koepfe').get(liste[0])) : null, n = noch && noch();
+      const l = liste.filter(function (k) { return (!n || n.has(k)) && (!marke || da && da.marke === marke); });
+      l.forEach(function (k) { s('koepfe').delete(k); s('texte').delete(k); });
+      return l;
     });
-    koepfe.set(k, kopfNeu);
+    if (koepfe) weg.forEach(function (k) { koepfe.delete(k); });
+    if (weg.length) { geaendert(); melden(); }
   }
-  /* Seiten einer gelesenen Datei, oder null; Aufrufer prüfen davor und danach, ob sie sie zeigen dürfen */
+  /* gilt wird an jeder Stelle geprüft, an der die Ablage noch zu verhindern ist: vor Beginn der Transaktion, nach jedem Warten darin und danach. War
+     sie beim Widerruf schon abgeschlossen, entfällt der eigene Eintrag wieder (erkannt an seiner Marke). */
+  async function ablegen(l, k, z, x, gilt) {
+    const pruefen = function () { if (!gilt()) throw fehler('abgebrochen', 'abbruch'); }, marke = crypto.randomUUID();
+    const zeichen = x.seiten.reduce(function (n, s) { return n + s.length; }, 0);
+    const neu = { id: k, hash: hash(z), art: art(z.f), leser: LESER, marke: marke, zustand: x.zustand, grund: x.grund || '', seiten: x.seiten.length, zeichen: zeichen, gelesen: Date.now() };
+    await tx('readwrite', ['koepfe', 'texte', 'stand'], async function (s) {
+      const da = await anf(s('koepfe').getAll()), beginn = await anf(s('stand').get('seit')); pruefen();
+      if (da.reduce(function (n, y) { return n + (y.id === k ? 0 : y.zeichen); }, zeichen) > GRENZE.gesamt) throw fehler('Der Speicher für Texte ist voll', 'grenze');
+      s('koepfe').put(neu); s('texte').put({ id: k, leser: LESER, marke: marke, seiten: x.seiten });
+      if (!beginn) s('stand').put({ id: 'seit', zeit: seit });
+    }, { signal: l.ab.signal, pruefen: pruefen });
+    if (!gilt()) { await entfernen([k], null, marke); return; }
+    if (koepfe) koepfe.set(k, neu);
+    geaendert();
+  }
+  /* Seiten einer gelesenen Datei, oder null, wenn sie nicht genau zum Kopf gehören; Aufrufer prüfen davor und danach, ob sie sie zeigen dürfen */
   async function text(k) {
-    if (!kopf(k)) return null;
+    const y = kopf(k);
+    if (!y) return null;
     const x = await tx('readonly', ['texte'], function (s) { return anf(s('texte').get(k)); });
-    return x && x.leser === LESER ? x.seiten : null;
+    return x && x.marke === y.marke && Array.isArray(x.seiten) && x.seiten.length === y.seiten ? x.seiten : null;
   }
 
   /* ---------- Auslesen ---------- */
-  /* Läuft vollständig im Arbeiter-Thread. Vor dem Laden der Bibliothek verschwinden dort alle Wege ins Netz und in Speicher; die Datei selbst kann
-     weder Skripte noch Formulare ausführen, weil nichts davon ausgewertet wird. Schriften, Zeichentabellen und Bilddekoder werden nicht nachgeladen. */
+  /* Läuft vollständig im Arbeiter-Thread. Vor dem Laden der Bibliothek verschwinden dort die unten genannten Schnittstellen zu Netz und Speicher; die
+     Datei selbst kann weder Skripte noch Formulare ausführen, weil nichts davon ausgewertet wird. Schriften, Zeichentabellen und Bilddekoder werden
+     nicht nachgeladen. Nicht zu entfernen ist import(). Die Bibliothek verwendet es an drei Stellen, stets mit einer Adresse aus den eigenen
+     Einstellungen, nie aus der Datei (vendor/pdfjs/README.md). */
   function arbeiter() {
     ['fetch', 'XMLHttpRequest', 'WebSocket', 'WebSocketStream', 'WebTransport', 'EventSource', 'importScripts', 'Worker', 'SharedWorker', 'BroadcastChannel', 'indexedDB', 'caches', 'RTCPeerConnection'].forEach(function (n) {
       Object.defineProperty(self, n, { value: undefined, configurable: false, writable: false });
@@ -136,15 +176,17 @@ const DOKUMENTE = (function () {
   /* Ergebnis: { seiten, zustand, grund }. ab: AbortSignal; Abbruch und Zeitgrenze beenden den Thread selbst, verspätete Nachrichten gibt es danach nicht. */
   function pdf(bytes, ab, fortschritt) {
     return new Promise(function (ok, nein) {
-      const u = URL.createObjectURL(new Blob(['(' + arbeiter + ')()'], { type: 'text/javascript' })), w = new Worker(u), seiten = [], schlecht = [];
-      let fertig = false;
-      const ende = function (fn, x) { if (fertig) return; fertig = true; w.terminate(); clearTimeout(uhr); URL.revokeObjectURL(u); ab.removeEventListener('abort', weg); fn(x); };
+      const seiten = [], schlecht = [];
+      let fertig = false, u = null, w = null, uhr = 0;
+      const ende = function (fn, x) { if (fertig) return; fertig = true; if (w) w.terminate(); clearTimeout(uhr); if (u) URL.revokeObjectURL(u); ab.removeEventListener('abort', weg); fn(x); };
       const ergebnis = function (grund) {
         const zusatz = [grund, schlecht.length ? (schlecht.length === 1 ? 'Seite ' : 'Seiten ') + schlecht.slice(0, 5).join(', ') + (schlecht.length > 5 ? ' und weitere' : '') + ' nicht lesbar' : ''].filter(Boolean).join('; ');
         ende(ok, { seiten: seiten, zustand: seiten.some(function (s) { return s.trim(); }) ? (zusatz ? 'teil' : 'text') : zusatz ? 'unlesbar' : 'leer', grund: zusatz });
       };
       const weg = function () { ende(nein, fehler('abgebrochen', 'abbruch')); };
-      const uhr = setTimeout(function () { if (seiten.length) ergebnis('nur Seite 1 bis ' + seiten.length + ', danach Zeitgrenze'); else ende(nein, fehler('Zeitgrenze von ' + GRENZE.zeit / 1000 + ' Sekunden überschritten', 'grenze')); }, GRENZE.zeit);
+      try {
+      u = URL.createObjectURL(new Blob(['(' + arbeiter + ')()'], { type: 'text/javascript' })); w = new Worker(u);
+      uhr = setTimeout(function () { if (seiten.length) ergebnis('nur Seite 1 bis ' + seiten.length + ', danach Zeitgrenze'); else ende(nein, fehler('Zeitgrenze von ' + GRENZE.zeit / 1000 + ' Sekunden überschritten', 'grenze')); }, GRENZE.zeit);
       ab.addEventListener('abort', weg);
       if (ab.aborted) { weg(); return; }
       w.onerror = function (ev) { ev.preventDefault(); ende(nein, fehler('Die PDF-Auslesung ist in diesem Browser nicht verfügbar', 'fehlt')); };
@@ -157,6 +199,7 @@ const DOKUMENTE = (function () {
         else if (x.shadow === 'fehler') ende(nein, x.name === 'PasswordException' ? fehler('mit Kennwort geschützt') : x.name === 'InvalidPDFException' ? fehler('beschädigt oder kein PDF') : fehler('nicht lesbar'));
       };
       w.postMessage({ haupt: self.PDFJS_TEXT.haupt, arbeiter: self.PDFJS_TEXT.arbeiter, bytes: bytes, seiten: GRENZE.seiten, zeichen: GRENZE.zeichen }, [bytes.buffer]);
+      } catch (e) { ende(nein, e); }   /* Thread und Blob-Adresse auch dann freigeben, wenn schon der Aufbau scheitert */
     });
   }
   function zeichen(bytes) {
@@ -201,60 +244,84 @@ const DOKUMENTE = (function () {
   function offen(alle) {
     const schon = new Set();
     return lesbare().filter(function (z) {
-      const k = hash(z);
-      if (!k || schon.has(k) || !art(z.f) || kopf(k) || fehlend.has(k)) return false;
+      const k = schluessel(z);
+      if (!k || schon.has(k) || kopf(k) || fehlend.has(k)) return false;
       /* von selbst: nach Beginn der Nutzung Erfasstes, und was mit einer früheren Fassung der Auslesung schon einmal gelesen war */
       if (!alle && !(Date.parse(z.b.erfasst) >= seit) && !koepfe.has(k)) return false;
       schon.add(k); return true;
     });
   }
-  function abbrechen() { if (lauf) { lauf.ab.abort(); lauf = null; nr++; melden(); } }
+  function abbrechen() { const l = lauf; if (!l) return; lauf = null; l.ab.abort(); melden(); }
   async function datei(l, z) {
-    const k = hash(z), gilt = function () { return lauf === l && !l.ab.signal.aborted && sitzung() && hashLesbar(k); };
-    Object.assign(l, { hash: k, seite: 0 }); melden();
+    const k = schluessel(z), gilt = function () { return lauf === l && !l.ab.signal.aborted && sitzung() && schluesselLesbar(k); };
+    /* Grund nennen und weitergehen; ein früherer Text derselben Datei ist damit überholt */
+    const gescheitert = async function (grund) { if (!gilt()) return; fehlend.set(k, grund); if (koepfe && koepfe.has(k)) await entfernen([k]).catch(function () {}); };
+    l.gezielt.delete(k); l.getan.add(k); Object.assign(l, { schluessel: k, seite: 0 }); melden();
     try {
       const blob = await RIDB.get(z.f.anhang);
       if (!gilt()) return;
-      if (!blob) { fehlend.set(k, 'Datei im lokalen Speicher nicht vorhanden'); return; }
-      if (await rchHash(blob) !== k) { fehlend.set(k, 'Datei weicht von ihrer Prüfsumme ab'); return; }
+      if (!blob) { await gescheitert('Datei im lokalen Speicher nicht vorhanden'); return; }
+      if (await rchHash(blob) !== hash(z)) { await gescheitert('Datei weicht von ihrer Prüfsumme ab'); return; }
       if (!gilt()) return;
       let x;
       try { x = await auslesen(art(z.f), blob, l.ab.signal, function (s) { if (lauf === l) { l.seite = s; melden(); } }); }
-      catch (e) { if (!e.zustand || e.zustand === 'abbruch') return; if (e.zustand === 'fehlt') { fehlend.set(k, e.grund); return; } x = { seiten: [], zustand: e.zustand, grund: e.grund }; }
+      catch (e) {
+        /* Ein Abbruch ist allein am Auftrag zu erkennen. Alles ohne benannten Zustand ist unerwartet und wird genannt, damit der Lauf zur nächsten Datei kommt. */
+        if (!gilt()) return;
+        if (!e || e.zustand !== 'unlesbar' && e.zustand !== 'grenze') { await gescheitert(e && e.grund || 'Auslesung unerwartet gescheitert'); return; }
+        x = { seiten: [], zustand: e.zustand, grund: e.grund };
+      }
       if (!gilt()) return;
-      await ablegen(k, art(z.f), x);
-    } catch (e) { if (lauf === l) fehlend.set(k, e && e.grund || 'Text konnte nicht abgelegt werden'); }
+      await ablegen(l, k, z, x, gilt);
+    } catch (e) { await gescheitert(e && e.grund || 'Text konnte nicht abgelegt werden'); }
   }
-  /* alle: auch ältere Unterlagen (Knopf). Ein Lauf je Zeit über alle Fenster; eine Datei nach der anderen. */
+  /* Nächste Datei: ausdrücklich gewünschte zuerst, auch wenn sie schon gelesen sind; sonst jede offene einmal je Lauf */
+  function naechste(l) {
+    if (l.gezielt.size) { const z = lesbare().find(function (x) { return l.gezielt.has(schluessel(x)); }); if (z) return z; l.gezielt.clear(); }
+    return offen(l.alle).find(function (z) { return !l.getan.has(schluessel(z)); }) || null;
+  }
+  /* Ein Lauf je Zeit über alle Fenster; eine Datei nach der anderen. wunsch: { alle: auch ältere, k: genau diese Datei }.
+     Ergebnis: true, false (ein anderes Fenster liest gerade) oder null (abgebrochen oder Textspeicher nicht verfügbar). */
+  function starten(wunsch) {
+    if (!sitzung()) return Promise.resolve(null);
+    if (lauf) { if (wunsch.alle) lauf.alle = true; if (wunsch.k) lauf.gezielt.add(wunsch.k); lauf.nochmal = true; return lauf.ende; }
+    const l = lauf = { schluessel: null, seite: 0, ab: new AbortController(), alle: !!wunsch.alle, gezielt: new Set(wunsch.k ? [wunsch.k] : []), getan: new Set(), nochmal: false, ende: null };
+    const aktiv = function () { return lauf === l && sitzung(); };
+    l.ende = letzter = letzter.then(function () {
+      return navigator.locks.request(SPERRE, { ifAvailable: true }, async function (s) {
+        if (!s) { signatur = ''; return false; }   /* gleich noch einmal nachsehen */
+        if (!aktiv()) return null;
+        await laden(true);                          /* erst unter der Sperre steht fest, was andere Fenster abgelegt haben */
+        do {
+          l.nochmal = false; await aufraeumen();
+          for (let z = aktiv() && naechste(l); z; z = aktiv() && naechste(l)) { await datei(l, z); await new Promise(function (ok) { setTimeout(ok, 0); }); }
+        } while (l.nochmal && aktiv());
+        const ok = lauf === l; if (ok) lauf = null;   /* ohne weiteres Warten, damit kein Wunsch zwischen Schleife und Ende verloren geht */
+        return ok ? true : null;
+      });
+    }).catch(function () { return null; }).finally(function () { if (lauf === l) lauf = null; melden(); });
+    return l.ende;
+  }
+  /* alle: auch ältere Unterlagen (Knopf) */
   async function lesen(alle) {
     if (!sitzung()) return false;
     await laden();
-    if (lauf) { if (alle) lauf.alle = true; return lauf.ende; }
-    if (!offen(alle).length) return false;
-    const l = lauf = { nr: ++nr, hash: null, seite: 0, ab: new AbortController(), alle: !!alle, ende: null };
-    l.ende = navigator.locks.request(SPERRE, { ifAvailable: true }, async function (s) {
-      if (!s) { koepfe = null; signatur = ''; return false; }   /* ein anderes Fenster liest; gleich noch einmal nachsehen */
-      for (let z = offen(l.alle)[0]; z && lauf === l && sitzung(); z = offen(l.alle)[0]) { await datei(l, z); await new Promise(function (ok) { setTimeout(ok, 0); }); }
-      return true;
-    }).finally(function () { if (lauf === l) lauf = null; melden(); });
-    return l.ende;
+    return lauf || offen(alle).length ? starten({ alle: alle }) : false;
   }
-  /* Eine Datei auf Wunsch erneut lesen */
+  /* Genau diese Datei auf Wunsch erneut lesen; der bisherige Text bleibt, bis der neue ihn ersetzt */
   async function neu(z) {
-    const k = hash(z);
-    if (!k || !art(z.f) || !hashLesbar(k)) return false;
-    await laden(); abbrechen(); fehlend.delete(k);
-    await tx('readwrite', ['koepfe', 'texte'], function (s) { s('koepfe').delete(k); s('texte').delete(k); });
-    koepfe.delete(k);
-    return lesen(true);
+    const k = schluessel(z);
+    if (!k || !schluesselLesbar(k)) return false;
+    fehlend.delete(k);
+    return starten({ k: k });
   }
   /* Kurze Angabe zur Unterlage, '' ohne Datei */
   function zustand(z) {
     if (!z.f.anhang || z.f.dateiAusstehend) return '';
-    const k = hash(z), x = k && kopf(k), seiten = function (n) { return n === 1 ? '1 Seite' : n + ' Seiten'; };
-    if (!k) return 'Text nicht lesbar: Datei ohne Prüfsumme';
-    if (!art(z.f)) return 'Text wird bei diesem Dateiformat nicht gelesen';
-    if (lauf && lauf.hash === k) return 'Text wird gelesen' + (lauf.seite ? ', Seite ' + lauf.seite : '') + ' …';
+    const k = schluessel(z), x = k && kopf(k), seiten = function (n) { return n === 1 ? '1 Seite' : n + ' Seiten'; };
+    if (!hash(z)) return 'Text nicht lesbar: Datei ohne Prüfsumme';
+    if (!k) return 'Text wird bei diesem Dateiformat nicht gelesen';
+    if (lauf && lauf.schluessel === k) return 'Text wird gelesen' + (lauf.seite ? ', Seite ' + lauf.seite : '') + ' …';
     if (fehlend.has(k)) return 'Text nicht lesbar: ' + fehlend.get(k);
     if (!x) return 'Text noch nicht gelesen';
     if (x.zustand === 'leer') return x.art === 'pdf' ? 'Kein Text enthalten (' + seiten(x.seiten) + ', vermutlich gescannt)' : 'Kein Text enthalten';
@@ -262,27 +329,38 @@ const DOKUMENTE = (function () {
     if (x.zustand === 'teil') return 'Text teilweise gelesen: ' + x.grund;
     return 'Text nicht lesbar: ' + x.grund;
   }
-  /* Takt: Änderungen am Profil bemerken, ohne an jeder Schreibstelle zu hängen. Gearbeitet wird nur, wenn sich etwas geändert hat. */
+  /* Takt: Änderungen am Profil bemerken, ohne an jeder Schreibstelle zu hängen. Verglichen wird alles, woran Auslesung und Aufräumen hängen, Eintrag für
+     Eintrag und in der Reihenfolge: auch ein Tausch in der Mitte oder eine andere Sperre bei gleicher Anzahl fällt auf. Kein Hash über Dateien. */
+  function bestand() {
+    const R = PROFIL.recherche, z = [(PROFIL.gesperrt || []).join()];
+    R.fassungen.forEach(function (f) { z.push(f.id + '\t' + f.hash + '\t' + f.anhang + '\t' + f.quelle + '\t' + f.typ + '\t' + f.dateiname + (f.dateiAusstehend ? '\t1' : '')); });
+    R.beobachtungen.forEach(function (b) { z.push(b.id + '\t' + b.fassung + '\t' + b.erfasst + '\t' + (b.dossiers || []).join()); });
+    R.quellen.forEach(function (q) { z.push(q.id + '\t' + q.fall); });
+    R.faelle.forEach(function (f) { z.push(f.id); });
+    return z.join('\n');
+  }
   let arbeit = false;
   async function takten() {
     if (!sitzung()) { abbrechen(); signatur = ''; return; }
-    if (lauf && lauf.hash && !hashLesbar(lauf.hash)) abbrechen();
-    const R = PROFIL.recherche, s = [R.fassungen.length, R.beobachtungen.length, (R.fassungen[R.fassungen.length - 1] || {}).hash, (R.beobachtungen[R.beobachtungen.length - 1] || {}).id, (PROFIL.gesperrt || []).length, koepfe ? koepfe.size : -1].join('|');
-    if (arbeit || s === signatur) return;
+    if (lauf && lauf.schluessel && !schluesselLesbar(lauf.schluessel)) abbrechen();
+    if (arbeit) return;
+    const s = bestand();
+    if (s === signatur) return;
     arbeit = true; signatur = s;
-    try { await laden(); await aufraeumen(); void lesen(false); } catch (e) { /* ohne Textspeicher bleibt alles Übrige nutzbar */ } finally { arbeit = false; }
+    try { await laden(); if (offen(false).length || ueberzaehlig().length) void starten({}); } catch (e) { /* ohne Textspeicher bleibt alles Übrige nutzbar */ } finally { arbeit = false; }
   }
   setInterval(takten, 2000);
-  new MutationObserver(function () { if (document.body.classList.contains('locked')) abbrechen(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  /* Auch eine Sperre, die beim Eintreffen der Meldung schon wieder aufgehoben ist, beendet den Lauf */
+  new MutationObserver(function (l) { if (document.body.classList.contains('locked') || l.some(function (r) { return /(^|\s)locked(\s|$)/.test(r.oldValue || ''); })) { abbrechen(); signatur = ''; } }).observe(document.body, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
 
   /* Zeilen für die Unterlage in Dossier und X: Zustand des Texts und dieselbe Datei an anderer Stelle */
   function zeile(z) {
     if (!lesbare().some(function (x) { return x.b.id === z.b.id; })) return null;   /* auch am lesbaren Dossier nicht, wenn ein weiteres der Unterlage gesperrt ist */
-    const t = zustand(z), g = gleiche(z), k = hash(z);
+    const t = zustand(z), g = gleiche(z), k = schluessel(z);
     if (!t) return null;
     return h('div', { class: 'note dok-zustand', 'data-beob': z.b.id }, h('span', null, t),
       g.length ? h('span', null, ' · Dieselbe Datei: ' + g.slice(0, 5).map(function (x) { return x.fall.id + ' ' + x.fall.titel + ' (' + x.b.id + ')'; }).join(', ') + (g.length > 5 ? ' und ' + (g.length - 5) + ' weitere' : '')) : null,
-      k && art(z.f) && !(lauf && lauf.hash === k) ? [' ', h('button', { type: 'button', class: 'dok-neu', onclick: function () { void neu(z).then(function (ok) { if (ok === false) meldung('Der Text wird gerade in einem anderen Fenster gelesen.'); }); } }, kopf(k) || fehlend.has(k) ? 'Erneut lesen' : 'Text lesen')] : null);
+      k && !(lauf && lauf.schluessel === k) ? [' ', h('button', { type: 'button', class: 'dok-neu', onclick: function () { void neu(z).then(function (ok) { if (ok === false) meldung('Der Text wird gerade in einem anderen Fenster gelesen.'); }); } }, kopf(k) || fehlend.has(k) ? 'Erneut lesen' : 'Text lesen')] : null);
   }
   /* Nur die Zeilen selbst nachführen; Formulare daneben bleiben stehen */
   document.addEventListener('dokumente', function () {
@@ -291,6 +369,6 @@ const DOKUMENTE = (function () {
     const nach = new Map(lesbare().map(function (z) { return [z.b.id, z]; }));
     alle.forEach(function (el) { const z = nach.get(el.dataset.beob), n = z && zeile(z); if (n) el.replaceWith(n); else el.remove(); });
   });
-  return { LESER: LESER, GRENZE: GRENZE, lesbare: lesbare, hash: hash, art: art, kopf: kopf, gleiche: gleiche, zustand: zustand, zeile: zeile, text: text, laden: laden, lesen: lesen, neu: neu, offen: offen, abbrechen: abbrechen,
-    laeuft: function () { return lauf ? { hash: lauf.hash, seite: lauf.seite } : null; }, grund: function (k) { return fehlend.get(k) || ''; }, _takt: takten, _seit: function (t) { seit = t; } };
+  return { LESER: LESER, GRENZE: GRENZE, lesbare: lesbare, hash: hash, schluessel: schluessel, art: art, kopf: kopf, gleiche: gleiche, zustand: zustand, zeile: zeile, text: text, laden: laden, lesen: lesen, neu: neu, offen: offen, abbrechen: abbrechen,
+    laeuft: function () { return lauf ? { schluessel: lauf.schluessel, seite: lauf.seite } : null; }, grund: function (k) { return fehlend.get(k) || ''; }, _takt: takten, _bestand: bestand, _seit: function (t) { seit = t; seitFest = true; } };
 })();
