@@ -346,7 +346,7 @@ const DOKUMENTE = (function () {
     if (arbeit) return;
     const s = bestand();
     if (s === signatur) return;
-    arbeit = true; signatur = s;
+    arbeit = true; signatur = s; melden();   /* offene Anzeigen richten sich sofort nach dem geänderten Bestand */
     try { await laden(); if (offen(false).length || ueberzaehlig().length) void starten({}); } catch (e) { /* ohne Textspeicher bleibt alles Übrige nutzbar */ } finally { arbeit = false; }
   }
   setInterval(takten, 2000);
