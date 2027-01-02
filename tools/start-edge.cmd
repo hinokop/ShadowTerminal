@@ -21,6 +21,9 @@ if not exist "%SHADOW_ROOT%meldungen-quellen.js" goto fehlt
 if not exist "%SHADOW_ROOT%meldungen-modul.js" goto fehlt
 if not exist "%SHADOW_ROOT%orte-de.js" goto fehlt
 if not exist "%SHADOW_ROOT%orte-modul.js" goto fehlt
+if not exist "%SHADOW_ROOT%dokumente-modul.js" goto fehlt
+if not exist "%SHADOW_ROOT%dokumente-suche.js" goto fehlt
+if not exist "%SHADOW_ROOT%vendor\pdfjs\pdfjs-text.js" goto fehlt
 if not exist "%SHADOW_ROOT%meldungen-medien.js" goto fehlt
 if not exist "%SHADOW_ROOT%meldungen-ansicht.js" goto fehlt
 if not exist "%SHADOW_ROOT%meldungen-karte.js" goto fehlt

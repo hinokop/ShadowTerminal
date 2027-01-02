@@ -268,7 +268,7 @@ function rchLesefreigabeV3(z,dossier=null){
       (dossier?xDossierLesbar(entitaet(dossier))&&n.b.dossiers.includes(dossier):!!n.fall&&(n.b.dossiers||[]).every(id=>xDossierLesbar(entitaet(id))));
   };
 }
-function rchOeffnen(z,dossier=null) {
+function rchOeffnen(z,dossier=null,stelle=null) {   /* stelle: Seite eines Suchtreffers statt der gespeicherten Fundstelle */
   const gate=PROFIL.v===3?rchLesefreigabeV3({b:z.b,f:z.f,q:z.q},dossier):()=>true;
   if(!gate())return;
   if(z.f.dateiAusstehend){meldung('Belegdatei nicht mitgeliefert; nur Metadaten vorhanden.');return;}
@@ -278,11 +278,11 @@ function rchOeffnen(z,dossier=null) {
     return rchHash(blob).then(function (hash) {
       if(!gate())return;
       const stand = !z.f.hash ? 'ohne gespeicherte Prüfsumme' : !hash ? 'Prüfsumme nicht berechenbar' : hash === z.f.hash ? 'Prüfsumme stimmt' : 'ABWEICHENDE PRÜFSUMME: Datei wurde verändert';
-      const seite = z.b.fundstelle && z.b.fundstelle.typ === 'Seite' && /^\d{1,5}$/.test(z.b.fundstelle.wert || '') && z.f.typ === 'application/pdf' ? '#page=' + z.b.fundstelle.wert : '';
+      const seite = stelle && z.f.typ === 'application/pdf' ? '#page=' + stelle : z.b.fundstelle && z.b.fundstelle.typ === 'Seite' && /^\d{1,5}$/.test(z.b.fundstelle.wert || '') && z.f.typ === 'application/pdf' ? '#page=' + z.b.fundstelle.wert : '';
       const u = URL.createObjectURL(blob), a = h('a', { href: u + seite, target: '_blank', rel: 'noopener' });
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
-      meldung(z.q.id + ' geöffnet, Fundstelle ' + rchFundstelleText(z.b.fundstelle) + '; ' + stand + '.');
+      meldung(z.q.id + ' geöffnet, ' + (stelle ? 'Seite ' + stelle : 'Fundstelle ' + rchFundstelleText(z.b.fundstelle)) + '; ' + stand + '.');
     });
   }).catch(function () { meldung('Datei konnte nicht gelesen werden.'); });
 }
@@ -391,7 +391,7 @@ function rchUnterlageZeile(e, z) {
   return h('div', { class: 'pad' + (sprung ? ' rch-sprungziel' : ''), id: 'rch-u-' + b.id, tabindex: '-1', style: 'border-top:1px dashed #33425a;min-width:0;overflow-wrap:anywhere' },
     h('div', null, h('strong', null, titel), sprung ? h('span', { class: 'rch-sprungmarke' }, 'Verweis aus Kurzlage') : null, ' ', ok ? h('span', { class: 'label s-accent' }, 'geprüft und nützlich') : null, fremd ? h('span', { class: 'label s-dim' }, ' anderes Dossier: ' + (b.dossiers || []).join(', ')) : null),
     z.f.dateiAusstehend?h('p',{class:'note'},'Belegdatei nicht mitgeliefert; Metadaten und ursprüngliche Prüfsumme sind erhalten.'):null,
-    rchZonenVerweise(b.id,'rch-karte-'),
+    rchZonenVerweise(b.id,'rch-karte-'), DOKUMENTE.zeile(z),
     h('div', { class: 'note' }, 'Quelle: ' + (z.q.herkunft || 'nicht angegeben') + (b.fundstelle && b.fundstelle.typ ? ' · Fundstelle: ' + rchFundstelleText(b.fundstelle) : '')),
     z.b.zitat && z.f.dateiname ? h('details', { id: 'rch-z-' + b.id }, h('summary', null, 'Textauszug'), h('div', { class: 'note', style: 'white-space:pre-wrap', 'data-vollstaendig': '1' }, b.zitat))
       : (b.zitat ? h('details', { id: 'rch-z-' + b.id }, h('summary', null, 'Vollständigen Textauszug anzeigen'), h('div', { class: 'note', style: 'white-space:pre-wrap', 'data-vollstaendig': '1' }, b.zitat)) : null),
