@@ -1,6 +1,8 @@
 # Shadow Terminal – aktueller Stand
 
-**Stand:** 22.12.2026 · `main` `e32669e`: Videokonsole (#157, #158) auf Entscheidung von Master Wayne ohne weitere Windows-Abnahme gemergt; Windows 27 (`f9525be`) ist der letzte abgenommene Stand. Davor `820766b`: K6b–K6e (#154/#155) integriert, Windows 18.3 abgenommen, [Post-Merge-Gate 49148920482](https://github.com/hinokop/ShadowTerminal/actions/runs/49148920482) alle vier Jobs grün. K6-DE bedarfsorientiert [#156](https://github.com/hinokop/ShadowTerminal/issues/156). Public Video Intelligence #157: V0e auf 61e33ea (Gate 49243421125 grün), Windows 22 interne Referenzwiedergabe erfolgreich. V1a kompakter Quelleninspektor (951a1be, Gate 49248278407 grün). V1b integrierter NASA-Player auf ef51590d (Gate 49270503588 grün), Windows 23 Wiedergabe erfolgreich; Autoplay und Abbau nicht separat abgenommen. V1c-a visueller Feinschliff (cea889e, Gate 49281831255 grün); V1c-b interne Kennung und Playerzustände (2929790, Gate 49285367477 grün); V1c-c Eifel-Archivquelle auf f6fd79e (Gate 49288512544 grün), Windows 24 Wiedergabe und Modulwechsel erfolgreich. [Verbindlicher V1d-Entwicklungsauftrag](video-quellenkonsole-konzept.md): Hinweise reduzieren, Aufzeichnung direkt starten, ORBITAL/TERRA/CAM strukturieren, danach Kartenebene und synthetischer Szenariofeed. V1d-a kompakte Quellenkonsole und direkter Archivstart auf 9f9c83b (Gate 49314602888 grün), Windows-Autoplay-Abnahme offen. V1d-b freiwillige visuelle Quellenebene mit regionalem TERRA-Aufnahmebezug auf 17b44bd (Gate 49320024215 grün). V1d-c lokale CAM-Simulation auf ffe6196 (Gate 49333264225 grün), Windows 25 erfolgreich abgenommen. Video bleibt im Ausbau; T6 zurückgestellt. V2a-1 auf 17978aa (Gate 49349957259 grün), kataloggesteuerte TERRA-Liste und Berlin-Wiedergabekandidat. V2a-2 auf e4d9d97 (Gate 49355991641 grün), Windows 26 alle neuen Quellen funktionierend; V1cam-Betreiber-ID-Abgleich offen. V2a-3 Wiedergabefokus und optionaler Wiederholmodus auf 6d4ea21 (Gate 49360948393 grün). V2c-1 CAM-Operativmodus auf 7aa8055 (Gate 49364285624 grün), ausschließlich lokale synthetische Szenarien. V2b-1 einklappbare Quellenkategorien auf 631e36e (Gate 49367557416 grün). V2b-2 auf f9525be (Gate 49371147914 grün, Windows 27 GUI-Rückmeldung positiv mit Medien-/Hinweiswünschen). V3a Livekatalog, historische Referenzen in Diagnose, Archivmarker zurückgestellt; [V3-Zielarchitektur](video-quellenkonsole-konzept.md), weitere Livequalifizierung und fotorealistische synthetische CAM-Medien offen. Keine neue regionale Livequelle qualifiziert. Kein Merge. B1-Persistenzrace und EOX-Lücken separat offen.
+**Stand:** 02.01.2027 · `main` `06fcec4`: T6, Taste `T`, Kartenfehler, Meldungen M1 bis M4 (#168, `168e49f`, enthält #159 bis #166), Ortsverzeichnis (#170, `efa61e4`), „Als Pin übernehmen“ (#169, `06fcec4`). CI vor jedem Merge grün. Master Wayne hat den Gesamtstand samt #171 am 01.01.2027 unter Windows geprüft und den Merge freigegeben; das Nachreview der Korrekturen durch ChatGPT lag zu diesem Zeitpunkt nicht vor und kann an `main` nachgeholt werden. Vertrag: [meldungen.md](meldungen.md).
+
+**Davor:** 22.12.2026 · `main` `e32669e`: Videokonsole (#157, #158) auf Entscheidung von Master Wayne ohne weitere Windows-Abnahme gemergt; Windows 27 (`f9525be`) ist der letzte abgenommene Stand. Davor `820766b`: K6b–K6e (#154/#155) integriert, Windows 18.3 abgenommen, [Post-Merge-Gate 49148920482](https://github.com/hinokop/ShadowTerminal/actions/runs/49148920482) alle vier Jobs grün. K6-DE bedarfsorientiert [#156](https://github.com/hinokop/ShadowTerminal/issues/156). Public Video Intelligence #157: V0e auf 61e33ea (Gate 49243421125 grün), Windows 22 interne Referenzwiedergabe erfolgreich. V1a kompakter Quelleninspektor (951a1be, Gate 49248278407 grün). V1b integrierter NASA-Player auf ef51590d (Gate 49270503588 grün), Windows 23 Wiedergabe erfolgreich; Autoplay und Abbau nicht separat abgenommen. V1c-a visueller Feinschliff (cea889e, Gate 49281831255 grün); V1c-b interne Kennung und Playerzustände (2929790, Gate 49285367477 grün); V1c-c Eifel-Archivquelle auf f6fd79e (Gate 49288512544 grün), Windows 24 Wiedergabe und Modulwechsel erfolgreich. [Verbindlicher V1d-Entwicklungsauftrag](video-quellenkonsole-konzept.md): Hinweise reduzieren, Aufzeichnung direkt starten, ORBITAL/TERRA/CAM strukturieren, danach Kartenebene und synthetischer Szenariofeed. V1d-a kompakte Quellenkonsole und direkter Archivstart auf 9f9c83b (Gate 49314602888 grün), Windows-Autoplay-Abnahme offen. V1d-b freiwillige visuelle Quellenebene mit regionalem TERRA-Aufnahmebezug auf 17b44bd (Gate 49320024215 grün). V1d-c lokale CAM-Simulation auf ffe6196 (Gate 49333264225 grün), Windows 25 erfolgreich abgenommen. Video bleibt im Ausbau; T6 zurückgestellt. V2a-1 auf 17978aa (Gate 49349957259 grün), kataloggesteuerte TERRA-Liste und Berlin-Wiedergabekandidat. V2a-2 auf e4d9d97 (Gate 49355991641 grün), Windows 26 alle neuen Quellen funktionierend; V1cam-Betreiber-ID-Abgleich offen. V2a-3 Wiedergabefokus und optionaler Wiederholmodus auf 6d4ea21 (Gate 49360948393 grün). V2c-1 CAM-Operativmodus auf 7aa8055 (Gate 49364285624 grün), ausschließlich lokale synthetische Szenarien. V2b-1 einklappbare Quellenkategorien auf 631e36e (Gate 49367557416 grün). V2b-2 auf f9525be (Gate 49371147914 grün, Windows 27 GUI-Rückmeldung positiv mit Medien-/Hinweiswünschen). V3a Livekatalog, historische Referenzen in Diagnose, Archivmarker zurückgestellt; [V3-Zielarchitektur](video-quellenkonsole-konzept.md), weitere Livequalifizierung und fotorealistische synthetische CAM-Medien offen. Keine neue regionale Livequelle qualifiziert. Kein Merge. B1-Persistenzrace und EOX-Lücken separat offen.
 
 <details><summary>K6-Stabilisierung – vorheriger Prüfverlauf (historisch)</summary>
 
@@ -64,22 +66,14 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 2. Offene Pull Requests (nicht in `main`)
 
-**Stand 01.01.2027, alle als Entwurf, nichts davon gemergt.** Zweites Gesamtreview von ChatGPT vom 01.01.2027; die Befunde zu #159, #161 bis #166 sind eingearbeitet, das Nachreview steht aus. Shadow hat den Stand vom 24.12.2026 unter Windows geprüft und als einwandfrei gemeldet; die Korrekturen vom 01.01.2027 sind unter Windows noch nicht abgenommen.
+**Stand 02.01.2027, alle als Entwurf.**
 
-| PR | Inhalt |
-|---|---|
-| #166 | Kartenfehler: Basiskartenwechsel wird auch ohne abschließendes `idle` bestätigt |
-| #160 | Taste `T` führt in die Eingabe |
-| #159 | T6 Shell-Erweiterung |
-| #161 | Konzept Meldungen mit den Entscheidungen vom 24.12.2026 und 01.01.2027 |
-| #162 bis #165 | Meldungen M1 bis M4 (Abruf und Bestand, Ablage und Profil, Karte, `/feeds`), aufeinander aufbauend; Vertrag [meldungen.md](meldungen.md) |
-| #170 | Ortsverzeichnis: Ortssuche der Karte, Ortsmitte von Blaulichtmeldungen auf Klick (Basis: #168) |
-| #169 | Meldungen „Als Pin übernehmen“ (Basis: #170) |
-| #145, #151 | Roadmap; SAT-1 (geparkt) |
-
-Vorgemerkt, nicht begonnen: Medienwiedergabe in Meldungen ([#167](https://github.com/hinokop/ShadowTerminal/issues/167), Architekturentwurf von ChatGPT).
-
-#168 (`integration/2027-01`) führt #159 bis #166 zum gemeinsamen Prüfstand zusammen. Er ersetzt die einzelnen Pull Requests nicht.
+| PR | Inhalt | Stand |
+|---|---|---|
+| #171 | Meldungen M6: Video und Ton (SWR, tagesschau, Deutschlandfunk, YouTube-Kanäle) | von Shadow unter Windows abgenommen, unabhängiges Review steht aus |
+| #172 | Zwei Stammzertifikate für Auswärtiges Amt und Bundestag | Review und Windows stehen aus |
+| #DOKNR | Konzept Dokumentenarbeit ([dokumente-konzept.md](dokumente-konzept.md)) und dieser Stand | Dokumentation |
+| #145, #151 | Roadmap; SAT-1 (geparkt) | |
 
 **Früher:**
 
@@ -88,7 +82,7 @@ Vorgemerkt, nicht begonnen: Medienwiedergabe in Meldungen ([#167](https://github
 
 ## 3. Reihenfolge der nächsten Schritte
 
-**Maßgeblich (Master Wayne, 24.12.2026 und 01.01.2027):** T6, Meldungen M1 bis M4, Ortsverzeichnis mit Ortssuche und Klickweg aus dem Blaulicht, „Als Pin übernehmen“, danach Dokumentenarbeit (I2 bis I4 der Roadmap), dann gemeinsames Zustandsmodell der Dienste und T7 bis T9. Nicht begonnen: M5 (eigene Feeds), Quellenblätter zu den Rechten, Leistungsmessung auf dem schwächeren Laptop. Offen und durch nichts davon erledigt: „CAM“ und weitere Videoquellen.
+**Maßgeblich (Master Wayne, 24.12.2026 und 01.01.2027):** Erledigt: T6, Meldungen M1 bis M4, Ortsverzeichnis, „Als Pin übernehmen“. Jetzt: #171 und #172 nach Review, Dokumentenarbeit (I2 bis I4 der Roadmap, [Konzept](dokumente-konzept.md)), danach gemeinsames Zustandsmodell der Dienste und T7 bis T9. Nicht begonnen: M5 (eigene Feeds), Quellenblätter zu den Rechten, Leistungsmessung auf dem schwächeren Laptop. Offen und durch nichts davon erledigt: „CAM“ und weitere Videoquellen.
 
 **Vorherige Ergänzung (24.12.2026, Master Wayne):** RSS und Dokumente werden vor T7–T9 vorgezogen; Reihenfolge: T6 nach dem [Review vom 24.12.](https://github.com/hinokop/ShadowTerminal/pull/159#pullrequestreview-6488865109) nachgebessert (#159, Nachreview offen), Taste `T` führt in die Eingabe (#160, offen), dann RSS-Konzept und Umsetzung, danach Zustandsmodell und T7–T9.
 
