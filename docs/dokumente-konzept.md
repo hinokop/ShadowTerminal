@@ -33,7 +33,7 @@ D1 und D2 gehören zusammen und ergeben erst gemeinsam einen Nutzen; zwei Pull R
 - **Grenzen:** je Datei 20 MiB (die bestehende Grenze für Unterlagen, unverändert), 2.000 Seiten, 5 Millionen Zeichen, 30 Sekunden; zusammen 100 Millionen Zeichen; eine Datei zur Zeit. Je Suche 200 Treffer und 10 Sekunden. Was darüber liegt, wird benannt: „nur die ersten 2.000 Seiten“, „4 Unterlagen nicht durchsucht“.
 
 ### 4a. Vertrag für Stellen im Text
-Eine Stelle ist immer vollständig oder gar nicht angegeben: Prüfsumme der Datei, Fassung der Auslesung, Seite (ab 1; bei Text- und HTML-Dateien Seite 1), Beginn und Ende als Position im abgelegten Seitentext (UTF-16-Einheiten). Der abgelegte Text ist der ausgelesene, unverändert; gesucht wird auf einer abgeleiteten Form, die jede Position zurückführt:
+Eine Stelle ist immer vollständig oder gar nicht angegeben: Prüfsumme der Datei, Fassung der Auslesung, Seite (ab 1; bei Text- und HTML-Dateien der Abschnitt zu höchstens 50.000 Zeichen, geteilt an Zeilengrenzen), Beginn und Ende als Position im abgelegten Seitentext (UTF-16-Einheiten). Der abgelegte Text ist der ausgelesene, unverändert; gesucht wird auf einer abgeleiteten Form, die jede Position zurückführt:
 
 | Im Dokument | gefunden mit |
 |---|---|
