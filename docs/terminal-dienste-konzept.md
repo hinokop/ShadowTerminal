@@ -19,10 +19,11 @@ Ob etwas läuft, steht weiterhin allein in `TERMINAL_ZUSTAND`. `SYS_ZUSTAND.proz
 | `wg-quick` | die Schnittstelle eingerichtet wird | Shell | das der Shell | root |
 | `profanity`, `predict`, `plog -f`, `nmap` im Vordergrund | sie laufen | Shell | das der Shell | raizo |
 
+- **Lesen ist folgenlos.** `prozesse()` beginnt keine Anmeldung, vergibt keine Nummer und liefert unveränderliche Einträge. Angemeldet wird nur beim Öffnen der Konsole. Nach `exit` oder Bildschirmsperre bleibt Prozess 1 und, was die Anmeldung überdauert (ein tmux-Server). Meldet ein Vorgang seinen Beginn nicht, erscheint er nicht; `luecken()` nennt ihn, und der Test verlangt, dass es keine gibt.
 - **Nachweise:** Kennungen und Trennung vom Terminal nach pppd 2.4.9 (`main.c`: `uid = getuid()`, `detach`, `device_script` mit `setuid(uid)`); Anmeldung, tmux 3.4 und plog an eigenen Testprozessen unter Ubuntu 24.04.5 abgelesen.
 - **Nummern** steigen je Sitzung von einem zufälligen Anfang. Die Lücken stehen für kurzlebige Befehle, die nicht geführt werden. `pppd` und `chat` schreiben unter derselben Nummer in den Syslog.
 - **Einzige sichtbare Änderung durch T7a:** Ein neuer Start von `pppd` hat eine neue Nummer. Bisher blieb sie nach `poff` und `pon` gleich.
-- **Je Fenster:** Jedes Anwendungsfenster hat seine eigene Verbindung und seinen eigenen Syslog, deshalb auch seine eigenen Prozesse.
+- **Je Fenster:** Verbindung, Syslog und Prozesse gehören zum Anwendungsfenster. Ein heutiges Profil (v3) gehört ohnehin genau einem Fenster.
 - **Bewusst nicht abgebildet:** Kernelthreads, kurzlebige Befehle, der Prozesswechsel von `pppd` beim Ablösen mit `updetach` (das Original erhält dabei eine neue Nummer), Hintergrundaufträge der Shell (`&`, `jobs`).
 - **Keine Prozesse des Rechners.** Auch `nmap`, das wirklich auf dem PC läuft, erscheint nur als Aufruf dieser Shell mit einer Nummer dieses Modells.
 
@@ -44,6 +45,9 @@ Ob etwas läuft, steht weiterhin allein in `TERMINAL_ZUSTAND`. `SYS_ZUSTAND.proz
 | `systemd`, `login` | `Operation not permitted` | ebenso | ebenso |
 
 - Beim Herausziehen der SIGHUP-Wirkung ist ein Fehler behoben: Endete die Shell in tmux während der Wahl, wählte `pppd` auch ohne `persist` neu.
+- **Ende des Funklinks:** Jeder Abbau beendet sofort auch den Link und seinen Zähler, selbst wenn `pppd` weiterlebt und neu wählt. Am Untergang des alten Links geschieht nichts mehr; erst eine neue Wahl setzt einen neuen. Der Überflug in `predict` läuft davon unabhängig weiter.
+- **Mehrere Ziele:** Endet mit einem Ziel die Shell, die `kill` ausführt, endet der Befehl dort; weitere Ziele erreicht er nicht.
+- **Schutz von Exportnamen:** Nennt der Aufruf eines laufenden Vorgangs einen Archivexport, wird er beim Beginn am vollständigen Wortlaut an dessen Objekt gebunden. `ps` prüft das vor Auswahl, Ordnung und Kürzung: Die Zeile folgt der Sperre, auch wenn der Name abgeschnitten oder die Spalte nicht gezeigt ist, und solange ein solcher Vorgang läuft, lässt sich die Ausgabe nicht umleiten, auch keine Zahl daraus.
 - Was das Modell nicht kann, meldet `Operation not supported`: andere Signale, Prozessgruppen, den tmux-Client (er ließe eine abgelöste Sitzung zurück; `attach` gibt es nicht) und die Anmeldeshell unter tmux.
 - `top`, `/proc`, `pgrep` und `pkill` folgen erst nach diesem Schritt.
 

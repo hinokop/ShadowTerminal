@@ -190,8 +190,9 @@ function psTabelle(liste, o, jetzt) {
       return letzte ? w : w.slice(0, b).padEnd(b);
     }).join(' ');
   };
-  const aus = psOrdnen(liste, o).map(function (x) { return zeile(spalten.map(function (s) { return (s.baum ? x[1] : '') + String(s.wert(x[0], jetzt)); })); });
-  return o.kopf && spalten.some(function (s) { return s.kopf !== ''; }) ? [zeile(spalten.map(function (s) { return s.kopf; }))].concat(aus) : aus;
+  /* Jede Zeile trägt die Abhängigkeiten ihres Prozesses, gleich welche Spalten sie zeigt und wo sie gekürzt ist */
+  const aus = psOrdnen(liste, o).map(function (x) { return { t: zeile(spalten.map(function (s) { return (s.baum ? x[1] : '') + String(s.wert(x[0], jetzt)); })), d: x[0].deps || null }; });
+  return o.kopf && spalten.some(function (s) { return s.kopf !== ''; }) ? [{ t: zeile(spalten.map(function (s) { return s.kopf; })), d: null }].concat(aus) : aus;
 }
 /* ps als Stufe einer Pipeline; die übrigen Programme der Pipeline laufen gleichzeitig und erscheinen mit (eingebaute Befehle nicht) */
 async function rPs(op, args) {
@@ -201,15 +202,14 @@ async function rPs(op, args) {
     return rFehler(1, e.fremd ? e.zeilen : e.zeilen.concat(PS_HILFE));
   }
   if (o.auskunft) return { code: 0, aus: rStrom([{ t: o.auskunft === 'help' ? PS_HILFE : 'ps from procps-ng 4.0.4', d: null }]), err: [] };
-  const alle = SYS_ZUSTAND.prozesse({ stufen: op.stufen }), ich = alle.find(function (p) { return p.art === 'ps'; });
+  op.pipeline = op.pipeline || SYS_ZUSTAND.pipeline(op.stufen);
+  const alle = SYS_ZUSTAND.prozesse(op.pipeline), ich = alle.find(function (p) { return p.art === 'ps'; });
+  /* Schutz (E6) am vollständigen Bestand, vor Auswahl, Ordnung und Kürzung: Nennt irgendein laufender Aufruf einen Archivexport, ist die ganze Ausgabe
+     geschützt, auch eine Zahl daraus. Die Zeile des Prozesses bleibt an die Sperre seines Objekts gebunden. */
+  const geschuetzt = rVereinigungAus(alle.map(function (p) { return p.deps; }));
+  if (geschuetzt) { op.archivSchutz = true; op.alles.add(geschuetzt); }
   const liste = psAuswahl(alle, o, ich);
-  /* Aufrufe können den Namen eines Archivexports enthalten; er bleibt an dessen Sperre gebunden (wie history) */
-  const zeilen = psTabelle(liste, o, Date.now()).map(function (t) {
-    const namen = t.match(TERMINAL_ARCHIV_NAME_SUCHE) || [];
-    if (namen.length) op.archivSchutz = true;
-    return { t: t, d: namen.length ? rBinden(op, namen.map(function (n) { return { art: 'archivname', name: n }; })) : null };
-  });
-  return { code: liste.length ? 0 : 1, aus: rStrom(zeilen), err: [] };
+  return { code: liste.length ? 0 : 1, aus: rStrom(psTabelle(liste, o, Date.now())), err: [] };
 }
 R_STUFEN.ps = rPs; RECHERCHE_PIPE.add('ps'); RECHERCHE_EIGEN.add('ps');
 
@@ -228,7 +228,8 @@ function killListe() {
   for (let i = 0; i < alle.length; i += 5) zeilen.push(alle.slice(i, i + 5).map(function (x) { return (String(x[0]).padStart(2) + ') ' + x[1]).padEnd(16); }).join('').trimEnd());   /* Spalten wie mit Tabulatoren */
   return zeilen;
 }
-/* Wirkung eines Signals auf einen Vorgang. Ergebnis false: dieses Modell kennt die Wirkung nicht. */
+/* Wirkung eines Signals auf einen Vorgang. Ergebnis false: dieses Modell kennt die Wirkung nicht; 'ende': Damit ist auch die Shell beendet, die kill
+   ausführt, weitere Ziele erreicht sie nicht mehr. */
 function killWirkung(p, sig) {
   const t = TERMINAL_ZUSTAND, name = { 1: 'HUP', 2: 'INT', 9: 'KILL', 15: 'TERM' }[sig];
   if (!name) return false;
@@ -243,12 +244,14 @@ function killWirkung(p, sig) {
     return true;
   }
   if (p.art === 'tmux-server') {
-    if (name !== 'HUP') { terminalTmuxEnde(); terminalAusgabe(name === 'KILL' ? '[server exited unexpectedly]' : '[server exited]'); }
-    return true;
+    if (name === 'HUP') return true;
+    terminalTmuxEnde(); terminalAusgabe(name === 'KILL' ? '[server exited unexpectedly]' : '[server exited]');
+    return 'ende';
   }
   if (p.art === 'tmux-shell' || (p.art === 'shell' && !t.tmux)) {
-    if (name === 'HUP' || name === 'KILL') terminalBefehlEintrag('exit').aus([], '');   /* eine interaktive bash ignoriert TERM und INT */
-    return true;
+    if (name !== 'HUP' && name !== 'KILL') return true;   /* eine interaktive bash ignoriert TERM und INT */
+    terminalBefehlEintrag('exit').aus([], '');
+    return 'ende';
   }
   return false;
 }
@@ -287,7 +290,9 @@ function terminalKill(args) {
     const p = SYS_ZUSTAND.prozesse().find(function (y) { return y.pid === Number(x); });
     if (!p) { sagen('(' + x + ') - No such process'); continue; }
     if (p.user !== TERMINAL_BENUTZER && p.ruser !== TERMINAL_BENUTZER) { sagen('(' + x + ') - Operation not permitted'); continue; }
-    if (sig !== 0 && !killWirkung(p, sig)) { sagen('(' + x + ') - Operation not supported'); continue; }
+    const w = sig === 0 || killWirkung(p, sig);
+    if (w === 'ende') return 0;
+    if (!w) { sagen('(' + x + ') - Operation not supported'); continue; }
     erreicht = true;
   }
   return erreicht ? 0 : 1;

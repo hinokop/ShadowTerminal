@@ -1983,15 +1983,15 @@ function terminalPppModemAus(grund, inShell = true, neuWaehlen = false) {
     const code = grund === null ? 137 : /^Terminating on signal/.test(grund) && modem.phase === 'chat' ? 8 : grund.includes('signal 2') ? 5 : 1;
     if (!neuWaehlen) terminalVordergrundEnde(modem, code);
   }
+  /* Mit jedem Abbau endet der Funklink, auch wenn pppd weiterlebt und neu wählt: Sonst liefe der Zähler des alten weiter und meldete an dessen
+     LOS einen zweiten Hangup. Nur ein neuer Wählversuch setzt einen neuen. PREDICT rechnet den Überflug unabhängig davon weiter. */
+  if (t.satLink) { clearInterval(t.satLink.timer); t.satLink = null; }
   if (modem && neuWaehlen) {
     // Der Link ist abgebaut; bis zur Neuwahl besteht kein PPP-Link (ein poff in dieser Sekunde baut nichts mehr ab).
     modem.bereit = false; modem.link = null; modem.phase = 'neuwahl';
     modem.timer = setTimeout(function () { if (TERMINAL_ZUSTAND.modem === modem) terminalPppWahl(modem); }, TERMINAL_PPP_NEUWAHL);
   } else {
     t.modem = null;
-    // pppd ist beendet: der Funklink besteht nicht mehr, der LOS-Zähler im Fensterkopf verschwindet (auch mit wg-sat oder Chat).
-    // PREDICT rechnet den Überflug unabhängig davon weiter.
-    if (t.satLink) { clearInterval(t.satLink.timer); t.satLink = null; }
   }
   terminalKanalPromptSync();
   terminalSatAnzeige();

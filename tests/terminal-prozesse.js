@@ -16,7 +16,7 @@ function original() {
   const eigene = new Set(F.prozesse.map(x => String(x.pid)));
   for (const [args, soll] of F.faelle) {
     const o = c.aufruf(args.slice()), kopf = soll.length && !soll[0].split(/\s+/).some(w => eigene.has(w));
-    const ist = c.tabelle(c.auswahl([init].concat(F.prozesse), o, { user: 'root', tty: null }), o, F.jetzt).filter((z, i) => (kopf && i === 0) || z.split(/\s+/).some(w => eigene.has(w)));
+    const ist = c.tabelle(c.auswahl([init].concat(F.prozesse), o, { user: 'root', tty: null }), o, F.jetzt).map(x => x.t).filter((z, i) => (kopf && i === 0) || z.split(/\s+/).some(w => eigene.has(w)));
     assert.deepEqual(Array.from(ist), soll, 'ps ' + args.join(' '));
   }
   for (const [args, soll] of F.meldungen) { let m = ''; try { c.aufruf(args.slice()); } catch (e) { m = e.message; } assert.equal(m, soll, 'ps ' + args.join(' ')); }
@@ -96,6 +96,20 @@ function original() {
     await bis(() => TERMINAL_ZUSTAND.modem?.phase === 'up', 'Neuwahl nach HUP'); await log();
     await ok('kill ' + nr[0]); assert.deepEqual(await log(), ['pppd: Terminating on signal 15', 'pppd: Connection terminated.', 'pppd: Exit.']); assert.equal(await phase(), null);
     await meldung('kill ' + nr[0], 'bash: kill: (' + nr[0] + ') - No such process', 1);
+    /* HUP kurz vor dem Untergang: ein Abbau, eine Neuwahl. Der alte Link und sein Zähler sind sofort fort und melden am alten LOS nichts mehr. Ein
+       zweites HUP vor der Neuwahl wählt sofort, mit einem Abbau weniger. */
+    await ok('pon kestrel'); await bis(() => TERMINAL_ZUSTAND.modem?.phase === 'up', 'Verbindung');
+    { const q = await p.evaluate(() => { const l = TERMINAL_ZUSTAND.satLink; window.__alt = l; l.bis = Date.now() + 200; return [l === TERMINAL_ZUSTAND.modem.link, !!l]; }); assert.deepEqual(q, [true, true]); await log(); await wahl('busy');
+      await ok('kill -HUP ' + await pid('pppd')); assert.deepEqual(await p.evaluate(() => [TERMINAL_ZUSTAND.satLink, TERMINAL_ZUSTAND.modem.link, TERMINAL_ZUSTAND.modem.phase, terminalSatLinkAktiv(window.__alt)]), [null, null, 'neuwahl', false]);
+      await p.clock.runFor(900); assert.deepEqual(await log(), ['pppd: Hangup (SIGHUP)', 'pppd: Connection terminated.'], 'am alten LOS kein zweiter Hangup'); assert.equal(await phase(), 'neuwahl');
+      await ok('kill -HUP ' + await pid('pppd')); assert.equal(await phase(), 'chat'); { const l = await log(); assert.equal(l[0], 'pppd: Hangup (SIGHUP)'); assert.ok(!l.includes('pppd: Connection terminated.')); } const c = await pid('chat'); await p.clock.runFor(1000); assert.equal(await pid('chat'), c, 'der Zeitgeber der ersten Neuwahl ist aufgehoben'); await ok('poff'); await wahl('ok'); }
+    /* HUP, während der Chat offen ist: Chat getrennt, einmal gemeldet, neue Verbindung mit neuem Link */
+    await imUeberflug(p); await ok('pon kestrel'); await bis(() => TERMINAL_ZUSTAND.modem?.phase === 'up', 'Verbindung'); await lauf('wg-quick up wg-sat').catch(() => {}); await p.clock.runFor(1000); await p.waitForFunction(() => TERMINAL_ZUSTAND.kette === null);
+    await inp.fill('profanity'); await inp.press('Enter'); await p.waitForFunction(() => TERMINAL_ZUSTAND.kanal); await bis(() => TERMINAL_ZUSTAND.kanal?.phase === 'eingabe', 'Chat'); await log();
+    await p.evaluate(() => terminalKill(['-HUP', String(SYS_ZUSTAND.prozesse().find(x => x.comm === 'pppd').pid)])); await p.clock.runFor(800); assert.deepEqual(await p.evaluate(() => [TERMINAL_ZUSTAND.kanal.phase, TERMINAL_ZUSTAND.kanal.fenster[0].log.filter(z => JSON.stringify(z).includes('Lost connection.')).length]), ['offline', 1]);
+    await bis(() => TERMINAL_ZUSTAND.modem?.phase === 'up', 'Neuwahl'); assert.equal((await log()).filter(z => /Hangup|hangup/.test(z)).length, 1); assert.equal(await p.evaluate(() => TERMINAL_ZUSTAND.satLink === TERMINAL_ZUSTAND.modem.link && !!TERMINAL_ZUSTAND.satLink), true);
+    await inp.fill('/quit'); await inp.press('Enter'); await p.waitForFunction(() => !TERMINAL_ZUSTAND.kanal && TERMINAL_ZUSTAND.kette === null); await ok('poff'); await lauf('wg-quick down wg-sat'); await log();
+    await imUeberflug(p);
     /* KILL: keine Zeile mehr, Verbindung und Zähler fort, Tunnel bleibt als Schnittstelle stehen, nichts wählt neu */
     await ok('pon kestrel'); await bis(() => TERMINAL_ZUSTAND.modem?.phase === 'up', 'Verbindung'); await lauf('echo'); await log();
     await ok('kill -9 ' + await pid('pppd')); assert.deepEqual(await log(), []); assert.deepEqual(await p.evaluate(() => [TERMINAL_ZUSTAND.modem, TERMINAL_ZUSTAND.satLink]), [null, null]);
@@ -109,6 +123,7 @@ function original() {
       await ok('poff'); await p.clock.runFor(60000); assert.equal(await phase(), null);
     }
     /* HUP an pppd, während chat wählt, in der Wartezeit und ohne persist */
+    await imUeberflug(p);
     await ok('pon kestrel'); await p.clock.runFor(300); await log(); await ok('kill -HUP ' + await pid('pppd'));
     assert.deepEqual((await log()).slice(0, 3), ['chat: SIGHUP', 'pppd: Connect script failed', 'pppd: Hangup (SIGHUP)']); assert.equal(await phase(), 'chat', 'sofort neue Wahl');
     await ok('kill ' + await pid('chat')); assert.equal(await phase(), 'holdoff'); await log(); await ok('kill -HUP ' + await pid('pppd')); assert.equal((await log())[0], 'pppd: Hangup (SIGHUP)'); assert.equal(await phase(), 'chat'); await ok('poff');
@@ -138,7 +153,10 @@ function original() {
     await lauf('tmux'); await meldung('kill -KILL ' + await pid('tmux: server'), '[server exited unexpectedly]', 0);
     await lauf('tmux'); r = await lauf('kill -9 ' + (await p.evaluate(() => SYS_ZUSTAND.prozesse().find(x => x.art === 'tmux-shell').pid))); assert.equal(r.zeilen.join('|'), '[exited]'); assert.equal(await bereiche(), null);
     const shell = await pid('bash'); await ok('kill ' + shell); assert.equal(await pid('bash'), shell);
-    await inp.fill('kill -9 ' + shell); await inp.press('Enter'); await p.waitForFunction(() => !TERMINAL_ZUSTAND.offen);
+    /* Die eigene Shell zuerst, weitere Ziele danach: Mit ihr endet der Befehl; keine Meldung, keine Anmeldung vor dem nächsten Öffnen */
+    const zeilenVorher = await p.evaluate(() => TERMINAL_ZUSTAND.ausgabe.length);
+    await inp.fill('kill -9 ' + shell + ' 999999 1'); await inp.press('Enter'); await p.waitForFunction(() => !TERMINAL_ZUSTAND.offen);
+    assert.deepEqual(await p.evaluate(n => [SYS_ZUSTAND.angemeldet(), SYS_ZUSTAND.prozesse().map(x => x.comm).join(), TERMINAL_ZUSTAND.ausgabe.slice(n + 1).join('')], zeilenVorher), [false, 'systemd', '']);
     await p.evaluate(() => terminalKonsoleOeffnen()); assert.ok(await pid('bash') > shell, 'neue Anmeldung');
 
     /* ---- F: Ein Exportname im Aufruf folgt der Sperre, auch im Scrollback, und lässt sich nicht umleiten ---- */
@@ -146,6 +164,15 @@ function original() {
     await p.evaluate(() => { const b = { art: 'plog', zeilen: [], aufruf: 'plog -f lageblatt-PIN-001.txt' }; SYS_ZUSTAND.beginn(b, ['sh', 'tail', 'grep'], 1); TERMINAL_ZUSTAND.tmux.panes.push(b); });
     const mitName = await p.evaluate(() => 'plog -f lageblatt-PIN-001.txt'.match(TERMINAL_ARCHIV_NAME_SUCHE));
     assert.ok(mitName, 'Name wird als Exportname erkannt'); await meldung('ps aux > /tmp/liste', 'bash: ps: Operation not permitted', 1);
+    /* Die Bindung stammt vom vollständigen Aufruf: auch wenn die Spalte vor der Endung abbricht, gar nicht gezeigt oder nur gezählt wird */
+    const kopf = 'X'.repeat('/bin/sh /usr/bin/plog -f lageblatt-PIN-001'.length);
+    for (const z of ['ps -C plog -o args=' + kopf + ',pid', 'ps -C plog -o pid', 'ps', 'ps aux | wc -l', 'ps aux | grep bash', 'ps -C plog -o args=' + kopf + ',pid | cut -c1-60']) await meldung(z + ' > /tmp/liste', 'bash: ps: Operation not permitted', 1);
+    /* Gekürzt ausgegeben und danach gesperrt: Die Zeile ist als geschützt vermerkt */
+    { const marke = await p.evaluate(() => { PROFIL.pins.push({ id: 'PIN-901', name: 'Probe', dossier: 'P-0004', ll: [49, 8], t: new Date(Date.now()).toISOString() }); const b = { art: 'plog', zeilen: [], aufruf: 'plog -f lageblatt-PIN-901.txt' }; TERMINAL_ZUSTAND.tmux.panes[0] = b; SYS_ZUSTAND.beginn(b, ['sh', 'tail', 'grep'], 1); return SYS_ZUSTAND.prozesse().filter(x => x.deps).length; }); assert.equal(marke, 3, 'sh, tail und grep desselben Aufrufs');
+      const k9 = 'X'.repeat('/bin/sh /usr/bin/plog -f lageblatt-PIN-901'.length); r = await lauf('ps -C plog -o args=' + k9 + ',pid'); assert.match(r.zeilen[1], /lageblatt-PIN-901 +\d+$/); const gebunden = () => p.evaluate(() => { const i = TERMINAL_ZUSTAND.ausgabe.findLastIndex(z => /lageblatt-PIN-901 +\d+$/.test(z)); return rGesperrt(TERMINAL_ZUSTAND.ausgabeMeta[i]?.intel); });
+      assert.equal(await gebunden(), false); await p.evaluate(() => { PROFIL.gesperrt = PROFIL.gesperrt.concat('P-0004'); }); assert.equal(await gebunden(), true, 'Sperre greift an der gekürzten Zeile'); r = await lauf('ps -C plog -o args=' + k9 + ',pid'); assert.doesNotMatch(r.zeilen.join('|'), /PIN-901/, 'und in jeder neuen Ausgabe');
+      /* Herkunftswechsel: Der Pin gehört jetzt zu einem anderen Dossier, der Aufruf bleibt an das ursprüngliche gebunden */
+      await p.evaluate(() => { PROFIL.pins.find(x => x.id === 'PIN-901').dossier = 'P-0005'; }); r = await lauf('ps -C plog -o args=' + k9 + ',pid'); assert.doesNotMatch(r.zeilen.join('|'), /PIN-901/); await p.evaluate(() => { PROFIL.gesperrt = PROFIL.gesperrt.filter(x => x !== 'P-0004'); }); r = await lauf('ps -C plog -o args=' + k9 + ',pid'); assert.match(r.zeilen.join('|'), /PIN-901/); }
     assert.deepEqual(errors, []);
     console.log('terminal-prozesse: ok');
   } finally { await b.close(); }
