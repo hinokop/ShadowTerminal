@@ -96,7 +96,7 @@ const MELDUNGEN_KARTE = (function () {
         const m = nach.get(x);
         return h('div', { class: 'mld-karte' }, h('p', null, h('b', null, m.titel)),
           h('p', { class: 'dim' }, m.schwere ? h('span', { class: 'label ' + MLD_STUFE[m.schwere] }, m.schwere) : null, ' ' + mldName(m.quelle) + ' · ' + mldKurz(m.zeit) + (m.bis ? ' bis ' + mldKurz(m.bis) : '')),
-          m.ortsmitte ? h('p', null, 'Ortsmitte ' + m.ortsmitte + '. Ort laut Meldung, nicht der Einsatzort. ', h('small', { class: 'dim' }, ORTE.VERMERK)) : null, m.gebiet ? h('p', { class: 'dim' }, m.gebiet) : null, alt(m) ? h('p', { class: 'warn' }, 'Quelle ohne aktuellen Stand. Die Warnung kann geändert oder aufgehoben sein.') : null, h('button', { type: 'button', onclick: function () { mldOeffnen(m.ortsmitte ? Object.assign({}, m, { k: m.k.slice(4) }) : m); } }, 'In der Ablage öffnen'));
+          m.ortsmitte ? h('p', null, 'Ortsmitte ' + m.ortsmitte + '. Ort laut Meldung, nicht der Einsatzort. ', h('small', { class: 'dim' }, ORTE.VERMERK)) : null, m.gebiet ? h('p', { class: 'dim' }, m.gebiet) : null, alt(m) ? h('p', { class: 'warn' }, 'Quelle ohne aktuellen Stand. Die Warnung kann geändert oder aufgehoben sein.') : null, h('button', { type: 'button', onclick: function () { mldOeffnen(m.vorlage || m); } }, 'In der Ablage öffnen'), ' ', h('button', { type: 'button', class: 'mld-als-pin', onclick: function () { void mldAlsPin(m.vorlage || m); } }, 'Als Pin übernehmen'));
       })));
     box.hidden = false; box.scrollTop = 0;
   }
@@ -128,6 +128,39 @@ const MELDUNGEN_KARTE = (function () {
     geo.coordinates.forEach(function (p) { p[0].forEach(function (c) { w = Math.min(w, c[0]); o = Math.max(o, c[0]); s = Math.min(s, c[1]); n = Math.max(n, c[1]); }); });
     return { lat: (s + n) / 2, lon: (w + o) / 2, zoom: Math.max(4, Math.min(13, Math.log2(360 / Math.max(o - w, (n - s) * 2.4, 0.01)) + 0.8)) };
   }
+  /* Liegt ll in dieser Teilfläche: nach beiden gängigen Regeln innerhalb des Außenrings, in keinem Loch und auf keinem Rand */
+  function inFlaeche(ll, ringe) {
+    const y = ll[0], x = ll[1];
+    return ringe.every(function (ring, nr) {
+      let gerade = true, windung = 0, rand = false;
+      for (let i = 1; i < ring.length; i++) {
+        const a = ring[i - 1], b = ring[i], kreuz = (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]), lang = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (lang > 0 && Math.abs(kreuz) / lang < 1e-9 && x >= Math.min(a[0], b[0]) - 1e-9 && x <= Math.max(a[0], b[0]) + 1e-9 && y >= Math.min(a[1], b[1]) - 1e-9 && y <= Math.max(a[1], b[1]) + 1e-9) rand = true;
+        if ((a[1] > y) !== (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])) gerade = !gerade;
+        if (a[1] <= y ? b[1] > y && kreuz > 0 : b[1] <= y && kreuz < 0) windung += a[1] <= y ? 1 : -1;
+      }
+      return !rand && (nr ? gerade && !windung : !gerade && !!windung);
+    });
+  }
+  /* Ein Punkt der Fläche für einen Pin: Mitte des breitesten Abschnitts auf halber Höhe, sonst auf anderen Höhen. Entscheidend ist die Prüfung
+     des fertig gerundeten Punkts gegen die Originalfläche (inFlaeche); besteht keiner, gibt es keinen. */
+  function innenpunkt(geo) {
+    const rund = function (v) { return Math.round(v * 1e6) / 1e6; };
+    if (geo.type === 'Point') return [rund(geo.coordinates[1]), rund(geo.coordinates[0])];
+    const wahlen = [];
+    (geo.type === 'Polygon' ? [geo.coordinates] : geo.coordinates).forEach(function (p) {
+      const y = p[0].map(function (c) { return c[1]; }), s = Math.min.apply(null, y), n = Math.max.apply(null, y);
+      [.5, .25, .75, .125, .375, .625, .875].forEach(function (f, stufe) {
+        const lat = s + (n - s) * f, x = [];
+        p.forEach(function (ring) { for (let i = 1; i < ring.length; i++) { const a = ring[i - 1], b = ring[i]; if ((a[1] > lat) !== (b[1] > lat)) x.push(a[0] + (lat - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); } });
+        x.sort(function (a, b) { return a - b; });
+        for (let i = 1; i < x.length; i++) if (x[i] > x[i - 1]) wahlen.push({ stufe: stufe, b: x[i] - x[i - 1], ll: [rund(lat), rund((x[i] + x[i - 1]) / 2)], p: p });
+      });
+    });
+    wahlen.sort(function (a, b) { return a.stufe - b.stufe || b.b - a.b; });
+    const w = wahlen.find(function (x) { return inFlaeche(x.ll, x.p); });
+    return w ? w.ll : null;
+  }
   function zeigen(m) {
     if (!MELDUNGEN.karte(m.thema)) MELDUNGEN.karteSetzen(m.thema, true);
     return hin(m.k, kamera(m.geo));
@@ -137,7 +170,7 @@ const MELDUNGEN_KARTE = (function () {
   async function zeigenOrt(m, ort) {
     const a = await mldAktuell(m);
     if (!a) return false;
-    const r = MELDUNGEN.rechte(), neu = Object.assign({}, m, { k: 'ort|' + m.k, geo: { type: 'Point', coordinates: [ort.ll[1], ort.ll[0]] }, ortsmitte: ort.name + (ort.zusatz ? ' (' + ort.zusatz + ')' : ''), schwere: null, fassung: MELDUNGEN.fassung(a) });
+    const r = MELDUNGEN.rechte(), neu = Object.assign({}, m, { k: 'ort|' + m.k, geo: { type: 'Point', coordinates: [ort.ll[1], ort.ll[0]] }, ortsmitte: ort.name + (ort.zusatz ? ' (' + ort.zusatz + ')' : ''), schwere: null, fassung: MELDUNGEN.fassung(a), vorlage: m });
     return hin(neu.k, { lat: ort.ll[0], lon: ort.ll[1], zoom: ORTE.zoom(ort) }, function () {
       if (MELDUNGEN.rechte() !== r) return false;   /* Entzug, Abwahl oder Leeren während des Modulwechsels */
       pruefen(); gast = neu; setzen(liste, Date.now()); return true;
@@ -148,6 +181,7 @@ const MELDUNGEN_KARTE = (function () {
       if (vorher && !vorher()) return false;
       ziel = k; geladen = 0;   /* erst hier: Der Modulwechsel zeichnet die Karte noch mit der bisherigen Auswahl, und die geht vor */
       Object.assign(VIEW.karte, { reiter: 'karte', pick: null, init: true, lat: z.lat, lon: z.lon, zoom: z.zoom, auswahl: null, popupVersatz: null });
+      karteBezugSetzen(null);   /* die Lage-Box zeigt die Kartenmitte, nicht das zuvor gewählte Objekt */
       renderModule(); return true;
     };
     if (PROFIL.v === 3) return v3ModulDanach('karte', function () { return true; }, los);
@@ -155,5 +189,5 @@ const MELDUNGEN_KARTE = (function () {
   }
   document.addEventListener('meldungen', function () { pruefen(); geladen = 0; if (offen()) { KARTE_V2_DEV.sync(); void laden(); } });
   setInterval(function () { if (!offen() || document.visibilityState !== 'visible') return; const alt = fc; pruefen(); if (fc !== alt) KARTE_V2_DEV.sync(); if (Date.now() - geladen > 60000) void laden(); }, 15000);   /* abgelaufene Warnungen verschwinden */
-  return { MAX: MAX, daten: daten, laden: laden, darstellung: darstellung, standText: standText, moeglich: moeglich, waehlen: waehlen, anzeigen: anzeigen, schalter: schalter, zeigen: zeigen, zeigenOrt: zeigenOrt, kamera: kamera, _stand: function () { return { fc: fc, gesamt: gesamt, wahl: wahl }; } };
+  return { MAX: MAX, daten: daten, laden: laden, darstellung: darstellung, standText: standText, moeglich: moeglich, waehlen: waehlen, anzeigen: anzeigen, schalter: schalter, zeigen: zeigen, zeigenOrt: zeigenOrt, innenpunkt: innenpunkt, kamera: kamera, _stand: function () { return { fc: fc, gesamt: gesamt, wahl: wahl }; } };
 })();
