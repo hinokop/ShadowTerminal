@@ -71,6 +71,9 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 | PR | Inhalt | Stand |
 |---|---|---|
 | #175 | Dokumentenarbeit D1: Text der Unterlagen ([Konzept](dokumente-konzept.md)) | Review steht aus |
+| #176 | Dokumentenarbeit D2: Suche in den Unterlagen; auf #175 | Review steht aus |
+| #177 | Terminal T7a: gemeinsames Zustandsmodell der Prozesse ([Konzept](terminal-dienste-konzept.md)) | Review steht aus |
+| #178 | Terminal T7b: `ps` und `kill`; auf #177 | Review steht aus |
 | #145, #151 | Roadmap; SAT-1 (geparkt) | |
 
 **Früher:**
@@ -80,7 +83,7 @@ Vorangegangen: Terminal-`sudo`, Namensnavigation und Archivkatalog sowie Test-Ba
 
 ## 3. Reihenfolge der nächsten Schritte
 
-**Maßgeblich (Master Wayne, 24.12.2026 und 01.01.2027):** Erledigt: T6, Meldungen M1 bis M4, Ortsverzeichnis, „Als Pin übernehmen“. Jetzt: Dokumentenarbeit (I2 bis I4 der Roadmap, [Konzept](dokumente-konzept.md)), danach gemeinsames Zustandsmodell der Dienste und T7 bis T9. Nicht begonnen: M5 (eigene Feeds), Quellenblätter zu den Rechten, Leistungsmessung auf dem schwächeren Laptop. Offen und durch nichts davon erledigt: „CAM“ und weitere Videoquellen.
+**Maßgeblich (Master Wayne, 24.12.2026 und 01.01.2027):** Erledigt: T6, Meldungen M1 bis M4, Ortsverzeichnis, „Als Pin übernehmen“. Jetzt: Dokumentenarbeit (I2 bis I4 der Roadmap, [Konzept](dokumente-konzept.md)), danach gemeinsames Zustandsmodell der Dienste und T7 bis T9 (T7a und T7b liegen vor, T8 und T9 sind Entwurf). Nicht begonnen: M5 (eigene Feeds), Quellenblätter zu den Rechten, Leistungsmessung auf dem schwächeren Laptop. Offen und durch nichts davon erledigt: „CAM“ und weitere Videoquellen.
 
 **Vorherige Ergänzung (24.12.2026, Master Wayne):** RSS und Dokumente werden vor T7–T9 vorgezogen; Reihenfolge: T6 nach dem [Review vom 24.12.](https://github.com/hinokop/ShadowTerminal/pull/159#pullrequestreview-6488865109) nachgebessert (#159, Nachreview offen), Taste `T` führt in die Eingabe (#160, offen), dann RSS-Konzept und Umsetzung, danach Zustandsmodell und T7–T9.
 

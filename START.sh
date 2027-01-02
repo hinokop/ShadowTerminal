@@ -57,6 +57,7 @@ fehler() {
 [ -f "$DIR/terminal-recherche.js" ] || fehler "terminal-recherche.js fehlt neben dieser Datei."
 [ -f "$DIR/terminal-sys.js" ] || fehler "terminal-sys.js fehlt neben dieser Datei."
 [ -f "$DIR/terminal-zustand.js" ] || fehler "terminal-zustand.js fehlt neben dieser Datei."
+[ -f "$DIR/terminal-prozesse.js" ] || fehler "terminal-prozesse.js fehlt neben dieser Datei."
 [ -f "$DIR/terminal-dateibefehle.js" ] || fehler "terminal-dateibefehle.js fehlt neben dieser Datei."
 
 # Browser suchen: erst der ausdrueckliche Wunsch, dann gaengige Chromium-Varianten

@@ -1,7 +1,7 @@
 /* Paket 5: Recherchewerkzeuge und begrenzte Pipelines (docs/terminal-recherchewerkzeuge-konzept.md).
    Klassisches Skript nach terminal-exporte.js und vor profil-modul.js; Funktionen der Shell (TERMINAL_FS, terminalAusgabe, terminalBefehlLs,
    terminalLeser, INTEL, ...) werden erst zur Laufzeit gelesen.
-   Modell: eine Pipeline ist eine Folge gepufferter Stufen im Speicher, kein Prozessmodell. Jede Stufe erhält einen Strom aus Zeilen mit ihren
+   Modell: eine Pipeline ist eine Folge gepufferter Stufen im Speicher, kein Prozessmodell (ps zeigt sie als gleichzeitig laufend, terminal-prozesse.js). Jede Stufe erhält einen Strom aus Zeilen mit ihren
    Schutzabhängigkeiten ({ t, d }) und liefert einen neuen. Die Herkunft der gesamten Operation (durchlaufene Anbieter, Archivnamen) entscheidet
    über eine abschließende Umleitung (E6); die Abhängigkeiten je Zeile über Anzeige, Scrollback und spätere Sperre. Zusammengefasste Ergebnisse
    (Anzahl, Hash, sort -u, uniq) tragen die Vereinigung ihrer Eingaben, bei Anzahl und Hash zusätzlich alles in der Operation Gelesene.
@@ -1318,6 +1318,7 @@ async function terminalRechercheAusfuehren(stufen, um, schutz) {
   }
   t.dateiLaeuft = true;
   const op = rOperation(zielSeg, um && um.art);
+  op.stufen = stufen;   /* für ps (terminal-prozesse.js) */
   if (schutz) { schutz.herkunft.forEach(function (h) { op.herkunft.add(h); }); op.archivSchutz = schutz.archivSchutz; op.alles.add(schutz.deps); }
   const befehlDeps = schutz && schutz.deps.length ? schutz.deps : null;
   let strom = rStrom([]), code = 0;

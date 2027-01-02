@@ -1,6 +1,6 @@
 # Prozesse, Dienste und Netzwerk im Terminal (T7 bis T9)
 
-Stand: 02.01.2027. Grundlage: [Roadmap Abschnitt 8](https://github.com/hinokop/ShadowTerminal/pull/145) und Umsetzungsleitfaden Abschnitt 5; Reihenfolge von Shadow am 02.01.2027 bestätigt. T7a ist umgesetzt, T7b folgt als eigener Pull Request, T8 und T9 sind Entwurf.
+Stand: 02.01.2027. Grundlage: [Roadmap Abschnitt 8](https://github.com/hinokop/ShadowTerminal/pull/145) und Umsetzungsleitfaden Abschnitt 5; Reihenfolge von Shadow am 02.01.2027 bestätigt. T7a (Zustandsmodell) und T7b (`ps`, `kill`) sind umgesetzt, T8 und T9 sind Entwurf.
 
 ## 1. Ziel
 `ps`, `kill`, `systemctl`, `journalctl`, `ip` und `ss` sollen zeigen, was im Terminal tatsächlich vor sich geht: dieselbe Einwahl, derselbe Tunnel, dieselbe tmux-Sitzung. Kein Befehl bekommt eine eigene, vorbereitete Ausgabe.
@@ -29,6 +29,7 @@ Ob etwas läuft, steht weiterhin allein in `TERMINAL_ZUSTAND`. `SYS_ZUSTAND.proz
 
 ## 3. `ps` und `kill` (T7b)
 - **`ps`** liest nur `SYS_ZUSTAND.prozesse()`. Aufbau und Spalten nach procps 4.0.4. Auswahl: ohne Angabe, `-e`, `-A`, `-a`, `-p`, `-C`, `-u`, `-t`, `--ppid`, `a`, `x`; Formate: `-f`, `u`, `-o`, `f`/`--forest`, `-H`, `--sort`, `--no-headers`. Läuft in Pipelines; die übrigen Stufen erscheinen wie im Original (`ps aux | grep pppd` zeigt auch `grep`).
+- **Vergleich mit dem Original:** `tests/_ps-referenz.json` enthält 103 Aufrufe des echten `ps` auf eigene Testprozesse; der Test rechnet sie nach.
 - **CPU und Speicher:** Es gibt keine Messung. Rechenzeit und `%CPU` sind null. `VSZ` und `RSS` sind Modellwerte, gemessen an den echten Programmen unter Ubuntu 24.04.5; zwei sind angenommen. Nach der Entscheidung vom 08.12.2026 steht das nur hier und nicht in der Ausgabe.
 - **`kill`** wirkt ausschließlich auf Prozesse dieses Modells, nie auf den Rechner. Signale `HUP`, `INT`, `KILL`, `TERM` und `0`; Meldungen und Rückgabewerte nach bash 5.2.
 - **Wirkung** (pppd 2.4.9, chat, dash, tmux 3.4):
@@ -38,11 +39,15 @@ Ob etwas läuft, steht weiterhin allein in `TERMINAL_ZUSTAND`. `SYS_ZUSTAND.proz
 | `pppd` | wie `poff` | `Hangup (SIGHUP)`, mit `persist` neue Wahl, sonst Ende | Ende ohne Meldung |
 | `chat` | Wahl scheitert, `pppd` wartet und wählt neu | ebenso | ebenso, ohne Zeile von `chat` |
 | `predict`, `tail`, `grep` in einem Bereich | Bereich schließt | ebenso | ebenso |
-| `plog` (sh) | `TERM` schließt, `INT` bleibt ohne Wirkung | schließt | schließt |
+| `plog` (sh; an eigenen Testprozessen abgelesen) | `TERM` schließt, `INT` bleibt ohne Wirkung | schließt | schließt |
 | tmux-Server | `[server exited]` | ohne Wirkung | `[server exited unexpectedly]` |
 | Shell | ohne Wirkung | Abmeldung wie `exit` | ebenso |
 | `systemd`, `login` | `Operation not permitted` | ebenso | ebenso |
 
+- Beim Herausziehen der SIGHUP-Wirkung ist ein Fehler behoben: Endete die Shell in tmux während der Wahl, wählte `pppd` auch ohne `persist` neu.
+- **Ende des Funklinks:** Jeder Abbau beendet sofort auch den Link und seinen Zähler, selbst wenn `pppd` weiterlebt und neu wählt. Am Untergang des alten Links geschieht nichts mehr; erst eine neue Wahl setzt einen neuen. Der Überflug in `predict` läuft davon unabhängig weiter.
+- **Mehrere Ziele:** Endet mit einem Ziel die Shell, die `kill` ausführt, endet der Befehl dort; weitere Ziele erreicht er nicht.
+- **Schutz von Exportnamen:** Nennt der Aufruf eines laufenden Vorgangs einen Archivexport, wird er beim Beginn am vollständigen Wortlaut an dessen Objekt gebunden. `ps` prüft das vor Auswahl, Ordnung und Kürzung: Die Zeile folgt der Sperre, auch wenn der Name abgeschnitten oder die Spalte nicht gezeigt ist, und solange ein solcher Vorgang läuft, lässt sich die Ausgabe nicht umleiten, auch keine Zahl daraus.
 - Was das Modell nicht kann, meldet `Operation not supported`: andere Signale, Prozessgruppen, den tmux-Client (er ließe eine abgelöste Sitzung zurück; `attach` gibt es nicht) und die Anmeldeshell unter tmux.
 - `top`, `/proc`, `pgrep` und `pkill` folgen erst nach diesem Schritt.
 
