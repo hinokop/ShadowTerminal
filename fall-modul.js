@@ -366,7 +366,7 @@ function xUnterlagen(f) {
       return h('li', { id: 'x-eintrag-' + b.id, tabindex: '-1' }, h('div', { class: 'x-unterlage' }, h('strong', null, zeige),
         h('span', { class: 'dim' }, b.id + ' · ' + rchFundstelleText(b.fundstelle) + ' · ' + (b.pruefung && b.pruefung.nuetzlich ? 'geprüft und nützlich' : 'nicht als geprüft markiert')),
         z.f.dateiAusstehend?h('p',{class:'note'},'Belegdatei nicht mitgeliefert; nur Metadaten vorhanden.'):null,
-        b.zitat ? h('p', { class: 'x-kurztext' }, b.zitat) : null,
+        b.zitat ? h('p', { class: 'x-kurztext' }, b.zitat) : null, DOKUMENTE.zeile(z),
         rchZonenVerweise(b.id,'x-karte-')),
         z.f.anhang ? xBtn('x-vorschau-' + b.id, auswahl ? 'Vorschau schließen' : 'Vorschau', function () { X_VIEW.vorschau = auswahl ? null : b.id; renderModule(); }) : null,
         z.f.anhang ? xBtn('x-datei-' + b.id, 'Datei öffnen', function () { rchOeffnen(z); }) : null,

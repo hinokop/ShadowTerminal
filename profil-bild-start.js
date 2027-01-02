@@ -394,7 +394,7 @@
  async function autoDatenbanken(idb){
   try{
    const dbs=await neuDatenbanken(idb);
-   return dbs.every(d=>['fieldterminal.kacheln','fieldterminal.vfs','fieldterminal.meldungen'].includes(d.name));
+   return dbs.every(d=>['fieldterminal.kacheln','fieldterminal.vfs','fieldterminal.meldungen','fieldterminal.texte'].includes(d.name));
   }catch(e){return false;}
  }
  return Object.freeze({vorbereiten,wiederanlauf,v3Wiederanlauf,v3Laden,migrieren,neuLeer,neuAnlegen,neuWiederanlauf,neuMarker,autoVorbereiten,autoNebenbestand,autoNebenGleich,autoDatenbanken});

@@ -12,7 +12,7 @@
   'fieldterminal.bilder':{version:2,stores:{bilder:'ref.id',migrationen:'id',abschluesse:'id'}},
   'fieldterminal.recherche':{version:1,stores:{dateien:null}}
  });
- const otherDB=new Set(['fieldterminal.dok','fieldterminal.kacheln','fieldterminal.vfs','fieldterminal.exporte','fieldterminal.meldungen']);
+ const otherDB=new Set(['fieldterminal.dok','fieldterminal.kacheln','fieldterminal.vfs','fieldterminal.exporte','fieldterminal.meldungen','fieldterminal.texte']);
  const otherKeys=new Set([BASIS+'.auth',BASIS+'.auth-ausstehend',BASIS+'.erkennung',BASIS+'.dienste',BASIS+'.kartenwahl','fieldterminal.vfs.sysStand','fieldterminal.meldungen.freigabe','fieldterminal.meldungen.rev']);
  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),own=(x,k)=>Object.hasOwn(x,k);
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),fail=grund=>({ok:false,grund});
