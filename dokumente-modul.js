@@ -7,7 +7,7 @@ const DOKUMENTE = (function () {
   const DBNAME = 'fieldterminal.texte', SPERRE = 'shadow-terminal.' + DBNAME;
   /* DBNAME steht in den Listen bekannter Speicherorte (profil-bild-start.js, profil-nutzlast-inventar.js). LESER: Fassung der Auslesung; Stellen im
      Text gelten nur zusammen mit ihr und der Prüfsumme. Wechselt sie, wird neu gelesen. */
-  const LESER = '1/pdfjs-6.5.438', PDFDATEI = 'vendor/pdfjs/pdfjs-text.js';
+  const LESER = '1/pdfjs-6.5.438-legacy', PDFDATEI = 'vendor/pdfjs/pdfjs-text.js';
   const GRENZE = { datei: RCH_MAX, html: 5 * 1024 * 1024, seiten: 2000, zeichen: 5e6, zeit: 30000, gesamt: 1e8, abschnitt: 50000 };
   let koepfe = null;         /* prüfsumme -> Kopf ohne Text; null, solange nicht geladen */
   let seit = Date.now();     /* ab hier erfasste Unterlagen werden von selbst gelesen, ältere auf Knopfdruck: Start der Anwendung, mit der der erste Text entstand */
