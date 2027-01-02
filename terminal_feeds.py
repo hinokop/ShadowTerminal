@@ -93,7 +93,8 @@ def resolve(host, port):
 
 # Public root certificates, added to those of the system and only for these requests. Windows fetches a root from its
 # update service when one of its own programs first meets it; Python reads the store but never triggers that, so two
-# sources failed although browsers opened them. Both are in the root programs of Microsoft and Mozilla.
+# sources failed although browsers opened them. They apply to every source of the list, not to the rest of the system.
+# Origin, expiry and removal: docs/meldungen.md, section on the bridge.
 # GlobalSign Root E46 (AA), SHA-256 CBB9C44D84B8043E1050EA31A69F514955D7BFD2E2C6B49301019AD61D9F5058
 # ISRG Root X2 (BUNDESTAG), SHA-256 69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470
 ROOTS = """\

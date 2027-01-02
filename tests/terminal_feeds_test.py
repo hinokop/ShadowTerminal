@@ -284,12 +284,14 @@ class FeedTest(unittest.TestCase):
         blocks = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", feeds.ROOTS, re.S)
         prints = {hashlib.sha256(ssl.PEM_cert_to_DER_cert(b)).hexdigest().upper() for b in blocks}
         self.assertEqual(prints, {"CBB9C44D84B8043E1050EA31A69F514955D7BFD2E2C6B49301019AD61D9F5058", "69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470"})
-        # a store without these roots, like Windows before it has met them
+        def loaded(context):
+            return {hashlib.sha256(c).hexdigest().upper() for c in context.get_ca_certs(binary_form=True)}
+        # a store without these roots, like Windows before it has met them; some runtimes preload others, so compare with the start
+        plain = loaded(ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
         with mock.patch.object(feeds.ssl, "create_default_context", lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)):
             context = feeds.FeedFetcher({})._context
         self.assertEqual((context.verify_mode, context.check_hostname), (ssl.CERT_REQUIRED, True))
-        loaded = {hashlib.sha256(c).hexdigest().upper() for c in context.get_ca_certs(binary_form=True)}
-        self.assertEqual(prints, loaded)
+        self.assertEqual(loaded(context), plain | prints)
 
     def test_requests(self):
         f = self.fetcher()
