@@ -31,6 +31,7 @@ if not exist "%SHADOW_ROOT%terminal-exporte.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-feeds.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-recherche.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-sys.js" goto fehlt
+if not exist "%SHADOW_ROOT%terminal-zustand.js" goto fehlt
 if not exist "%SHADOW_ROOT%terminal-dateibefehle.js" goto fehlt
 
 if not exist "%SHADOW_ROOT%karte.js" goto fehlt
