@@ -30,6 +30,7 @@ const FEEDS = (function () {
     if (m.bis) z.push('Until:     ' + fmtZ(m.bis));
     if (m.beendet) z.push('Ended:     ' + fmtZ(m.beendet));
     else if (m.thema === 'warnung') { const s = stand.get(m.quelle); z.push('Confirmed: ' + (s && s.erfolg ? fmtZ(s.erfolg) : 'no') + (s && s.fehler ? ' (' + englisch(s.fehler) + ')' : '')); }   /* letzte vollständige Bestätigung durch die Quelle */
+    { const x = MELDUNGEN.medium(m); if (x) z.push('Media:     ' + x.art + (x.hinweis ? ' (provider page)' : '')); }   /* nur die Art; abgespielt wird in der Ablage */
     if (m.gebiet) z.push('Area:      ' + m.gebiet);
     if (m.geo && m.geo.type === 'Point') z.push('Location:  ' + m.geo.coordinates[1] + ', ' + m.geo.coordinates[0]);
     if (m.link) z.push('Link:      ' + m.link);

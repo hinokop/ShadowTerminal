@@ -1,16 +1,16 @@
-# Meldungen: Vertrag (Schritte M1 bis M4)
+# Meldungen: Vertrag (Schritte M1 bis M4 und M6)
 
 **Stand:** 01.01.2027. Entscheidungen von Shadow vom 24.12.2026; Konzept und weitere Schritte in #161 (`meldungen-konzept.md`). M1 liefert Abruf, Lesen und Zwischenspeicher, M2 den Bereich „Meldungen“ der Ablage und den Schalter im Profil. **Ohne Freigabe findet kein Abruf statt.** M3 die Kartenebene, M4 `/feeds` im Terminal.
 
 ## Quellen
-`meldungen-quellen.js` ist die einzige Liste, gelesen vom Browser und von der Brücke: 73 Quellen, 60 vorausgewählt.
+`meldungen-quellen.js` ist die einzige Liste, gelesen vom Browser und von der Brücke: 81 Quellen, 63 vorausgewählt (die drei zusätzlichen sind Videoquellen vom 01.01.2027).
 
 | Thema | Quellen |
 |---|---|
 | Warnungen (6) | NINA: MoWaS, DWD, Hochwasser, KATWARN, BIWAPP, Polizei |
 | Natur (3) | USGS, GDACS, NOAA Weltraumwetter |
-| Welt (9) | Auswärtiges Amt, UN, Rat der EU, IAEA, BBC, Guardian, France 24, Al Jazeera, DW |
-| Nachrichten (5) | tagesschau (3), Deutschlandfunk, Bundestag |
+| Welt (13) | Auswärtiges Amt, UN, Rat der EU, IAEA, BBC, Guardian, France 24, Al Jazeera, DW; Videos: Al Jazeera English, wählbar BBC News, France 24 English, DW News |
+| Nachrichten (9) | tagesschau (3), Deutschlandfunk, Bundestag; Videos: tagesschau in 100 Sekunden, tagesschau 20 Uhr; wählbar: Deutschlandfunk „Nachrichten zum Hören“, tagesschau auf YouTube |
 | Regional (15) | Berlin (3), NRW (5), Rheinland-Pfalz (6); Hamburg wählbar |
 | Blaulicht (17) | Polizei Berlin, Bundespolizei, Presseportal je Land: Berlin/Brandenburg, NRW und Rheinland-Pfalz vorausgewählt, zwölf weitere wählbar |
 | Cyber (10) | BSI, CERT-Bund, CERT.at, CERT-FR, CERT-EU, NCSC, heise, Golem, Krebs, Schneier |
@@ -99,6 +99,25 @@ Entscheidung Shadow vom 01.01.2027. Knopf im Detail der Ablage und im Meldungsfe
 - Besteht schon ein zugänglicher Pin derselben Meldung (letzte Zeile der Notiz, einzeilig und umkehrbar kodiert), wird er gezeigt statt verdoppelt. Wer diese Zeile ändert, löst die Erkennung. Ein Pin in einem gesperrten Dossier wird weder gezeigt noch genannt; geprüft wird auch nach dem Modulwechsel.
 - Das Zeigen schaltet die Ebene der Pins ein und beendet Setz- und Messwerkzeuge, wie der Sprung aus X. Ein begonnener Formentwurf oder eine laufende Messung bleibt unberührt.
 - Sehr lange Angaben werden in der Notiz gekürzt, nie Herkunft, Zustand oder Kennung.
+
+## Medien (`meldungen-medien.js`, M6)
+Auftrag Shadow vom 01.01.2027 nach dem Konzept in #167. Wiedergabe von Video und Ton im Detail der Ablage. Die Karte und `/feeds` spielen nichts ab; die Datei in `/feeds` nennt nur die Art (`Media:`).
+
+- **Abspielbar ist nur, was der Anbieter im Feed ausdrücklich als Anlage nennt** (RSS `enclosure`, Atom `rel="enclosure"`, Media RSS `content`) mit Medientyp MP4, WebM, MP3, AAC oder Ogg und auf einem seiner in `meldungen-quellen.js` unter `medien` genannten Server (genauer Name, `https`, Port 443). Von mehreren Dateien gilt die kleinste mit bekannter Größe. Keine Webseite wird nach Medien durchsucht, kein Auflöser befragt. HLS wird nicht unterstützt.
+- **Hinweis ohne Wiedergabe** („Video beim Anbieter“): Anlage auf einem nicht genannten Server, oder die Adresse des Beitrags ist bei BBC, France 24, Al Jazeera oder tagesschau eine Videoseite (`videoseiten`). Dann führt nur „Original öffnen“ weiter. Liegt eine Anlage auf einem nicht genannten Server, nennt der Hinweis ihn; so fällt auf, wenn ein Anbieter den Server wechselt.
+- **YouTube** (Hinweis von Shadow, 01.01.2027): Quellen mit `youtube` lesen den Feed eines Kanals, und zwar die Liste `UULF…` (lange Videos ohne Shorts; von YouTube nicht dokumentiert, kann entfallen). Übernommen wird nur die elfstellige Kennung eines Videos, das vom genannten Kanal stammt. Der Klick öffnet den offiziellen Player von `youtube-nocookie.com` in einer Seite der lokalen Brücke (`video_lokal.py`), derselbe Weg wie bei den Livequellen der Karte; ohne Herkunftsangabe verweigert YouTube die Wiedergabe (Fehler 153), und `file://` hat keine. An die Brücke geht nur die Kennung, geprüft auf beiden Seiten. Der zufällige Pfad der Playerseite gilt für jede formal gültige Kennung; die Zugehörigkeit zum Kanal prüft allein der Browserteil. Google erhält dabei Verbindungsdaten; das steht neben dem Knopf. Ohne Brücke nur „Original öffnen“. Was im Player geschieht, kann die Oberfläche nicht lesen: Der Zustand steht dort, und ein verdecktes Fenster hält ihn nicht an. Damit Neuzeichnen das Video nicht neu startet, braucht es `moveBefore` (Edge ab 133).
+- **Kein Abruf vor dem Klick**, auch kein Vorschaubild und keine Längenabfrage. Danach lädt der Browser unmittelbar vom Medienserver, nicht über die Brücke; die Brücke bleibt auf 1 MiB Text beschränkt. Der Knopf nennt die Größe laut Feed, der Text darunter den Server.
+- **Zwei Grenzen, verschieden eng.** Vor dem Start gilt je Quelle: nur die Server unter ihrem `medien`. Folgt der Browser danach einer Weiterleitung, kann die Anwendung das nicht prüfen; dann gilt nur `media-src` in `index.html`, und das ist die **Vereinigung** aller genannten Server und derer des Videobereichs der Karte. Eine Weiterleitung auf einen fremden Server wird abgewiesen, eine auf den Server eines anderen Anbieters der Liste nicht. Das ist bewusst angenommen; bei keinem Anbieter wurde eine solche Weiterleitung beobachtet. Ein neuer Server muss an beiden Stellen stehen; der Test vergleicht sie. Andere Arten von Inhalten schränkt die Vorgabe nicht ein.
+- **Nur die gezeigte Fassung, nur der eine Klick:** Vor dem Start wird der Bestand neu gelesen und die Adresse erneut gegen die heutige Quellenliste geprüft. Zur Fassung gehört auch die Mediendatei selbst. Ein Klick gilt nur, solange genau dieser Knopf zu sehen ist; wurde inzwischen eine andere Meldung gewählt, gesperrt oder die Quelle abgewählt, startet nichts, auch wenn das schon wieder rückgängig ist. „Erneut versuchen“ fragt ebenso zuerst den Bestand.
+- **Laufende Kontrolle:** Bei jeder Änderung des Bestands und spätestens jede Minute prüft die Wiedergabe selbst, ob ihre Fassung noch besteht, auch im verdeckten Fenster. Ist sie entfallen oder geändert oder der Bestand nicht lesbar, endet die Wiedergabe mit Hinweis. Was der Browser schon geladen hat, lässt sich nicht zurücknehmen.
+- **Höchstens eine Wiedergabe.** Sie endet bei Wahl einer anderen Meldung, Modulwechsel, Sperre, Entzug der Freigabe, Abwahl der Quelle, Leeren, neuer Fassung und Ablauf der Aufbewahrung; das Element wird geleert, der Abruf abgebrochen, nichts setzt sie selbsttätig fort. Nachladen, Neuzeichnen und Filter unterbrechen sie nicht. Ein verdecktes Fenster hält Videos an, Ton läuft weiter.
+- **Zustand** nur nach dem Medienelement: wird geladen, läuft, wartet auf Daten, angehalten, beendet, Fehler mit „Erneut versuchen“. Nach 30 Sekunden ohne Daten ein Hinweis.
+- **Gespeichert** wird durch die Anwendung nur im Bestand der Meldungen (`medium`: Art, Adresse, Typ, Größe), mit derselben Aufbewahrung. Nichts davon kommt in Profil, Fallblatt, Pin, Protokoll oder Terminal. Ältere Datensätze ohne das Feld bleiben gültig und erhalten es beim nächsten Abruf; sie zählen dabei einmal als geändert. Der Browser kann Teile der Mediendatei in seinem eigenen Zwischenspeicher halten, und der Anbieter kann Cookies setzen; die Wiedergabe ist nicht anonym.
+- **Abweichung vom Konzept:** `video-v0.js` wird nicht wiederverwendet. Es verlangt feste Katalogkennungen und kennt keinen Ton; es für wechselnde Adressen zu öffnen, hätte den Vertrag des Videobereichs aufgeweicht.
+- **Anbieter, Messung vom 01.01.2027:** Die sechs vorausgewählten Feeds des SWR nannten zusammen 73 Video- oder Tondateien (Ludwigshafen 11), Videos in 720p mit 50 bis 62 MB ohne kleinere Fassung; an einer langsamen Leitung sind Pausen zu erwarten. Deutschlandfunk „Nachrichten zum Hören“ erscheint stündlich als MP3 mit rund 5 MB und ist anfangs abgewählt. Keine weitere der gemessenen Quellen nennt eine solche Datei; tagesschau.de wurde nicht gemessen.
+- **tagesschau-Videos:** Die Artikelfeeds nennen keine Videodatei, die Podcast-Feeds „20 Uhr“ und „100 Sekunden“ schon. Feedadressen und Medienserver (`tagesschau-progressive.ard-mcdn.de`) stammen aus Angaben Dritter (Podcastverzeichnisse, Fehlerberichte zu Podcastprogrammen), weil die Seite für Claudes Werkzeuge gesperrt ist; **ungeprüft bis zur Windows-Abnahme**. Die Sendung um 20 Uhr dauert rund 15 Minuten und ist entsprechend groß.
+- **Geprüft über YouTube:** Am 01.01.2027 lieferten alle fünf Kanalfeeds 15 lesbare Videos, und je eines spielte in Chromium über diesen Weg.
+- **Rechte ungeprüft.** Bedingungen des SWR für Feeds und Mediendateien wurden nicht gefunden. Es gilt der rein private Gebrauch.
 
 ## Messung vom 24.12.2026
 Über das Brückenmodul aus der Cloud-Umgebung: 70 von 70 abgerufenen Quellen lieferten lesbare Inhalte (zuletzt 02:40 UTC mit der strengeren Prüfung), 41 von 41 Warnflächen waren gültig, alle Warnlisten vollständig. Die drei Adressen von tagesschau.de wurden mit diesem Modul nicht abgerufen, weil die Seite für Claudes Werkzeuge gesperrt ist. Erster Lauf rund 5 MiB, danach höchstens rund 9 MiB je Stunde, beides unkomprimiert gerechnet.
